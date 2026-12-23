@@ -1,0 +1,75 @@
+---
+title: "Approve a call"
+description: "See the calls of agents that wait for a decision, and approve or reject them in the console or with the command line."
+---
+
+Continua holds a call when it must not run without your decision. Each held call has a gate:
+
+| Gate | Why the call waits |
+| --- | --- |
+| Approval | An armed fork holds the writes of agents that no run binds |
+| Divergence | A write of a replay has no recorded result in the replay set |
+| In doubt | An equal write may have run already, and its result is lost |
+
+A gate expires, by default after 24 hours. Then the call is denied. The first decision wins, and it
+cannot be changed.
+
+<Warning>
+  A call of the Python SDK (`continua.run`) waits, and continues with your decision. An agent behind
+  `continua mcp wrap` or the `/mcp/` front does not wait yet: it gets an error at once, and your
+  decision is stored but does not run the call.
+</Warning>
+
+## In the console
+
+Open **Approvals** (`/approvals`). The number next to it in the navigation is the count of pending
+gates in the project. The page lists them, the one that expires first at the top, and refreshes
+every 5 seconds.
+
+1. Read the tool and the arguments. When the card says that it shows only the start of the arguments,
+   select **Inspect the arguments** to see all of them.
+2. Select **Approve** to let the call run, or **Reject** to deny it. For a divergence, the button to
+   approve is **Run live**.
+3. To write a comment, or for the other choices of a gate, select **Decide with a comment** or
+   **Other choices**. The agent gets the comment of a rejection.
+
+A call in doubt has no button that runs it again. Look in the target system first. Then select **Other
+choices**, and supply the result when the change is there, or run the call when it is not.
+[Decide a gate](/debugger/engine-runs#decide-a-gate) lists the choices of each kind.
+
+When somebody else decided first, or the gate expired, your decision is not stored, and the card
+says what happened. A decided card stays until you select **Clear finished** or leave the page.
+
+The page needs a server that stores its data in SQLite.
+
+## With the command line
+
+```bash
+continua engine gates
+continua engine decide <id> --approve
+continua engine decide <id> --reject --comment "Not into main."
+```
+
+`engine gates` prints each pending gate with its id, its arguments and the choices that it takes:
+
+| Flag of `engine decide` | Gates | What happens |
+| --- | --- | --- |
+| `--approve` | All | The call runs. For a call in doubt this means that it did not run before |
+| `--reject` | All | The call is denied |
+| `--supply-result JSON` | Divergence, in doubt | The call gets this result and does not run |
+| `--use-recorded SEQ` | Divergence | The call gets the result of this recorded step |
+| `--go-live` | Divergence | This call and all later calls of the replay run live |
+
+Both commands take `--json`. The exit code of `engine decide` is:
+
+- `0`: the decision is stored.
+- `2`: the gate has a decision already, or it expired or was cancelled. Nothing changed.
+- `1`: another problem, such as a server that does not answer.
+
+The commands use the server at `CONTINUA_ENDPOINT` (default `http://localhost:8080`), the token in
+`CONTINUA_AUTH_TOKEN`, and the project in `CONTINUA_PROJECT` (default `default`).
+
+<Note>
+  Continua has one trusted local operator. Each local program that can reach the server, and has the
+  token if there is one, can decide a gate, also an agent. Do not give an agent the token.
+</Note>

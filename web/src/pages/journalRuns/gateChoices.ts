@@ -1,4 +1,5 @@
 import type { Gate, GateKind, GateVerdict } from '../../api/client';
+import { formatDateTime } from '../../utils/format';
 
 /** One verdict that the server takes on a gate of some kind, as the dialog offers it. */
 export interface GateChoice {
@@ -72,6 +73,37 @@ export function gateToolName(gate: Gate): string {
     return `${gate.server}/${gate.tool ?? ''}`;
   }
   return gate.tool ?? `step ${gate.seq}`;
+}
+
+/** Why the call waits. */
+export function gateDescription(gate: Gate): string {
+  switch (gate.kind) {
+    case 'divergence':
+      return 'The replay set has no recorded result for this write call. Nothing went upstream. Pick what the call gets.';
+    case 'in_doubt':
+      return 'This call may have run, but Continua did not get its result. Look in the system that the tool writes to before you decide.';
+    case 'approval':
+      return gate.origin_run_id === gate.run_id
+        ? 'The policy asks for your approval before this call goes upstream.'
+        : 'An armed fork holds this write until you decide. Nothing went upstream.';
+  }
+}
+
+/** What happened to a gate that is no longer pending: "Decided: Reject, by local, Today 14:02:11". */
+export function gateOutcome(gate: Gate): string {
+  const { decision } = gate;
+  if (!decision) {
+    return gate.status === 'expired'
+      ? 'It expired before a decision.'
+      : 'It was cancelled before a decision: its run was cancelled, or the result of the call arrived.';
+  }
+  const label =
+    GATE_CHOICES[gate.kind].find((choice) => choice.verdict === decision.verdict)?.label ??
+    decision.verdict;
+  const step =
+    decision.candidate_seq === undefined ? '' : ` (recorded step ${decision.candidate_seq})`;
+  const comment = decision.comment ? ` Comment: ${decision.comment}` : '';
+  return `Decided: ${label}${step}, by ${decision.decided_by}, ${formatDateTime(decision.decided_at)}.${comment}`;
 }
 
 export const GATE_KIND_LABELS: Record<GateKind, string> = {

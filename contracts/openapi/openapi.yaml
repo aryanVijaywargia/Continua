@@ -2155,9 +2155,9 @@ paths:
       operationId: listGates
       summary: List gates
       description: |
-        Lists gates, newest first. Expiry is checked on read: a `pending` gate whose
-        `expires_at` has come is `expired`, also for the `status` filter. Without the engine
-        schema the list is empty.
+        Lists gates, newest first, or the ones that expire first with `order=expiry`. Expiry
+        is checked on read: a `pending` gate whose `expires_at` has come is `expired`, also for
+        the `status` filter. Without the engine schema the list is empty.
       tags: [Gates]
       parameters:
         - $ref: '#/components/parameters/SelectedProjectId'
@@ -2174,6 +2174,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: order
+          in: query
+          description: "`newest`, or `expiry` for an inbox: the gate that expires first comes first"
+          schema:
+            $ref: '#/components/schemas/GateOrder'
         - name: limit
           in: query
           schema:
@@ -9339,6 +9344,12 @@ components:
         An `approved` gate becomes `consumed` when a call claims it, and `approved` again
         when that call is abandoned. A gate is `cancelled` when its run is cancelled, and a
         pending `in_doubt` gate when its step gets its result.
+
+    GateOrder:
+      type: string
+      enum: [newest, expiry]
+      default: newest
+      x-enum-varnames: [GateOrderNewest, GateOrderExpiry]
 
     GateVerdict:
       type: string

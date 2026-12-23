@@ -1160,9 +1160,9 @@ export interface paths {
         };
         /**
          * List gates
-         * @description Lists gates, newest first. Expiry is checked on read: a `pending` gate whose
-         *     `expires_at` has come is `expired`, also for the `status` filter. Without the engine
-         *     schema the list is empty.
+         * @description Lists gates, newest first, or the ones that expire first with `order=expiry`. Expiry
+         *     is checked on read: a `pending` gate whose `expires_at` has come is `expired`, also for
+         *     the `status` filter. Without the engine schema the list is empty.
          *
          */
         get: operations["listGates"];
@@ -4828,6 +4828,11 @@ export interface components {
          */
         GateStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed";
         /**
+         * @default newest
+         * @enum {string}
+         */
+        GateOrder: "newest" | "expiry";
+        /**
          * @description `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
          *     gate takes the choices of a call that may have run: `supply_result` (it ran, and this
          *     is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
@@ -7331,6 +7336,8 @@ export interface operations {
                 status?: components["schemas"]["GateStatus"];
                 kind?: components["schemas"]["GateKind"];
                 run_id?: string;
+                /** @description `newest`, or `expiry` for an inbox: the gate that expires first comes first */
+                order?: components["schemas"]["GateOrder"];
                 limit?: number;
                 offset?: number;
             };

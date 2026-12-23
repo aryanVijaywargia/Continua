@@ -182,6 +182,15 @@ func (to *Continua) Do(ctx context.Context, method, path string, body, out any) 
 	return err
 }
 
+// ErrorCode returns the code of an error that the server answered to Do, or "" for another one.
+func ErrorCode(err error) string {
+	var answered *apiError
+	if errors.As(err, &answered) {
+		return answered.code
+	}
+	return ""
+}
+
 // join takes the project of the run that the shim joins, unless it has one of its own.
 func (c *client) join(project string) {
 	c.mu.Lock()

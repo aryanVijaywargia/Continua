@@ -275,6 +275,12 @@ const (
 	GateKindInDoubt    GateKind = "in_doubt"
 )
 
+// Defines values for GateOrder.
+const (
+	GateOrderExpiry GateOrder = "expiry"
+	GateOrderNewest GateOrder = "newest"
+)
+
 // Defines values for GateScope.
 const (
 	GateScopeOnce        GateScope = "once"
@@ -2451,6 +2457,9 @@ type GateList struct {
 	Gates []Gate `json:"gates"`
 	Total int    `json:"total"`
 }
+
+// GateOrder defines model for GateOrder.
+type GateOrder string
 
 // GateScope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
 // the run. `run_tool`: this tool for the rest of the run.
@@ -4684,8 +4693,11 @@ type ListGatesParams struct {
 	Status    *GateStatus         `form:"status,omitempty" json:"status,omitempty"`
 	Kind      *GateKind           `form:"kind,omitempty" json:"kind,omitempty"`
 	RunId     *openapi_types.UUID `form:"run_id,omitempty" json:"run_id,omitempty"`
-	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Order `newest`, or `expiry` for an inbox: the gate that expires first comes first
+	Order  *GateOrder `form:"order,omitempty" json:"order,omitempty"`
+	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int       `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // CountGatesParams defines parameters for CountGates.
@@ -8452,6 +8464,14 @@ func (siw *ServerInterfaceWrapper) ListGates(w http.ResponseWriter, r *http.Requ
 	err = runtime.BindQueryParameter("form", true, false, "run_id", r.URL.Query(), &params.RunId)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "run_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "order" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "order", r.URL.Query(), &params.Order)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "order", Err: err})
 		return
 	}
 

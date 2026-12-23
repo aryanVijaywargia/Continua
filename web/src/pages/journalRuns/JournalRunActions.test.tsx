@@ -459,11 +459,22 @@ describe('the gate dialog', () => {
   });
 
   it('keeps the dialog open with the reason when the gate was decided already', async () => {
+    const decided = gate({
+      status: 'rejected',
+      decision: {
+        decision_id: 'd-1',
+        verdict: 'reject',
+        scope: 'once',
+        comment: 'Not twice.',
+        decided_by: 'local',
+        decided_at: '2026-12-16T10:03:00.000Z',
+      },
+    });
     serve({
       runs: [SOURCE, forkRun([gate()])],
       decide: () =>
         jsonResponse(
-          { code: 'gate_decided', message: `gate ${GATE_ID} has decision d-1 already`, gate: gate() },
+          { code: 'gate_decided', message: `gate ${GATE_ID} has decision d-1 already`, gate: decided },
           409
         ),
     });
@@ -472,7 +483,29 @@ describe('the gate dialog', () => {
     await user.click(dialog.getByRole('radio', { name: /^Run live/ }));
     await user.click(dialog.getByRole('button', { name: 'Decide' }));
 
-    expect(await dialog.findByRole('alert')).toHaveTextContent('has decision d-1 already');
+    const alert = await dialog.findByRole('alert');
+    expect(alert).toHaveTextContent('Your decision was not stored.');
+    expect(alert).toHaveTextContent(/Decided: Reject, by local, .* Comment: Not twice\./);
+    expect(dialog.queryByRole('button', { name: 'Decide' })).toBeNull();
+  });
+
+  it('takes no decision when a poll says that the open gate expired', async () => {
+    const run = forkRun([gate()]);
+    serve({
+      runs: [SOURCE, run],
+      decide: () => {
+        run.gates = [gate({ status: 'expired' })];
+        return jsonResponse({ code: 'invalid_request', message: 'Another problem.' }, 400);
+      },
+    });
+    const { dialog, user } = await openGate([gate()]);
+    await user.click(dialog.getByRole('radio', { name: /^Run live/ }));
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+
+    await waitFor(() =>
+      expect(dialog.getByRole('alert')).toHaveTextContent('It expired before a decision.')
+    );
+    expect(dialog.queryByRole('button', { name: 'Decide' })).toBeNull();
   });
 
   it('shows the decision of a gate that is no longer pending', async () => {

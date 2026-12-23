@@ -60,6 +60,8 @@ func TestGateReadsOnAFreshHome(t *testing.T) {
 	rec = call(router, http.MethodGet, "/v1/gates", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `{"gates":[],"total":0}`, rec.Body.String())
+	rec = call(router, http.MethodGet, "/v1/gates?status=pending&order=expiry", "")
+	assert.JSONEq(t, `{"gates":[],"total":0}`, rec.Body.String())
 	for _, path := range []string{"/v1/gates/" + uuid.NewString(), "/v1/gates/" + uuid.NewString() + "/wait?wait_ms=0"} {
 		assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, path, "").Code, path)
 	}
@@ -101,6 +103,19 @@ func TestDecideGate(t *testing.T) {
 	assert.Equal(t, GateList{Gates: []Gate{decided}, Total: 1}, getOK[GateList](t, f, "/v1/gates?run_id="+run.Id.String()))
 }
 
+// The inbox lists the gate that expires first at the top.
+func TestListGatesByExpiry(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	soon := openGate(t, f, &run, time.Hour)
+	last := openGate(t, f, &run, 3*time.Hour)
+	next := openGate(t, f, &run, 2*time.Hour)
+	assert.Equal(t, []Gate{soon, next, last}, getOK[GateList](t, f, "/v1/gates?order=expiry").Gates)
+	assert.Equal(t, []Gate{next, last, soon}, getOK[GateList](t, f, "/v1/gates?order=newest").Gates)
+	assert.Equal(t, GateList{Gates: []Gate{next}, Total: 3}, getOK[GateList](t, f, "/v1/gates?order=expiry&limit=1&offset=1"))
+}
+
 // A client that writes each field of a decision sends null for the ones without a
 // value. With supply_result, null is the result.
 func TestDecisionsWithNullFields(t *testing.T) {
@@ -137,6 +152,7 @@ func TestGateRequestsThatAreRefused(t *testing.T) {
 	}{
 		{"an unknown status", http.MethodGet, "/v1/gates?status=open", "", http.StatusBadRequest, "invalid_request"},
 		{"an unknown kind", http.MethodGet, "/v1/gates/count?kind=policy", "", http.StatusBadRequest, "invalid_request"},
+		{"an unknown order", http.MethodGet, "/v1/gates?order=oldest", "", http.StatusBadRequest, "invalid_request"},
 		{"an id that is no UUID", http.MethodGet, "/v1/gates/g_1", "", http.StatusNotFound, "not_found"},
 		{"a wait over the limit", http.MethodGet, gatePath + "/wait?wait_ms=55001", "", http.StatusBadRequest, "invalid_request"},
 		{"no decision id", http.MethodPost, gatePath + "/decision", `{"verdict":"approve"}`, http.StatusBadRequest, "invalid_request"},

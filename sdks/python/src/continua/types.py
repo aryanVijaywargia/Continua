@@ -2317,6 +2317,11 @@ class GateStatus(Enum):
     consumed = "consumed"
 
 
+class GateOrder(Enum):
+    newest = "newest"
+    expiry = "expiry"
+
+
 class GateVerdict(Enum):
     """
     `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`

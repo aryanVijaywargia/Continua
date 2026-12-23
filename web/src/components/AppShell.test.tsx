@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
@@ -36,6 +36,7 @@ const HEALTHY_ENGINE = {
 
 let fetchMock: ReturnType<typeof vi.fn>;
 let engineHealthMock: ReturnType<typeof vi.fn>;
+let gateCountMock: ReturnType<typeof vi.fn>;
 let pageRenders: string[];
 let aiPreview: boolean;
 let scrollToMock: ReturnType<typeof vi.fn>;
@@ -94,6 +95,7 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
               <Route path="/traces" element={<Page label="Trace list content" />} />
               <Route path="/traces/:id" element={<Page label="Trace detail content" />} />
               <Route path="/engine/runs" element={<Page label="Engine runs content" />} />
+              <Route path="/approvals" element={<Page label="Approvals content" />} />
               <Route path="/engine/policy" element={<Page label="Policy content" />} />
               <Route path="/engine/runs/compare" element={<Page label="Compare runs content" />} />
               <Route path="/sessions" element={<Page label="Session list content" />} />
@@ -130,14 +132,17 @@ beforeEach(() => {
     throw new Error(`Unhandled request: ${requestPath(input)}`);
   });
   engineHealthMock = vi.fn(async () => jsonResponse(HEALTHY_ENGINE));
+  gateCountMock = vi.fn(async () => jsonResponse({ count: 0 }));
   aiPreview = false;
-  // The shell's engine status pill polls /v1/engine/health, and the shell reads
-  // /api/health once; keep those requests out of fetchMock so project-request
+  // The shell's engine status pill polls /v1/engine/health and the Approvals badge
+  // /v1/gates/count, and the shell reads /api/health once; keep those requests out of fetchMock so project-request
   // assertions stay exact.
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     switch (requestPath(input)) {
       case '/v1/engine/health':
         return engineHealthMock(input, init);
+      case '/v1/gates/count':
+        return gateCountMock(input, init);
       case '/api/health':
         return jsonResponse({ status: 'ok', version: 'test', ai: aiPreview });
       default:
@@ -217,6 +222,51 @@ describe('AppShell', () => {
     await user.click(screen.getByRole('button', { name: 'Browser back' }));
     expect(screen.getByText('Engine runs content')).toBeInTheDocument();
     expect(scrollToMock).toHaveBeenCalledOnce();
+  });
+
+  it('counts the pending approvals of the project and links to them', async () => {
+    let pending = 3;
+    gateCountMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      expect(url.searchParams.get('status')).toBe('pending');
+      const isPrimary = url.searchParams.get('project_id') === PRIMARY_PROJECT_ID;
+      return jsonResponse({ count: isPrimary ? pending : 120 });
+    });
+    window.history.replaceState(null, '', `/dashboard?project_id=${PRIMARY_PROJECT_ID}`);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderShell();
+      const link = await screen.findByRole('link', { name: 'Approvals 3 pending' });
+
+      pending = 0;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(await screen.findByRole('link', { name: 'Approvals' })).toBe(link);
+
+      await user.click(link);
+      expect(currentLocation()).toBe(`/approvals?project_id=${PRIMARY_PROJECT_ID}`);
+      window.history.replaceState(null, '', `/approvals?project_id=${SECONDARY_PROJECT_ID}`);
+      await user.selectOptions(screen.getByLabelText('Active project'), SECONDARY_PROJECT_ID);
+      expect(await screen.findByRole('link', { name: 'Approvals 99+ pending' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('asks a server without approvals (Postgres mode) for their count only once', async () => {
+    gateCountMock.mockImplementation(async () =>
+      jsonResponse({ code: 'engine_unavailable', message: 'No journal.' }, 501)
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderShell();
+      expect(await screen.findByRole('link', { name: 'Approvals' })).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(gateCountMock).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('opens the policy page from the navigation and from the command palette', async () => {

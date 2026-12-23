@@ -114,13 +114,14 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 
 ## Frontend Reality
 - The web UI is a Vite SPA embedded into the Go binary through `internal/web/static`.
-- Current routes are `/` (redirects to `/traces`), `/dashboard`, `/traces`, `/traces/:id`, `/sessions`, `/sessions/:id`, `/sessions/:id/compare`, `/engine/runs`, `/engine/policy`, `/settings`, `/tools/engine-health`, and `/tools/engine-projections` (redirects to engine health).
+- Current routes are `/` (redirects to `/traces`), `/dashboard`, `/traces`, `/traces/:id`, `/sessions`, `/sessions/:id`, `/sessions/:id/compare`, `/engine/runs`, `/approvals`, `/engine/policy`, `/settings`, `/tools/engine-health`, and `/tools/engine-projections` (redirects to engine health).
 - The app uses a shared `AppShell` with primary navigation, route-aware shell chrome, theme controls, and command palette access.
 - The `/dashboard` overview is frontend-only and derives its snapshot from the existing trace and span read endpoints.
 - The traces page is URL-driven and exposes current backend filters.
 - Trace detail is failure-first and uses polling of `/api/traces/{id}/events`, not a live WebSocket subscription.
 - Desktop trace detail uses a drawer for trace context; mobile trace detail uses `Summary`, `Execution`, `Timeline`, and `State` top-level tabs.
 - `/engine/runs` shows the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, over `/v1/runs`, with the fork actions of a step, Release and the gate dialog, #593) on SQLite, and the Go workflow console (`web/src/pages/engineRuns/`) on Postgres, until story 6.1.
+- `/approvals` (`web/src/pages/ApprovalsPage.tsx`, #597) lists the pending gates of the project and decides them, with the gate dialog of the run page for the choices that a card does not have. A card stays after its gate is decided, so that the next one does not move under the pointer. `continua engine gates` and `continua engine decide` do the same over HTTP.
 - `/engine/policy` (`web/src/pages/PolicyPage.tsx`, #600) edits the policy as JSON text over `/v1/policy`. The text of the user goes out as it is, and `web/src/utils/rawJson.ts` reads the places of problems and warnings, because `JSON.parse` changes large numbers. `policy/VerdictsNotEnforcedNotice.tsx` goes away with #595.
 - Session detail and session compare preserve URL-driven state and return navigation.
 - Payload inspection, truncation banners, breadcrumb navigation, local tree-rail quick filters, and session drill-down are implemented in `web/src`.

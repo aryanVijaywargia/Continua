@@ -260,17 +260,18 @@ func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) (EngineG
 }
 
 const listGates = `-- name: ListGates :many
-SELECT id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq FROM engine_gates
-WHERE project_id = ?1
-  AND (CASE WHEN status = 'pending' AND expires_at <= ?2 THEN 'expired' ELSE status END
-         = CAST(?3 AS TEXT) OR ?3 IS NULL)
-  AND (kind = ?4 OR ?4 IS NULL)
-  AND (run_id = CAST(?5 AS TEXT) OR ?5 IS NULL)
-ORDER BY requested_at DESC, id DESC
-LIMIT ?7 OFFSET ?6
+SELECT engine_gates.id, engine_gates.project_id, engine_gates.kind, engine_gates.status, engine_gates.run_id, engine_gates.seq, engine_gates.origin_run_id, engine_gates.server, engine_gates.tool, engine_gates.args_hash, engine_gates.input_ref, engine_gates.candidates, engine_gates.policy_version, engine_gates.policy_rule, engine_gates.on_timeout, engine_gates.requested_at, engine_gates.expires_at, engine_gates.decision_id, engine_gates.verdict, engine_gates.scope, engine_gates.edited_input_ref, engine_gates.supplied_output_ref, engine_gates.candidate_seq, engine_gates.comment, engine_gates.decided_by, engine_gates.decided_at, engine_gates.consumed_run_id, engine_gates.consumed_seq FROM engine_gates, (SELECT CAST(?1 AS BOOLEAN) AS by_expiry) AS list
+WHERE project_id = ?2
+  AND (CASE WHEN status = 'pending' AND expires_at <= ?3 THEN 'expired' ELSE status END
+         = CAST(?4 AS TEXT) OR ?4 IS NULL)
+  AND (kind = ?5 OR ?5 IS NULL)
+  AND (run_id = CAST(?6 AS TEXT) OR ?6 IS NULL)
+ORDER BY CASE WHEN list.by_expiry THEN expires_at END, requested_at DESC, id DESC
+LIMIT ?8 OFFSET ?7
 `
 
 type ListGatesParams struct {
+	ByExpiry   bool
 	ProjectID  uuid.UUID
 	Now        int64
 	Status     *string
@@ -280,12 +281,14 @@ type ListGatesParams struct {
 	PageLimit  int64
 }
 
-// Newest first. A NULL filter matches every gate. The status filter checks expiry on
-// read: a pending gate whose expires_at is not after now counts as expired. The
-// filters bind as text, so that they can be NULL; the run_id column is a uuid.UUID
-// otherwise.
+// Newest first, or with by_expiry the gate that expires first. A NULL filter matches every
+// gate. The status filter checks expiry on read: a pending gate whose expires_at is not
+// after now counts as expired. The filters bind as text, so that they can be NULL; the
+// run_id column is a uuid.UUID otherwise. sqlc finds no argument in an ORDER BY, so
+// by_expiry comes from a table of one row.
 func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineGate, error) {
 	rows, err := q.query(ctx, q.listGatesStmt, listGates,
+		arg.ByExpiry,
 		arg.ProjectID,
 		arg.Now,
 		arg.Status,

@@ -59,6 +59,7 @@
             "pages": [
               "guides/agents/coverage",
               "guides/agents/policy",
+              "guides/agents/approvals",
               "guides/agents/claude-code",
               "guides/agents/cursor",
               "guides/agents/hermes",
