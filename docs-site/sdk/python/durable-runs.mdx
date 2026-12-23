@@ -122,7 +122,8 @@ recorded results.
 - An answer that is an error, that broke off, or that your code stopped to read before it was
   complete is asked for again. When the client tries again by itself, each try is a step.
 - A stream is complete at the event that says why the model stopped. Your code gets this event when
-  the rest of the stream is there too, so it can stop to read at it.
+  the rest of the stream is there too, so it can stop to read at it. When the connection breaks after
+  this event, the stream ends without an error.
 - A call of a model is a read. It never waits for a decision, and a tool with `effect="read"` can
   make one.
 - The journal keeps the body of the request and the answer, but not the headers, so it does not get

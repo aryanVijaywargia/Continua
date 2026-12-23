@@ -98,8 +98,10 @@ def wrap(client: T) -> T:
     }
     if any(getattr(value, "_client", None) is original for value in wrapped.__dict__.values()):
         # An older version makes client.messages at once, and it would not use the journal.
-        needs = _NEEDS[provider]
-        raise TypeError(f"continua.wrap needs {needs}, and this version is older")
+        raise TypeError(
+            f"continua.wrap needs {_NEEDS[provider]}. A part of this client holds the client "
+            "itself, so its requests would not be recorded"
+        )
     state: Any = wrapped
     state._client = journaled
     if hasattr(state, "_middleware_chain"):  # it belongs to the original too
@@ -142,13 +144,17 @@ def _client_type(base: type[Any]) -> type[Any]:
     import inspect
 
     class JournaledCopies(_Journaled, base):  # type: ignore[misc]
+        # With a client of the plain type, because some options get lost in another type.
         def copy(self, *args: Any, **kwargs: Any) -> Any:
-            # With a client of the plain type, because some options get lost in another type.
+            return wrap(self._plain().copy(*args, **kwargs))
+
+        def with_options(self, *args: Any, **kwargs: Any) -> Any:
+            return wrap(self._plain().with_options(*args, **kwargs))
+
+        def _plain(self) -> Any:
             plain = object.__new__(base)
             plain.__dict__ = {**self.__dict__, "_client": self._client._original}
-            return wrap(plain.copy(*args, **kwargs))
-
-        with_options = copy
+            return plain
 
     if inspect.iscoroutinefunction(base.request):
 
@@ -201,7 +207,9 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
             has_all = answer.has_all(failure)
             if has_all:
                 drive(answer.end_stream())
-            yield from answer.ready(last=True)
+            # Without the end of the answer when the journal does not have it.
+            if not isinstance(failure, ContinuaError):
+                yield from answer.ready(last=True)
             if not has_all:
                 raise drive(answer.failed(failure)) from failure.__cause__
 
@@ -234,8 +242,10 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
             has_all = answer.has_all(failure)
             if has_all:
                 await drive(answer.end_stream())
-            for event in answer.ready(last=True):
-                yield event
+            # Without the end of the answer when the journal does not have it.
+            if not isinstance(failure, ContinuaError):
+                for event in answer.ready(last=True):
+                    yield event
             if not has_all:
                 raise (await drive(answer.failed(failure))) from failure.__cause__
 
@@ -360,7 +370,11 @@ class _Answer:
         body = json.loads(request.content)
         self._streams = body.get("stream") is True
         # A chat can ask for more than one answer. Which of them started, and which ended.
-        self._started_choices = set(range(body["n"] if isinstance(body.get("n"), int) else 1))
+        prompts = body.get("prompt")  # of the older completions of OpenAI: one, or a list
+        several = isinstance(prompts, list) and prompts and not isinstance(prompts[0], int)
+        choices = body["n"] if isinstance(body.get("n"), int) else 1
+        choices *= len(prompts) if several else 1
+        self._started_choices = set(range(choices))
         self._ended_choices: set[Any] = set()
         self._is_recorded = False
         self._relayed: Any = None
@@ -373,8 +387,8 @@ class _Answer:
         # Whether the model has said everything, and whether the stream has ended too.
         self._complete = False
         self._ended = False
-        # Whether only the end is missing, and the events that wait for it.
-        self._ends = False
+        # Whether a choice went on after its end, and the events that wait for the end of all.
+        self._goes_on = False
         self._held: list[bytes] = []
 
     def begin(self) -> Flow[Any]:
@@ -464,14 +478,15 @@ class _Answer:
         is in the journal before the program goes on.
         """
         self._held.append(part)
-        if self._ends and not self._ended and not last:
+        if self._complete and not self._ended and not last:
             return []
         ready, self._held = self._held, []
         return ready
 
     def has_all(self, error: Exception) -> bool:
         """Whether the connection broke after the answer. A recorded answer has no such error."""
-        return self._complete and self._problem is None and not isinstance(error, ContinuaError)
+        is_whole = self._complete and self._problem is None and not self._goes_on
+        return is_whole and not isinstance(error, ContinuaError)
 
     def rest(self) -> bytes:
         """Return what came after the last event."""
@@ -507,14 +522,16 @@ class _Answer:
             for choice in choices if isinstance(choices, list) else []:
                 if not isinstance(choice, dict):
                     continue
-                self._started_choices.add(choice.get("index", 0))
+                index = choice.get("index", 0)
+                self._started_choices.add(index)
+                self._goes_on |= index in self._ended_choices
                 if choice.get("finish_reason"):
-                    self._ended_choices.add(choice.get("index", 0))
+                    self._ended_choices.add(index)
+            delta = data.get("delta")
+            if event == "message_delta" and isinstance(delta, dict) and delta.get("stop_reason"):
+                self._ended_choices |= self._started_choices
             # The number of tokens can come after it. Some servers send no other end.
             self._complete = self._ended_choices >= self._started_choices
-            delta = data.get("delta")
-            stops = isinstance(delta, dict) and bool(delta.get("stop_reason"))
-            self._ends = self._complete or event == "message_delta" and stops
             # The last event of the older completions of Anthropic.
             self._ended = event == "completion" and bool(data.get("stop_reason"))
             self._complete |= self._ended

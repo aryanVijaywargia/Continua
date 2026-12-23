@@ -10,6 +10,7 @@ import json
 from typing import Any
 
 import anthropic
+import httpx
 import openai
 import pytest
 
@@ -265,8 +266,6 @@ async def test_an_error_of_the_journal_is_not_tried_again(
     client = continua.wrap(model.client(kind, max_retries=5))
     denied = {"action": "deny", "reason": "No.", "seq": 1, "step_key": "x#1"}
     async with continua.run("agent", key="k"):
-        import httpx
-
         journal.before = lambda path: (
             httpx.Response(200, json=denied) if path.endswith("begin") else None
         )
@@ -359,30 +358,35 @@ async def test_a_resume_leaves_a_stream_where_the_first_pass_did(
     assert len(model.requests) == 2
 
 
-@pytest.mark.parametrize("way", ["closed", "open", "broken"])
-@pytest.mark.parametrize("kind", ["OpenAI", "AsyncOpenAI", "Anthropic", "AsyncAnthropic"])
+@pytest.mark.parametrize("way", ["closed", "open", "broken", "ping", "short"])
+@pytest.mark.parametrize("kind", KINDS)
 async def test_a_program_that_leaves_a_stream_at_the_finish(
     journal: FakeJournal, model: Model, kind: str, way: str
 ) -> None:
     """It has the whole answer then, and the journal has it before the program goes on."""
     is_openai = "OpenAI" in kind
 
-    def break_off(number: int, library: Any) -> Any:
-        parts = [sse([event]) for event in (chat_events if is_openai else anthropic_events)("all")]
+    def instead(number: int, library: Any) -> Any:
+        events = (chat_events if is_openai else anthropic_events)("all")
+        if way == "ping":
+            events[-1:-1] = [("ping", {"type": "ping"})]
+        else:
+            del events[-1]
 
-        class Broken(library.SyncByteStream, library.AsyncByteStream):  # type: ignore[misc]
+        class Body(library.SyncByteStream, library.AsyncByteStream):  # type: ignore[misc]
             def __iter__(self) -> Any:
-                yield from parts[:-1] if is_openai else parts
-                raise library.ReadError("reset")
+                yield from (sse([event]) for event in events)
+                if way == "broken":
+                    raise library.ReadError("reset")
 
             async def __aiter__(self) -> Any:
                 for part in self:
                     yield part
 
-        return library.Response(200, stream=Broken())
+        return library.Response(200, stream=Body())
 
-    if way == "broken":
-        model.instead = break_off
+    if way in ("broken", "ping", "short"):
+        model.instead = instead
     client = continua.wrap(model.client(kind))
     ask: Any = client.chat.completions if is_openai else client.messages
     options: Any = {} if is_openai else {"max_tokens": 9}
@@ -411,6 +415,28 @@ async def test_a_program_that_leaves_a_stream_at_the_finish(
                 crash()
         assert [step["status"] for step in journal.steps] == ["completed"]
     assert len(model.requests) == 1
+
+
+@pytest.mark.parametrize("kind", ["OpenAI", "AsyncOpenAI"])
+async def test_the_finish_does_not_come_without_the_journal(
+    journal: FakeJournal, model: Model, kind: str
+) -> None:
+    """The program could act on an answer that a resume would not give it."""
+    client = continua.wrap(model.client(kind))
+    texts = []
+    with pytest.raises(continua.ContinuaError):
+        async with continua.run("agent", key="k"):
+            journal.before = lambda path: (
+                httpx.Response(403, json={"error": "No."}) if path.endswith("complete") else None
+            )
+            stream = client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
+            if kind == "OpenAI":
+                for chunk in stream:
+                    texts.append(chunk.choices[0].finish_reason)
+            else:
+                async for chunk in await stream:
+                    texts.append(chunk.choices[0].finish_reason)
+    assert texts == [None, None]
 
 
 @pytest.mark.parametrize("way", ["error", "failed", "half"])
