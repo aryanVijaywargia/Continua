@@ -1,25 +1,18 @@
 import { Link } from 'react-router-dom';
 import type { CodingSkillAdvice } from '../../../api/coding';
-import { Label, NUMBER, Sentence, TD, TEXT_LINK, TH } from '../kit';
-import { useCodingSkills } from '../queries';
-import { useAllTime } from '../view';
-import { AGENT_MARKS, AGENT_NAMES, modelName, PATHS, plural, proofPath } from '../words';
+import { useModelColor } from '../home/useHomeChart';
+import { Bar, Label, NUMBER, Sentence, TD, TEXT_LINK } from '../kit';
+import { AGENT_NAMES, modelName, PATHS, plural, proofPath } from '../words';
 import { MissedRequests } from './MissedRequests';
+import { useSkillAdvice } from './useSkillAdvice';
 
-/**
- * What Continua found about one skill in its files and in all sessions. It shows nothing for a skill
- * that comes with an agent.
- */
+/** All that Continua found about a skill that no session in view names. */
 export function SkillFacts({ heading, name }: { heading: 'h2' | 'h3'; name: string }) {
-  const { data } = useCodingSkills(useAllTime());
-  const advice = data?.skills.find((skill) => skill.name === name);
+  const advice = useSkillAdvice(name);
   if (!advice) return null;
   return (
     <>
-      <Label as={heading} className="mb-1.5 mt-5">
-        What Continua found
-      </Label>
-      <FactList advice={advice} />
+      <FactList advice={advice} heading={heading} />
       <OnEachModel heading={heading} seen={advice.seen} />
       {advice.seen.length > 0 ? <MissedRequests heading={heading} name={name} /> : null}
     </>
@@ -27,10 +20,13 @@ export function SkillFacts({ heading, name }: { heading: 'h2' | 'h3'; name: stri
 }
 
 /** The reason for the group of the skill first, and what to do about each. */
-function FactList({ advice }: { advice: CodingSkillAdvice }) {
+export function FactList({ advice, heading }: { advice: CodingSkillAdvice; heading: 'h2' | 'h3' }) {
   const agents = new Set(advice.facts.map(({ agent }) => agent));
   return (
     <div>
+      <Label as={heading} className="mb-1.5 mt-5">
+        What Continua found
+      </Label>
       <ul aria-label="What Continua found" className="m-0 list-none p-0">
         {advice.facts.map((fact) => (
           <li
@@ -71,44 +67,51 @@ function FactList({ advice }: { advice: CodingSkillAdvice }) {
 }
 
 /** In how many sessions of each model the skill was opened. A session counts for its main model. */
-function OnEachModel({ heading, seen }: { heading: 'h2' | 'h3'; seen: CodingSkillAdvice['seen'] }) {
+export function OnEachModel({
+  heading,
+  seen,
+}: {
+  heading: 'h2' | 'h3';
+  seen: CodingSkillAdvice['seen'];
+}) {
+  const modelColor = useModelColor();
   const rows = seen.flatMap(({ agent, models }) => models.map((on) => ({ agent, ...on })));
   if (rows.length === 0) return null;
   return (
-    <>
+    <section aria-label="Models">
       <Label as={heading} className="mt-5">
         Opened on each model, all time
       </Label>
-      <table aria-label="Opened on each model" className="w-full border-separate border-spacing-0">
-        <thead>
+      <table
+        aria-label="Opened on each model"
+        className="w-full table-fixed border-separate border-spacing-0"
+      >
+        <thead className="sr-only">
           <tr>
-            <th scope="col" className={TH}>
-              Model
-            </th>
-            <th scope="col" className={TH}>
-              Agent
-            </th>
-            <th scope="col" className={`${TH} !text-right`}>
-              Opened in
-            </th>
+            <th scope="col">Model</th>
+            <th scope="col">Opened in</th>
           </tr>
         </thead>
         <tbody>
           {rows.map(({ agent, model, opened_sessions, sessions }) => (
             <tr key={`${agent} ${model}`}>
-              <th scope="row" className={`${TD} text-left font-medium [overflow-wrap:anywhere]`}>
-                {modelName(model)}
+              <th scope="row" className={`${TD} text-left font-normal [overflow-wrap:anywhere]`}>
+                {modelName(model)}{' '}
+                <span className="whitespace-nowrap text-xs text-fg-3">{AGENT_NAMES[agent]}</span>
               </th>
-              <td className={`${TD} text-fg-2`}>
-                <span aria-hidden="true">{AGENT_MARKS[agent]}</span> {AGENT_NAMES[agent]}
-              </td>
-              <td className={`${TD} ${NUMBER} ${opened_sessions > 0 ? '' : 'text-fg-3'}`}>
+              <td className={`${TD} ${NUMBER} !py-2 ${opened_sessions > 0 ? '' : 'text-fg-3'}`}>
                 {opened_sessions} of {plural(sessions, 'session')}
+                <span className="mt-1 block">
+                  <Bar
+                    color={opened_sessions > 0 ? modelColor(model) : 'transparent'}
+                    share={opened_sessions / Math.max(1, sessions)}
+                  />
+                </span>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
-    </>
+    </section>
   );
 }

@@ -24,7 +24,7 @@ FROM (
                 WHEN steps.mark <> 'error' OR commands.error_class IS 'no_match' THEN 0
                 ELSE NOT (commands.exit_code IS 1
                     AND (commands.program IN ('grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'pgrep', 'diff', 'cmp', 'test', '[')
-                         OR commands.program IS 'git' AND commands.subcommand IN ('grep', 'diff'))) END AS has_failed
+                         OR commands.program IS 'git' AND coalesce(commands.subcommand, '') IN ('grep', 'diff'))) END AS has_failed
     FROM sources
     JOIN commands ON commands.source = sources.id
     JOIN steps ON steps.source = commands.source AND steps.seq = commands.seq

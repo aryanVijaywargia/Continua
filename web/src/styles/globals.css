@@ -113,12 +113,12 @@
     --fg: #14161b;
     --fg-2: #474b57;
     --fg-3: #616674;
-    --accent: #2f5fe0;
+    --accent: #2d5cde;
     --on-accent: #ffffff;
     --accent-bg: #e9effd;
-    --ok: #187a4c;
+    --ok: #177548;
     --good: #e3f4ea;
-    --err: #c9371b;
+    --err: #c0341a;
     --alarm: #d63f22;
     --err-bg: #fcebe6;
     --err-line: rgba(201, 55, 27, 0.35);

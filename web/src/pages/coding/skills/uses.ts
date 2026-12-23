@@ -23,7 +23,7 @@ export function slotsOf(
   from: string | undefined,
   now = new Date()
 ): UseSlots {
-  const times = extensions.flatMap(({ uses_over_time = [] }) =>
+  const times = extensions.flatMap(({ uses_over_time }) =>
     uses_over_time.map(({ at }) => Date.parse(at))
   );
   const first = from ? Date.parse(from) : Math.min(now.getTime(), ...times);
@@ -73,18 +73,27 @@ export const barsOfUsers = (
     value: uses,
   }));
 
-/** Only the counts of a server that knows the times make a chart. */
-export const hasTimes = (extensions: readonly CodingExtension[]) =>
-  extensions.some(({ uses_over_time }) => uses_over_time !== undefined);
-
 /** How often one was used in each column. */
-export function usesIn({ uses_over_time = [] }: CodingExtension, { end, starts }: UseSlots) {
+export function usesIn({ uses_over_time }: CodingExtension, { end, starts }: UseSlots) {
   const counts = starts.map(() => 0);
+  let slot = 0;
+  // The first use comes first.
   for (const { at, uses } of uses_over_time) {
     const time = Date.parse(at);
-    if (time >= end) continue;
-    const slot = starts.filter((start) => start <= time).length - 1;
-    if (slot !== -1) counts[slot] += uses;
+    if (time < starts[0] || time >= end) continue;
+    while (slot + 1 < starts.length && starts[slot + 1] <= time) slot += 1;
+    counts[slot] += uses;
+  }
+  return counts;
+}
+
+/** How often any of them was used in each column. */
+export function allUsesIn(extensions: readonly CodingExtension[], slots: UseSlots) {
+  const counts = slots.starts.map(() => 0);
+  for (const extension of extensions) {
+    usesIn(extension, slots).forEach((uses, slot) => {
+      counts[slot] += uses;
+    });
   }
   return counts;
 }

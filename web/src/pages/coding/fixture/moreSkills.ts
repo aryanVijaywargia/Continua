@@ -115,6 +115,7 @@ const unusedOne = (kind: CodingExtension['kind'], name: string): CodingExtension
   used_sessions: 0,
   uses: 0,
   failed: 0,
+  uses_over_time: [],
   used_by: [],
 });
 

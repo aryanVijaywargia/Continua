@@ -185,6 +185,29 @@ describe('Did it help?', () => {
     expect(screen.queryByRole('region', { name: 'Too early or not clear' })).toBeNull();
   });
 
+  it('shows ten changes at a time, and folds many that nobody knows yet', async () => {
+    const api = createSampleApi();
+    const { changes, ...rest } = await createSampleApi().listEffects({});
+    const known = changes.find(({ verdict }) => verdict === 'better')!;
+    const early = changes.find(({ verdict }) => verdict === 'unknown')!;
+    const many = (one: typeof known, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...one, id: `${one.id}-${index}` }));
+    api.listEffects = async () => ({ ...rest, changes: [...many(known, 12), ...many(early, 25)] });
+    const { user } = open(PATHS.changes, api);
+    const shown = within(await screen.findByRole('region', { name: 'What your sessions show' }));
+    const titles = { level: 3 };
+    expect(shown.getAllByRole('heading', titles)).toHaveLength(10);
+    await user.click(shown.getByRole('button', { name: 'Show 2 more' }));
+    expect(shown.getAllByRole('heading', titles)).toHaveLength(12);
+    expect(shown.getAllByRole('heading', titles)[10]).toHaveFocus();
+    const folded = within(screen.getByRole('region', { name: 'Too early or not clear' }));
+    expect(folded.queryByRole('heading', titles)).not.toBeInTheDocument();
+    await user.click(folded.getByRole('button', { name: /^Too early or not clear/ }));
+    expect(folded.getAllByRole('heading', titles)).toHaveLength(10);
+    await user.click(folded.getByRole('button', { name: 'Show 10 more' }));
+    expect(folded.getAllByRole('heading', titles)).toHaveLength(20);
+  });
+
   it('says what makes a change show up when there is none', async () => {
     const api = createSampleApi();
     api.listEffects = async () => ({ outdated: false, changes: [] });
@@ -2406,23 +2429,35 @@ describe('the other pages', () => {
     expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
   });
 
-  it('has no charts over time from a server that does not count the times', async () => {
+  it('leads from a skill to the sessions that used it', async () => {
+    const { router, user } = open(PATHS.skills);
+    const card = await screen.findByRole('region', { name: /^The skill / });
+    const last = within(card).getByRole('region', { name: 'Last sessions with it' });
+    await user.click(await within(last).findByRole('link', { name: /^All \d+$/ }));
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    const total = Number(/^All (\d+)/.exec(last.textContent!.replace(/.*?(All)/, '$1'))![1]);
+    await screen.findByText(`${total} ${total === 1 ? 'session' : 'sessions'} found`);
+    await user.click(screen.getByRole('button', { name: /^Leave out the filter Skill / }));
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('shows the commands that fail most and the built-in tools', async () => {
     const api = createSampleApi();
-    const listExtensions = api.listExtensions.bind(api);
-    api.listExtensions = async (query) => {
-      const { extensions, ...rest } = await listExtensions(query);
-      return {
-        ...rest,
-        extensions: extensions.map((each) => ({ ...each, uses_over_time: undefined })),
-      };
-    };
-    const { router } = open(PATHS.skills, api);
-    expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
-    expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/ per (day|week)/)).not.toBeInTheDocument();
-    await act(() => router.navigate(PATHS.tools));
+    const listTools = api.listTools.bind(api);
+    const fail = vi.spyOn(api, 'listTools').mockRejectedValueOnce(new Error('Broken'));
+    const { router, user } = open(PATHS.tools, api);
     expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
-    expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: /again/i }));
+    expect(fail).toHaveBeenCalledTimes(2);
+    const { built_in, commands } = await listTools({});
+    const tools = await screen.findByRole('table', { name: 'Built-in tools' });
+    expect(within(tools).getAllByRole('rowheader')[0]).toHaveTextContent(built_in[0].name);
+    const list = within(screen.getByRole('region', { name: 'Commands that fail most' }));
+    const [first] = list.getAllByRole('link');
+    expect(first).toHaveTextContent(`${commands[0].name}${commands[0].failed} of`);
+    await user.click(first);
+    expect(router.state.location.pathname).toContain(PATHS.sessions);
+    expect(router.state.location.search).toContain('step=');
   });
 
   it('tells a skill that nobody ever opened from one that was opened before', async () => {
@@ -2478,19 +2513,60 @@ describe('the other pages', () => {
   it('says what is so for the whole list, and which skill is worth a test', async () => {
     const api = createSampleApi();
     const list = await api.listSkills({});
-    const [skill] = list.skills;
+    // Agents open the first one often too, but nothing says that it is worth a test.
+    const [often, skill] = list.skills;
+    const seen = [{ ...skill.seen[0], sessions: 20, opened_sessions: 11, by_agent: 6, by_user: 5 }];
     api.listSkills = async () => ({
       ...list,
       reading: true,
       notes: [
         { kind: 'only_name', agent: 'claude_code', says: 'Only the name of 3 skills.', do: 'Go.' },
       ],
-      skills: [{ ...skill, group: 'worth_a_test' }],
+      skills: [
+        { ...often, group: 'fine' },
+        {
+          ...skill,
+          group: 'worth_a_test',
+          facts: [{ kind: 'not_tested', agent: seen[0].agent, says: 'A long sentence.' }],
+          seen,
+        },
+      ],
     });
-    open(PATHS.skills, api);
-    expect(await screen.findByRole('region', { name: 'Worth a test' })).toBeInTheDocument();
+    const { router, user } = open(PATHS.skills, api);
+    expect(await screen.findByRole('region', { name: 'Worth a test' })).toHaveTextContent(
+      'The agent opened it in 6 of 20 sessions.'
+    );
     expect(screen.getByText('Only the name of 3 skills.')).toBeInTheDocument();
     expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
+
+    // The page of the evals names the same skills.
+    await act(() => router.navigate(PATHS.evals));
+    api.listSkills = vi.fn(api.listSkills).mockRejectedValueOnce(new Error('Broken'));
+    await user.click(screen.getByRole('button', { name: /Claude Code/ }));
+    await user.click(await screen.findByRole('button', { name: /again/i }));
+    const toTest = await screen.findByRole('region', { name: 'Skills worth a test' });
+    expect(within(toTest).getAllByRole('link')).toHaveLength(1);
+    expect(within(toTest).getByRole('link', { name: skill.name })).toBeInTheDocument();
+    expect(toTest).toHaveTextContent('Opened in 11 of 20 sessions');
+  });
+
+  it('says on which models a skill was opened, also when nobody opened it lately', async () => {
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const skill = list.skills.find(({ name }) => name === 'pdf-forms')!;
+    const models = [{ model: 'claude-opus-5-6', sessions: 9, opened_sessions: 4 }];
+    api.listSkills = async () => ({
+      ...list,
+      skills: [{ ...skill, seen: [{ ...skill.seen[0], models }] }],
+    });
+    const { router } = open('/agents/skills/pdf-forms', api);
+    const table = () => screen.findByRole('table', { name: 'Opened on each model' });
+    expect(await table()).toHaveTextContent('4 of 9 sessions');
+    // Without the advice, the card says who opened it in the chosen time.
+    await act(() => router.navigate('/agents/skills/release-notes'));
+    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
+    expect(within(card).getByRole('region', { name: 'Opened by' })).toBeInTheDocument();
+    expect(within(card).queryByRole('table')).not.toBeInTheDocument();
   });
 
   it('says what is wrong with a skill that no session had, also on a narrow screen', async () => {

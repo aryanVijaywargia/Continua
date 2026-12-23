@@ -1,4 +1,9 @@
-import type { CodingFactKind, CodingSessionSort, CodingSessionsQuery } from '../../api/coding';
+import type {
+  CodingExtension,
+  CodingFactKind,
+  CodingSessionSort,
+  CodingSessionsQuery,
+} from '../../api/coding';
 import { FACT_FILTERS, PATHS } from './words';
 
 export const SORT_NAMES: Record<CodingSessionSort, string> = {
@@ -9,12 +14,18 @@ export const SORT_NAMES: Record<CodingSessionSort, string> = {
   output_tokens: 'Most output first',
 };
 
+/** What the filter by a skill or a server says before the name. */
+export const EXTENSION_NAMES: Record<CodingExtension['kind'], string> = {
+  skill: 'Skill',
+  mcp_server: 'Server',
+};
+
 const oneOf = <T extends string>(names: Record<T, string>, value: string | null) =>
   value !== null && value in names ? (value as T) : undefined;
 
 type OwnFilters = Pick<
   CodingSessionsQuery,
-  'fact' | 'from' | 'model' | 'problem' | 'q' | 'sort' | 'to'
+  'extension' | 'extension_kind' | 'fact' | 'from' | 'model' | 'problem' | 'q' | 'sort' | 'to'
 >;
 
 const timeOf = (value: string | null) =>
@@ -25,6 +36,8 @@ const timeOf = (value: string | null) =>
  * the sessions that it counts. A time in it takes the place of the chosen period.
  */
 export function readSessionsSearch(search: URLSearchParams): OwnFilters {
+  const kind = oneOf(EXTENSION_NAMES, search.get('extension_kind'));
+  const extension = search.get('extension') || undefined;
   return {
     fact: oneOf<CodingFactKind>(FACT_FILTERS, search.get('fact')),
     problem: search.has('problem') || undefined,
@@ -33,6 +46,8 @@ export function readSessionsSearch(search: URLSearchParams): OwnFilters {
     from: timeOf(search.get('from')),
     to: timeOf(search.get('to')),
     model: search.get('model') || undefined,
+    // The server takes only both.
+    ...(kind && extension ? { extension, extension_kind: kind } : {}),
   };
 }
 

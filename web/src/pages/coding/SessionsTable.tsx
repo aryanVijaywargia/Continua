@@ -99,7 +99,7 @@ function SessionRow({ session }: { session: CodingSession }) {
         <Link
           to={path}
           title={session.title}
-          className="block truncate font-medium text-fg underline-offset-[3px] group-hover:underline max-md:line-clamp-2 max-md:whitespace-normal"
+          className="block truncate font-medium text-fg underline-offset-[3px] group-hover:underline max-md:line-clamp-2 max-md:min-h-[24px] max-md:whitespace-normal"
         >
           {session.title ?? UNTITLED_SESSION}
         </Link>
