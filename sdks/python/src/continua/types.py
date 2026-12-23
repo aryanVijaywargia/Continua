@@ -2834,6 +2834,10 @@ class CodingRepository(BaseModel):
         None,
         description="Only when another project has the same name and the `path` of this one is not known any\nmore: the time of its last session\n",
     )
+    temporary: bool | None = Field(
+        None,
+        description="True for a folder that is made for a short time, such as that of a test run, else absent.\nA list can show such projects in one group.\n",
+    )
 
 
 class CodingProject(BaseModel):
@@ -2841,44 +2845,30 @@ class CodingProject(BaseModel):
     sessions: int
     last_activity_at: AwareDatetime
     joined: list[CodingRepository] = Field(
-        ..., description="The folders that the user said are this project too"
+        ...,
+        description="The other folders of this project, such as a second copy of its repository",
     )
 
 
 class Because(Enum):
-    """
-    `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-    the same name, the folder of `project` is gone and was last used before `other` was, and a
-    session of `project` goes on in `other`. Nobody asks this about a temporary folder, or one
-    whose path is not known any more.
-
-    """
-
     same_address = "same_address"
     moved = "moved"
 
 
 class CodingAlikeProjects(BaseModel):
     """
-    A question to the user: are these two one project? With a yes, `project` joins `other`, which was
-    used last.
+    Not in use any more: nobody asks whether two projects are one.
 
     """
 
     project: str = Field(..., description="The id of a project in the list")
     other: str = Field(..., description="The id of a project in the list")
-    because: Because = Field(
-        ...,
-        description="`same_address`: both have the same address on a server, such as GitHub. `moved`: they have\nthe same name, the folder of `project` is gone and was last used before `other` was, and a\nsession of `project` goes on in `other`. Nobody asks this about a temporary folder, or one\nwhose path is not known any more.\n",
-    )
+    because: Because
 
 
 class CodingProjectList(BaseModel):
     projects: list[CodingProject]
-    alike: list[CodingAlikeProjects] = Field(
-        ...,
-        description="At most one for each `project`, those with the same address first",
-    )
+    alike: list[CodingAlikeProjects] = Field(..., description="Always empty")
 
 
 class CodingSameProject(BaseModel):
@@ -4995,6 +4985,10 @@ class CodingSession(BaseModel):
         description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
     )
     repository: CodingRepository
+    folder: CodingRepository | None = Field(
+        None,
+        description="Only when the project has several folders, such as two copies of a repository: the one that\nthe session was in\n",
+    )
     machine: CodingMachine
     branch: str | None = Field(None, description="Private text")
     started_at: AwareDatetime = Field(

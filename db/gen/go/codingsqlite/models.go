@@ -48,11 +48,12 @@ type ProjectConsent struct {
 }
 
 type Repository struct {
-	ID      string
-	Name    *string
-	Path    *string
-	Project *string
-	Remote  *string
+	ID        string
+	Name      *string
+	Path      *string
+	Project   *string
+	Remote    *string
+	Temporary *int64
 }
 
 type SaidPassed struct {
@@ -63,6 +64,14 @@ type SaidPassed struct {
 	Shown       string
 	CheckSource *int64
 	CheckSeq    *int64
+}
+
+type SameProject struct {
+	Project    string
+	Other      string
+	Same       int64
+	AnsweredAt int64
+	Automatic  int64
 }
 
 type Session struct {

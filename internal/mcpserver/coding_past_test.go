@@ -102,7 +102,7 @@ func TestCoding_CopyInAJoinedProject(t *testing.T) {
 	path, ctx := pastFile(t, origin, fork), context.Background()
 	db, err := coding.Open(ctx, path)
 	require.NoError(t, err)
-	projects, _, err := db.Projects(ctx)
+	projects, err := db.Projects(ctx)
 	require.NoError(t, err)
 	require.Len(t, projects, 2)
 	require.NoError(t, db.AnswerSame(ctx, projects[1].Repository.ID, projects[0].Repository.ID, true))

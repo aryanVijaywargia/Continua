@@ -9,9 +9,9 @@ import (
 	"context"
 )
 
-const addRemote = `-- name: AddRemote :exec
+const addRemote = `-- name: AddRemote :execrows
 
-UPDATE repositories SET remote = coalesce(remote, ?1) WHERE id = ?2
+UPDATE repositories SET remote = ?1 WHERE id = ?2 AND remote IS NULL
 `
 
 type AddRemoteParams struct {
@@ -21,13 +21,16 @@ type AddRemoteParams struct {
 
 // Which project folders are one project.
 // A history says where the repository was when the session began, and a folder that is there knows better.
-func (q *Queries) AddRemote(ctx context.Context, arg AddRemoteParams) error {
-	_, err := q.exec(ctx, q.addRemoteStmt, addRemote, arg.Remote, arg.ID)
-	return err
+func (q *Queries) AddRemote(ctx context.Context, arg AddRemoteParams) (int64, error) {
+	result, err := q.exec(ctx, q.addRemoteStmt, addRemote, arg.Remote, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const answerSame = `-- name: AnswerSame :exec
-INSERT INTO same_projects (project, other, same, answered_at) VALUES (?, ?, ?, ?)
+INSERT INTO same_projects (project, other, same, answered_at, automatic) VALUES (?, ?, ?, ?, ?)
 `
 
 type AnswerSameParams struct {
@@ -35,6 +38,7 @@ type AnswerSameParams struct {
 	Other      string
 	Same       int64
 	AnsweredAt int64
+	Automatic  int64
 }
 
 func (q *Queries) AnswerSame(ctx context.Context, arg AnswerSameParams) error {
@@ -43,6 +47,7 @@ func (q *Queries) AnswerSame(ctx context.Context, arg AnswerSameParams) error {
 		arg.Other,
 		arg.Same,
 		arg.AnsweredAt,
+		arg.Automatic,
 	)
 	return err
 }
@@ -67,102 +72,33 @@ func (q *Queries) DeleteUnusedAnswers(ctx context.Context) error {
 	return err
 }
 
-const forgetAnswer = `-- name: ForgetAnswer :exec
+const forgetApart = `-- name: ForgetApart :exec
 DELETE FROM same_projects
-WHERE project = ?1 AND other = ?2 OR project = ?2 AND other = ?1
+WHERE same = 0 AND (project = ?1 AND other = ?2 OR project = ?2 AND other = ?1)
 `
 
-type ForgetAnswerParams struct {
+type ForgetApartParams struct {
 	One string
 	Two string
 }
 
-func (q *Queries) ForgetAnswer(ctx context.Context, arg ForgetAnswerParams) error {
-	_, err := q.exec(ctx, q.forgetAnswerStmt, forgetAnswer, arg.One, arg.Two)
+func (q *Queries) ForgetApart(ctx context.Context, arg ForgetApartParams) error {
+	_, err := q.exec(ctx, q.forgetApartStmt, forgetApart, arg.One, arg.Two)
 	return err
 }
 
-const listApart = `-- name: ListApart :many
-SELECT project, other FROM same_projects WHERE same = 0
-`
-
-type ListApartRow struct {
-	Project string
-	Other   string
-}
-
-func (q *Queries) ListApart(ctx context.Context) ([]ListApartRow, error) {
-	rows, err := q.query(ctx, q.listApartStmt, listApart)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListApartRow{}
-	for rows.Next() {
-		var i ListApartRow
-		if err := rows.Scan(&i.Project, &i.Other); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listContinuedProjects = `-- name: ListContinuedProjects :many
-SELECT DISTINCT CAST(coalesce(older.project, older.id) AS TEXT) AS older, CAST(coalesce(newer.project, newer.id) AS TEXT) AS newer
-FROM sessions
-JOIN sessions AS before ON before.id = sessions.continued_from
-JOIN repositories AS older ON older.id = before.repository
-JOIN repositories AS newer ON newer.id = sessions.repository
-WHERE coalesce(older.project, older.id) <> coalesce(newer.project, newer.id)
-`
-
-type ListContinuedProjectsRow struct {
-	Older string
-	Newer string
-}
-
-// The projects with a session that goes on from one of another project.
-func (q *Queries) ListContinuedProjects(ctx context.Context) ([]ListContinuedProjectsRow, error) {
-	rows, err := q.query(ctx, q.listContinuedProjectsStmt, listContinuedProjects)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListContinuedProjectsRow{}
-	for rows.Next() {
-		var i ListContinuedProjectsRow
-		if err := rows.Scan(&i.Older, &i.Newer); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listJoined = `-- name: ListJoined :many
-SELECT joined_projects.project, repositories.id, repositories.name, repositories.path
+SELECT joined_projects.project, repositories.id, repositories.name, repositories.path, repositories.temporary
 FROM joined_projects JOIN repositories ON repositories.id = joined_projects.other
 ORDER BY joined_projects.project
 `
 
 type ListJoinedRow struct {
-	Project string
-	ID      string
-	Name    *string
-	Path    *string
+	Project   string
+	ID        string
+	Name      *string
+	Path      *string
+	Temporary *int64
 }
 
 func (q *Queries) ListJoined(ctx context.Context) ([]ListJoinedRow, error) {
@@ -179,6 +115,7 @@ func (q *Queries) ListJoined(ctx context.Context) ([]ListJoinedRow, error) {
 			&i.ID,
 			&i.Name,
 			&i.Path,
+			&i.Temporary,
 		); err != nil {
 			return nil, err
 		}
@@ -193,26 +130,75 @@ func (q *Queries) ListJoined(ctx context.Context) ([]ListJoinedRow, error) {
 	return items, nil
 }
 
-const listRemotes = `-- name: ListRemotes :many
-SELECT id, CAST(remote AS TEXT) AS remote FROM repositories
-WHERE remote IS NOT NULL AND coalesce(project, id) = id ORDER BY id
+const listProjectsWithUse = `-- name: ListProjectsWithUse :many
+SELECT repositories.id, repositories.path, repositories.remote, repositories.temporary,
+       CAST(coalesce(max(sessions.last_activity_at), 0) AS INTEGER) AS last_used
+FROM repositories
+LEFT JOIN repositories AS folder ON folder.project = repositories.id
+LEFT JOIN sessions ON sessions.repository = folder.id
+WHERE coalesce(repositories.project, repositories.id) = repositories.id
+GROUP BY repositories.id
+ORDER BY repositories.id
 `
 
-type ListRemotesRow struct {
-	ID     string
-	Remote string
+type ListProjectsWithUseRow struct {
+	ID        string
+	Path      *string
+	Remote    *string
+	Temporary *int64
+	LastUsed  int64
 }
 
-func (q *Queries) ListRemotes(ctx context.Context) ([]ListRemotesRow, error) {
-	rows, err := q.query(ctx, q.listRemotesStmt, listRemotes)
+// Every project, with the last time that an agent did something in it.
+func (q *Queries) ListProjectsWithUse(ctx context.Context) ([]ListProjectsWithUseRow, error) {
+	rows, err := q.query(ctx, q.listProjectsWithUseStmt, listProjectsWithUse)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListRemotesRow{}
+	items := []ListProjectsWithUseRow{}
 	for rows.Next() {
-		var i ListRemotesRow
-		if err := rows.Scan(&i.ID, &i.Remote); err != nil {
+		var i ListProjectsWithUseRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.Remote,
+			&i.Temporary,
+			&i.LastUsed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSame = `-- name: ListSame :many
+SELECT project, other, same, answered_at, automatic FROM same_projects ORDER BY project, other
+`
+
+func (q *Queries) ListSame(ctx context.Context) ([]SameProject, error) {
+	rows, err := q.query(ctx, q.listSameStmt, listSame)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SameProject{}
+	for rows.Next() {
+		var i SameProject
+		if err := rows.Scan(
+			&i.Project,
+			&i.Other,
+			&i.Same,
+			&i.AnsweredAt,
+			&i.Automatic,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -249,5 +235,19 @@ type SetRemoteParams struct {
 
 func (q *Queries) SetRemote(ctx context.Context, arg SetRemoteParams) error {
 	_, err := q.exec(ctx, q.setRemoteStmt, setRemote, arg.Remote, arg.ID)
+	return err
+}
+
+const setTemporary = `-- name: SetTemporary :exec
+UPDATE repositories SET temporary = ?1 WHERE id = ?2
+`
+
+type SetTemporaryParams struct {
+	Temporary *int64
+	ID        string
+}
+
+func (q *Queries) SetTemporary(ctx context.Context, arg SetTemporaryParams) error {
+	_, err := q.exec(ctx, q.setTemporaryStmt, setTemporary, arg.Temporary, arg.ID)
 	return err
 }

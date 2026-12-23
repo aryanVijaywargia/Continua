@@ -85,6 +85,8 @@ type Repository struct {
 	// long as it takes to tell them apart. LastUsed is there instead when the path is not known.
 	Parent   string
 	LastUsed time.Time
+	// Temporary is set for a folder that is made for a short time, such as that of a test run.
+	Temporary bool
 }
 
 // Machine is one that sessions ran on.
@@ -107,10 +109,12 @@ type Session struct {
 	Versions      []string
 	Title, Branch string
 	Repository    Repository
-	Machine       Machine
-	StartedAt     time.Time
-	LastActivity  time.Time
-	Live          bool
+	// Folder is set when the project has several, such as two copies of a repository.
+	Folder       *Repository
+	Machine      Machine
+	StartedAt    time.Time
+	LastActivity time.Time
+	Live         bool
 	// Length is how long the main agent worked. Of a long wait only the first minutes count, as
 	// maxPause and maxCall say.
 	Length time.Duration
@@ -131,7 +135,7 @@ type Session struct {
 	Found *Found
 
 	row *codingsqlite.Session
-	// own is the project that its folder is in. Repository is another one when the user joined them.
+	// own is the project that its folder is in. Repository is another one when the two are joined.
 	own Repository
 }
 
@@ -281,19 +285,19 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 }
 
 // repositoryOf returns the project, and with its name gone the folder of the session.
-func repositoryOf(projectID, projectName, projectPath, folderName, folderPath *string) Repository {
+func repositoryOf(projectID, projectName, projectPath *string, temporary *int64, folderName, folderPath *string) Repository {
 	id, name, path := deref(projectID), deref(projectName), deref(projectPath)
 	if id != "" && name == "" { // The name of the folder came back, and the project is gone.
 		name, path = deref(folderName), deref(folderPath)
 	}
-	return repositoryNamed(id, name, path)
+	return repositoryNamed(id, name, path, temporary)
 }
 
-func repositoryNamed(id, name, path string) Repository {
+func repositoryNamed(id, name, path string, temporary *int64) Repository {
 	if name == "" && id != "" {
 		name = "repository-" + id[:min(6, len(id))]
 	}
-	return Repository{ID: id, Name: name, Path: path}
+	return Repository{ID: id, Name: name, Path: path, Temporary: deref(temporary) == 1}
 }
 
 func count(values []FacetValue, value, label string) []FacetValue {
@@ -359,7 +363,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 		*session = Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), AgentVersion: deref(row.AgentVersion),
 			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
-			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].FolderName, rows[i].FolderPath),
+			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].ProjectTemporary, rows[i].FolderName, rows[i].FolderPath),
 			Machine:    Machine{ID: deref(row.Machine), Name: deref(rows[i].MachineName)},
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
 			Live:   isLive(row.LastActivityAt, now),

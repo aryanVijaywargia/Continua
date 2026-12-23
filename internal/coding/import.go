@@ -83,6 +83,8 @@ type Update struct {
 	removed  bool
 	// moved is true when the file went to another session.
 	moved bool
+	// addressed is set when a project got the address of its repository, so that it can have copies.
+	addressed bool
 	// wasStored is true when the file was stored before, and again when it is stored from its start
 	// then.
 	again, wasStored bool
@@ -92,7 +94,7 @@ type Update struct {
 // runs fn in one transaction that changes what is stored of source, and then computes
 // the owners and the totals of the sessions that this touches.
 func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Update) error) error {
-	var removed bool
+	var removed, addressed bool
 	err := db.add(ctx, func(q *codingsqlite.Queries) error {
 		settings, err := q.GetSettings(ctx)
 		if err != nil {
@@ -120,11 +122,14 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 		if err := u.finish(); err != nil {
 			return fmt.Errorf("compute the totals: %w", err)
 		}
-		removed = u.again || u.moved
+		removed, addressed = u.again || u.moved, u.addressed
 		return nil
 	})
 	if removed {
 		db.found.drop() // A step can get the id of one that is gone.
+	}
+	if err == nil && addressed {
+		return db.joinCopies(ctx)
 	}
 	return err
 }
@@ -447,10 +452,10 @@ func (u *Update) folder(folder, id string, keep keeps) error {
 	return linkProject(u.ctx, u.q, id, project, keep)
 }
 
-// remote stores the address that a history gave for the repository of a folder.
+// remote stores the address of the repository of a folder: the one that the folder has now, else the one
+// that a history gave.
 func (u *Update) remote(folder, address string, keep keeps) error {
-	remote := remoteID(address)
-	if remote == "" || keep == nothing {
+	if keep == nothing {
 		return nil
 	}
 	stored, err := u.q.ProjectOf(u.ctx, *u.source.Repository)
@@ -458,10 +463,20 @@ func (u *Update) remote(folder, address string, keep keeps) error {
 		return err
 	}
 	// What was done in a deleted folder stays in its project, also when another repository is there now.
-	if project, there := u.folders.projectOf(folder); there && repositoryID(project) != *stored {
+	project, there := u.folders.projectOf(folder)
+	if there && repositoryID(project) != *stored {
 		return nil
 	}
-	return u.q.AddRemote(u.ctx, codingsqlite.AddRemoteParams{Remote: &remote, ID: *stored})
+	remote := remoteID(address)
+	if there {
+		remote = cmp.Or(u.folders.remoteOf(folder), remote)
+	}
+	if remote == "" {
+		return nil
+	}
+	added, err := u.q.AddRemote(u.ctx, codingsqlite.AddRemoteParams{Remote: &remote, ID: *stored})
+	u.addressed = u.addressed || added > 0
+	return err
 }
 
 // linkProject stores the project of a folder, or that it has none. The project of a project is
@@ -495,7 +510,8 @@ const (
 )
 
 func storeRepository(ctx context.Context, q *codingsqlite.Queries, folder string, keep keeps) error {
-	row := codingsqlite.UpsertRepositoryParams{ID: repositoryID(folder)}
+	temporary := flag(isTemporary(folder))
+	row := codingsqlite.UpsertRepositoryParams{ID: repositoryID(folder), Temporary: &temporary}
 	folder = clean(agentlog.Branch, folder).text
 	name := path.Base(folder)
 	if keep >= onlyName {
@@ -511,6 +527,13 @@ func storeRepository(ctx context.Context, q *codingsqlite.Queries, folder string
 // after its first sessions, and the rows of an older schema have no answer yet. A folder that was
 // deleted can come back as another repository, and what was done in the old one stays there.
 func (db *DB) FindProjects(ctx context.Context) error {
+	if err := db.findProjects(ctx); err != nil {
+		return err
+	}
+	return db.joinCopies(ctx)
+}
+
+func (db *DB) findProjects(ctx context.Context) error {
 	rows, err := db.q.ListFolders(ctx)
 	if err != nil {
 		return fmt.Errorf("read the folders: %w", err)
@@ -522,31 +545,40 @@ func (db *DB) FindProjects(ctx context.Context) error {
 		}
 	}
 	db.folders.learnNames(projects, sameFolder)
-	found, remotes := map[string]string{}, map[string]string{}
+	found, remotes, temporary := map[string]string{}, map[string]string{}, map[string]int64{}
 	for _, row := range rows {
-		// A path with a hidden secret in it is not the folder.
-		if folder := deref(row.Path); repositoryID(folder) == row.ID {
-			project, there := db.folders.projectOf(folder)
-			changed := project == "" && row.Project != nil || project != "" && deref(row.Project) != repositoryID(project)
-			if there && changed && db.folders.left(folder, deref(row.Project)) {
-				found[row.ID] = project
-			}
-			if remote := db.folders.remoteOf(folder); project == folder && remote != "" && remote != deref(row.Remote) {
-				remotes[row.ID] = remote
-			}
+		folder := deref(row.Path)
+		if repositoryID(folder) != row.ID {
+			continue // A path with a hidden secret in it is not the folder.
+		}
+		if is := flag(isTemporary(folder)); row.Temporary == nil || *row.Temporary != is {
+			temporary[row.ID] = is
+		}
+		project, there := db.folders.projectOf(folder)
+		changed := project == "" && row.Project != nil || project != "" && deref(row.Project) != repositoryID(project)
+		if there && changed && db.folders.left(folder, deref(row.Project)) {
+			found[row.ID] = project
+		}
+		if remote := db.folders.remoteOf(folder); project == folder && remote != "" && remote != deref(row.Remote) {
+			remotes[row.ID] = remote
 		}
 	}
-	if len(remotes) > 0 {
+	if len(remotes)+len(temporary) > 0 {
 		err := db.add(ctx, func(q *codingsqlite.Queries) error {
 			for id, remote := range remotes {
 				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: &remote, ID: id}); err != nil {
 					return err
 				}
 			}
+			for id, is := range temporary {
+				if err := q.SetTemporary(ctx, codingsqlite.SetTemporaryParams{Temporary: &is, ID: id}); err != nil {
+					return err
+				}
+			}
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("store the addresses of the repositories: %w", err)
+			return fmt.Errorf("store what is known about the repositories: %w", err)
 		}
 	}
 	if len(found) == 0 {

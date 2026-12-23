@@ -1,39 +1,40 @@
 -- Which project folders are one project.
 
--- name: AddRemote :exec
+-- name: AddRemote :execrows
 -- A history says where the repository was when the session began, and a folder that is there knows better.
-UPDATE repositories SET remote = coalesce(remote, sqlc.arg(remote)) WHERE id = sqlc.arg(id);
+UPDATE repositories SET remote = sqlc.arg(remote) WHERE id = sqlc.arg(id) AND remote IS NULL;
 
 -- name: SetRemote :exec
 UPDATE repositories SET remote = sqlc.arg(remote) WHERE id = sqlc.arg(id);
 
--- name: ListRemotes :many
-SELECT id, CAST(remote AS TEXT) AS remote FROM repositories
-WHERE remote IS NOT NULL AND coalesce(project, id) = id ORDER BY id;
+-- name: SetTemporary :exec
+UPDATE repositories SET temporary = sqlc.arg(temporary) WHERE id = sqlc.arg(id);
 
--- name: ListContinuedProjects :many
--- The projects with a session that goes on from one of another project.
-SELECT DISTINCT CAST(coalesce(older.project, older.id) AS TEXT) AS older, CAST(coalesce(newer.project, newer.id) AS TEXT) AS newer
-FROM sessions
-JOIN sessions AS before ON before.id = sessions.continued_from
-JOIN repositories AS older ON older.id = before.repository
-JOIN repositories AS newer ON newer.id = sessions.repository
-WHERE coalesce(older.project, older.id) <> coalesce(newer.project, newer.id);
+-- name: ListProjectsWithUse :many
+-- Every project, with the last time that an agent did something in it.
+SELECT repositories.id, repositories.path, repositories.remote, repositories.temporary,
+       CAST(coalesce(max(sessions.last_activity_at), 0) AS INTEGER) AS last_used
+FROM repositories
+LEFT JOIN repositories AS folder ON folder.project = repositories.id
+LEFT JOIN sessions ON sessions.repository = folder.id
+WHERE coalesce(repositories.project, repositories.id) = repositories.id
+GROUP BY repositories.id
+ORDER BY repositories.id;
 
 -- name: ListJoined :many
-SELECT joined_projects.project, repositories.id, repositories.name, repositories.path
+SELECT joined_projects.project, repositories.id, repositories.name, repositories.path, repositories.temporary
 FROM joined_projects JOIN repositories ON repositories.id = joined_projects.other
 ORDER BY joined_projects.project;
 
--- name: ListApart :many
-SELECT project, other FROM same_projects WHERE same = 0;
+-- name: ListSame :many
+SELECT * FROM same_projects ORDER BY project, other;
 
--- name: ForgetAnswer :exec
+-- name: ForgetApart :exec
 DELETE FROM same_projects
-WHERE project = sqlc.arg(one) AND other = sqlc.arg(two) OR project = sqlc.arg(two) AND other = sqlc.arg(one);
+WHERE same = 0 AND (project = sqlc.arg(one) AND other = sqlc.arg(two) OR project = sqlc.arg(two) AND other = sqlc.arg(one));
 
 -- name: AnswerSame :exec
-INSERT INTO same_projects (project, other, same, answered_at) VALUES (?, ?, ?, ?);
+INSERT INTO same_projects (project, other, same, answered_at, automatic) VALUES (?, ?, ?, ?, ?);
 
 -- name: Separate :execrows
 DELETE FROM same_projects WHERE project = ? AND same = 1;

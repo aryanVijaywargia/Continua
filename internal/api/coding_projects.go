@@ -40,7 +40,7 @@ func (s *Server) SeparateCodingProject(w http.ResponseWriter, r *http.Request, p
 }
 
 func codingProjects(r *http.Request, db *coding.DB) (*CodingProjectList, error) {
-	projects, alike, err := db.Projects(r.Context())
+	projects, err := db.Projects(r.Context())
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +51,6 @@ func codingProjects(r *http.Request, db *coding.DB) (*CodingProjectList, error) 
 				Joined: mapAll(p.Joined, codingRepository),
 			}
 		}),
-		Alike: mapAll(alike, func(a *coding.Alike) CodingAlikeProjects {
-			return CodingAlikeProjects{Project: a.Project, Other: a.Into, Because: CodingAlikeProjectsBecause(a.Because)}
-		}),
+		Alike: []CodingAlikeProjects{},
 	}, nil
 }

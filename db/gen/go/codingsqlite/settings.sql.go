@@ -206,15 +206,16 @@ func (q *Queries) HideTexts(ctx context.Context) error {
 }
 
 const listAllowedProjects = `-- name: ListAllowedProjects :many
-SELECT DISTINCT project_consents.project, repositories.name, repositories.path
+SELECT DISTINCT project_consents.project, repositories.name, repositories.path, repositories.temporary
 FROM project_consents LEFT JOIN repositories ON repositories.id = project_consents.project
 ORDER BY project_consents.project
 `
 
 type ListAllowedProjectsRow struct {
-	Project string
-	Name    *string
-	Path    *string
+	Project   string
+	Name      *string
+	Path      *string
+	Temporary *int64
 }
 
 func (q *Queries) ListAllowedProjects(ctx context.Context) ([]ListAllowedProjectsRow, error) {
@@ -226,7 +227,12 @@ func (q *Queries) ListAllowedProjects(ctx context.Context) ([]ListAllowedProject
 	items := []ListAllowedProjectsRow{}
 	for rows.Next() {
 		var i ListAllowedProjectsRow
-		if err := rows.Scan(&i.Project, &i.Name, &i.Path); err != nil {
+		if err := rows.Scan(
+			&i.Project,
+			&i.Name,
+			&i.Path,
+			&i.Temporary,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -2228,9 +2228,10 @@ export interface paths {
         };
         /**
          * List the projects
-         * @description Every project with a session, the last used one first, and which of them look like one: two
-         *     copies of the same repository, or a folder that was moved. Only the user can say so, with
-         *     `answerCodingProject`.
+         * @description Every project with a session, the last used one first. Folders with the same address on a
+         *     server, such as two copies of one repository, are one project, which `separateCodingProject`
+         *     undoes. When the user allowed single projects, that is so only while agents may read both or
+         *     neither of them. The user can join others with `answerCodingProject`.
          *
          */
         get: operations["listCodingProjects"];
@@ -2257,15 +2258,15 @@ export interface paths {
          * Say whether two projects are one
          * @description With `same: true` all sessions of the project count as sessions of the `other` one, also those
          *     that come later, and the project is in no list any more. Its folder and its files stay as they
-         *     are, and `separateCodingProject` undoes it. With `same: false` they stay two projects, and the
-         *     list does not ask again.
+         *     are, and `separateCodingProject` undoes it. With `same: false` they stay two projects, also when
+         *     they have the same address.
          *
          */
         put: operations["answerCodingProject"];
         post?: never;
         /**
          * Undo the joining of two projects
-         * @description Makes a folder in `joined` a project of its own again. What the user decided about a finding
+         * @description Makes a folder in `joined` a project of its own again, which stays apart. What the user decided about a finding
          *     while the two were one stays with the other project. The summaries of its check-ups go,
          *     because they can be about both.
          *
@@ -5805,36 +5806,32 @@ export interface components {
              *
              */
             last_used_at?: string;
+            /** @description True for a folder that is made for a short time, such as that of a test run, else absent.
+             *     A list can show such projects in one group.
+             *      */
+            temporary?: boolean;
         };
         CodingProject: {
             repository: components["schemas"]["CodingRepository"];
             sessions: number;
             /** Format: date-time */
             last_activity_at: string;
-            /** @description The folders that the user said are this project too */
+            /** @description The other folders of this project, such as a second copy of its repository */
             joined: components["schemas"]["CodingRepository"][];
         };
-        /** @description A question to the user: are these two one project? With a yes, `project` joins `other`, which was
-         *     used last.
+        /** @description Not in use any more: nobody asks whether two projects are one.
          *      */
         CodingAlikeProjects: {
             /** @description The id of a project in the list */
             project: string;
             /** @description The id of a project in the list */
             other: string;
-            /**
-             * @description `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-             *     the same name, the folder of `project` is gone and was last used before `other` was, and a
-             *     session of `project` goes on in `other`. Nobody asks this about a temporary folder, or one
-             *     whose path is not known any more.
-             *
-             * @enum {string}
-             */
+            /** @enum {string} */
             because: "same_address" | "moved";
         };
         CodingProjectList: {
             projects: components["schemas"]["CodingProject"][];
-            /** @description At most one for each `project`, those with the same address first */
+            /** @description Always empty */
             alike: components["schemas"]["CodingAlikeProjects"][];
         };
         CodingSameProject: {
@@ -5948,6 +5945,10 @@ export interface components {
              *      */
             title?: string;
             repository: components["schemas"]["CodingRepository"];
+            /** @description Only when the project has several folders, such as two copies of a repository: the one that
+             *     the session was in
+             *      */
+            folder?: components["schemas"]["CodingRepository"];
             machine: components["schemas"]["CodingMachine"];
             /** @description Private text */
             branch?: string;

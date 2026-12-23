@@ -27,7 +27,7 @@ INSERT INTO consents (agent, given_at) VALUES (?, ?);
 SELECT * FROM project_consents ORDER BY agent, project;
 
 -- name: ListAllowedProjects :many
-SELECT DISTINCT project_consents.project, repositories.name, repositories.path
+SELECT DISTINCT project_consents.project, repositories.name, repositories.path, repositories.temporary
 FROM project_consents LEFT JOIN repositories ON repositories.id = project_consents.project
 ORDER BY project_consents.project;
 

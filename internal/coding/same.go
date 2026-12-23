@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,37 +22,21 @@ type Project struct {
 	Sessions   int
 	// FirstActivity and LastActivity are those of its sessions.
 	FirstActivity, LastActivity time.Time
-	// Joined has the folders that the user said are this project too.
+	// Joined has the other folders that are this project too.
 	Joined []Repository
 }
 
-// Because says why two projects look like one.
-type Because string
+// joined returns, for each project that counts as another one, that other one.
+func (db *DB) joined(ctx context.Context) (map[string]Repository, error) { return joinedIn(ctx, db.q) }
 
-const (
-	// SameAddress is for two copies of one repository of a server.
-	SameAddress Because = "same_address"
-	// Moved is for two folders with one name, where the first is gone, was last used before the second
-	// one was, and has a session that goes on in the second. Many folders have a name such as work or
-	// 001, so the name alone says nothing.
-	Moved Because = "moved"
-)
-
-// Alike is a question to the user: is Project the same as Into, which was used last?
-type Alike struct {
-	Project, Into string
-	Because       Because
-}
-
-// joined returns, for each project that the user said is another one, that other one.
-func (db *DB) joined(ctx context.Context) (map[string]Repository, error) {
-	rows, err := db.q.ListJoined(ctx)
+func joinedIn(ctx context.Context, q *codingsqlite.Queries) (map[string]Repository, error) {
+	rows, err := q.ListJoined(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read which projects are one: %w", err)
 	}
 	joined := make(map[string]Repository, len(rows))
 	for _, row := range rows {
-		joined[row.Project] = repositoryNamed(row.ID, deref(row.Name), deref(row.Path))
+		joined[row.Project] = repositoryNamed(row.ID, deref(row.Name), deref(row.Path), row.Temporary)
 	}
 	return joined, nil
 }
@@ -74,14 +59,14 @@ func (db *DB) group(ctx context.Context, id string) ([]string, error) {
 	return ids, nil
 }
 
-// nameProjects puts each of all sessions in the project that the user said it is of, and says what
-// differs in two projects with one name.
+// nameProjects puts each of all sessions in the project that it counts for, and says what differs in
+// two projects with one name, and in two folders of one project.
 func (db *DB) nameProjects(ctx context.Context, sessions []*Session) error {
 	joined, err := db.joined(ctx)
 	if err != nil {
 		return err
 	}
-	byID, byName := map[string]*Repository{}, map[string][]*Repository{}
+	projects, folders := map[string]*Repository{}, map[string]map[string]*Repository{}
 	lastUsed := map[string]time.Time{}
 	for _, s := range sessions {
 		s.own = s.Repository
@@ -89,32 +74,55 @@ func (db *DB) nameProjects(ctx context.Context, sessions []*Session) error {
 			s.Repository = other
 		}
 		id, at := s.Repository.ID, timeOf(deref(s.row.LastActivityAt))
-		if byID[id] == nil {
-			project := s.Repository
-			byID[id], byName[project.Name] = &project, append(byName[project.Name], &project)
+		if projects[id] == nil {
+			project, folder := s.Repository, s.Repository
+			projects[id], folders[id] = &project, map[string]*Repository{id: &folder}
+		}
+		if folders[id][s.own.ID] == nil {
+			folder := s.own
+			folders[id][s.own.ID] = &folder
 		}
 		if at.After(lastUsed[id]) {
 			lastUsed[id] = at
 		}
+		if s.own.ID != id && at.After(lastUsed[s.own.ID]) {
+			lastUsed[s.own.ID] = at
+		}
 	}
-	for _, projects := range byName {
-		if len(projects) == 1 {
-			continue
-		}
-		setParents(projects)
-		for _, project := range projects {
-			if project.Path == "" {
-				project.LastUsed = lastUsed[project.ID]
-			}
-		}
+	tellApart(projects, lastUsed)
+	for _, of := range folders {
+		tellApart(of, lastUsed)
 	}
 	for _, s := range sessions {
+		if of := folders[s.Repository.ID]; len(of) > 1 {
+			s.own = *of[s.own.ID]
+			s.Folder = of[s.own.ID]
+		}
 		// While the name of a project is not known, a session has that of its folder.
-		if project := byID[s.Repository.ID]; s.Repository.Name == project.Name && s.Repository.Path == project.Path {
+		if project := projects[s.Repository.ID]; s.Repository.Name == project.Name && s.Repository.Path == project.Path {
 			s.Repository = *project
 		}
 	}
 	return nil
+}
+
+// tellApart says what differs in those with one name.
+func tellApart(repositories map[string]*Repository, lastUsed map[string]time.Time) {
+	byName := map[string][]*Repository{}
+	for _, r := range repositories {
+		byName[r.Name] = append(byName[r.Name], r)
+	}
+	for _, alike := range byName {
+		if len(alike) == 1 {
+			continue
+		}
+		setParents(alike)
+		for _, r := range alike {
+			if r.Path == "" {
+				r.LastUsed = lastUsed[r.ID]
+			}
+		}
+	}
 }
 
 // setParents gives each project with a path the end of what is above its folder, as long as it takes
@@ -140,12 +148,11 @@ func setParents(projects []*Repository) {
 	}
 }
 
-// Projects returns the projects with a session, the last used one first, and which of them look like
-// one.
-func (db *DB) Projects(ctx context.Context) ([]Project, []Alike, error) {
+// Projects returns the projects with a session, the last used one first.
+func (db *DB) Projects(ctx context.Context) ([]Project, error) {
 	sessions, err := db.allSessions(ctx) // The last one first.
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var projects []Project
 	place := map[string]int{}
@@ -166,141 +173,33 @@ func (db *DB) Projects(ctx context.Context) ([]Project, []Alike, error) {
 		if !s.StartedAt.IsZero() && s.StartedAt.Before(p.FirstActivity) {
 			p.FirstActivity = s.StartedAt
 		}
-		if s.own.ID != s.Repository.ID {
-			if !seen[s.own.ID] {
-				folder := s.own
-				if folder.Path == "" {
-					folder.LastUsed = s.LastActivity
-				}
-				seen[folder.ID] = true
-				p.Joined = append(p.Joined, folder)
-			}
+		if s.own.ID != s.Repository.ID && !seen[s.own.ID] {
+			seen[s.own.ID] = true
+			p.Joined = append(p.Joined, s.own)
 		}
 	}
-	for i := range projects {
-		projects[i].nameFolders()
-	}
-	alike, err := db.alike(ctx, projects)
-	return projects, alike, err
+	return projects, nil
 }
 
-// nameFolders says what differs in the folders of a project that have one name.
-func (p *Project) nameFolders() {
-	own := p.Repository // What it is called in a list of projects stays.
-	byName := map[string][]*Repository{own.Name: {&own}}
-	for i := range p.Joined {
-		folder := &p.Joined[i]
-		byName[folder.Name] = append(byName[folder.Name], folder)
-	}
-	for _, folders := range byName {
-		if len(folders) > 1 {
-			setParents(folders)
-			continue
-		}
-		folders[0].LastUsed = time.Time{}
-	}
-}
+var (
+	// temporaryIn has where systems put temporary folders.
+	temporaryIn = regexp.MustCompile(`^(/private)?/(tmp|var/tmp|var/folders|dev/shm|run)/`)
+	// temporaryPart is the name of a folder for things that nobody keeps, or one that mktemp makes.
+	temporaryPart = regexp.MustCompile(`(?i)/(\.?te?mp|scratch|scratchpad|tmp\.[^/]+)(/|$)`)
+	// testFolder is what a test run makes: t.TempDir of Go, with the name of the test, and tmp_path of
+	// pytest.
+	testFolder = regexp.MustCompile(`/((Test|Benchmark|Fuzz|Example)[^/]*\d/\d{3}|pytest-of-[^/]+/pytest-\d+)(/|$)`)
+)
 
-func (db *DB) alike(ctx context.Context, projects []Project) ([]Alike, error) {
-	remotes, err := db.q.ListRemotes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the addresses of the repositories: %w", err)
-	}
-	rows, err := db.q.ListApart(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read which projects are two: %w", err)
-	}
-	remote := make(map[string]string, len(remotes))
-	for _, row := range remotes {
-		remote[row.ID] = row.Remote
-	}
-	apart := make(map[codingsqlite.ListApartRow]bool, len(rows))
-	for _, row := range rows {
-		apart[row], apart[codingsqlite.ListApartRow{Project: row.Other, Other: row.Project}] = true, true
-	}
-	continued, err := db.q.ListContinuedProjects(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read which projects go on from another one: %w", err)
-	}
-	var copies, moved []Alike
-	for i := range projects {
-		// One question for each project, and the one with the best reason.
-		older, into := &projects[i], map[Because]string{}
-		for j := range projects[:i] {
-			newer := &projects[j]
-			because := db.looksLike(older, newer, remote, continued)
-			if because != "" && into[because] == "" && !areApart(older, newer, apart) {
-				into[because] = newer.Repository.ID
-			}
-		}
-		if id := into[SameAddress]; id != "" {
-			copies = append(copies, Alike{Project: older.Repository.ID, Into: id, Because: SameAddress})
-		} else if id := into[Moved]; id != "" {
-			moved = append(moved, Alike{Project: older.Repository.ID, Into: id, Because: Moved})
-		}
-	}
-	return append(copies, moved...), nil
-}
-
-func (db *DB) looksLike(older, newer *Project, remote map[string]string, continued []codingsqlite.ListContinuedProjectsRow) Because {
-	one, other := remotesOf(older, remote), remotesOf(newer, remote)
-	switch {
-	case slices.ContainsFunc(one, func(id string) bool { return slices.Contains(other, id) }):
-		return SameAddress
-	case len(one) > 0 && len(other) > 0, older.Repository.Name != newer.Repository.Name, newer.FirstActivity.Before(older.LastActivity),
-		isTemporary(older.Repository.Path), isTemporary(newer.Repository.Path):
-		return ""
-	case !slices.ContainsFunc(continued, func(row codingsqlite.ListContinuedProjectsRow) bool {
-		return row.Older == older.Repository.ID && newer.has(row.Newer) // A joined folder can be there still.
-	}):
-		return ""
-	case older.Repository.Path != "" && db.folders.isGone(older.Repository.Path):
-		return Moved
-	}
-	return "" // Nobody knows whether a folder is gone whose path is too old to be stored.
-}
-
-// areApart reports whether the user said that a folder of one project is not one of the other.
-func areApart(one, two *Project, apart map[codingsqlite.ListApartRow]bool) bool {
-	for _, a := range append([]Repository{one.Repository}, one.Joined...) {
-		for _, b := range append([]Repository{two.Repository}, two.Joined...) {
-			if apart[codingsqlite.ListApartRow{Project: a.ID, Other: b.ID}] {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// has reports whether a folder is this project or joined with it.
-func (p *Project) has(id string) bool {
-	return p.Repository.ID == id || slices.ContainsFunc(p.Joined, func(r Repository) bool { return r.ID == id })
-}
-
-// isTemporary reports whether a path is in a folder that a program or a person made for a short time.
+// isTemporary reports whether a folder is, or is in, one that a program or a person made for a short time.
 func isTemporary(folder string) bool {
-	within := strings.TrimPrefix(folder, "/private")
-	if slices.ContainsFunc([]string{"/var/folders/", "/dev/shm/", "/run/"}, func(start string) bool { return strings.HasPrefix(within, start) }) {
-		return true
-	}
-	return slices.ContainsFunc(strings.Split(strings.ToLower(folder), "/"), func(part string) bool {
-		return strings.HasPrefix(part, "tmp.") || slices.Contains([]string{"tmp", ".tmp", "temp", "scratch", "scratchpad"}, part)
-	})
-}
-
-func remotesOf(p *Project, remote map[string]string) (ids []string) {
-	for _, r := range append([]Repository{p.Repository}, p.Joined...) {
-		if id := remote[r.ID]; id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return temporaryIn.MatchString(folder) || temporaryPart.MatchString(folder) || testFolder.MatchString(folder)
 }
 
 // AnswerSame stores whether two projects are one. When they are, everything of the first one counts
-// as of the other one, until Separate. It fails with ErrNotFound when one of them has no session.
+// as of the other one, until Separate, also what the user allows. It fails with ErrNotFound when one of them has no session.
 func (db *DB) AnswerSame(ctx context.Context, project, other string, same bool) error {
-	projects, _, err := db.Projects(ctx)
+	projects, err := db.Projects(ctx)
 	if err != nil {
 		return err
 	}
@@ -312,8 +211,16 @@ func (db *DB) AnswerSame(ctx context.Context, project, other string, same bool) 
 	if project == other {
 		return ErrSameProject
 	}
+	ids, err := db.group(ctx, project)
+	if err != nil {
+		return err
+	}
+	otherIDs, err := db.group(ctx, other)
+	if err != nil {
+		return err
+	}
 	err = db.write(ctx, func(q *codingsqlite.Queries) error {
-		if err := q.ForgetAnswer(ctx, codingsqlite.ForgetAnswerParams{One: project, Two: other}); err != nil {
+		if err := forgetApart(ctx, q, ids, otherIDs); err != nil {
 			return err
 		}
 		if same { // It can have been one with a project that has no session any more.
@@ -326,12 +233,24 @@ func (db *DB) AnswerSame(ctx context.Context, project, other string, same bool) 
 	if err != nil {
 		return fmt.Errorf("store whether two projects are one: %w", err)
 	}
+	return db.joinCopies(ctx)
+}
+
+// forgetApart forgets that these projects are none of those.
+func forgetApart(ctx context.Context, q *codingsqlite.Queries, these, those []string) error {
+	for _, one := range these {
+		for _, two := range those {
+			if err := q.ForgetApart(ctx, codingsqlite.ForgetApartParams{One: one, Two: two}); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
-// Separate makes a project one of its own again. It fails with ErrNotFound when it is. What the user
-// decided meanwhile stays with the other one, and the summaries of its check-ups go, because they can
-// be about both.
+// Separate makes a project one of its own again, which stays apart from the others. It fails with
+// ErrNotFound when it is. What the user decided meanwhile stays with the other one, and the summaries of
+// its check-ups go, because they can be about both.
 func (db *DB) Separate(ctx context.Context, project string) error {
 	ids, err := db.group(ctx, project)
 	if err != nil {
@@ -342,8 +261,24 @@ func (db *DB) Separate(ctx context.Context, project string) error {
 		if separated, err = q.Separate(ctx, project); err != nil || separated == 0 {
 			return err
 		}
+		joined, err := joinedIn(ctx, q)
+		if err != nil {
+			return err
+		}
+		var others []string
 		for _, id := range ids {
 			if err := q.ClearSummaries(ctx, id); err != nil {
+				return err
+			}
+			if id != project && joined[id].ID != project {
+				others = append(others, id)
+			}
+		}
+		if err := forgetApart(ctx, q, []string{project}, others); err != nil {
+			return err
+		}
+		for _, other := range others {
+			if err := q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: project, Other: other, AnsweredAt: time.Now().UnixMicro()}); err != nil {
 				return err
 			}
 		}
@@ -355,5 +290,5 @@ func (db *DB) Separate(ctx context.Context, project string) error {
 	if separated == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return db.joinCopies(ctx)
 }

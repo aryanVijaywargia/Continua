@@ -107,7 +107,7 @@ func (db *DB) pickAnyTime(ctx context.Context, filter *Filter) (map[int64]*Sessi
 		row := &rows[i].Session
 		all[i] = &Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), Machine: Machine{ID: deref(row.Machine)},
-			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].FolderName, rows[i].FolderPath),
+			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].ProjectTemporary, rows[i].FolderName, rows[i].FolderPath),
 			Live:       isLive(row.LastActivityAt, now), row: row,
 		}
 	}
