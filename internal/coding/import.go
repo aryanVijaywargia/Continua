@@ -529,17 +529,31 @@ func storeRepository(ctx context.Context, q *codingsqlite.Queries, folder string
 // FindProjects looks again at every folder that is still there: a folder becomes a repository
 // after its first sessions, and the rows of an older schema have no answer yet. A folder that was
 // deleted can come back as another repository, and what was done in the old one stays there.
-func (db *DB) FindProjects(ctx context.Context) error {
-	if err := db.findProjects(ctx); err != nil {
+//
+// old has folders whose path is only in the history files any more, by their id. It does not come back
+// into the store.
+func (db *DB) FindProjects(ctx context.Context, old map[string]string) error {
+	if err := db.findProjects(ctx, old); err != nil {
 		return err
 	}
 	return db.joinCopies(ctx)
 }
 
-func (db *DB) findProjects(ctx context.Context) error {
+func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 	rows, err := db.q.ListFolders(ctx)
 	if err != nil {
 		return fmt.Errorf("read the folders: %w", err)
+	}
+	for id, folder := range old {
+		row, err := db.q.GetFolder(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && row.Path != nil {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read an old folder: %w", err)
+		}
+		row.Path = &folder
+		rows = append(rows, row)
 	}
 	var projects []string
 	for _, row := range rows {
@@ -608,13 +622,18 @@ func (db *DB) findProjects(ctx context.Context) error {
 		}
 		for id, project := range found {
 			// The session can be deleted by now, or the path expired.
-			if there, err := q.HasPath(ctx, id); err != nil || there == 0 {
-				if err != nil {
-					return err
-				}
+			row, err := q.GetFolder(ctx, id)
+			if errors.Is(err, sql.ErrNoRows) || err == nil && row.Path == nil && old[id] == "" {
 				continue
 			}
-			if err := linkProject(ctx, q, id, project, all); err != nil {
+			if err != nil {
+				return err
+			}
+			keep := all
+			if row.Path == nil {
+				keep = onlyName
+			}
+			if err := linkProject(ctx, q, id, project, keep); err != nil {
 				return fmt.Errorf("store the project of a folder: %w", err)
 			}
 		}

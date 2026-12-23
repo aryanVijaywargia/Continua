@@ -186,7 +186,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.mu.Unlock()
 		if allowed.none() {
 			if !im.guest { // What is stored still gets too old. A guest lets go of the file at once.
-				err = im.daily(ctx)
+				err = im.daily(ctx, allowed)
 			}
 			return false, cmp.Or(err, ErrNoConsent)
 		}
@@ -289,23 +289,58 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 		im.done[todo[i].Source.Key] = state
 	}
 	im.report(total, im.waiting)
-	if err := im.daily(ctx); err != nil {
+	if err := im.daily(ctx, allowed); err != nil {
 		return false, errors.Join(listErrs, err)
 	}
 	return false, listErrs
 }
 
-// daily does once a day what needs no history file.
-func (im *importer) daily(ctx context.Context) error {
+// daily does what is enough once a day.
+func (im *importer) daily(ctx context.Context, allowed *Permission) error {
 	if time.Since(im.expiredAt) < expireEvery {
 		return nil
 	}
 	im.expiredAt = time.Now()
-	err := errors.Join(im.db.FindProjects(ctx), im.db.ExpireText(ctx))
+	old, err := im.oldFolders(ctx, allowed)
+	err = errors.Join(err, im.db.FindProjects(ctx, old), im.db.ExpireText(ctx))
 	if err != nil {
 		im.expiredAt = im.expiredAt.Add(fullEvery - expireEvery) // Not again in every round.
 	}
 	return err
+}
+
+// oldFolders returns the folders whose path went away with their old text, by their id, as far as a
+// history file that the user lets Continua read still says it.
+func (im *importer) oldFolders(ctx context.Context, allowed *Permission) (map[string]string, error) {
+	if im.guest {
+		return nil, nil
+	}
+	rows, err := im.db.q.ListFilesOfOldFolders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the files of old folders: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	rowOf := make(map[string]*codingsqlite.ListFilesOfOldFoldersRow, len(rows))
+	for i := range rows {
+		rowOf[rows[i].FileKey] = &rows[i]
+	}
+	old := map[string]string{}
+	for _, history := range im.histories {
+		files, _ := history.Files(true) // Those that can be listed are enough.
+		for i := range files {
+			row := rowOf[files[i].Source.Key]
+			if row == nil || old[row.Folder] != "" || im.ask && !allowed.Covers(history.Agent(), deref(row.Project)) {
+				continue
+			}
+			in, err := history.Where(&files[i])
+			if in = repositoryFolder(in); err == nil && repositoryID(in) == row.Folder {
+				old[row.Folder] = in
+			}
+		}
+	}
+	return old, nil
 }
 
 // projectOf returns the id of the project in which the session of a file was. It looks only at where

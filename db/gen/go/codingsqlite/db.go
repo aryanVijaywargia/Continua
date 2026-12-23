@@ -213,6 +213,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
 		return nil, fmt.Errorf("error preparing query Follows: %w", err)
 	}
+	if q.getFolderStmt, err = db.PrepareContext(ctx, getFolder); err != nil {
+		return nil, fmt.Errorf("error preparing query GetFolder: %w", err)
+	}
 	if q.getMainKeyOfFileStmt, err = db.PrepareContext(ctx, getMainKeyOfFile); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMainKeyOfFile: %w", err)
 	}
@@ -251,9 +254,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.hasOldTextStmt, err = db.PrepareContext(ctx, hasOldText); err != nil {
 		return nil, fmt.Errorf("error preparing query HasOldText: %w", err)
-	}
-	if q.hasPathStmt, err = db.PrepareContext(ctx, hasPath); err != nil {
-		return nil, fmt.Errorf("error preparing query HasPath: %w", err)
 	}
 	if q.hasRequestStmt, err = db.PrepareContext(ctx, hasRequest); err != nil {
 		return nil, fmt.Errorf("error preparing query HasRequest: %w", err)
@@ -347,6 +347,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listFailedOftenStmt, err = db.PrepareContext(ctx, listFailedOften); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFailedOften: %w", err)
+	}
+	if q.listFilesOfOldFoldersStmt, err = db.PrepareContext(ctx, listFilesOfOldFolders); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFilesOfOldFolders: %w", err)
 	}
 	if q.listFirstUsesStmt, err = db.PrepareContext(ctx, listFirstUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFirstUses: %w", err)
@@ -986,6 +989,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing followsStmt: %w", cerr)
 		}
 	}
+	if q.getFolderStmt != nil {
+		if cerr := q.getFolderStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getFolderStmt: %w", cerr)
+		}
+	}
 	if q.getMainKeyOfFileStmt != nil {
 		if cerr := q.getMainKeyOfFileStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getMainKeyOfFileStmt: %w", cerr)
@@ -1049,11 +1057,6 @@ func (q *Queries) Close() error {
 	if q.hasOldTextStmt != nil {
 		if cerr := q.hasOldTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hasOldTextStmt: %w", cerr)
-		}
-	}
-	if q.hasPathStmt != nil {
-		if cerr := q.hasPathStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing hasPathStmt: %w", cerr)
 		}
 	}
 	if q.hasRequestStmt != nil {
@@ -1209,6 +1212,11 @@ func (q *Queries) Close() error {
 	if q.listFailedOftenStmt != nil {
 		if cerr := q.listFailedOftenStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listFailedOftenStmt: %w", cerr)
+		}
+	}
+	if q.listFilesOfOldFoldersStmt != nil {
+		if cerr := q.listFilesOfOldFoldersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFilesOfOldFoldersStmt: %w", cerr)
 		}
 	}
 	if q.listFirstUsesStmt != nil {
@@ -1843,6 +1851,7 @@ type Queries struct {
 	failedAgainWithoutTextStmt    *sql.Stmt
 	firstSaidWronglyStmt          *sql.Stmt
 	followsStmt                   *sql.Stmt
+	getFolderStmt                 *sql.Stmt
 	getMainKeyOfFileStmt          *sql.Stmt
 	getMessageStmt                *sql.Stmt
 	getOutputStmt                 *sql.Stmt
@@ -1856,7 +1865,6 @@ type Queries struct {
 	getTextStmt                   *sql.Stmt
 	hasListedStmt                 *sql.Stmt
 	hasOldTextStmt                *sql.Stmt
-	hasPathStmt                   *sql.Stmt
 	hasRequestStmt                *sql.Stmt
 	hasSharedSessionsStmt         *sql.Stmt
 	hasTextBeforeStmt             *sql.Stmt
@@ -1888,6 +1896,7 @@ type Queries struct {
 	listExtensionUsesStmt         *sql.Stmt
 	listFailedExtensionCallsStmt  *sql.Stmt
 	listFailedOftenStmt           *sql.Stmt
+	listFilesOfOldFoldersStmt     *sql.Stmt
 	listFirstUsesStmt             *sql.Stmt
 	listFoldersStmt               *sql.Stmt
 	listFormerFoldersStmt         *sql.Stmt
@@ -2063,6 +2072,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		failedAgainWithoutTextStmt:    q.failedAgainWithoutTextStmt,
 		firstSaidWronglyStmt:          q.firstSaidWronglyStmt,
 		followsStmt:                   q.followsStmt,
+		getFolderStmt:                 q.getFolderStmt,
 		getMainKeyOfFileStmt:          q.getMainKeyOfFileStmt,
 		getMessageStmt:                q.getMessageStmt,
 		getOutputStmt:                 q.getOutputStmt,
@@ -2076,7 +2086,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getTextStmt:                   q.getTextStmt,
 		hasListedStmt:                 q.hasListedStmt,
 		hasOldTextStmt:                q.hasOldTextStmt,
-		hasPathStmt:                   q.hasPathStmt,
 		hasRequestStmt:                q.hasRequestStmt,
 		hasSharedSessionsStmt:         q.hasSharedSessionsStmt,
 		hasTextBeforeStmt:             q.hasTextBeforeStmt,
@@ -2108,6 +2117,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listExtensionUsesStmt:         q.listExtensionUsesStmt,
 		listFailedExtensionCallsStmt:  q.listFailedExtensionCallsStmt,
 		listFailedOftenStmt:           q.listFailedOftenStmt,
+		listFilesOfOldFoldersStmt:     q.listFilesOfOldFoldersStmt,
 		listFirstUsesStmt:             q.listFirstUsesStmt,
 		listFoldersStmt:               q.listFoldersStmt,
 		listFormerFoldersStmt:         q.listFormerFoldersStmt,

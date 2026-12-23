@@ -359,6 +359,24 @@ func (q *Queries) ExtendRequest(ctx context.Context, arg ExtendRequestParams) er
 	return err
 }
 
+const getFolder = `-- name: GetFolder :one
+SELECT id, name, path, project, remote, "temporary" FROM repositories WHERE id = ?
+`
+
+func (q *Queries) GetFolder(ctx context.Context, id string) (Repository, error) {
+	row := q.queryRow(ctx, q.getFolderStmt, getFolder, id)
+	var i Repository
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Path,
+		&i.Project,
+		&i.Remote,
+		&i.Temporary,
+	)
+	return i, err
+}
+
 const getOutput = `-- name: GetOutput :one
 SELECT texts.source, texts.role, texts.n, texts.at, texts.state, texts.text, texts.original_bytes, texts.cut, texts.masked FROM texts
 JOIN steps ON steps.source = texts.source AND steps.seq = texts.n
@@ -666,17 +684,6 @@ func (q *Queries) HasListed(ctx context.Context, arg HasListedParams) (int64, er
 	return column_1, err
 }
 
-const hasPath = `-- name: HasPath :one
-SELECT EXISTS (SELECT 1 FROM repositories WHERE id = ? AND path IS NOT NULL)
-`
-
-func (q *Queries) HasPath(ctx context.Context, id string) (int64, error) {
-	row := q.queryRow(ctx, q.hasPathStmt, hasPath, id)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const hasRequest = `-- name: HasRequest :one
 SELECT EXISTS (SELECT 1 FROM requests WHERE record_id = ? AND source = ?)
 `
@@ -805,6 +812,44 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Sou
 		&i.SkippedLines,
 	)
 	return i, err
+}
+
+const listFilesOfOldFolders = `-- name: ListFilesOfOldFolders :many
+SELECT sources.file_key, repositories.id AS folder, repositories.project FROM repositories
+JOIN sources ON sources.repository = repositories.id
+WHERE repositories.path IS NULL AND repositories.name IS NOT NULL AND sources.missing = 0
+ORDER BY sources.id
+`
+
+type ListFilesOfOldFoldersRow struct {
+	FileKey string
+	Folder  string
+	Project *string
+}
+
+// The files of the folders whose path went away with their old text. The name stays then, and goes only
+// with hide_text.
+func (q *Queries) ListFilesOfOldFolders(ctx context.Context) ([]ListFilesOfOldFoldersRow, error) {
+	rows, err := q.query(ctx, q.listFilesOfOldFoldersStmt, listFilesOfOldFolders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFilesOfOldFoldersRow{}
+	for rows.Next() {
+		var i ListFilesOfOldFoldersRow
+		if err := rows.Scan(&i.FileKey, &i.Folder, &i.Project); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFolders = `-- name: ListFolders :many

@@ -2,15 +2,18 @@ package coding
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 )
 
 func TestMadeBy(t *testing.T) {
@@ -138,7 +141,7 @@ func TestFindProjects_DeletedWorktrees(t *testing.T) {
 			h := day(5, "fix").answer(1)
 			h.Folder, h.Remote = filepath.Join(root, tt.worktree), tt.remote
 			store(t, db, codexFile("fix"), &h.Batch)
-			require.NoError(t, db.FindProjects(ctx))
+			require.NoError(t, db.FindProjects(ctx, nil))
 			row, err := db.q.ProjectOf(ctx, repositoryID(filepath.Join(root, tt.worktree)))
 			require.NoError(t, err)
 			assert.Equal(t, repositoryID(filepath.Join(root, tt.want)), *row)
@@ -150,7 +153,7 @@ func TestFindProjects_DeletedWorktrees(t *testing.T) {
 func TestFindProjects_DeletedWorktreeOfTheUser(t *testing.T) {
 	ctx := context.Background()
 	for name, change := range map[string]func(t *testing.T, db *DB, main, worktree string){
-		"joined with another one": func(t *testing.T, db *DB, main, worktree string) {
+		"joined with another one": func(t *testing.T, db *DB, _, worktree string) {
 			inFolder(t, db, "/home/dev/docs", 2, "docs")
 			require.NoError(t, db.AnswerSame(ctx, repositoryID(worktree), repositoryID("/home/dev/docs"), true))
 		},
@@ -167,9 +170,50 @@ func TestFindProjects_DeletedWorktreeOfTheUser(t *testing.T) {
 		inFolder(t, db, main, 4, "shop")
 		inFolder(t, db, worktree, 5, "fix")
 		change(t, db, main, worktree)
-		require.NoError(t, db.FindProjects(ctx))
+		require.NoError(t, db.FindProjects(ctx, nil))
 		row, err := db.q.ProjectOf(ctx, repositoryID(worktree))
 		require.NoError(t, err)
 		assert.Equal(t, repositoryID(worktree), *row, name)
 	}
+}
+
+// The path of an old folder goes away with its text, but the history file still says it.
+func TestImporter_DeletedWorktreeOfAnOldSession(t *testing.T) {
+	ctx := context.Background()
+	root, histories := realTempDir(t), t.TempDir()
+	main, worktree := filepath.Join(root, "shop"), filepath.Join(root, ".tool/worktrees/shop/fix")
+	writeTree(t, root, map[string]string{"shop/.git/": ""})
+	prompt := func(folder string, at time.Time) string {
+		return fmt.Sprintf(`{"type":"user","uuid":"p","timestamp":%q,"cwd":%q,"version":"2.1.0","message":{"role":"user","content":"do it"}}`+"\n", at.Format(time.RFC3339), folder)
+	}
+	writeTree(t, histories, map[string]string{
+		"shop/a.jsonl": prompt(main, time.Now()),
+		"fix/b.jsonl":  prompt(worktree, time.Now().AddDate(0, 0, -200)),
+	})
+	db := openTestDB(t)
+	require.NoError(t, db.setConsents(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{}, 1))
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(histories)})
+	im.ask = true
+	im.expiredAt = time.Now()
+	importOnce(t, im)
+	require.NoError(t, db.ExpireText(ctx))
+	row, err := db.q.GetFolder(ctx, repositoryID(worktree))
+	require.NoError(t, err)
+	require.Nil(t, row.Path, "the session is old")
+	require.Equal(t, row.ID, *row.Project)
+
+	im.expiredAt = time.Time{}
+	importOnce(t, im)
+	row, err = db.q.GetFolder(ctx, repositoryID(worktree))
+	require.NoError(t, err)
+	assert.Equal(t, repositoryID(main), *row.Project)
+	assert.Nil(t, row.Path)
+
+	none, err := im.oldFolders(ctx, &Permission{})
+	require.NoError(t, err)
+	assert.Empty(t, none, "the user takes the permission back")
+	require.NoError(t, db.ChangeSettings(ctx, SettingsChange{HideText: ptr(true)}))
+	none, err = im.oldFolders(ctx, &Permission{Agents: []agentlog.Agent{agentlog.ClaudeCode}})
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }

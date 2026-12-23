@@ -150,7 +150,7 @@ func TestProjects_Join(t *testing.T) {
 	require.NoError(t, db.Separate(ctx, alone))
 	require.ErrorIs(t, db.Separate(ctx, alone), ErrNotFound)
 	inFolder(t, db, first, 1, "e")
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	projects, err = db.Projects(ctx)
 	require.NoError(t, err)
 	assert.Len(t, projects, 3, "the user said that they are two")
@@ -223,12 +223,12 @@ func copyIn(t *testing.T, db *DB, folder string, daysAgo int, name string) {
 func groupsOf(t *testing.T, db *DB) (groups []string) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	said, err := db.q.ListSame(ctx)
 	require.NoError(t, err)
 	settings, err := db.q.GetSettings(ctx)
 	require.NoError(t, err)
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	again, err := db.q.ListSame(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, said, again)
@@ -396,7 +396,7 @@ func TestProjects_AnotherAddress(t *testing.T) {
 	}
 	assert.Equal(t, 1, count())
 	require.NoError(t, db.setConsents(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{HideText: ptr(true)}, 1))
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, 1, count(), "also when the addresses are not stored any more")
 	require.NoError(t, db.setConsents(ctx, []agentlog.Agent{agentlog.ClaudeCode}, SettingsChange{HideText: ptr(false)}, 1))
 	inFolder(t, db, filepath.Join(folder, "a"), 9, "a")
@@ -405,7 +405,7 @@ func TestProjects_AnotherAddress(t *testing.T) {
 
 	writeRepository(t, filepath.Join(folder, "b"), "https://example.com/other/shop.git")
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, 2, count())
 }
 
@@ -440,7 +440,7 @@ func TestProjects_Temporary(t *testing.T) {
 	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
 		return q.SetTemporary(ctx, codingsqlite.SetTemporaryParams{ID: repositoryID("/opt/builds/TestShop341/001")})
 	}))
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, []bool{false, true}, temporary())
 	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
 		_, err := q.ExpireRepositories(ctx, time.Now().UnixMicro())
