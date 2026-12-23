@@ -376,6 +376,10 @@ func (p *parser) comparison(place string, raw json.RawMessage) comparison {
 	if present == nil {
 		return c
 	}
+	// A stored document keeps its meaning: else each call that needs the rule would fail.
+	if v, err := decode(raw); !p.stored && (c.path.hasReplacement() || err == nil && hasReplacement(v)) {
+		p.fail(place, notUnicode)
+	}
 	for _, name := range []string{"path", "op"} {
 		if !present[name] {
 			p.fail(place, "needs %s", name)
@@ -464,7 +468,7 @@ func (p *parser) undo(place string, raw json.RawMessage) *undoDeclaration {
 				p.fail(place, "must not be empty")
 			case strings.Contains(*into, templateStart):
 				p.fail(place, "must not have {{: only the values in args can have templates")
-			case strings.ContainsRune(*into, utf8.RuneError):
+			case into != &u.manual && strings.ContainsRune(*into, utf8.RuneError):
 				p.fail(place, notUnicode)
 			}
 		}

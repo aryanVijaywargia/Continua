@@ -128,11 +128,24 @@ func TestTheResultOfAWrite(t *testing.T) {
 	}
 	assert.Equal(t, journal.UndoStateAvailable, unread(`{"content": []}`).State)
 	// But the result must say for sure that the call did not fail (#782).
-	for _, result := range []string{`{"isError": true, "isError": false}`, `{"isError": true, "isE\u0072ror": false}`} {
-		got := unread(result)
-		assert.Equal(t, journal.UndoStateManual, got.State, result)
-		assert.Contains(t, got.Spec.Reason, "cannot tell whether the tool reported an error, because an object in the result of the call has a key twice", result)
+	const twice, unclear = "because an object in the result of the call has a key twice", "because its isError is not true or false"
+	for _, tt := range []struct{ result, reason string }{
+		{`{"isError": true, "isError": false}`, twice},
+		{`{"isError": true, "isE\u0072ror": false}`, twice},
+		{`{"isError": "true"}`, unclear},
+		{`{"isError": 1}`, unclear},
+	} {
+		got := unread(tt.result)
+		assert.Equal(t, journal.UndoStateManual, got.State, tt.result)
+		assert.Contains(t, got.Spec.Reason, tt.reason, tt.result)
+		// An undo by hand does not depend on it.
+		got = parse(t, rule(`"undo": {"manual": "Ask Ann"}`)).Undo(&policy.Write{
+			Server: "s", Tool: "x", Args: json.RawMessage(`{}`), Result: json.RawMessage(tt.result), MCP: true,
+		})
+		assert.Equal(t, "Ask Ann", got.Spec.Instruction, tt.result)
+		assert.Empty(t, got.Spec.Reason, tt.result)
 	}
+
 }
 
 func TestUndoOfAWrite(t *testing.T) {
@@ -279,6 +292,8 @@ func TestUndosThatAreRefused(t *testing.T) {
 		{args(`"cut \ud83c {{args.a}}"`), at + ".args.a", "not valid Unicode"},
 		{args(`[{"b": "` + "\xff" + `"}]`), at + ".args.a[0].b", "not valid Unicode"},
 		{args(`{"\udf89": 1}`), at + ".args.a[\"\ufffd\"]", "not valid Unicode"},
+		{args(`"{{args[\"cut \\ud83c\"]}}"`), at + ".args.a", "not valid Unicode"},
+		{args(`"{{result[\"\\ufffd\"]}}"`), at + ".args.a", "not valid Unicode"},
 		{`{"tool": "cut\ud83c", "args": {}}`, at + ".tool", "not valid Unicode"},
 		{`{"tool": "a", "server": "cut\ud83c", "args": {}}`, at + ".server", "not valid Unicode"},
 	} {
@@ -299,7 +314,8 @@ func TestAStoredUndoWithAProblem(t *testing.T) {
 		"s": {"tools": [
 			{"match": "x", "verdict": "deny", "undo": {"tool": "close", "args": {"a": "{{a | b}}"}}},
 			{"match": "y", "verdict": "ask", "undo": "irreversible"},
-			{"match": "z", "undo": {"tool": "close", "args": {"a": "cut \ud83c"}}}
+			{"match": "z", "undo": {"tool": "close", "args": {"a": "cut \ud83c"}}},
+			{"match": "m", "undo": {"manual": "Ask Ann \ud83c"}}
 		]},
 		"broken": {"default": {"verdict": "ask"}}
 	}}`)
@@ -316,6 +332,8 @@ func TestAStoredUndoWithAProblem(t *testing.T) {
 		assert.Equal(t, journal.UndoStateManual, got.State)
 		assert.Contains(t, got.Spec.Reason, tt.reason)
 	}
+	// A text for a user is not sent to a tool.
+	assert.Equal(t, "Ask Ann \ufffd", d.Undo(&policy.Write{Server: "s", Tool: "m", Args: json.RawMessage(`{}`), Result: json.RawMessage(`{}`)}).Spec.Instruction)
 	warnings := policy.Warnings(doc)
 	assert.Contains(t, warnings[0].Message, "undone by hand")
 	assert.Contains(t, warnings[1].Message, "the calls that need it fail")

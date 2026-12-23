@@ -84,13 +84,13 @@ func (d *Document) Undo(w *Write) Undo {
 	case declared.manual == "" && declared.tool == "":
 		return Undo{State: journal.UndoStateIrreversible, Spec: spec}
 	}
-	if failed, err := w.failed(result); err != nil {
-		return ByHand(spec, fmt.Sprintf("Continua cannot tell whether the tool reported an error, because %v.", err))
-	} else if failed {
+	switch failed, err := w.failed(result); {
+	case failed:
 		return ByHand(spec, "The tool reported an error, so Continua does not know whether the call changed something.")
-	}
-	if declared.manual != "" {
+	case declared.manual != "":
 		return Undo{State: journal.UndoStateManual, Spec: spec}
+	case err != nil:
+		return ByHand(spec, fmt.Sprintf("Continua does not know for sure what the result says, because %v.", err))
 	}
 	f := &filler{args: args, result: result}
 	if w.MCP {
@@ -223,7 +223,13 @@ func (w *Write) failed(result func() (any, error)) (bool, error) {
 		return false, err
 	}
 	fields, _ := value.(map[string]any)
-	return fields["isError"] == true, nil
+	switch isError := fields["isError"].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return isError, nil
+	}
+	return false, errors.New("its isError is not true or false")
 }
 
 // toolValue returns the value that the references to the result of an MCP tool read.
