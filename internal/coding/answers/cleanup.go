@@ -37,6 +37,7 @@ var setupReasons = []string{SetupMissing, SetupDouble, SetupUnused, SetupOldRule
 const (
 	KindRule   = coding.KindRule
 	KindPlugin = coding.KindPlugin
+	KindAdvice = coding.KindAdvice
 )
 
 // SetupItem is something in the setup of the user's agents that they can switch off, or did.
@@ -49,6 +50,8 @@ type SetupItem struct {
 	Project coding.Repository
 	// Says is why, with the numbers.
 	Says string
+	// Answers are the ids of the findings and habits that a change of Continua answered.
+	Answers []string
 	// Change is what Continua does after a yes. Without it, ByHand says what the user can do.
 	Change, ByHand string
 	// State and At say what the user did with it, and are zero for a suggestion.
@@ -502,7 +505,7 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 			if change.Edit.IsUndone() {
 				continue // The user switched it on again in the file.
 			}
-			done.Says = wasOff(change)
+			done.Says, done.Answers = wasOff(change), strings.Fields(change.Subject)
 		case coding.SetupKept:
 			isIt := func(item SetupItem) bool { return item.same == change.Item }
 			at := slices.IndexFunc(c.Items, isIt)
@@ -520,8 +523,11 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 
 func wasOff(change *coding.SetupChange) string {
 	file := shownFile(change.Project, change.Edit.File)
-	if change.Kind == KindRule {
+	switch change.Kind {
+	case KindRule:
 		return fmt.Sprintf("Continua took it out of %s on %s.", file, day(change.At))
+	case KindAdvice:
+		return fmt.Sprintf("Continua added it to %s on %s.", file, day(change.At))
 	}
 	return fmt.Sprintf("Continua switched it off in %s on %s.", file, day(change.At))
 }
@@ -592,6 +598,9 @@ const (
 	SwitchOff SetupAction = "switch_off"
 	Keep      SetupAction = "keep"
 	BringBack SetupAction = "bring_back"
+	// SwitchOffSkills has the names of skills, and AddAdvice the ids of claims or findings.
+	SwitchOffSkills SetupAction = "switch_off_skills"
+	AddAdvice       SetupAction = "add_advice"
 )
 
 // SetupResult is what became of one item. Problem is "" when it is done, and Change is then the id to
@@ -606,8 +615,13 @@ func ChangeSetup(ctx context.Context, db *coding.DB, scope *SetupScope, action S
 			once = append(once, id)
 		}
 	}
-	if action == BringBack {
+	switch action {
+	case BringBack:
 		return bringBack(ctx, db, once)
+	case SwitchOffSkills:
+		return switchOffSkills(ctx, db, scope, once)
+	case AddAdvice:
+		return addAdvice(ctx, db, scope, once)
 	}
 	found, err := CleanUp(ctx, db, scope)
 	if err != nil {

@@ -285,32 +285,34 @@ function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
     const steps = sessions.flatMap((built) => (built.session.agent === agent ? built.steps : []));
     const times = group.map(({ started_at }) => started_at).sort();
     const newest = group.reduce((a, b) => (a.started_at > b.started_at ? a : b));
-    return LISTED_EXTENSIONS[agent]
-      .map(extensionOf)
-      // Of a plugin only the whole can go, and that is a part of Clean up.
-      .filter(({ name }) => !name.includes(':'))
-      .filter((extension) => !steps.some((step) => isUseOf(extension, step)))
-      .map((extension): CodingClaim => {
-        const { kind, name } = extension;
-        const what = `${kind === 'skill' ? 'skill' : 'MCP server'} \`${name}\``;
-        return {
-          id: `${CLAIM_PREFIX}unused-${agent}-${kind}-${name}`,
-          kind: 'unused_extension',
-          says: `The ${what} was there in ${plural(group.length, 'session')}, and no session used it.`,
-          agent,
-          scope: 'setup',
-          extension,
-          times: group.length,
-          sessions: group.length,
-          of_sessions: group.length,
-          first_seen_at: times[0],
-          last_seen_at: times.at(-1)!,
-          still_true: 'yes',
-          proof: [{ session_id: newest.id, at: newest.started_at }],
-          next: 'Ask the user whether they still need it.',
-          change: `Switch off the ${what}, unless you still need it.`,
-        };
-      });
+    return (
+      LISTED_EXTENSIONS[agent]
+        .map(extensionOf)
+        // Of a plugin only the whole can go, and that is a part of Clean up.
+        .filter(({ name }) => !name.includes(':'))
+        .filter((extension) => !steps.some((step) => isUseOf(extension, step)))
+        .map((extension): CodingClaim => {
+          const { kind, name } = extension;
+          const what = `${kind === 'skill' ? 'skill' : 'MCP server'} \`${name}\``;
+          return {
+            id: `${CLAIM_PREFIX}unused-${agent}-${kind}-${name}`,
+            kind: 'unused_extension',
+            says: `The ${what} was there in ${plural(group.length, 'session')}, and no session used it.`,
+            agent,
+            scope: 'setup',
+            extension,
+            times: group.length,
+            sessions: group.length,
+            of_sessions: group.length,
+            first_seen_at: times[0],
+            last_seen_at: times.at(-1)!,
+            still_true: 'yes',
+            proof: [{ session_id: newest.id, at: newest.started_at }],
+            next: 'Ask the user whether they still need it.',
+            change: `Switch off the ${what}, unless you still need it.`,
+          };
+        })
+    );
   });
 }
 

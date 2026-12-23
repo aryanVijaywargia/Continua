@@ -184,13 +184,7 @@ func (l *Lock) open(closed []string) []string {
 }
 
 func (l *Lock) closed() []string {
-	closed := slices.Clone(l.Closed)
-	for _, name := range private {
-		closed = append(closed, filepath.Join(l.Home, name))
-	}
-	for _, name := range privateConfig {
-		closed = append(closed, filepath.Join(l.Person.Config, name))
-	}
+	closed := append(slices.Clone(l.Closed), Private(l.Home, l.Person.Config)...)
 	if l.Off != "" {
 		closed = append(closed, filepath.Join(l.Person.Config, "skills", l.Off))
 	}
@@ -268,3 +262,18 @@ func environment(all []string, temp string) []string {
 	}
 	return kept
 }
+
+// Private are the places in the home folder and in the folder of Claude Code that no run for Continua may read.
+func Private(home, config string) []string {
+	closed := make([]string, 0, len(private)+len(privateConfig))
+	for _, name := range private {
+		closed = append(closed, filepath.Join(home, name))
+	}
+	for _, name := range privateConfig {
+		closed = append(closed, filepath.Join(config, name))
+	}
+	return closed
+}
+
+// CanBeRule says if the rules of Claude Code can have a path.
+func CanBeRule(path string) bool { return canBeRule(path) }

@@ -1,0 +1,141 @@
+/** Made-up repairs: an agent that needs some seconds, and the changes that it would make. */
+
+import type {
+  CodingHelper,
+  CodingRepair,
+  CodingRepairChange,
+  CodingRepairFile,
+  CodingRepairRequest,
+  CodingSkillAdvice,
+} from '../../../api/coding';
+import { ApiError } from '../../../api/client';
+
+const words = (name: string) => name.replaceAll('-', ' ');
+const titleOf = (name: string) => words(name).replace(/^./, (letter) => letter.toUpperCase());
+
+/** The file of a made-up skill, before and after its repair. */
+function changeOf({ facts, files: [path], name }: CodingSkillAdvice): CodingRepairFile {
+  const file = (matter: string, step: string) =>
+    `---\nname: ${name}\n${matter}---\n\n# ${titleOf(name)}\n\n1. Look at what changed since the last time.\n2. ${step}\n3. Say in one paragraph what you did.\n`;
+  const [fact] = facts;
+  const about = `description: Use this for the task “${words(name)}”, before you open a pull request.\n`;
+  const own = { skill: name, path: path ?? `~/.claude/skills/${name}/SKILL.md`, saved: false };
+  if (fact.kind === 'no_description') {
+    const step = 'Go through the list below and correct what is wrong.';
+    return { ...own, before: file('', step), after: file(about, step) };
+  }
+  const [, gone = ''] = fact.says.match(/`([^`]+)`/) ?? [];
+  const now =
+    fact.kind === 'command_fails' ? 'npm run release:notes' : gone.replace(/^(\w+)\//, 'tools/$1/');
+  return {
+    ...own,
+    before: file(about, `Run \`${gone}\` and read what it says.`),
+    after: file(about, `Run \`${now}\` and read what it says.`),
+  };
+}
+
+const SAYS: Record<CodingRepairRequest['kind'], (count: number) => string> = {
+  no_description: (count) =>
+    count === 1
+      ? 'I read the skill and wrote one sentence that says when to use it.'
+      : `I read the ${count} skills and wrote one sentence for each that says when to use it.`,
+  command_fails: () =>
+    'package.json has no such script any more. The script “release:notes” does the same, so the skill names that one now. I did not run it.',
+  gone: () => 'The file was moved to the folder tools, so the skill names its new place now.',
+};
+
+export class SampleRepairs {
+  private readonly repairs: CodingRepair[] = [];
+  private helper?: CodingHelper;
+
+  constructor(
+    state: CodingHelper['state'] | undefined,
+    private readonly takesMs: number
+  ) {
+    if (state) {
+      this.helper = {
+        agent: 'claude_code',
+        state,
+        ...(state === 'ready' ? { pays: 'plan' } : {}),
+      };
+    }
+  }
+
+  helpers() {
+    return { helpers: this.helper ? [this.helper] : [] };
+  }
+
+  setKey(key: string) {
+    this.helper = key
+      ? {
+          agent: 'claude_code',
+          state: 'ready',
+          pays: 'api_key',
+          key_source: 'continua',
+          key_last4: key.slice(-4),
+        }
+      : { agent: 'claude_code', state: 'signed_out' };
+    return this.helpers();
+  }
+
+  /** The skills whose faults are gone. */
+  repaired(): Set<string> {
+    return new Set(
+      this.repairs.flatMap(({ files, state }) =>
+        state === 'saved' ? files.filter(({ saved }) => saved).map(({ skill }) => skill) : []
+      )
+    );
+  }
+
+  list(): CodingRepair[] {
+    return this.repairs.map((repair) => ({ ...this.now(repair), files: [] }));
+  }
+
+  get(id: string): CodingRepair {
+    const repair = this.repairs.find((one) => one.id === id);
+    if (!repair) throw new ApiError(404, 'coding_not_found', 'There is no such repair.');
+    return { ...this.now(repair) };
+  }
+
+  start(body: CodingRepairRequest, skills: readonly CodingSkillAdvice[]): CodingRepair {
+    const repair: CodingRepair = {
+      id: `repair-${this.repairs.length + 1}`,
+      kind: body.kind,
+      skills: body.skills,
+      agent: 'claude_code',
+      state: 'working',
+      started_at: new Date().toISOString(),
+      files: skills.map(changeOf),
+    };
+    this.repairs.unshift(repair);
+    return { ...repair, files: [] };
+  }
+
+  change(id: string, { action, skills }: CodingRepairChange): CodingRepair {
+    this.get(id);
+    const repair = this.repairs.find((one) => one.id === id)!;
+    const states = {
+      save: 'saved',
+      discard: 'discarded',
+      stop: 'stopped',
+      undo: 'undone',
+    } as const;
+    repair.state = states[action];
+    repair.decided_at = new Date().toISOString();
+    repair.files = repair.files.map((file) => ({
+      ...file,
+      saved: action === 'save' && (!skills || skills.includes(file.skill)),
+    }));
+    return { ...repair };
+  }
+
+  /** The agent is done after a while. */
+  private now(repair: CodingRepair): CodingRepair {
+    if (repair.state === 'working' && Date.now() - Date.parse(repair.started_at) >= this.takesMs) {
+      repair.state = 'ready';
+      repair.says = SAYS[repair.kind](repair.skills.length);
+      repair.ended_at = new Date().toISOString();
+    }
+    return repair.state === 'working' ? { ...repair, files: [] } : repair;
+  }
+}

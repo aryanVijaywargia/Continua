@@ -5350,8 +5350,13 @@ paths:
         deleted. `keep` changes no file and takes it out of the suggestions. `bring_back` undoes
         both. One that does not work stops no other one, and its result says why.
 
-        The ids come from `GET /api/coding/clean-up`. The server looks for them again in the files,
-        so a request can't name a file.
+        `switch_off_skills` is `switch_off` for skills by their names, also for those that sessions
+        use, such as after a test. `add_advice` writes the `change` of a claim or of a finding at
+        the end of the instruction file of its project, and records it as applied. `bring_back`
+        undoes these two as well.
+
+        The ids come from `GET /api/coding/clean-up` and the lists of skills, claims and findings.
+        The server looks for them again, so a request can't name a file or a text.
       tags: [Coding agents]
       requestBody:
         required: true
@@ -5555,6 +5560,198 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '409':
           $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/helpers:
+    get:
+      operationId: listCodingHelpers
+      summary: List the coding agents that can do work for the user
+      description: |
+        Asks each supported agent on this machine if it is signed in, with a command of its own.
+        Continua does not open the files that hold a sign-in. The answer is kept for a minute.
+      tags: [Coding agents]
+      responses:
+        '200':
+          description: The agents, also those that are not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingHelperList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/helpers/{agent}/key:
+    put:
+      operationId: setCodingHelperKey
+      summary: Store or delete the API key for an agent
+      description: |
+        The key goes to the OS keychain, or to a file that only the user can read where there is no
+        keychain. An agent gets it only when it is not signed in itself. Without
+        `CONTINUA_AUTH_TOKEN`, only this machine can change it.
+      tags: [Coding agents]
+      parameters:
+        - name: agent
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CodingAgentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingHelperKey'
+      responses:
+        '200':
+          description: The agents after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingHelperList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/CodingRemoteChange'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/repairs:
+    get:
+      operationId: listCodingRepairs
+      summary: List the repairs of skills
+      description: |
+        Those that run, wait for the user or were saved, and the others of the last day. The last
+        one comes first. `files` is empty here.
+      tags: [Coding agents]
+      responses:
+        '200':
+          description: The repairs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingRepairList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+    post:
+      operationId: startCodingRepair
+      summary: Let an agent repair skills
+      description: |
+        Starts the user's own coding agent once, in the background. It works in copies of the
+        skills and can read the projects that they belong to. It gets no shell, no network and no
+        MCP server, and it can't change the skills themselves: that needs `save` in
+        `PUT /api/coding/repairs/{id}`. The run uses a part of the limit of the user's plan, or
+        costs money with an API key.
+      tags: [Coding agents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingRepairRequest'
+      responses:
+        '202':
+          description: The repair, which has started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingRepair'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/CodingRemoteChange'
+        '409':
+          description: |
+            One of the skills is in a repair already (code `coding_repair_running`), no agent is
+            ready (code `coding_no_helper`), there is nothing to repair (code
+            `coding_nothing_to_repair`), or the user has not allowed to read sessions (code
+            `coding_consent_needed`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
+  /api/coding/repairs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getCodingRepair
+      summary: Show a repair with the changed files
+      tags: [Coding agents]
+      responses:
+        '200':
+          description: The repair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingRepair'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+    put:
+      operationId: changeCodingRepair
+      summary: Save, discard, stop or undo a repair
+      description: |
+        `save` writes the changed files of a repair that is `ready`, and keeps the text that was
+        there before. It changes nothing when one of the files is another one now. `undo` puts that
+        text back, unless somebody changed a file after that. `discard` is for a repair that is
+        `ready`, and `stop` for one that is `working`.
+      tags: [Coding agents]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CodingRepairChange'
+      responses:
+        '200':
+          description: The repair after it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingRepair'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/CodingRemoteChange'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          description: |
+            The repair is in another state (code `coding_repair_state`), a file was changed since
+            (code `coding_file_changed`), or the user has not allowed to read sessions (code
+            `coding_consent_needed`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
 
@@ -5792,6 +5989,15 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    CodingRemoteChange:
+      description: |
+        Only this machine can start an agent or change its files, or a client with
+        `CONTINUA_AUTH_TOKEN`. Code `remote_change`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
     CodingNotFound:
       description: Continua has no such session, step, request or finding
       content:
@@ -12868,14 +13074,15 @@ components:
       type: object
       description: |
         A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
-        when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+        when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
+        `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
       required: [id, kind, agent, name, says]
       properties:
         id:
           type: string
         kind:
           type: string
-          enum: [skill, mcp_server, plugin, rule]
+          enum: [skill, mcp_server, plugin, rule, advice]
         reason:
           type: string
           description: |
@@ -12904,10 +13111,166 @@ components:
         state:
           type: string
           enum: ['off', kept]
+        answers:
+          type: array
+          description: |
+            The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the
+            change they are open again
+          items:
+            type: string
         at:
           type: string
           format: date-time
           description: When the user decided
+
+    CodingHelperList:
+      type: object
+      required: [helpers]
+      properties:
+        helpers:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingHelper'
+
+    CodingHelper:
+      type: object
+      description: A coding agent on this machine that can do work for the user
+      required: [agent, state]
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        state:
+          type: string
+          enum: [ready, signed_out, missing]
+          description: |
+            - `ready`: it is signed in, or has an API key
+            - `signed_out`: it is installed and has neither
+            - `missing`: Continua does not find its program
+        pays:
+          type: string
+          enum: [plan, api_key, other]
+          description: |
+            What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or
+            `other` when the agent does not say it
+        key_source:
+          type: string
+          enum: [continua, agent]
+          description: Who has the API key. Only with `api_key`.
+        key_last4:
+          type: string
+          description: The end of the key that Continua has stored, also when the agent does not use it
+
+    CodingHelperKey:
+      type: object
+      required: [api_key]
+      properties:
+        api_key:
+          type: string
+          maxLength: 500
+          description: The key, or an empty text to delete the stored one
+
+    CodingRepairRequest:
+      type: object
+      required: [kind, skills]
+      properties:
+        kind:
+          type: string
+          enum: [gone, command_fails, no_description]
+          description: The fault that the user saw. The agent repairs the other faults of the skills too.
+        skills:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+
+    CodingRepairChange:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [save, discard, stop, undo]
+        skills:
+          type: array
+          description: With `save`, only the files of these skills. Absent for all of them.
+          minItems: 1
+          items:
+            type: string
+
+    CodingRepairList:
+      type: object
+      required: [repairs]
+      properties:
+        repairs:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingRepair'
+
+    CodingRepair:
+      type: object
+      required: [id, kind, skills, agent, state, started_at, files]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [gone, command_fails, no_description]
+        skills:
+          type: array
+          items:
+            type: string
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        state:
+          type: string
+          enum: [working, ready, saved, undone, discarded, stopped, failed]
+          description: |
+            - `working`: the agent works on it
+            - `ready`: it waits for the user, and nothing is changed so far
+            - `saved`: the files are changed
+            - `undone`: the files are as they were before
+            - `discarded`, `stopped`: the user did not want it
+            - `failed`: there is no change to save, and `says` or `problem` has the reason
+        says:
+          type: string
+          description: What the agent says about its work
+        problem:
+          type: string
+          description: Why it failed
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+          description: When the agent was done
+        decided_at:
+          type: string
+          format: date-time
+          description: When the user saved, discarded, stopped or undid it
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingRepairFile'
+
+    CodingRepairFile:
+      type: object
+      required: [skill, path, after, saved]
+      properties:
+        skill:
+          type: string
+        path:
+          type: string
+          description: Where the file is, from the home folder with `~`
+        before:
+          type: string
+          description: Absent for a new file
+        after:
+          type: string
+        saved:
+          type: boolean
+          description: False also for a file that the user left out
 
     CodingSetupRequest:
       type: object
@@ -12915,11 +13278,13 @@ components:
       properties:
         action:
           type: string
-          enum: [switch_off, keep, bring_back]
+          enum: [switch_off, keep, bring_back, switch_off_skills, add_advice]
         ids:
           type: array
           description: |
-            Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`
+            Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The
+            names of skills for `switch_off_skills`, and the ids of claims or findings for
+            `add_advice`.
           minItems: 1
           maxItems: 1000
           items:

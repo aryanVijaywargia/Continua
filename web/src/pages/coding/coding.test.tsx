@@ -3027,7 +3027,7 @@ describe('the other pages', () => {
 
     await act(() => router.navigate('/agents/skills/review-diff'));
     expect(await card('review-diff')).toHaveTextContent('You may not need this skill.');
-    expect(await card('review-diff')).toHaveTextContent('to a place where I can get it back');
+    expect(await card('review-diff')).toHaveTextContent('in all your projects');
     await user.click(screen.getByRole('button', { name: /^The test/ }));
     expect(page).toHaveTextContent('Before you delete a skill that you like');
     expect(page).toHaveTextContent('test review-diff --model claude-opus-5-6 --thorough');
@@ -3037,7 +3037,7 @@ describe('the other pages', () => {
     expect(await card('changelog')).toHaveTextContent('The skill was changed after its test');
     await act(() => router.navigate('/agents/skills/database-change'));
     expect(await card('database-change')).toHaveTextContent(
-      'Remove this skill.In the test, the results were worse with it.'
+      'Switch this skill off.In the test, the results were worse with it.'
     );
     await act(() => router.navigate('/agents/skills/go-tests'));
     expect(await card('go-tests')).toHaveTextContent('13 of at most 29 runs are done');
@@ -3129,7 +3129,7 @@ describe('the other pages', () => {
 
     await user.click(screen.getByRole('link', { name: 'release-notes' }));
     const card = await screen.findByRole('region', { name: 'The skill release-notes' });
-    expect(card).toHaveTextContent(/needs a repair.*command_fails.*It says gone.*Or remove it/);
+    expect(card).toHaveTextContent(/needs a repair.*command_fails.*It says gone.*Or do without it/);
     expect(card).toHaveTextContent('A test has started: 2 of');
 
     await act(() => router.navigate(PATHS.evals));
@@ -3565,6 +3565,162 @@ describe('the other pages', () => {
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete all sessions' })
     );
     expect(await screen.findByRole('button', { name: 'Read my sessions' })).toBeInTheDocument();
+  });
+});
+
+describe('the buttons that do it here', () => {
+  it('has a prompt without an agent, and repairs here after the person gave a key', async () => {
+    const api = createSampleApi({ helper: 'signed_out', repairMs: 0 });
+    const { user } = open(PATHS.skills, api);
+    const repairs = await screen.findByRole('region', { name: 'Repair' });
+    expect(within(repairs).getAllByRole('button', { name: /^Copy repair prompt/ })).not.toEqual([]);
+    expect(within(repairs).queryByRole('button', { name: /^Repair / })).not.toBeInTheDocument();
+    await user.click(await within(repairs).findByRole('button', { name: 'Do it here instead' }));
+    const dialog = screen.getByRole('dialog', { name: 'Let Claude Code do it here' });
+    expect(dialog).toHaveTextContent('Each run then costs money.');
+    await user.click(within(dialog).getByRole('button', { name: 'I signed in' }));
+    expect(await within(dialog).findByText('Not signed in yet.')).toBeVisible();
+    await user.type(within(dialog).getByLabelText('API key of Anthropic'), 'sk-ant-1234');
+    await user.click(within(dialog).getByRole('button', { name: 'Save the key' }));
+    await waitFor(() => expect(repairs).toHaveTextContent('It costs money with your API key.'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(within(repairs).getAllByRole('button', { name: /^Repair / })).not.toEqual([]);
+  });
+
+  it('shows the changes of a repair, saves what the person chose, and undoes it', async () => {
+    const api = createSampleApi({
+      helper: 'ready',
+      repairMs: 0,
+      manySkills: true,
+      fullSetup: true,
+    });
+    const changeRepair = vi.spyOn(api, 'changeRepair');
+    const { user } = open(PATHS.skills, api);
+    const repairs = await screen.findByRole('region', { name: 'Repair' });
+    await waitFor(() => expect(repairs).toHaveTextContent('It uses a part of your plan’s limit.'));
+    const [several] = within(repairs).getAllByRole('button', { name: /^Repair (both|all)/ });
+    await user.click(several);
+    const save = await screen.findByRole(
+      'button',
+      { name: /^Save \d+ repairs$/ },
+      { timeout: 4000 }
+    );
+    expect(repairs).toHaveTextContent('Nothing is changed before you save it.');
+    const [leave] = within(repairs).getAllByRole('checkbox');
+    await user.click(leave);
+    await user.click(save);
+    await waitFor(() => expect(changeRepair).toHaveBeenCalled());
+    const [id, { action, skills }] = changeRepair.mock.calls[0];
+    expect(action).toBe('save');
+    expect(skills!.length).toBeLessThan((await api.getRepair(id)).skills.length);
+    const notice = (await screen.findByText('Saved. New sessions use it.')).parentElement!;
+    expect(screen.getByRole('button', { name: /^Repaired here/ })).toBeInTheDocument();
+    await user.click(within(notice).getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Undone. It is as it was before.')).toBeVisible();
+    expect(changeRepair).toHaveBeenLastCalledWith(id, { action: 'undo' });
+    expect(screen.queryByRole('button', { name: /^Repaired here/ })).not.toBeInTheDocument();
+  });
+
+  it('says why an agent changed nothing, and can stop one', async () => {
+    const api = createSampleApi({ helper: 'ready' });
+    const { user } = open('/agents/skills/release-notes', api);
+    const card = within(await screen.findByRole('region', { name: 'The skill release-notes' }));
+    await user.click(await card.findByRole('button', { name: 'Repair it' }));
+    await user.click(await card.findByRole('button', { name: 'Stop' }));
+    expect(await card.findByRole('button', { name: 'Repair it' })).toBeVisible();
+    cleanup();
+
+    const listRepairs = api.listRepairs.bind(api);
+    api.listRepairs = async () => ({
+      repairs: (await listRepairs()).repairs.map((repair) => ({
+        ...repair,
+        state: 'failed' as const,
+        problem: 'Your plan is at its limit.',
+      })),
+    });
+    open('/agents/skills/release-notes', api);
+    const again = within(await screen.findByRole('region', { name: 'The skill release-notes' }));
+    expect(await again.findByText('Your plan is at its limit.')).toBeVisible();
+    expect(again.getByRole('button', { name: 'Try again' })).toBeVisible();
+    expect(again.getByRole('button', { name: 'Copy prompt' })).toBeVisible();
+  });
+
+  it('switches off a skill with no agent, and says what went wrong', async () => {
+    const api = createSampleApi({ manySkills: true });
+    const { user } = open('/agents/skills/review-diff', api);
+    const change = vi.spyOn(api, 'changeSetup');
+    change.mockResolvedValueOnce({
+      results: [{ id: 'x', done: false, problem: 'The file was changed.' }],
+    });
+    await user.click(await screen.findByRole('button', { name: 'Switch it off' }));
+    expect(await screen.findByText('The file was changed.')).toBeVisible();
+    change.mockResolvedValueOnce({
+      results: [
+        { id: 'review-diff', done: true, change: 'skill-review-diff' },
+        { id: 'review-diff', done: false, problem: 'It came with a plugin.' },
+      ],
+    });
+    await user.click(screen.getByRole('button', { name: 'Switch it off' }));
+    expect(await screen.findByText('Done in part. It came with a plugin.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Switch it off' }));
+    expect(await screen.findByText('review-diff is switched off.')).toBeVisible();
+    expect(change).toHaveBeenLastCalledWith({ action: 'switch_off_skills', ids: ['review-diff'] });
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Undone. It is as it was before.')).toBeVisible();
+  });
+
+  it('adds a sentence to CLAUDE.md, and has it once in what the person decided', async () => {
+    const api = createSampleApi();
+    const { router, user } = open(PATHS.suggestions, api);
+    const adds = () => screen.queryAllByRole('button', { name: /^Add it to / });
+    await screen.findAllByRole('button', { name: /^Details|^Show/ }).catch(() => undefined);
+    for (const row of screen.queryAllByRole('button', { expanded: false })) {
+      if (adds().length > 0) break;
+      await user.click(row);
+    }
+    await user.click(adds()[0]);
+    expect(await screen.findByText(/^Added to /)).toBeVisible();
+    await act(() => router.navigate(PATHS.done));
+    await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
+    const added = await screen.findByRole('region', { name: 'Added to your instructions' });
+    expect(within(added).getAllByRole('listitem')).toHaveLength(1);
+    const text = within(added)
+      .getByRole('button', { name: /^Undo: / })
+      .ariaLabel!.slice(6);
+    const others = screen.getByRole('region', { name: 'You made the change' });
+    expect(others).not.toHaveTextContent(text);
+    await user.click(within(added).getByRole('button', { name: /^Undo: / }));
+    await waitFor(() => expect(added).not.toBeInTheDocument());
+  });
+
+  it('shows a key that the agent does not use, and what stays after all is deleted', async () => {
+    const api = createSampleApi();
+    const { claims } = await api.listClaims({});
+    await api.changeSetup({ action: 'add_advice', ids: [claims.find(({ where }) => where)!.id] });
+    api.listHelpers = async () => ({
+      helpers: [{ agent: 'claude_code', state: 'ready', pays: 'plan', key_last4: '9876' }],
+    });
+    const { user } = open(PATHS.settings, api);
+    expect(await screen.findByText(/does not use the API key .* ends with 9876/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Delete the key' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Delete all sessions' }));
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent('What Continua repaired or added in your files stays')
+    );
+    expect(dialog).not.toHaveTextContent('You switched off');
+  });
+
+  it('has the agent in the settings, and deletes the key', async () => {
+    const api = createSampleApi({ helper: 'signed_out' });
+    await api.setHelperKey('claude_code', 'sk-ant-9876');
+    const { user } = open(PATHS.settings, api);
+    expect(await screen.findByText(/which ends with 9876/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Delete the key' }));
+    expect(await screen.findByText(/Claude Code is not signed in/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Set it up' }));
+    expect(screen.getByRole('dialog', { name: 'Let Claude Code do it here' })).toBeVisible();
   });
 });
 

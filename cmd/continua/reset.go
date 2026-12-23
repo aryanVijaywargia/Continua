@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/skillsuite"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
@@ -115,6 +116,9 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 			return err
 		}
 		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
+	}
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(cfg.Database.CodingFile()), coding.RepairsFolder)); err != nil {
+		return err
 	}
 	if err := tests.Forget(); err != nil {
 		return err

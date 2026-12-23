@@ -18,6 +18,7 @@ import { COLUMNS, Group, Problem, Row } from '../Row';
 import { useCodingView } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, AGENT_NOTES, plural } from '../words';
 import { AgentHealth } from './AgentHealth';
+import { HelperRow } from './HelperRow';
 import { Projects } from './Projects';
 import { StoredText } from './StoredText';
 
@@ -43,9 +44,10 @@ export function CodingSettingsPage() {
         </Group>
         <StoredText status={status} />
         <Group title="Changes that Continua may make">
+          <HelperRow />
           <Row
             title="Ask me first"
-            help="Continua writes a draft. You decide, and you make the change."
+            help="Continua changes a file only when you press a button for it. You can undo each change."
           >
             <State>In use</State>
           </Row>

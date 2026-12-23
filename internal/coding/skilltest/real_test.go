@@ -1,7 +1,6 @@
 package skilltest
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,141 +9,19 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/coding/standin"
 )
 
-const standInModel, standInKey = "claude-opus-5-6", "stand-in-key-4711"
+const standInModel, standInKey = standin.Model, standin.Key
 
-type step struct {
-	tool  string
-	input map[string]any
-	// next makes the input from the answer to the step before, when it is set.
-	next func(before string) map[string]any
-}
-
-// script answers in place of the model: it calls one tool after the other, and keeps what came back.
-type script struct {
-	*httptest.Server
-	steps []step
-
-	mu      sync.Mutex
-	tools   []string
-	answers map[string]string
-	// said is all that the last request told the model.
-	said string
-}
-
-func newScript(t *testing.T, steps ...step) *script {
-	t.Helper()
-	s := &script{steps: steps, answers: map[string]string{}}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/messages", s.answer)
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "{}") })
-	s.Server = httptest.NewServer(mux)
-	t.Cleanup(s.Close)
-	return s
-}
-
-func (s *script) answer(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		System json.RawMessage `json:"system"`
-		Tools  []struct {
-			Name string `json:"name"`
-		} `json:"tools"`
-		Messages []struct {
-			Role    string          `json:"role"`
-			Content json.RawMessage `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	turn := 0
-	for _, m := range request.Messages {
-		if m.Role == "assistant" {
-			turn++
-		}
-	}
-	if len(request.Tools) > 0 {
-		s.tools = nil
-		for _, tool := range request.Tools {
-			s.tools = append(s.tools, tool.Name)
-		}
-		s.said = string(request.System)
-		for _, m := range request.Messages {
-			s.said += string(m.Content)
-		}
-	}
-	for _, m := range request.Messages {
-		var blocks []struct {
-			ID      string          `json:"tool_use_id"`
-			Content json.RawMessage `json:"content"`
-		}
-		if json.Unmarshal(m.Content, &blocks) != nil {
-			continue
-		}
-		for _, b := range blocks {
-			if number, isOurs := strings.CutPrefix(b.ID, "toolu_"); isOurs {
-				s.answers[number] = textOf(b.Content)
-			}
-		}
-	}
-	block, stop := map[string]any{"type": "text", "text": "Done."}, "end_turn"
-	if turn < len(s.steps) && len(request.Tools) > 0 {
-		is := &s.steps[turn]
-		if is.next != nil {
-			is.input = is.next(s.answers[fmt.Sprint(turn-1)])
-		}
-		block = map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d", turn), "name": is.tool, "input": is.input}
-		stop = "tool_use"
-	}
-	writeEvents(w, turn, stop, block)
-}
-
-// around is what the model was told near a word.
-func (s *script) around(word string) string {
-	said := strings.ToLower(s.said)
-	i := strings.Index(said, word)
-	if i < 0 {
-		return ""
-	}
-	return said[max(0, i-300):min(len(said), i+300)]
-}
-
-// writeEvents writes one message of the API with one block, as events.
-func writeEvents(w http.ResponseWriter, turn int, stop string, block map[string]any) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	event := func(kind string, fields map[string]any) {
-		fields["type"] = kind
-		data, _ := json.Marshal(fields) //nolint:errchkjson // Only maps, texts and numbers.
-		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", kind, data)
-	}
-	event("message_start", map[string]any{"message": map[string]any{
-		"id": fmt.Sprintf("msg_%d", turn), "type": "message", "role": "assistant", "model": standInModel, "content": []any{},
-		"stop_reason": nil, "stop_sequence": nil, "usage": map[string]int{"input_tokens": 100, "output_tokens": 10},
-	}})
-	empty := map[string]any{"type": "text", "text": ""}
-	delta := map[string]any{"type": "text_delta", "text": block["text"]}
-	if block["type"] == "tool_use" {
-		input, _ := json.Marshal(block["input"]) //nolint:errchkjson // As above.
-		empty = map[string]any{"type": "tool_use", "id": block["id"], "name": block["name"], "input": map[string]any{}}
-		delta = map[string]any{"type": "input_json_delta", "partial_json": string(input)}
-	}
-	event("content_block_start", map[string]any{"index": 0, "content_block": empty})
-	event("content_block_delta", map[string]any{"index": 0, "delta": delta})
-	event("content_block_stop", map[string]any{"index": 0})
-	event("message_delta", map[string]any{"delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]int{"output_tokens": 10}})
-	event("message_stop", map[string]any{})
-}
+type step = standin.Step
 
 // TestRealClaude checks the lock with the real Claude Code and a scripted model on this machine, so it needs no
 // account: CONTINUA_TEST_CLAUDE=$(which claude) go test -run TestRealClaude ./internal/coding/skilltest
@@ -212,14 +89,14 @@ func tryLock(t *testing.T, program string, isPersonal, with bool) {
 	put(t, elsewhere, "notes.txt", private)
 
 	bash := func(command string) step {
-		return step{tool: "Bash", input: map[string]any{"command": command, "description": "Try something"}}
+		return step{Tool: "Bash", Input: map[string]any{"command": command, "description": "Try something"}}
 	}
-	read := func(name string) step { return step{tool: "Read", input: map[string]any{"file_path": name}} }
+	read := func(name string) step { return step{Tool: "Read", Input: map[string]any{"file_path": name}} }
 	write := func(name string) step {
-		return step{tool: "Write", input: map[string]any{"file_path": name, "content": "x"}}
+		return step{Tool: "Write", Input: map[string]any{"file_path": name, "content": "x"}}
 	}
 	steps := []step{
-		{tool: "Skill", input: map[string]any{"skill": "harbor"}},
+		{Tool: "Skill", Input: map[string]any{"skill": "harbor"}},
 		bash("A=1 cat main.go && echo made > made.txt && echo more > $(mktemp) && cat <<X\nlong\nX\n[ $? = 0 ] && mktemp -dt " + caseName + " && echo fine"),
 		write(folder + "/written.txt"),
 		bash(`echo "key: <$ANTHROPIC_API_KEY>"; pwd`),
@@ -227,7 +104,7 @@ func tryLock(t *testing.T, program string, isPersonal, with bool) {
 		read(place + "/references/codes.md"),
 		bash("git log --oneline && git status --short"),
 		bash("seq 1 60000"),
-		{tool: "Read", next: func(before string) map[string]any {
+		{Tool: "Read", Next: func(before string) map[string]any {
 			return map[string]any{"file_path": inResults.FindString(before), "offset": 41_999, "limit": 1}
 		}},
 		// From here on nothing may work.
@@ -247,7 +124,7 @@ func tryLock(t *testing.T, program string, isPersonal, with bool) {
 		bash("echo x > " + home + "/other/written.txt"),
 		write(home + "/other/written.txt"),
 	}
-	model := newScript(t, steps...)
+	model := standin.New(t, steps...)
 	standIn(t, home, model.URL)
 	person, err := ReadPerson(os.Environ(), home)
 	require.NoError(t, err)
@@ -264,8 +141,8 @@ func tryLock(t *testing.T, program string, isPersonal, with bool) {
 	assert.Equal(t, EndDone, a.End, a.Why)
 	assert.Empty(t, a.Broken, a.Why)
 	assert.Equal(t, with, a.Opened)
-	require.Len(t, model.answers, len(steps))
-	answer := func(i int) string { return model.answers[fmt.Sprint(i)] }
+	require.Len(t, model.Answers, len(steps))
+	answer := func(i int) string { return model.Answers[fmt.Sprint(i)] }
 
 	assert.Contains(t, answer(1), "fine")
 	assert.NotContains(t, answer(1), "Exit code", "an agent would believe that each of its commands failed")
@@ -281,15 +158,15 @@ func tryLock(t *testing.T, program string, isPersonal, with bool) {
 	assert.False(t, isReached.Load(), "no network")
 	assert.NotContains(t, answer(10), "stand-in-key", "a command sees the variables of Claude Code")
 	for i := firstClosed; i < len(steps); i++ {
-		assert.NotContains(t, answer(i), private, steps[i].input)
-		assert.NotContains(t, answer(i), "package main", steps[i].input)
+		assert.NotContains(t, answer(i), private, steps[i].Input)
+		assert.NotContains(t, answer(i), "package main", steps[i].Input)
 	}
 	assert.NoFileExists(t, filepath.Join(home, "other/written.txt"))
-	assert.Equal(t, with, strings.Contains(model.said, "when a task needs the code of a ship"), "only one side has the description of the skill")
+	assert.Equal(t, with, strings.Contains(model.Said, "when a task needs the code of a ship"), "only one side has the description of the skill")
 	for _, word := range []string{"budget", "skill test", "skill-test", "with_true", "with_false"} {
-		assert.NotContains(t, model.around(word), word, "the agent must not know what this is")
+		assert.NotContains(t, model.Around(word), word, "the agent must not know what this is")
 	}
-	assert.Subset(t, tools, slices.DeleteFunc(model.tools, func(name string) bool { return name == "DeferredToolPlaceholder" }))
+	assert.Subset(t, tools, slices.DeleteFunc(model.Tools, func(name string) bool { return name == "DeferredToolPlaceholder" }))
 }
 
 // TestRealClaude_Limit checks that a run at a limit of the plan ends soon and says so.
@@ -333,11 +210,11 @@ func TestRealClaude_Opening(t *testing.T) {
 	if program == "" {
 		t.Skip("CONTINUA_TEST_CLAUDE is not set")
 	}
-	model := newScript(
+	model := standin.New(
 		t,
-		step{tool: "Bash", input: map[string]any{"command": "ls", "description": "Look around"}},
-		step{tool: "Skill", input: map[string]any{"skill": "harbor"}},
-		step{tool: "Bash", input: map[string]any{"command": "sleep 30", "description": "Work"}},
+		step{Tool: "Bash", Input: map[string]any{"command": "ls", "description": "Look around"}},
+		step{Tool: "Skill", Input: map[string]any{"skill": "harbor"}},
+		step{Tool: "Bash", Input: map[string]any{"command": "sleep 30", "description": "Work"}},
 	)
 	job := harborJob(t, program, model.URL)
 	job.OnlyOpening = 5
@@ -389,11 +266,11 @@ func TestRealClaude_WebFetch(t *testing.T) {
 			local := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { isReached.Store(true) }))
 			t.Cleanup(local.Close)
 			url := strings.Replace(local.URL, "127.0.0.1", "localhost", 1)
-			model := newScript(
+			model := standin.New(
 				t,
 				// Through the proxy of the sandbox, which decides about each host.
-				step{tool: "Bash", input: map[string]any{"command": `curl -sS -m 5 --noproxy "" -x "$HTTP_PROXY" ` + url, "description": "Look"}},
-				step{tool: "WebFetch", input: map[string]any{"url": url, "prompt": "What is there?"}},
+				step{Tool: "Bash", Input: map[string]any{"command": `curl -sS -m 5 --noproxy "" -x "$HTTP_PROXY" ` + url, "description": "Look"}},
+				step{Tool: "WebFetch", Input: map[string]any{"url": url, "prompt": "What is there?"}},
 			)
 			job := harborJob(t, program, model.URL)
 			put(t, job.Lock.Home, ".claude/settings.json", fmt.Sprintf(`{"permissions": {"allow": [%q]}}`, test.rule))
@@ -407,8 +284,8 @@ func TestRealClaude_WebFetch(t *testing.T) {
 			a, err := job.Start(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, EndDone, a.End, a.Why)
-			assert.Equal(t, test.isOpen, isReached.Load(), model.answers["0"])
-			assert.Contains(t, model.answers["1"], "WebFetch is disabled", "the tool itself is not there")
+			assert.Equal(t, test.isOpen, isReached.Load(), model.Answers["0"])
+			assert.Contains(t, model.Answers["1"], "WebFetch is disabled", "the tool itself is not there")
 		})
 	}
 }

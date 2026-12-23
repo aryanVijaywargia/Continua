@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { CodingSetupRequest, CodingSetupResult } from '../../../api/coding';
+import type { CodingSetupResult } from '../../../api/coding';
 import { PATHS } from '../words';
-import type { SetupChange } from './useSetupChange';
+import type { SetupAction, SetupChange } from './useSetupChange';
 
-const RESULTS: Record<CodingSetupRequest['action'], (count: number) => ReactNode> = {
+const RESULTS: Record<SetupAction, (count: number) => ReactNode> = {
   switch_off: (count) =>
     `Switched off ${count}. New sessions start without ${count === 1 ? 'it' : 'them'}.`,
   keep: () => (
@@ -48,7 +48,7 @@ function Result({
   onUndo,
   results,
 }: {
-  action: CodingSetupRequest['action'];
+  action: SetupAction;
   onClose: () => void;
   onUndo: (ids: string[]) => void;
   results: readonly CodingSetupResult[];

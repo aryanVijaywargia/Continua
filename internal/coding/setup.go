@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -32,6 +33,8 @@ const (
 const (
 	KindRule   = "rule"
 	KindPlugin = "plugin"
+	// KindAdvice is for what Continua wrote into an instruction file. SetupOff is then for one that is there.
+	KindAdvice = "advice"
 )
 
 // SetupChange is a skill, an MCP server or a rule that the user switched off here, or keeps.
@@ -44,7 +47,8 @@ type SetupChange struct {
 	Name  string
 	// Project is the folder of the project that has it, or "" for the whole setup.
 	Project string
-	// Subject is the id of the habit that it answers, or "".
+	// Subject is the id of the habit that it answers, or "". An advice can answer several findings and habits,
+	// with a space between their ids.
 	Subject string
 	State   SetupState
 	// Edit is what was done, or nil when there is nothing to undo.
@@ -257,15 +261,14 @@ func (db *DB) BringBack(ctx context.Context, id string) error {
 	return db.answerHabit(ctx, change.Subject, DecisionOpen)
 }
 
-// answerHabit records the answer to the habit, so that it is no suggestion while the change is
+// answerHabit records the answer to what the change is about, so that it is no suggestion while the change is
 // made.
 func (db *DB) answerHabit(ctx context.Context, subject string, state DecisionState) error {
-	if subject == "" {
-		return nil
+	var errs []error
+	for _, id := range strings.Fields(subject) {
+		if err := db.Decide(ctx, []string{id}, &Decision{State: state}); !errors.Is(err, ErrNotFound) { // Else its sessions were deleted.
+			errs = append(errs, err)
+		}
 	}
-	err := db.Decide(ctx, []string{subject}, &Decision{State: state})
-	if errors.Is(err, ErrNotFound) {
-		return nil // Its sessions were deleted.
-	}
-	return err
+	return errors.Join(errs...)
 }

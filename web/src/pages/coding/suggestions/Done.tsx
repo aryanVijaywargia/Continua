@@ -89,15 +89,20 @@ function TakeBack({
   findings: readonly CodingFinding[];
   setup: SetupChange;
 }) {
-  const groups = useDecidedGroups(findings);
   const items = cleanUp.data?.done ?? [];
-  const off = items.filter(({ state }) => state === 'off');
+  const groups = useDecidedGroups(
+    findings,
+    items.flatMap(({ answers = [], state }) => (state === 'off' ? answers : []))
+  );
+  const added = items.filter(({ kind }) => kind === 'advice');
+  const off = items.filter(({ kind, state }) => state === 'off' && kind !== 'advice');
   const kept = items.filter(({ state }) => state === 'kept');
   if (groups.length + items.length === 0) return null;
   const bringBack = (id: string) => save('bring_back', [id]);
   return (
     <Fold title="What you decided" note="Take something back, or bring it back">
       <div className="space-y-5">
+        <Items action="Undo" items={added} title="Added to your instructions" onUndo={bringBack} />
         <Items action="Bring back" items={off} title="Switched off" onUndo={bringBack} />
         <Items action="Suggest it again" items={kept} title="You keep these" onUndo={bringBack} />
         <DecidedGroups groups={groups} />

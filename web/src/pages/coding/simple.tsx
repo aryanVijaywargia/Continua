@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { CopyButton } from '../../components/CopyButton';
-import { Dot, MAIN_ACTION, SECOND_ACTION, SectionTitle } from './kit';
+import { Dot, MAIN_ACTION, QUIET_ACTION, SECOND_ACTION, SectionTitle } from './kit';
 
 /** The answer of a page in one sentence, before everything else. */
 export function Answer({ children, more }: { children: ReactNode; more?: ReactNode }) {
@@ -93,11 +93,14 @@ export function Item({
 export function CopyForAgent({
   label = 'Copy prompt',
   main = false,
+  quiet = false,
   text,
   what,
 }: {
   label?: string;
   main?: boolean;
+  /** Beside a button that does the same here. */
+  quiet?: boolean;
   text: string;
   /** What it is about, for a screen reader with several of these buttons on a page. */
   what?: string;
@@ -115,7 +118,11 @@ export function CopyForAgent({
       }
       successLabel="Copied"
       errorLabel="Could not copy"
-      className={`min-w-[112px] ${main ? MAIN_ACTION : SECOND_ACTION}`}
+      className={
+        quiet
+          ? `min-w-[92px] justify-center ${QUIET_ACTION}`
+          : `min-w-[112px] ${main ? MAIN_ACTION : SECOND_ACTION}`
+      }
     />
   );
 }
