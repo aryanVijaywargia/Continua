@@ -24,6 +24,8 @@ type Copied struct {
 	// of the project. Show them to the person: a task that needs one fails on both sides. The skill that was left
 	// out on purpose is not in it.
 	LeftOut []string
+	// Cleaned are files with code in which an x is in the place of each key.
+	Cleaned []string
 }
 
 // setup is what the agent of the person reads in a project, also when Git ignores it.
@@ -62,7 +64,7 @@ func Copy(ctx context.Context, project, folder, without string) (*Copied, error)
 		})) {
 			continue
 		}
-		isThere, err := copyFile(project, folder, name, without)
+		isThere, isCleaned, err := copyFile(project, folder, name, without)
 		if err != nil {
 			return nil, fmt.Errorf("copy %s: %w", name, err)
 		}
@@ -70,6 +72,9 @@ func Copy(ctx context.Context, project, folder, without string) (*Copied, error)
 			done.Files++
 		} else {
 			done.LeftOut = append(done.LeftOut, name)
+		}
+		if isCleaned {
+			done.Cleaned = append(done.Cleaned, name)
 		}
 	}
 	if without != "" {
@@ -165,57 +170,86 @@ func isOfSkill(name, skill string) bool {
 }
 
 var (
+	// signIns are the names of files with a password or a key, in a project and in its packages alike.
+	signIns = `\.env(\..*|rc(\..*)?)?|\.?npmrc|pip\.(conf|ini)|\.condarc|[._]netrc|\.pypirc|\.git-credentials|\.pgpass|auth\.json|` +
+		`settings\.local\.json|\.mcp\.json|id_(rsa|dsa|ecdsa|ed25519)[^/]*|kubeconfig[^/]*|\.?htpasswd|[^/]*\.(p12|pfx|keystore|jks|kdbx|tfvars|tfstate(\.backup)?)`
 	// secretName is for files that hold a password or a key by their name. An example of one does not.
-	secretName = regexp.MustCompile(`(?i)(^|/)(\.env(\..*|rc(\..*)?|s/.*)?|[^/]*\.env(\.local)?|\.npmrc|\.netrc|\.pypirc|\.git-credentials|\.pgpass|\.docker/config\.json|(auth|tokens?)\.json|\.aws/.*|\.kube/.*|` +
-		`settings\.local\.json|\.mcp\.json|id_(rsa|dsa|ecdsa|ed25519)[^/]*|kubeconfig[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks|kdbx|tfvars|tfstate|tfstate\.backup)|` +
-		`[^/]*(credentials?|secrets?|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|txt)|htpasswd|\.htpasswd)$`)
+	secretName = regexp.MustCompile(`(?i)(^|/)(` + signIns + `|\.envs/.*|[^/]*\.env(\.local)?|\.docker/config\.json|tokens?\.json|\.aws/.*|\.kube/.*|[^/]*\.(pem|key)|` +
+		`[^/]*(credentials?|secrets?|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|txt))$`)
 	example = regexp.MustCompile(`(?i)\.(example|sample|template|dist)$`)
-	// secretText is for the forms of common keys, in a file of any name.
-	secretText = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{40}|` +
-		`\bsk-ant-[\w-]{30}|\bxox[abpr]-[\w-]{20}|\bglpat-[\w-]{20}`)
+	// tokenForms are the forms of common keys, in a file of any name. The last one is a JWT.
+	tokenForms = `AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{40,}|` +
+		`sk-(ant|proj|svcacct|admin|or-v1)-[\w-]{20,}|sk-[A-Za-z0-9]{32,}|[sr]k_live_\w{20,}|xox[abpr]-[\w-]{20,}|glpat-[\w-]{20,}|` +
+		`npm_[A-Za-z0-9]{36,}|hf_[A-Za-z0-9]{30,}|pypi-[\w-]{50,}|AIza[\w-]{35}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{16,}`
 )
 
-func hasSecretName(name string) bool {
-	return secretName.MatchString(name) && !example.MatchString(name)
+// npmAuth is how Yarn has a token in its settings. In code it can be a name.
+var npmAuth = regexp.MustCompile(`npmAuth(Token|Ident)["']?\s*:\s*["']?[\w+/=.-]{8,}`)
+
+// isCodeAbout is for code whose name begins like the one of a key, such as kubeconfig.go.
+func isCodeAbout(name string) bool {
+	name = strings.ToLower(filepath.Base(name))
+	return (strings.HasPrefix(name, "id_") || strings.HasPrefix(name, "kubeconfig")) && code.MatchString(name)
 }
 
-// copyFile copies one file. It is false for a file that stays out.
-func copyFile(project, folder, name, without string) (bool, error) {
+func hasSecretName(name string) bool {
+	return secretName.MatchString(name) && !example.MatchString(name) && (!isCodeAbout(name) || strings.Contains(name, ".envs/"))
+}
+
+// copyFile copies one file. isThere is false for a file that stays out, and isCleaned for one without keys.
+func copyFile(project, folder, name, without string) (isThere, isCleaned bool, err error) {
 	from, to := filepath.Join(project, filepath.FromSlash(name)), filepath.Join(folder, filepath.FromSlash(name))
 	info, err := os.Lstat(from)
 	if errors.Is(err, fs.ErrNotExist) {
-		return true, nil // Deleted, but not in a commit yet.
+		return true, false, nil // Deleted, but not in a commit yet.
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	if hasSecretName(name) || info.IsDir() { // Git lists a folder for a repository in the repository.
-		return false, nil
+	if hasSecretName(name) || compiled.MatchString(name) || info.IsDir() { // Git lists a folder for a repository in the repository.
+		return false, false, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return copyLink(project, from, to, without)
+		isThere, err := copyLink(project, from, to, without)
+		return isThere, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return false, nil
+		return false, false, nil
 	}
 	source, err := os.Open(from) //nolint:gosec // G304: a file that Git lists in the project of the person.
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer func() { _ = source.Close() }()
-	start, err := io.ReadAll(io.LimitReader(source, 1<<20)) // A key is in a small file or at the top of one.
-	if err != nil || secretText.Match(start) {
-		return false, err
+	most := int64(1 << 20) // A key is in a small file or at the top of one.
+	if packed.MatchString(name) {
+		most = mostRead // An archive has its list at the end.
 	}
+	start, err := io.ReadAll(io.LimitReader(source, most))
+	if err != nil {
+		return false, false, err
+	}
+	if (isProgram(start) || packed.MatchString(name)) && hasKeyInside(start) {
+		return false, false, nil
+	}
+	isCode := code.MatchString(name)
+	cleaned := withoutTokens(start)
+	if isCode { // Code with a made-up key for a test is code that the rest needs.
+		cleaned = withoutKeys(cleaned)
+	}
+	if !isCode && (bytes.Contains(start, privateKey) || npmAuth.Match(start) || !bytes.Equal(cleaned, start)) || wholeKey.Match(cleaned) {
+		return false, false, nil
+	}
+	isCleaned = !bytes.Equal(cleaned, start)
 	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()|0o600) //nolint:gosec // G304: in the new folder.
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	_, err = io.Copy(target, io.MultiReader(bytes.NewReader(start), source))
-	return true, errors.Join(err, target.Close())
+	_, err = io.Copy(target, io.MultiReader(bytes.NewReader(cleaned), source))
+	return true, isCleaned, errors.Join(err, target.Close())
 }
 
 // copyLink copies a link inside of the project. One that leads out would be a door in the lock.

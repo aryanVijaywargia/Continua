@@ -144,6 +144,9 @@ func (j *Job) variables(temp string) ([]string, error) {
 	variables, first := environment(os.Environ(), temp), []string{}
 	if s := j.Lock.Supplies; s != nil {
 		variables, first = append(variables, s.Variables...), append(first, s.Programs...)
+		if len(s.pythons) > 0 { // The runs can't write beside its library, and would compile it at each start.
+			variables = append(variables, "PYTHONPYCACHEPREFIX="+temp+"/python")
+		}
 	}
 	if needsMktemp {
 		programs := filepath.Join(temp, "bin")

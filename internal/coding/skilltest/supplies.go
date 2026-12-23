@@ -1,11 +1,14 @@
 package skilltest
 
 import (
+	"archive/zip"
 	"bytes"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/version"
@@ -14,9 +17,11 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	slashed "path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,7 +51,12 @@ type Supplies struct {
 	// did not see the skill.
 	Known []string
 
+	// Private are packages that did not come from a public server, as far as their files say it.
+	Private []string
+
 	project, folder string
+	// pythons has the place in the supplies for each program of Python that has one.
+	pythons map[string]string
 }
 
 // askTime is how long a program may take to say where it is.
@@ -56,7 +66,7 @@ const askTime = 20 * time.Second
 // one for the packages, which is for all runs. skill is the text of the skill, and what has it stays out: the side
 // without the skill must not find it in a package. What can't be read is missing for both sides, which is fair.
 func Supply(ctx context.Context, project, copied, home, folder, name, skill string) (*Supplies, error) {
-	s := &Supplies{project: project, folder: folder}
+	s := &Supplies{project: project, folder: folder, pythons: map[string]string{}}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return nil, fmt.Errorf("make the folder of the packages: %w", err)
 	}
@@ -77,10 +87,12 @@ func Supply(ctx context.Context, project, copied, home, folder, name, skill stri
 		}
 	}
 	if len(has["package.json"]) > 0 {
-		s.addNode(ctx, home)
+		s.addNode(ctx, home, has)
 	}
 	if len(has["pyproject.toml"])+len(has["setup.py"])+len(has["requirements.txt"]) > 0 {
-		s.addPython(ctx, home)
+		if err := s.addPython(ctx, home, name, skill); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -122,6 +134,9 @@ var partsOfGo = []string{"bin/go", "bin/gofmt", "pkg/tool", "pkg/include", "src"
 // goLines are the lines of a go.mod that choose the version of Go.
 var goLines = regexp.MustCompile(`(?m)^(go|toolchain)\s.*$`)
 
+// goLine has the oldest Go that can build a module.
+var goLine = regexp.MustCompile(`(?m)^go\s+([\w.]+)`)
+
 // findGo asks for the Go of each module of the project, and returns the newest: the runs have only one, and a newer Go
 // builds the code of an older one.
 func (s *Supplies) findGo(ctx context.Context, copied string, files []string) (modules, root string, err error) {
@@ -136,6 +151,10 @@ func (s *Supplies) findGo(ctx context.Context, copied string, files []string) (m
 			return "", "", err
 		}
 		lines := string(bytes.Join(goLines.FindAll(text, -1), []byte("\n")))
+		wanted := ""
+		if line := goLine.FindStringSubmatch(lines); line != nil {
+			wanted = "go" + line[1]
+		}
 		if asked[lines] || slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "testdata") {
 			continue
 		}
@@ -146,6 +165,10 @@ func (s *Supplies) findGo(ctx context.Context, copied string, files []string) (m
 			continue
 		}
 		number, _, _ := strings.Cut(said[2], " ") // Its experiments come after it.
+		if version.Compare(number, wanted) < 0 {  // Go could not load the one that the file asks for.
+			without = append(without, filepath.ToSlash(name))
+			continue
+		}
 		if root == "" || version.Compare(number, newest) > 0 {
 			modules, root, newest = said[0], said[1], number
 		}
@@ -173,6 +196,7 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		return err
 	}
+	private := ask(ctx, s.project, "go", "env", "GOPRIVATE", "GONOPROXY", "GONOSUMDB")
 	sums := slices.Concat(has["go.sum"], has["go.work.sum"])
 	for _, work := range has["go.work"] {
 		name, err := filepath.Rel(copied, work+".sum")
@@ -192,23 +216,95 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if line[3] == "" && isPrivateModule(private, line[1]) {
+				if _, err := os.Lstat(filepath.Join(modules, filepath.FromSlash(escaped(line[1])+"@"+escaped(line[2])))); err == nil {
+					s.notePrivate(line[1])
+				}
+			}
 			if err := supplyModule(ctx, modules, to, line[1], line[2], line[4], line[3] == ""); err != nil {
 				s.Missing = append(s.Missing, fmt.Sprintf("the module %s %s: %v", line[1], line[2], err))
 			}
 		}
 	}
-	cleaned, err := clean(ctx, to, name, skill)
-	if err != nil {
-		return err
-	}
-	s.Known = append(s.Known, cleaned.known...)
-	s.miss(cleaned.skill, ofSkill)
-	s.Open, s.About = append(s.Open, to), append(s.About, "the modules in go.sum that Go has on this computer")
+	s.Variables = append(s.Variables, "GOMODCACHE="+to, "GOTOOLCHAIN=local")
 	// The version that the project asks for is running already, and in the runs Go could not check another one.
 	s.Programs = append(s.Programs, filepath.Join(root, "bin"))
-	s.Variables = append(s.Variables, "GOMODCACHE="+to, "GOTOOLCHAIN=local")
+	cleaned, err := clean(ctx, to, name, skill)
+	if err != nil {
+		s.Missing = append(s.Missing, fmt.Sprintf("the modules of Go: %v", err))
+		return errors.Join(ctx.Err(), takeAway(to))
+	}
+	all := len(cleaned.secret)
+	cleaned.secret = slices.DeleteFunc(cleaned.secret, func(file string) bool {
+		return !slices.ContainsFunc(s.Private, func(module string) bool { return strings.HasPrefix(file, escaped(module)+"@") })
+	})
+	if n := all - len(cleaned.secret); n > 0 { // Their tests have many, and nobody misses them.
+		s.Missing = append(s.Missing, fmt.Sprintf("%d files in other modules of Go: %s", n, canHaveKey))
+	}
+	s.note("", cleaned)
+	s.Open, s.About = append(s.Open, to), append(s.About, "the modules in go.sum that Go has on this computer")
 	return nil
 }
+
+// isPrivateModule says if one of the patterns of the person, as in GOPRIVATE, has the module or a folder above it.
+func isPrivateModule(patterns, module string) bool {
+	parts := strings.Split(module, "/")
+	return slices.ContainsFunc(strings.FieldsFunc(patterns, func(r rune) bool { return r == ',' || r == '\n' }), func(pattern string) bool {
+		pattern = strings.TrimSuffix(pattern, "/")
+		n := strings.Count(pattern, "/") + 1
+		if pattern == "" || n > len(parts) {
+			return false
+		}
+		is, err := slashed.Match(pattern, strings.Join(parts[:n], "/"))
+		return err == nil && is
+	})
+}
+
+func (s *Supplies) notePrivate(name string) {
+	if !slices.Contains(s.Private, name) {
+		s.Private = append(s.Private, name)
+	}
+}
+
+// publicPackages are the servers of packages for all.
+var publicPackages = regexp.MustCompile(`^https?://(registry\.npmjs\.org|npm\.jsr\.io|registry\.yarnpkg\.com|files\.pythonhosted\.org|pypi\.org)/`)
+
+// findPrivate looks in the files of the package managers for packages from another server. npm names it for each package,
+// pnpm for a group, and Python only for one that has an address of its own. What they do not say, nobody knows here.
+func (s *Supplies) findPrivate(folder string) {
+	isOther := func(address string) bool {
+		return strings.Contains(address, "://") && !strings.HasPrefix(address, "file:") && !publicPackages.MatchString(address)
+	}
+	var npm struct {
+		Packages map[string]struct{ Resolved string }
+	}
+	if text, err := os.ReadFile(filepath.Join(folder, ".package-lock.json")); err == nil && json.Unmarshal(text, &npm) == nil { //nolint:gosec // G304: in the copy.
+		for _, name := range slices.Sorted(maps.Keys(npm.Packages)) {
+			if isOther(npm.Packages[name].Resolved) {
+				parts := strings.Split(name, "node_modules/")
+				s.notePrivate(parts[len(parts)-1])
+			}
+		}
+	}
+	if text, err := os.ReadFile(filepath.Join(folder, ".modules.yaml")); err == nil { //nolint:gosec // G304: in the copy.
+		for _, line := range registryOfPnpm.FindAllSubmatch(text, -1) {
+			if isOther(string(line[2])) {
+				s.notePrivate(map[bool]string{true: "all from " + string(line[2]), false: string(line[1]) + "/*"}[string(line[1]) == "default"])
+			}
+		}
+	}
+	abouts, _ := filepath.Glob(filepath.Join(folder, "lib", "python3*", "site-packages", "*.dist-info", "direct_url.json")) // The pattern is a good one.
+	for _, about := range abouts {
+		var is struct{ URL string }
+		if text, err := os.ReadFile(about); err == nil && json.Unmarshal(text, &is) == nil && isOther(is.URL) { //nolint:gosec // G304: in the copy.
+			name, _, _ := strings.Cut(filepath.Base(filepath.Dir(about)), "-")
+			s.notePrivate(name)
+		}
+	}
+}
+
+// registryOfPnpm is a line below "registries" in its .modules.yaml, which is YAML or JSON.
+var registryOfPnpm = regexp.MustCompile(`(?m)^\s+["']?(default|@[\w.-]+)["']?:\s+["']?(https?://[^\s"',]+)`)
 
 // supplyModule gives the runs one module, or only its go.mod. Its hash must be the one of the project: a file with
 // only the right name could open a private module of another project.
@@ -260,21 +356,27 @@ func escaped(name string) string {
 	return text.String()
 }
 
-// addNode opens the node of the person when it is in the home folder, as with nvm. Of the packages that it has for all
-// projects only the package managers are open, because the others can be private.
-func (s *Supplies) addNode(ctx context.Context, home string) {
+// managers are the programs that load packages for Node.
+var managers = []string{"npm", "corepack", "pnpm", "yarn"}
+
+// lockOf are the files of the projects that use them.
+var lockOf = map[string]string{"npm": "package-lock.json", "pnpm": "pnpm-lock.yaml", "yarn": "yarn.lock"}
+
+// addNode opens the node of the person when it is in the home folder, as with nvm. Of the programs and the packages that
+// it has for all projects only the package managers are open, because the others can be private.
+func (s *Supplies) addNode(ctx context.Context, home string, has map[string][]string) {
 	program := ask(ctx, s.project, "node", "-p", "process.execPath")
 	if !filepath.IsAbs(program) {
 		return
 	}
-	bin, managers := filepath.Dir(program), []string{"npm", "corepack", "pnpm", "yarn"}
+	bin := filepath.Dir(program)
 	root := filepath.Dir(bin)
-	folders := []string{bin, filepath.Join(root, "include")}
-	if slices.Contains(ownPrograms(home), bin) { // The other programs there are none of its business.
-		folders = []string{program}
-		for _, name := range append(managers, "npx", "pnpx") {
-			folders = append(folders, filepath.Join(bin, name))
-		}
+	folders := []string{program}
+	for _, name := range append(slices.Clone(managers), "npx", "pnpx", "yarnpkg") {
+		folders = append(folders, filepath.Join(bin, name))
+	}
+	if !slices.Contains(ownPrograms(home), bin) {
+		folders = append(folders, filepath.Join(root, "include"))
 	}
 	for _, manager := range managers {
 		folders = append(folders, filepath.Join(root, "lib", "node_modules", manager))
@@ -282,50 +384,229 @@ func (s *Supplies) addNode(ctx context.Context, home string) {
 	if s.openRoot(home, root, folders...) {
 		s.Programs = append(s.Programs, bin)
 	}
+	for _, manager := range managers { // It can be of another Node, or have a place of its own.
+		place := filepath.Join(bin, manager)
+		if _, err := os.Stat(place); err != nil {
+			if place, err = exec.LookPath(manager); err != nil || !filepath.IsAbs(place) {
+				continue
+			}
+		}
+		program, err := filepath.EvalSymlinks(place)
+		if err != nil || !isIn(home, program) {
+			continue
+		}
+		if startsAnother(program) {
+			_, err := os.Stat(filepath.Join(root, "lib", "node_modules", manager)) // Then this is what it starts.
+			if err != nil && len(has[lockOf[manager]]) > 0 {
+				s.Missing = append(s.Missing, manager+": "+place+" only starts a program at another place")
+			}
+			continue
+		}
+		s.openRoot(home, place, place, packageOf(program))
+	}
 	// Where corepack has the package managers that it loaded.
 	s.openIn(home, filepath.Join(cmp.Or(os.Getenv("XDG_CACHE_HOME"), filepath.Join(home, ".cache")), "node", "corepack", "v1"))
 }
 
-// addPython opens the python that the packages of the project use, or else the one on the PATH, without the packages
-// that it has for all projects.
-func (s *Supplies) addPython(ctx context.Context, home string) {
-	programs := []string{}
+// startsAnother is for the small programs that asdf, Volta and pnpm have in the place of a package manager.
+func startsAnother(program string) bool {
+	if filepath.Base(program) == "volta-shim" {
+		return true
+	}
+	file, err := os.Open(program) //nolint:gosec // G304: a program of the person.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	start := make([]byte, 100)
+	n, _ := io.ReadFull(file, start) // A shorter one is fine.
+	line, _, _ := bytes.Cut(start[:n], []byte("\n"))
+	return bytes.HasPrefix(line, []byte("#!")) && bytes.HasSuffix(bytes.TrimSpace(line), []byte("sh"))
+}
+
+// packageOf is the folder of the Node package that a file is in, or the file itself.
+func packageOf(file string) string {
+	for folder := file; filepath.Dir(folder) != folder; folder = filepath.Dir(folder) {
+		parent := filepath.Dir(folder)
+		if strings.HasPrefix(filepath.Base(parent), "@") {
+			parent = filepath.Dir(parent)
+		}
+		if filepath.Base(parent) == "node_modules" {
+			return folder
+		}
+	}
+	return file
+}
+
+// partsOfPython are what a folder of Python has besides its library. Other programs can be in the same folder, as with conda.
+var (
+	partsOfPython   = []string{"include/python*", "lib/lib*.dylib", "lib/lib*.so*"}
+	programOfPython = regexp.MustCompile(`^python(\d+(\.\d+)?t?)?(-config)?$`)
+	// partsForAll are the packages that each Python has.
+	partsForAll = []string{"pip", "setuptools"}
+)
+
+// addPython gives the runs the python that the packages of the project use, or else the one on the PATH, without the
+// packages that it has for all projects. Python lists the folder of its library, and one that is only open in parts can't
+// be listed on a Mac, so the runs get a copy.
+func (s *Supplies) addPython(ctx context.Context, home, name, skill string) error {
+	programs, withOthers := []string{}, false
 	for _, folder := range s.Packages {
+		if about, err := os.ReadFile(filepath.Join(s.at(folder), "pyvenv.cfg")); err == nil && withSystem.Match(about) { //nolint:gosec // G304: in the copy.
+			withOthers = true
+		}
 		if program, _ := pythonOf(filepath.Join(s.project, filepath.FromSlash(folder))); program != "" && !slices.Contains(programs, program) {
 			programs = append(programs, program)
 		}
 	}
 	if len(programs) == 0 {
+		withOthers = true
 		programs = append(programs, ask(ctx, s.project, "python3", "-I", "-S", "-c", "import os, sys; print(os.path.realpath(sys.executable))"))
 	}
-	for _, program := range programs {
-		root := filepath.Dir(filepath.Dir(program))
-		// The parts of Python by their names, because other programs can be in the same folder.
-		folders := []string{}
-		for _, name := range []string{"bin/python*", "include/python*", "lib/lib*.dylib", "lib/lib*.so*"} {
-			found, _ := filepath.Glob(filepath.Join(root, filepath.FromSlash(name))) // The pattern is a good one.
-			folders = append(folders, found...)
-		}
-		libraries, _ := filepath.Glob(filepath.Join(root, "lib", "python3*", "os.py"))
-		if !filepath.IsAbs(program) || len(libraries) == 0 {
-			continue
-		}
-		for _, library := range libraries {
-			library = filepath.Dir(library)
-			parts, _ := os.ReadDir(library)
-			for _, part := range parts {
-				if part.Name() != "site-packages" {
-					folders = append(folders, filepath.Join(library, part.Name()))
-				}
-			}
-			for _, name := range []string{"pip", "setuptools"} {
-				folders = append(folders, filepath.Join(library, "site-packages", name))
-			}
-		}
-		if s.openRoot(home, root, folders...) {
-			s.Programs = append(s.Programs, filepath.Join(root, "bin"))
+	if withOthers {
+		for _, place := range []string{".local/lib/python3*/site-packages", "Library/Python/3*/lib/python/site-packages"} {
+			s.missOthers(filepath.Join(home, filepath.FromSlash(place)))
 		}
 	}
+	for i, program := range programs {
+		if !filepath.IsAbs(program) || !isIn(home, program) { // Any other place is open already.
+			continue
+		}
+		root := filepath.Dir(filepath.Dir(program))
+		if strings.Contains(root, ".framework/") { // Such a Python looks for itself in its first place.
+			s.Missing = append(s.Missing, "Python: it is a framework in the home folder, "+root)
+			continue
+		}
+		to := filepath.Join(s.folder, "python", strconv.Itoa(i+1))
+		isThere, err := copyPython(ctx, root, to)
+		if err == nil && !isThere {
+			err = errors.New("its library is not where Python has it")
+		}
+		cleaned := &contents{}
+		if err == nil {
+			cleaned, err = clean(ctx, to, name, skill)
+		}
+		if err != nil {
+			s.Missing = append(s.Missing, fmt.Sprintf("Python, %s: %v", root, err))
+			if err := errors.Join(ctx.Err(), takeAway(to)); err != nil {
+				return err
+			}
+			continue
+		}
+		s.note("", cleaned)
+		if withOthers {
+			s.missOthers(filepath.Join(root, "lib", "python3*", "site-packages"))
+		}
+		libraries, _ := filepath.Glob(filepath.Join(root, "lib", "libpython*")) // The pattern is a good one.
+		s.openIn(home, libraries...)                                            // The program can name it by its first place.
+		bin := filepath.Join(to, "bin")
+		s.pythons[program] = filepath.Join(bin, filepath.Base(program))
+		s.Open, s.About, s.Programs = append(s.Open, to), append(s.About, root), append(s.Programs, bin)
+	}
+	return nil
+}
+
+// withSystem is in the pyvenv.cfg of packages that also use those of the Python itself.
+var withSystem = regexp.MustCompile(`(?mi)^include-system-site-packages\s*=\s*true`)
+
+// missOthers notes the folders of Python packages, given by a pattern, that have more than each Python has.
+func (s *Supplies) missOthers(pattern string) {
+	folders, _ := filepath.Glob(pattern) // The pattern is a good one.
+	for _, folder := range folders {
+		abouts, _ := filepath.Glob(filepath.Join(folder, "*.dist-info"))
+		if slices.ContainsFunc(abouts, func(about string) bool {
+			name, _, _ := strings.Cut(filepath.Base(about), "-")
+			return !slices.Contains(append([]string{"wheel"}, partsForAll...), name)
+		}) {
+			s.Missing = append(s.Missing, "the Python packages in "+folder+": they can be of all your projects. Those in a .venv of the project would be there")
+		}
+	}
+}
+
+// copyPython makes a folder with the parts of a Python. It is false for a folder that has none.
+func copyPython(ctx context.Context, root, to string) (isThere bool, err error) {
+	libraries, err := filepath.Glob(filepath.Join(root, "lib", "python3*", "os.py"))
+	if err != nil || len(libraries) == 0 {
+		return false, err
+	}
+	places := []string{}
+	for _, part := range partsOfPython {
+		found, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(part)))
+		if err != nil {
+			return false, err
+		}
+		places = append(places, found...)
+	}
+	add := func(folder string, wants func(name string) bool) error {
+		entries, err := os.ReadDir(folder)
+		for _, entry := range entries {
+			if wants(entry.Name()) {
+				places = append(places, filepath.Join(folder, entry.Name()))
+			}
+		}
+		return err
+	}
+	if err := add(filepath.Join(root, "bin"), programOfPython.MatchString); err != nil {
+		return false, err
+	}
+	for _, library := range libraries {
+		library = filepath.Dir(library)
+		if err := add(library, func(name string) bool { return name != "site-packages" && name != "dist-packages" }); err != nil {
+			return false, err
+		}
+		for _, name := range partsForAll {
+			places = append(places, filepath.Join(library, "site-packages", name))
+		}
+	}
+	for _, place := range places {
+		name, err := filepath.Rel(root, place)
+		if err != nil {
+			return false, err
+		}
+		if err := supply(ctx, place, filepath.Join(to, name)); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+// ownActivate takes the place of the files that put Python packages first on the PATH. People write their keys into
+// those. The names of other shells go away.
+const ownActivate = `# Use it with "source".
+VIRTUAL_ENV=%s
+export VIRTUAL_ENV
+_OLD_VIRTUAL_PATH="$PATH"
+PATH="$VIRTUAL_ENV/bin:$PATH"
+export PATH
+unset PYTHONHOME
+deactivate () {
+	PATH="$_OLD_VIRTUAL_PATH"
+	export PATH
+	unset VIRTUAL_ENV _OLD_VIRTUAL_PATH
+	unset -f deactivate
+}
+`
+
+var activates = regexp.MustCompile(`(?i)^(activate.*|(pre|post)(de)?activate.*)$`)
+
+// withoutActivate takes these files out of a copy of Python packages. movePython writes a plain one.
+func withoutActivate(to string) error {
+	if _, err := os.Lstat(filepath.Join(to, "pyvenv.cfg")); errors.Is(err, fs.ErrNotExist) {
+		return nil // Of another language.
+	}
+	bin := filepath.Join(to, "bin")
+	entries, err := os.ReadDir(bin)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if activates.MatchString(entry.Name()) {
+			if err := takeOut(filepath.Join(bin, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // aboutPython are the lines of a pyvenv.cfg that name the Python that made it.
@@ -401,7 +682,7 @@ func ownPrograms(home string) []string {
 }
 
 // openIn opens those of the folders that are really in a folder of their own in the home folder, and that have no file
-// with a password.
+// with a password. It is false when they were open before.
 func (s *Supplies) openIn(home string, folders ...string) (isAny bool) {
 	for _, folder := range folders {
 		place, err := filepath.EvalSymlinks(folder)
@@ -415,22 +696,49 @@ func (s *Supplies) openIn(home string, folders ...string) (isAny bool) {
 		if folder != place && len(open) == 1 && open[0] == place && canBeRule(folder) {
 			open = append(open, folder) // The PATH can have the name of a link.
 		}
-		s.Open = append(s.Open, open...)
-		isAny = isAny || len(open) > 0
+		for _, place := range open {
+			if !slices.Contains(s.Open, place) {
+				s.Open, isAny = append(s.Open, place), true
+			}
+		}
 	}
 	return isAny
 }
 
-// signInFile is for the files with a password or a key in the folders of these tools.
-var signInFile = regexp.MustCompile(`^(\.env(\..*)?|\.?npmrc|\.yarnrc(\.yml)?|pip\.(conf|ini)|\.netrc|_netrc|\.pypirc|\.git-credentials|credentials(\.(json|toml|ya?ml|ini))?|auth\.json|` +
-	`\.pgpass|\.?htpasswd|\.mcp\.json|settings\.local\.json|id_(rsa|dsa|ecdsa|ed25519)|.*\.(p12|pfx|jks|keystore|kdbx|tfvars|tfstate))$`)
+// signInFile is for the files with a password or a key in the folders of these tools. It has fewer names than secretName:
+// the certificates of a package end with .pem, and its code can have a file about secrets.
+var signInFile = regexp.MustCompile(`(?i)^(` + signIns + `|\.yarnrc(\.yml)?|credentials(\.(json|toml|ya?ml|ini))?)$`)
+
+// tokenFile can have the tokens of a sign-in, or the colors of a design. inTokenFile is for the first.
+var (
+	tokenFile   = regexp.MustCompile(`(?i)^tokens?\.json$`)
+	inTokenFile = regexp.MustCompile(`(?i)(access|refresh|id|auth|api|session|bearer)[_-]?(token|key)|"(secret|password)"`)
+)
+
+func hasSignInName(name string) bool {
+	return signInFile.MatchString(name) && !example.MatchString(name) && !isCodeAbout(name)
+}
+
+// isSignIn says it for a file that is there. Only a small one can be a text of a person.
+func isSignIn(place string) bool {
+	name := filepath.Base(place)
+	if hasSignInName(name) {
+		return true
+	}
+	info, err := os.Stat(place)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return false
+	}
+	text, err := os.ReadFile(place) //nolint:gosec // G304: of a program of the person.
+	return err != nil || tokenFile.MatchString(name) && inTokenFile.Match(text) || !bytes.Equal(withoutTokens(text), text)
+}
 
 // withoutSecrets are the parts of a folder that have no such file, or the folder itself. An open folder wins over a
 // closed file in it, so there is no other way to leave one out.
 func withoutSecrets(folder string) []string {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		if info, err := os.Stat(folder); err == nil && info.Mode().IsRegular() && !signInFile.MatchString(filepath.Base(folder)) {
+		if info, err := os.Stat(folder); err == nil && info.Mode().IsRegular() && !isSignIn(folder) {
 			return []string{folder}
 		}
 		return nil
@@ -439,7 +747,7 @@ func withoutSecrets(folder string) []string {
 	for _, entry := range entries {
 		place := filepath.Join(folder, entry.Name())
 		if !entry.IsDir() {
-			if signInFile.MatchString(entry.Name()) {
+			if isSignIn(place) {
 				isWhole = false
 			} else if canBeRule(place) {
 				parts = append(parts, place)
@@ -505,6 +813,9 @@ func (s *Supplies) findPackages(ctx context.Context, name, skill string) error {
 		if err == nil {
 			err = checkPython(from, to)
 		}
+		if err == nil {
+			err = withoutActivate(to)
+		}
 		if err != nil {
 			if err := errors.Join(ctx.Err(), takeAway(to)); err != nil {
 				return err
@@ -512,9 +823,9 @@ func (s *Supplies) findPackages(ctx context.Context, name, skill string) error {
 			s.Missing = append(s.Missing, fmt.Sprintf("%s: %v", folder, err))
 			continue
 		}
+		s.findPrivate(to)
 		size += more
-		s.Known = append(s.Known, cleaned.known...)
-		s.miss(in(folder, cleaned.skill), ofSkill)
+		s.note(folder, cleaned)
 		s.miss(in(folder, s.leadOut(folder, cleaned.links)), "a link that leads out of the project")
 		s.Packages, s.About = append(s.Packages, folder), append(s.About, folder)
 	}
@@ -525,13 +836,21 @@ var (
 	// aboutPackages are the files where package managers write the address that a package came from.
 	aboutPackages = []string{"package.json", ".package-lock.json", ".yarn-integrity", ".yarn-state.yml", ".modules.yaml", "lock.yaml", "direct_url.json"}
 	inAddress     = regexp.MustCompile(`://[^/\s"'@]+@`)
-	// token is secretText without the start of a private key, which many programs name.
-	token      = regexp.MustCompile(strings.TrimPrefix(secretText.String(), "-----BEGIN [A-Z ]*PRIVATE KEY-----|"))
-	privateKey = []byte("PRIVATE KEY-----")
+	token         = regexp.MustCompile(`^(?:` + tokenForms + `)`)
+	privateKey    = []byte("PRIVATE KEY-----")
 	// wholeKey is for a real key. The descriptions of many programs have only its first line.
-	wholeKey = regexp.MustCompile(`(?s)PRIVATE KEY-{5}.{0,200}?[A-Za-z0-9+/]{40}`)
+	wholeKey = regexp.MustCompile(`BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}(?:[^-]|-[^-]){0,200}?[A-Za-z0-9+/]{40}`)
+	// inKey has a text from the first line of a key to the last line of one.
+	inKey = regexp.MustCompile(`(?s)BEGIN [A-Z0-9 ]*PRIVATE KEY-{5}.*?-{5}END [A-Z0-9 ]*PRIVATE KEY`)
 	// code can have a key for its tests, and nothing works without it.
-	code = regexp.MustCompile(`\.([cm]?[jt]sx?|pyi?|go|map|rs|c|h|cc|cpp|rb|php|java|sh)$`)
+	code = regexp.MustCompile(`\.([cm]?[jt]sx?|vue|svelte|astro|html?|s?css|pyi?|go|map|rs|c|h|cc|hh|cpp|hpp|mm?|cs|swift|java|kts?|scala|dart|exs?|rb|php|lua|sql|(ba)?sh)$`)
+	// compiled is what Python makes of its code, with each text in it. It makes it again. The code can have changed since.
+	compiled = regexp.MustCompile(`(^|/)__pycache__(/|$)|\.py[co]$`)
+	// caches are folders where tools for Node and Python keep what they made of code, beside the packages. In a package it
+	// can be a part of it, such as dist/.vite.
+	caches = regexp.MustCompile(`^\.(cache|parcel-cache|turbo|vite|vite-temp|vitest|mypy_cache|pytest_cache|ruff_cache)$`)
+	// packed can have no zero at its start.
+	packed = regexp.MustCompile(`\.(t?gz|zip|whl|egg|jar|pyz|pex)$`)
 	// words are texts for a reader.
 	words = regexp.MustCompile(`(?i)\.(md|mdx|mdc|markdown|rst|txt)$`)
 	// fence is the first or the last line of a block of code in Markdown, also in a list.
@@ -548,15 +867,122 @@ var (
 
 // tokenStarts are how the texts of token begin. To look for them first is many times faster.
 var tokenStarts = [][]byte{
-	[]byte("AKIA"), []byte("ghp_"), []byte("gho_"), []byte("ghu_"), []byte("ghs_"), []byte("ghr_"), []byte("github_pat_"), []byte("sk-ant-"),
-	[]byte("xoxa-"), []byte("xoxb-"), []byte("xoxp-"), []byte("xoxr-"), []byte("glpat-"),
+	[]byte("AKIA"), []byte("ghp_"), []byte("gho_"), []byte("ghu_"), []byte("ghs_"), []byte("ghr_"), []byte("github_pat_"), []byte("xoxa-"),
+	[]byte("xoxb-"), []byte("xoxp-"), []byte("xoxr-"), []byte("glpat-"), []byte("npm_"), []byte("hf_"), []byte("pypi-"), []byte("AIza"),
+	[]byte("sk-"), []byte("sk_live_"), []byte("rk_live_"), []byte("eyJ"),
 }
 
+// longestToken is room for the longest one, a JWT.
+const longestToken = 8 << 10
+
+// place is a part of a text.
+type place struct{ from, to int }
+
+// findTokens finds the common keys in a text, or in a program, where more looks like one. In both a key directly after a
+// letter is not found: the names in programs, such as highs_getBasisSolve, have the start of a key in them.
+func findTokens(text []byte, inProgram bool) (places []place) {
+	for _, start := range tokenStarts {
+		for at := 0; ; {
+			next := bytes.Index(text[at:], start)
+			if next < 0 {
+				break
+			}
+			from := at + next
+			at = from + len(start)
+			if from > 0 && isWordByte(text[from-1]) && !escape.Match(text[max(0, from-3):from]) {
+				continue
+			}
+			found := token.FindIndex(text[from:min(len(text), from+longestToken)])
+			// Without a number it is a name in CSS, or words that follow each other in a program, such as the names of letters.
+			isSure := !inProgram && !bytes.HasPrefix(start, []byte("sk-"))
+			if len(found) == 2 && (isSure || bytes.ContainsAny(text[from:from+found[1]], "0123456789")) &&
+				!bytes.HasSuffix(text[from:from+found[1]], []byte("EXAMPLE")) { // The one in all texts about AWS.
+				at = from + found[1]
+				places = append(places, place{from, at})
+			}
+		}
+	}
+	return places
+}
+
+// withoutTokens puts an x in the place of each common key.
 func withoutTokens(text []byte) []byte {
-	if !slices.ContainsFunc(tokenStarts, func(start []byte) bool { return bytes.Contains(text, start) }) {
+	places := findTokens(text, false)
+	if len(places) == 0 {
 		return text
 	}
-	return token.ReplaceAll(text, []byte("x"))
+	slices.SortFunc(places, func(a, b place) int { return cmp.Compare(a.from, b.from) })
+	cleaned, end := make([]byte, 0, len(text)), 0
+	for _, is := range places {
+		if is.from >= end { // Not in the one before.
+			cleaned, end = append(append(cleaned, text[end:is.from]...), 'x'), is.to
+		}
+	}
+	return append(cleaned, text[end:]...)
+}
+
+// escape is a sign that a text writes with letters, such as the end of a line in JSON or an = in an address.
+var escape = regexp.MustCompile(`(\\[nrt]|%[0-9A-Fa-f]{2})$`)
+
+func isWordByte(b byte) bool {
+	return '0' <= b && b <= '9' || 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z'
+}
+
+// withoutKeys puts an x between the first and the last line of each private key. Code can also have these two lines
+// alone, and then nothing between them is a key.
+func withoutKeys(text []byte) []byte {
+	return inKey.ReplaceAllFunc(text, func(found []byte) []byte {
+		at := bytes.LastIndex(found, []byte("BEGIN ")) // Of the last one that begins there.
+		if !wholeKey.Match(found[at:]) {
+			return found
+		}
+		from, to := at+bytes.Index(found[at:], privateKey)+len(privateKey), bytes.LastIndex(found, []byte("-----END"))
+		return slices.Concat(found[:from], []byte("x"), found[to:])
+	})
+}
+
+// mostRead is how much of a file is read to look for keys, also when it is packed.
+const mostRead = 64 << 20
+
+// isProgram says if a file is no text.
+func isProgram(text []byte) bool { return bytes.IndexByte(text[:min(8000, len(text))], 0) >= 0 }
+
+// hasKeyInside looks for keys in a file that is no text. Programs keep the texts of their source, and so do archives.
+// Nothing can be taken out of such a file.
+func hasKeyInside(file []byte) bool {
+	const deepest = 2 // An archive in an archive.
+	return hasKeyIn(file, &io.LimitedReader{N: mostRead}, deepest)
+}
+
+// hasKeyIn unpacks with left, which has how much may still be read: a small archive can have a very large text.
+func hasKeyIn(file []byte, left *io.LimitedReader, depth int) bool {
+	if len(findTokens(file, true)) > 0 {
+		return true
+	}
+	if depth == 0 {
+		return false
+	}
+	has := func(name string, part io.Reader) bool {
+		left.R = part
+		text, _ := io.ReadAll(left) // Of a broken one, what can be read.
+		return hasKey(name, text) || hasKeyIn(text, left, depth-1)
+	}
+	if bytes.HasPrefix(file, []byte("\x1f\x8b")) {
+		part, err := gzip.NewReader(bytes.NewReader(file))
+		return err == nil && has("", part)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(file), int64(len(file))) // Its start can be a program.
+	return err == nil && slices.ContainsFunc(archive.File, func(part *zip.File) bool {
+		if hasSignInName(slashed.Base(part.Name)) {
+			return true
+		}
+		text, err := part.Open()
+		if err != nil {
+			return false
+		}
+		defer func() { _ = text.Close() }()
+		return has(part.Name, text)
+	})
 }
 
 // hasKey says if a file is there for a private key.
@@ -571,8 +997,23 @@ func hasKey(name string, text []byte) bool {
 // ofSkill is why a part of a package is missing.
 const ofSkill = "it has text of the skill, which the side without the skill must not see"
 
+// note keeps what clean saw in a folder of packages.
+func (s *Supplies) note(folder string, cleaned *contents) {
+	s.Known = append(s.Known, cleaned.known...)
+	if folder != "" {
+		cleaned.skill, cleaned.secret = in(folder, cleaned.skill), in(folder, cleaned.secret)
+	}
+	s.miss(cleaned.skill, ofSkill)
+	s.miss(cleaned.secret, canHaveKey)
+}
+
+// canHaveKey is why such a file is missing.
+const canHaveKey = "a file with such a name or text can have a password or a key"
+
 // contents are what clean saw.
 type contents struct {
+	// secret has the files that it took away because of a password or a key.
+	secret []string
 	// skill has what it took away because of the skill, and links has the links. All names are relative.
 	skill, links []string
 	// known has the lines of the skill in the files that stay.
@@ -597,9 +1038,25 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 			return err
 		}
 		isSkill := isOfSkill(filepath.ToSlash(place), name)
-		if entry.Name() == ".git" || place == ".cache" || signInFile.MatchString(entry.Name()) && !entry.IsDir() || isSkill {
+		if compiled.MatchString(entry.Name()) || entry.IsDir() && caches.MatchString(entry.Name()) && (place == entry.Name() || filepath.Base(filepath.Dir(place)) == "node_modules") {
+			if source := strings.TrimSuffix(path, filepath.Ext(path)) + ".py"; !entry.IsDir() {
+				if _, err := os.Lstat(source); err != nil { // Then it was the only one.
+					c.secret = append(c.secret, filepath.ToSlash(place))
+				}
+			}
+			if err := takeOut(path); err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.Name() == ".git" || hasSignInName(entry.Name()) && !entry.IsDir() || isSkill {
 			if isSkill {
 				c.skill = append(c.skill, filepath.ToSlash(place))
+			} else if !entry.IsDir() && entry.Name() != ".git" {
+				c.secret = append(c.secret, filepath.ToSlash(place))
 			}
 			if err := takeOut(path); err != nil {
 				return err
@@ -620,17 +1077,22 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 			return err
 		}
 		isAbout := slices.Contains(aboutPackages, entry.Name())
-		if info.Size() > 4<<20 && !isAbout { // Not a text that a person wrote.
+		if info.Size() > mostRead {
 			return nil
 		}
 		text, err := os.ReadFile(path) //nolint:gosec // G304: in the copy.
 		if err != nil {
 			return err
 		}
-		if bytes.IndexByte(text[:min(8000, len(text))], 0) >= 0 { // A program or a picture.
+		if isProgram(text) || packed.MatchString(entry.Name()) {
+			if hasKeyInside(text) {
+				c.secret = append(c.secret, filepath.ToSlash(place))
+				return takeOut(path)
+			}
 			return nil
 		}
-		if hasKey(entry.Name(), text) {
+		if hasKey(entry.Name(), text) || tokenFile.MatchString(entry.Name()) && inTokenFile.Match(text) {
+			c.secret = append(c.secret, filepath.ToSlash(place))
 			return takeOut(path)
 		}
 		if hasLines(text, sentences) || words.MatchString(path) && hasLines(text, lines) {
@@ -655,10 +1117,7 @@ func clean(ctx context.Context, folder, name, skill string) (*contents, error) {
 		if bytes.Equal(cleaned, text) {
 			return nil
 		}
-		if err := takeOut(path); err != nil {
-			return err
-		}
-		return os.WriteFile(path, cleaned, info.Mode().Perm())
+		return rewrite(path, cleaned, info.Mode().Perm())
 	})
 	if err != nil {
 		return nil, err
@@ -756,10 +1215,7 @@ func empty(path string, info fs.FileInfo) error {
 		head, _, _ = bytes.Cut(bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n")), []byte("\n\n"))
 		head = append(head, '\n')
 	}
-	if err := takeOut(path); err != nil {
-		return err
-	}
-	return os.WriteFile(path, head, info.Mode().Perm()) //nolint:gosec // G306: as it was.
+	return rewrite(path, head, info.Mode().Perm())
 }
 
 // sizeOf is how much room the files of a folder take.
@@ -859,7 +1315,7 @@ func (s *Supplies) Fill(ctx context.Context, folder string) error {
 		if err := putTree(ctx, s.at(name), to, copyRegular); err != nil {
 			return fmt.Errorf("copy %s: %w", name, err)
 		}
-		if err := movePython(name, s.project, folder); err != nil {
+		if err := s.movePython(name, folder); err != nil {
 			return fmt.Errorf("copy %s: %w", name, err)
 		}
 		rules += "/" + name + "\n"
@@ -875,11 +1331,13 @@ var pythonHome = regexp.MustCompile(`(?m)^home\s*=.*$`)
 
 // movePython writes the new place of the project into the files of Python packages that name the old one: the programs,
 // and the links to the project's own code.
-func movePython(name, from, to string) error {
+func (s *Supplies) movePython(name, to string) error {
+	from := s.project
 	program, _ := pythonOf(filepath.Join(from, filepath.FromSlash(name)))
 	if program == "" {
 		return nil
 	}
+	program = cmp.Or(s.pythons[program], program)
 	packages := filepath.Join(to, filepath.FromSlash(name))
 	bin, about := filepath.Join(packages, "bin"), filepath.Join(packages, "pyvenv.cfg")
 	text, err := os.ReadFile(about) //nolint:gosec // G304: in the copy.
@@ -887,7 +1345,11 @@ func movePython(name, from, to string) error {
 		return err
 	}
 	text = pythonHome.ReplaceAllLiteral(text, []byte("home = "+filepath.Dir(program)))
-	if err := os.WriteFile(about, text, 0o600); err != nil {
+	if err := rewrite(about, text, 0o600); err != nil {
+		return err
+	}
+	quoted := "'" + strings.ReplaceAll(packages, "'", `'\''`) + "'"
+	if err := rewrite(filepath.Join(bin, "activate"), fmt.Appendf(nil, ownActivate, quoted), 0o600); err != nil {
 		return err
 	}
 	entries, err := os.ReadDir(bin)
@@ -921,8 +1383,16 @@ func movePython(name, from, to string) error {
 		if err != nil || !bytes.Contains(text, []byte(from)) {
 			return err
 		}
-		return os.WriteFile(path, bytes.ReplaceAll(text, []byte(from), []byte(to)), info.Mode().Perm()) //nolint:gosec // G306: as it was.
+		return rewrite(path, bytes.ReplaceAll(text, []byte(from), []byte(to)), info.Mode().Perm())
 	})
+}
+
+// rewrite puts a new file in the place of one in a copy, which can be closed for writing.
+func rewrite(path string, text []byte, mode fs.FileMode) error {
+	if err := takeOut(path); err != nil {
+		return err
+	}
+	return os.WriteFile(path, text, mode) //nolint:gosec // G306: as it was.
 }
 
 // supply puts a file or a folder at another place, without an error when it is not there. Nothing may write to that
@@ -948,7 +1418,7 @@ func supply(ctx context.Context, from, to string) error {
 }
 
 func linkRegular(from, to string, info fs.FileInfo) error {
-	if os.Link(from, to) == nil {
+	if cloneTree(from, to) == nil || os.Link(from, to) == nil {
 		return nil
 	}
 	return copyRegular(from, to, info) // It is on another disk.
