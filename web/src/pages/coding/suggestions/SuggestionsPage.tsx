@@ -174,6 +174,24 @@ function Numbers({
 
 const TYPE_ORDER: readonly SuggestionType[] = ['problem', 'cost', 'repeated', 'clean_up', 'other'];
 
+/** Scrolls only the list, which can be longer than its card. */
+function showInList(row: HTMLElement | null) {
+  const card = row?.closest('section');
+  if (!row || !card) return;
+  const { bottom, top } = card.getBoundingClientRect();
+  const place = row.getBoundingClientRect();
+  if (place.top < top || place.bottom > bottom) {
+    card.scrollTop += place.top - top - (card.clientHeight - place.height) / 2;
+  }
+}
+
+/** Goes back up to the start of what is open, when that is out of view or behind the bar. */
+function showStart(article: HTMLElement | null) {
+  if (!article) return;
+  const bar = parseFloat(getComputedStyle(article).scrollMarginTop) || 0;
+  if (article.getBoundingClientRect().top < bar) article.scrollIntoView();
+}
+
 /** Closes the open one, where it opens below its title. */
 const NONE = '';
 
@@ -201,21 +219,25 @@ function ToDecide({
   const picked = (state as { picked?: string } | null)?.picked ?? linked;
   const shown =
     picked === NONE && !isWide ? undefined : (listed.find(({ id }) => id === picked) ?? listed[0]);
-  const clicked = useRef<HTMLElement>();
+  const hasClicked = useRef(false);
   const article = useRef<HTMLElement>(null);
-  const pick = (id: string, row: HTMLElement) => {
-    clicked.current = row;
+  const row = useRef<HTMLButtonElement>(null);
+  const pick = (id: string) => {
+    hasClicked.current = true;
     navigate({ hash, search }, { replace: true, state: { picked: id } });
   };
-  // The one that closes above it can take the clicked title out of view.
+  const showOnly = (one?: SuggestionType) => {
+    hasClicked.current = true;
+    setType(one);
+  };
   useEffect(() => {
-    if (!clicked.current) return;
-    clicked.current.scrollIntoView({ block: 'nearest' });
-    clicked.current = undefined;
-    // Beside the list, its start can be above the view.
-    const open = article.current;
-    if (open && open.getBoundingClientRect().top < 0) open.scrollIntoView();
-  }, [shown?.id]);
+    if (isWide) showInList(row.current);
+    if (!hasClicked.current) return;
+    hasClicked.current = false;
+    if (isWide) showStart(article.current);
+    // The one that closes above it can take the clicked title out of view.
+    else row.current?.scrollIntoView({ block: 'nearest' });
+  }, [isWide, shown?.id]);
   // The browser looks for the place of a link before the suggestions are here.
   useEffect(() => {
     const place = linked ? document.getElementById(linked) : null;
@@ -261,11 +283,11 @@ function ToDecide({
         </CardHead>
         {types.length > 1 ? (
           <div role="group" aria-label="What to show" className="mb-1.5 flex flex-wrap gap-1.5">
-            <Pick isOn={!type} onClick={() => setType(undefined)}>
+            <Pick isOn={!type} onClick={() => showOnly(undefined)}>
               All <span className="text-fg-3">{suggestions.length}</span>
             </Pick>
             {types.map((one) => (
-              <Pick key={one} isOn={type === one} onClick={() => setType(one)}>
+              <Pick key={one} isOn={type === one} onClick={() => showOnly(one)}>
                 <Dot color={TYPES[one].color} />
                 {TYPES[one].name}{' '}
                 <span className="text-fg-3">
@@ -282,11 +304,12 @@ function ToDecide({
             return (
               <li key={id} className={`border-t border-line first:border-t-0 ${BELOW_BAR}`}>
                 <button
+                  ref={isShown ? row : undefined}
                   type="button"
                   aria-controls={isShown ? id : undefined}
                   aria-current={isWide ? isShown : undefined}
                   aria-expanded={isWide ? undefined : isShown}
-                  onClick={(event) => pick(isShown && !isWide ? NONE : id, event.currentTarget)}
+                  onClick={() => pick(isShown && !isWide ? NONE : id)}
                   className={`flex w-full items-center gap-3 rounded-[6px] px-2 py-2.5 text-left ${BELOW_BAR} ${
                     isShown ? 'bg-sel' : 'hover:bg-hover'
                   }`}

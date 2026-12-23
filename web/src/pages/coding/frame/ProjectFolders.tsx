@@ -83,20 +83,23 @@ export function ProjectFolders({
   const { projects: chosen } = useCodingView();
   const [folds, setFolds] = useKept('sessionStorage', 'continua_coding_folds', isFolds, NO_FOLDS);
   const [wide, setWide] = useState<readonly string[]>([]);
-  // Only the project that was the first one starts open. The next one does not open by itself.
-  const [start] = useState(projects[0].id);
   const latest = useLatestSessions(useAnyProject(), wide.length > 0 ? MANY : FEW);
   const now = new Date(latest.dataUpdatedAt || Date.now());
 
   const listed = projects.filter(({ id }) => chosen.length === 0 || chosen.includes(id));
   const isWanted = ({ id }: Project) => pins.includes(id) || chosen.includes(id);
-  const temporary = listed.filter((project) => project.temporary && !isWanted(project));
+  // With nothing else to show, they are the list.
+  const temporary = listed.every((project) => project.temporary)
+    ? []
+    : listed.filter((project) => project.temporary && !isWanted(project));
   const unused = listed.filter(
     (project) => !project.temporary && isUnused(project.lastUsed) && !isWanted(project)
   );
   const shown = listed.filter(
     (project) => !temporary.includes(project) && !unused.includes(project)
   );
+  // Only the project that was the first one starts open. The next one does not open by itself.
+  const [start] = useState((shown[0] ?? listed[0])?.id);
 
   const folder = (project: Project) => {
     const { id } = project;

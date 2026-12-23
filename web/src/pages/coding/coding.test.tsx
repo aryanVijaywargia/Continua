@@ -979,9 +979,23 @@ describe('the projects in the side menu', () => {
     expect(popover.queryByRole('button', { name: 'ferry-maps' })).not.toBeInTheDocument();
     await user.click(popover.getByRole('button', { name: 'Show 2 temporary folders' }));
     expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+    // Its line stays where it is after a pin goes, so the keys still work.
+    await user.click(popover.getByRole('button', { name: 'Pin ferry-maps' }));
+    await user.click(popover.getByRole('button', { name: 'Pin ferry-maps' }));
+    expect(popover.getByRole('button', { name: 'Pin ferry-maps' })).toHaveFocus();
     await user.click(popover.getByRole('button', { name: 'Hide 2 temporary folders' }));
     await user.type(popover.getByRole('searchbox'), 'ferry');
     expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+  });
+
+  it('opens the first project that is not in a temporary folder', async () => {
+    const api = changedApi(({ repository }) => {
+      if (repository.name === 'quill-parser') repository.temporary = true;
+    });
+    open('/agents', api);
+    await screen.findByRole('button', { name: '1 temporary folder' });
+    expect(await names()).not.toContain('quill-parser');
+    expect(screen.getAllByRole('list', { name: /^Sessions of / })).toHaveLength(1);
   });
 
   it('shows only the sessions of the one chosen project, whose name is on the button', async () => {
