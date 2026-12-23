@@ -135,7 +135,8 @@ You can still start an agent on the fork later.
 
 When the agent of a waiting call stops waiting, the gate stays and you can still decide. The next
 equal call takes the gate over: the gate moves to the run of that call, and links the run that
-opened it. The step of the first call is then `superseded` or `abandoned`.
+opened it. The step of the first call is then `superseded` or `abandoned`, and the trace of each of
+the two calls has a span for the gate.
 
 ## Runs list
 

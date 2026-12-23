@@ -165,7 +165,9 @@ Know these limits:
   is so for each write with the same step name. A read that may have run runs again, with no
   gate. So does a tool that the [policy](/guides/agents/policy) marks `idempotent: true`.
 - **The policy decides before a call runs.** A call that it denies does not run, and its step is
-  `failed` with the reason. A call that needs an approval waits on a gate of kind `approval`.
+  `failed` with the reason. A call that needs an approval waits on a gate of kind `approval`, held
+  by the shim or by the Python SDK. The policy version of the run counts, also for a call that takes
+  the approval of an earlier run over.
 - **One approval runs one call.** A call that waits for an approval did not run. When its agent
   stops waiting or ends, the approval stays in the inbox, and the next equal call takes it over,
   also in another run or project. Two equal calls that wait at the same time need two approvals.

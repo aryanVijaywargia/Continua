@@ -66,10 +66,10 @@ func (r *ruling) rule() *string {
 // a write in doubt: it waits on the in_doubt gate, whose approval is the decision of a user.
 //
 // A call gets at most one gate. One that a replay holds (replayed, armed) waits on that gate alone,
-// also when the policy asks for an approval, because an approval there runs the call too. So a
-// decision there also counts when the call comes again and the replay does not hold it any more. The gate
-// then has the rule, and waits no longer than it allows (hold). A call that the policy denies gets
-// no gate at all (gated): no approval can run it.
+// also when the policy asks for an approval, because an approval there runs the call too. The gate
+// then has the rule, and waits no longer than it allows (hold). A decision on it also counts for the
+// approval when the call comes again and no replay holds it any more (adopted). A call that the policy
+// denies gets no gate at all (gated): no approval can run it.
 func (b *beginning) ruled(ctx context.Context) (a Answer, found bool, err error) {
 	switch b.call.ruling.Verdict {
 	case policy.VerdictAllow:
