@@ -151,7 +151,7 @@ const PLANNED: readonly Planned[] = [
     scope: 'some_projects',
     title: 'The skill `release-notes` is new',
     verdict: 'same',
-    says: 'There is no big difference since then.',
+    says: 'There is no big difference in how often something went wrong since then.',
     sessions_before: 33,
     sessions_after: 35,
     open: true,

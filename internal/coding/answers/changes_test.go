@@ -23,9 +23,10 @@ func compared(before, after float64, sessionsAfter int, trend coding.Trend) codi
 
 func TestEffect_Verdict(t *testing.T) {
 	lower, higher := compared(0.5, 0.1, 40, coding.TrendLower), compared(0.1, 0.5, 40, coding.TrendHigher)
-	same, unknown := compared(0.5, 0.5, 40, coding.TrendSame), compared(0.5, 0.4, 12, coding.TrendUnknown)
+	same, unknown := compared(0.5, 0.5, 40, coding.TrendSame), compared(0.5, 0.45, 12, coding.TrendUnknown)
 	gone := compared(0.05, 0, 40, coding.TrendSame)
 	habit := &coding.Habit{Kind: coding.HabitCompactions}
+	const noBig = "There is no big difference in how often something went wrong since then."
 	answered := func(c coding.Compared) []coding.Answered { return []coding.Answered{{Habit: habit, Compared: c}} }
 	for name, tt := range map[string]struct {
 		change  coding.Change
@@ -34,8 +35,8 @@ func TestEffect_Verdict(t *testing.T) {
 	}{
 		"one number is lower":      {coding.Change{Problems: lower, Cost: same}, VerdictBetter, "It is better since then: less went wrong."},
 		"one is higher":            {coding.Change{Problems: higher}, VerdictWorse, "It is worse since then: more went wrong."},
-		"it only costs more":       {coding.Change{Kind: coding.ChangeAdded, Problems: same, Setup: higher, Cost: higher}, VerdictSame, "There is no big difference since then."},
-		"it only costs less":       {coding.Change{Kind: coding.ChangeModel, Problems: unknown, Cost: lower}, VerdictUnknown, "There is no clear difference in the 12 sessions since then. A small one takes more sessions to see."},
+		"it only costs more":       {coding.Change{Kind: coding.ChangeAdded, Problems: same, Setup: higher, Cost: higher}, VerdictSame, noBig},
+		"it only costs less":       {coding.Change{Kind: coding.ChangeModel, Problems: unknown, Cost: lower}, VerdictUnknown, "There is no clear difference in how often something went wrong, in the 12 sessions since then. A small one takes more sessions to see."},
 		"what went out":            {coding.Change{Kind: coding.ChangeSwitchedOff, Problems: same, Setup: lower}, VerdictBetter, "It is better since then: the agent reads less before it begins."},
 		"it is smaller, but worse": {coding.Change{Kind: coding.ChangeRemoved, Problems: higher, Setup: lower}, VerdictWorse, "It is worse since then: more went wrong."},
 		"it is smaller, and nobody knows if it is worse": {
@@ -58,13 +59,13 @@ func TestEffect_Verdict(t *testing.T) {
 			coding.Change{Problems: coding.Compared{Before: 0.1, After: 0.5, SessionsBefore: 40, SessionsAfter: 40, Trend: coding.TrendUnknown, Gradual: true}}, VerdictUnknown,
 			"Nobody can say. There is a difference, but it did not clearly come with this change: it can be one that grew over time.",
 		},
-		"none": {coding.Change{Problems: same}, VerdictSame, "There is no big difference since then."},
+		"none": {coding.Change{Problems: same}, VerdictSame, noBig},
 		"one is the same and one not clear": {
 			coding.Change{Answered: append(answered(unknown), answered(same)...)}, VerdictUnknown,
-			"There is no clear difference in the 40 sessions since then. A small one takes more sessions to see.",
+			"There is no clear difference in how often the problem came, in the 40 sessions since then. A small one takes more sessions to see.",
 		},
 		"one of two was rare": {
-			coding.Change{Answered: append(answered(gone), answered(same)...)}, VerdictSame, "There is no big difference since then.",
+			coding.Change{Answered: append(answered(gone), answered(same)...)}, VerdictSame, "There is no big difference in how often the problem came since then.",
 		},
 		"the work moved": {
 			coding.Change{Before: -40, After: -1, Moved: true}, VerdictUnknown,
@@ -73,8 +74,8 @@ func TestEffect_Verdict(t *testing.T) {
 		"one came": {
 			coding.Change{After: 1, Open: true}, VerdictUnknown, "It is too early to say. It takes 10 sessions or more, and there was 1 since then.",
 		},
-		"tokens of another model": {coding.Change{Kind: coding.ChangeModel, Problems: same, Setup: higher}, VerdictSame, "There is no big difference since then."},
-		"its own problem decides": {coding.Change{Problems: lower, Cost: higher, Answered: answered(same)}, VerdictSame, "There is no big difference since then."},
+		"tokens of another model": {coding.Change{Kind: coding.ChangeModel, Problems: same, Setup: higher}, VerdictSame, noBig},
+		"its own problem decides": {coding.Change{Problems: lower, Cost: higher, Answered: answered(same)}, VerdictSame, "There is no big difference in how often the problem came since then."},
 		"its problem is rarer":    {coding.Change{Problems: higher, Answered: answered(lower)}, VerdictBetter, "It is better since then: the problem is rarer."},
 		"it fails for another reason": {
 			coding.Change{Answered: []coding.Answered{{Habit: habit, Compared: lower, StillFails: true}}}, VerdictMixed,
@@ -92,7 +93,14 @@ func TestEffect_Verdict(t *testing.T) {
 			coding.Change{Problems: lower, Answered: answered(gone)}, VerdictUnknown,
 			"The problem did not come back, but it was rare before too. So nobody can say if the change is the reason.",
 		},
-		"not clear": {coding.Change{Problems: unknown, After: 12}, VerdictUnknown, "There is no clear difference in the 12 sessions since then. A small one takes more sessions to see."},
+		"a large one that can be chance": {
+			coding.Change{Problems: compared(0.5, 0.4, 40, coding.TrendUnknown)}, VerdictUnknown, "Nobody can say. There is a difference, but it can be chance or other work.",
+		},
+		"with a new skill": {
+			coding.Change{Answered: []coding.Answered{{Habit: habit, Compared: compared(0.5, 0, 40, coding.TrendUnknown), Unsure: true}}}, VerdictUnknown,
+			"Nobody can say, because some of the sessions used a new skill. It can be the one that you made for this, so Continua can't tell if the problem came back.",
+		},
+		"not clear": {coding.Change{Problems: unknown, After: 12}, VerdictUnknown, "There is no clear difference in how often something went wrong, in the 12 sessions since then. A small one takes more sessions to see."},
 		"too early": {
 			coding.Change{Problems: compared(0.5, 0, 3, coding.TrendUnknown), After: 3, Open: true}, VerdictUnknown,
 			"It is too early to say. It takes 10 sessions or more, and there were 3 since then.",
@@ -244,8 +252,9 @@ func TestEffect_Several(t *testing.T) {
 	suggestion := &coding.Change{Kind: coding.ChangeSuggestion, Answered: []coding.Answered{{Finding: &coding.Finding{}}}}
 	rule := &coding.Change{Kind: coding.ChangeSwitchedOff, Names: []coding.Changed{{Kind: coding.KindRule, Name: "Bash(a very long rule)"}}}
 	assert.Equal(t, "2 things changed at about the same time", titleOf(several(suggestion, rule)))
-	assert.Equal(t, "`new` and 1 more thing changed at about the same time", titleOf(several(suggestion, model)))
-	assert.Equal(t, "`old` and `new` changed at about the same time", titleOf(several(gone, model)))
+	assert.Equal(t, "The main model and 1 more thing changed at about the same time", titleOf(several(suggestion, model)))
+	assert.Equal(t, "`old` and the main model changed at about the same time", titleOf(several(gone, model)))
+	assert.Equal(t, "The main model changed more than once at about the same time", titleOf(several(model, model)))
 
 	again := &coding.Change{Kind: coding.ChangeInstructions, Names: []coding.Changed{{Kind: "file", Name: "CLAUDE.md"}}}
 	e = effectOf(several(again, again))

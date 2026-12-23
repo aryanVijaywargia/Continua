@@ -203,17 +203,18 @@ func (e *Effect) decides(n *Number) bool {
 // judge sets the verdict.
 func (e *Effect) judge() {
 	var less, more []string
-	same, unknown, gone, stillFails, gradual, isLarge := 0, 0, 0, false, false, false
-	before, after, showing := e.Before, e.After, ""
+	same, unknown, gone, stillFails, unsure, gradual, isLarge := 0, 0, 0, false, false, false, false
+	before, after, showing, what := e.Before, e.After, "", "something went wrong"
 	if e.Problems.SessionsBefore > 0 && e.Problems.SessionsAfter > 0 {
 		before, after = e.Problems.SessionsBefore, e.Problems.SessionsAfter
 	}
 	if len(e.Answered) > 0 {
-		before, after, showing = 0, 0, " that can show the problem"
+		before, after, showing, what = 0, 0, " that can show the problem", "the problem came"
 	}
 	for i := range e.Answered {
 		a := &e.Answered[i]
 		before, after, stillFails = max(before, a.SessionsBefore), max(after, a.SessionsAfter), stillFails || a.StillFails
+		unsure = unsure || a.Unsure
 	}
 	for i := range e.Numbers {
 		n := &e.Numbers[i]
@@ -231,7 +232,7 @@ func (e *Effect) judge() {
 			gone += flag(n.Kind == NumberProblem && n.After == 0)
 		case coding.TrendUnknown:
 			unknown++
-			isLarge = isLarge || math.Abs(n.After-n.Before) >= manyMore
+			isLarge = isLarge || math.Abs(n.After-n.Before) > manyMore-1e-9
 		}
 	}
 	e.Verdict = VerdictUnknown
@@ -252,6 +253,8 @@ func (e *Effect) judge() {
 		e.Says = "Nobody can say, because other changes came so close to it that too few sessions show this one alone."
 	case e.Moved:
 		e.Says = "Nobody can say, because no project has sessions from before it and from after it."
+	case unsure:
+		e.Says = "Nobody can say, because some of the sessions used a new skill. It can be the one that you made for this, so Continua can't tell if the problem came back."
 	case before == 0:
 		e.Says = fmt.Sprintf("Nobody can say, because Continua has no session%s from the time before.", showing)
 	case before < fewSessions:
@@ -267,11 +270,11 @@ func (e *Effect) judge() {
 	case gone > 0 && gone == same && unknown == 0:
 		e.Says = "The problem did not come back, but it was rare before too. So nobody can say if the change is the reason."
 	case same > 0 && unknown == 0:
-		e.Verdict, e.Says = VerdictSame, "There is no big difference since then."
+		e.Verdict, e.Says = VerdictSame, "There is no big difference in how often "+what+" since then."
 	case isLarge:
 		e.Says = "Nobody can say. There is a difference, but it can be chance or other work."
 	default:
-		e.Says = fmt.Sprintf("There is no clear difference in the %s since then. A small one takes more sessions to see.", sessions(after))
+		e.Says = fmt.Sprintf("There is no clear difference in how often %s, in the %s since then. A small one takes more sessions to see.", what, sessions(after))
 	}
 	if e.Kind == coding.ChangeSeveral && e.Verdict != VerdictUnknown && e.Verdict != VerdictSame {
 		e.Says += " Nobody can say which of these changes did it."
@@ -337,7 +340,7 @@ func titleOf(c *coding.Change) string {
 		} else if more > 0 {
 			names = append(names, counted(more, "more thing"))
 		}
-		switch what := listed(names); {
+		switch what := upperFirst(listed(names)); {
 		case things == 1 && c.Elsewhere == 0:
 			return what + " changed more than once " + within
 		case things == 1:
@@ -380,8 +383,8 @@ func thingsIn(changes []*coding.Change) (names []string, count int) {
 		switch c.Kind {
 		case coding.ChangeSuggestion:
 			count++
-		case coding.ChangeModel: // The other name is the model of before.
-			changed = c.Names[:1]
+		case coding.ChangeModel:
+			changed = []coding.Changed{{Kind: "model"}} // There and back is one thing.
 		}
 		for _, name := range changed {
 			it := thing{Changed: name}
@@ -450,6 +453,8 @@ func shownName(name coding.Changed) string {
 	switch {
 	case name.Kind == "file":
 		return name.Name
+	case name.Kind == "model":
+		return "the main model"
 	case connector.MatchString(name.Name):
 		return command(name.Name[:8] + "…")
 	default:

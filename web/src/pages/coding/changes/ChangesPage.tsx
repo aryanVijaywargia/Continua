@@ -23,7 +23,7 @@ import { useCodingEffects } from '../queries';
 import { useAllTime } from '../view';
 import { AGENT_NAMES, plural } from '../words';
 
-/** The verdict `unknown` has no chip. Each but `same` has a sentence that says why it is so. */
+/** The verdict `unknown` has no chip. Each has a sentence that says why it is so. */
 const VERDICTS: Record<
   Exclude<CodingEffect['verdict'], 'unknown'>,
   { tone: ChipTone; word: string }
@@ -245,9 +245,7 @@ function Change({ change }: { change: CodingEffect }) {
           </span>
         </div>
         <Parts parts={parts} />
-        {verdict !== 'same' ? (
-          <p className="m-0 mt-2 max-w-[76ch] leading-[1.5] text-fg-2">{says}</p>
-        ) : null}
+        <p className="m-0 mt-2 max-w-[76ch] leading-[1.5] text-fg-2">{says}</p>
         {beside ? (
           <p className="m-0 mt-2 max-w-[76ch] break-words text-xs leading-[1.5] text-fg-3">
             <Sentence>{beside}</Sentence>
