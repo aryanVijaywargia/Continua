@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/continua-ai/continua/internal/coding/verdict"
@@ -115,6 +116,9 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 	}
 	return nil, errors.New("the rule has no word after the last run")
 }
+
+// ErrBroke is for a test with a run that broke each time. It can't go on.
+var ErrBroke = errors.New("broke")
 
 type game struct {
 	plan *Plan
@@ -306,7 +310,20 @@ func (g *game) run(ctx context.Context, spec Spec) error {
 		}
 		spec.Try++
 	}
-	return fmt.Errorf("task %s broke %d times", spec.Task, mostTries)
+	return g.broke(spec)
+}
+
+// broke is the error for a run that broke each time, with the words of the last one.
+func (g *game) broke(spec Spec) error {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	why := ""
+	for i := range g.results {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken != Failed {
+			why = strings.TrimSpace(string(r.Broken) + " " + r.Why)
+		}
+	}
+	return fmt.Errorf("task %s %w %d times: %s", spec.Task, ErrBroke, mostTries, why)
 }
 
 // noteFailed counts the runs in a row that Claude Code could not do.

@@ -30,6 +30,9 @@ type Lock struct {
 	Person *Person
 	// Closed are more folders that the run must not read, such as the real project.
 	Closed []string
+	// Open is for a skill of the person that is a link: the path of the link and the folder where it leads. The run can
+	// read both, also when that folder is in a closed one, and change neither.
+	Open []string
 	// Off is a skill that the person has for all projects and that this run must not have. Its folder is then one of
 	// the closed ones, which Claude Code tells the agent. So a run on this side can know its name, but not more.
 	Off string
@@ -79,11 +82,15 @@ var needed = append([]string{
 // the person is joined with the one here, so a setting of theirs that opens the lock is an error. The folder temp
 // is only for this run.
 func (l *Lock) Settings(temp string) ([]byte, error) {
-	if len(l.Person.Openings) > 0 {
-		return nil, fmt.Errorf("%w: %s in %s lets commands out", ErrLock, l.Person.Openings[0].Setting, l.Person.Openings[0].File)
+	if err := l.Person.checkOpenings(); err != nil {
+		return nil, err
 	}
-	closed := l.closed()
-	for _, path := range append([]string{l.Run, l.Home, temp}, closed...) {
+	closed, err := l.closed()
+	if err != nil {
+		return nil, err
+	}
+	paths, readable := slices.Concat([]string{l.Run, l.Home, temp}, closed, l.Open), append([]string{temp}, l.Open...)
+	for _, path := range paths {
 		// The rules are patterns, so a name with a sign of one would close another folder than it says.
 		if !filepath.IsAbs(path) || path != filepath.Clean(path) || strings.ContainsAny(path, "*?[]{}()!\\\n") {
 			return nil, fmt.Errorf("%w: the rules can't have the folder %q", ErrLock, path)
@@ -138,7 +145,7 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 			"autoAllowBashIfSandboxed": true,
 			"network":                  map[string]any{"strictAllowlist": true, "allowedDomains": []string{}, "deniedDomains": pages},
 			"filesystem": map[string]any{
-				"denyRead": slices.Concat(closed, l.temps()), "allowRead": []string{temp}, "allowWrite": []string{temp},
+				"denyRead": slices.Concat(closed, l.temps()), "allowRead": readable, "allowWrite": []string{temp},
 			},
 			"credentials": map[string]any{"envVars": variables},
 		},
@@ -157,13 +164,22 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 			"deny": deny,
 		},
 	}
+	if len(l.Open) > 0 {
+		// A rule alone does not open it for the Read tool, and a folder that is added is open for changes too.
+		rules, files := settings["permissions"].(map[string]any), settings["sandbox"].(map[string]any)["filesystem"].(map[string]any)
+		rules["additionalDirectories"] = l.Open
+		for _, path := range l.Open {
+			deny = append(deny, "Edit(/"+path+"/**)")
+		}
+		rules["deny"], files["denyWrite"] = deny, l.Open
+	}
 	if l.Off != "" {
 		settings["skillOverrides"] = map[string]string{l.Off: "off"}
 	}
 	return json.MarshalIndent(settings, "", " ")
 }
 
-func (l *Lock) closed() []string {
+func (l *Lock) closed() ([]string, error) {
 	closed := slices.Clone(l.Closed)
 	for _, name := range private {
 		closed = append(closed, filepath.Join(l.Home, name))
@@ -174,7 +190,42 @@ func (l *Lock) closed() []string {
 	if l.Off != "" {
 		closed = append(closed, filepath.Join(l.Person.Config, "skills", l.Off))
 	}
-	return closed
+	for _, open := range l.Open {
+		var all []string
+		for _, path := range closed {
+			besides, err := closedBeside(path, open)
+			if err != nil {
+				return nil, fmt.Errorf("close what is beside the skill: %w", err)
+			}
+			all = append(all, besides...)
+		}
+		closed = all
+	}
+	return closed, nil
+}
+
+// closedBeside is a closed folder, or all in it but the open one: a rule that closes always wins over one that opens.
+// What comes into the folder later is closed too, as the rest of the home folder is.
+func closedBeside(folder, open string) (closed []string, err error) {
+	if folder == open || !isIn(folder, open) {
+		return []string{folder}, nil
+	}
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(folder, entry.Name())
+		if path == open {
+			continue
+		}
+		more, err := closedBeside(path, open)
+		if err != nil {
+			return nil, err
+		}
+		closed = append(closed, more...)
+	}
+	return closed, nil
 }
 
 // temps are the folders where all programs of the person put files for a moment.
@@ -185,9 +236,13 @@ func (l *Lock) temps() []string {
 	return append(slices.Clone(tempRoots), l.Person.temp)
 }
 
-// checkFolders looks at the folders between the home folder and the run. Claude Code reads the instructions in
-// them, so a run in a repository would start with those of another project.
-func (l *Lock) checkFolders() error {
+// Check looks for what makes a lock impossible, before anything runs: settings that open it, and the folders between
+// the home folder and the run. Claude Code reads the instructions in them, so a run in a repository would start with
+// those of another project.
+func (l *Lock) Check() error {
+	if err := l.Person.checkOpenings(); err != nil {
+		return err
+	}
 	for folder := filepath.Dir(l.Run); folder != l.Home && isIn(l.Home, folder); folder = filepath.Dir(folder) {
 		for _, name := range []string{"CLAUDE.md", "CLAUDE.local.md", ".claude", ".git"} {
 			if _, err := os.Lstat(filepath.Join(folder, name)); err == nil {

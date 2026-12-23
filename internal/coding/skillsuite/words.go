@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"unicode"
 
 	"github.com/continua-ai/continua/internal/coding/verdict"
 )
@@ -56,7 +57,7 @@ func (r *Report) Text() string {
 	var text strings.Builder
 	say := func(format string, args ...any) { _, _ = fmt.Fprintf(&text, format+"\n", args...) }
 	say("%s with %s", r.Skill, r.Model)
-	say("Promise: %s", r.Promise)
+	say("Promise: %s", Plain(r.Promise))
 	if o := r.Opening; o != nil {
 		say("\n%s", reaches[o.Reach])
 		if o.TooBroad {
@@ -91,7 +92,7 @@ func (v *Verdict) text(say func(string, ...any)) {
 		say("%s", reasons[reason])
 	}
 	if v.First != "" && v.First == v.Word {
-		say("New runs showed the same again.")
+		say("New runs showed the same again. The numbers are from these new runs.")
 	}
 	say("  done right without it: %.0f%%, with it: %.0f%%", 100*v.PassedWithout, 100*v.PassedWith)
 	if v.Word != verdict.NotTested {
@@ -110,13 +111,30 @@ func costText(c *verdict.Cost) string {
 	share := math.Abs(100 * c.Share)
 	switch c.Price {
 	case verdict.Dearer:
-		return fmt.Sprintf("a run with it uses about %.0f%% more", share)
+		return fmt.Sprintf("a run with it costs about %.0f%% more, of a plan's limit or in money", share)
 	case verdict.Cheaper:
-		return fmt.Sprintf("a run with it uses about %.0f%% less", share)
+		return fmt.Sprintf("a run with it costs about %.0f%% less, of a plan's limit or in money", share)
 	case verdict.SamePrice:
-		return "a run with it uses about as much as one without it"
+		return "a run with it costs about as much as one without it"
 	}
-	return "it is not clear if a run with it uses more or less"
+	return "it is not clear if a run with it costs more or less"
+}
+
+// Plain is a text from the file of a test for a terminal. An agent wrote it, and it must not hide anything from the
+// person who reads it, such as with codes that move the cursor.
+func Plain(text string) string {
+	var plain strings.Builder
+	for _, r := range text {
+		switch {
+		case r == '\n':
+			plain.WriteString("\n    ")
+		case unicode.IsGraphic(r):
+			plain.WriteRune(r)
+		default:
+			_, _ = fmt.Fprintf(&plain, "<%U>", r)
+		}
+	}
+	return plain.String()
 }
 
 // Text says what a check wants.

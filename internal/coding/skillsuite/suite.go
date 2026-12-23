@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/coding/skilltest"
 	"github.com/continua-ai/continua/internal/coding/verdict"
 )
 
@@ -229,14 +228,4 @@ func (c *Check) valid() error {
 		}
 	}
 	return nil
-}
-
-// linesOf are the lines by which a run without the skill shows that it saw it. Those that the rest of the project has
-// too say nothing.
-func linesOf(skill string, others func(yield func(string) bool)) []string {
-	lines := skilltest.LinesOf(skill)
-	for text := range others {
-		lines = slices.DeleteFunc(lines, func(line string) bool { return strings.Contains(text, line) })
-	}
-	return lines
 }

@@ -72,7 +72,11 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 			found = append(found, file)
 		}
 	}
-	if len(found) == 0 {
+	results, err := skillsuite.Results(filepath.Dir(cfg.Database.Path))
+	if err != nil {
+		return err
+	}
+	if len(found) == 0 && len(results) == 0 {
 		fmt.Fprintf(out, "Nothing to reset: %s does not exist.\n", cfg.Database.Path)
 		return nil
 	}
@@ -92,7 +96,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 	}
 
 	if !yes {
-		confirmed, err := confirmReset(in, out, found)
+		confirmed, err := confirmReset(in, out, found, len(results) > 0)
 		if err != nil {
 			return err
 		}
@@ -111,11 +115,14 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
 	}
-	wasThere, err := skillsuite.ForgetAll(filepath.Dir(cfg.Database.Path))
-	if wasThere {
-		fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+	if len(results) == 0 {
+		return nil
 	}
-	return err
+	if err := skillsuite.ForgetAll(filepath.Dir(cfg.Database.Path)); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+	return nil
 }
 
 // dataFile is one file that reset deletes.
@@ -126,14 +133,17 @@ type dataFile struct {
 }
 
 // confirmReset asks on out whether to delete the files, and reads the answer from in.
-func confirmReset(in io.Reader, out io.Writer, files []dataFile) (bool, error) {
-	questions := make([]string, len(files))
-	for i, file := range files {
+func confirmReset(in io.Reader, out io.Writer, files []dataFile, hasResults bool) (bool, error) {
+	questions := make([]string, 0, len(files)+1)
+	for _, file := range files {
 		size, wal, err := sqlite.Sizes(file.path)
 		if err != nil {
 			return false, err
 		}
-		questions[i] = fmt.Sprintf("%s (%s) and %s", file.path, byteSize(size+wal), file.holds)
+		questions = append(questions, fmt.Sprintf("%s (%s) and %s", file.path, byteSize(size+wal), file.holds))
+	}
+	if hasResults {
+		questions = append(questions, "the results of your skill tests")
 	}
 	fmt.Fprintf(out, "Delete %s? This cannot be undone. [y/N] ", strings.Join(questions, ", and "))
 	answer, err := bufio.NewReader(in).ReadString('\n')

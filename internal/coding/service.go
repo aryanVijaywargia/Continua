@@ -310,8 +310,7 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 		return fmt.Errorf("delete %s: %w", s.path, err)
 	}
 	s.openErr = nil
-	_, err = skillsuite.ForgetAll(filepath.Dir(s.path))
-	return err
+	return skillsuite.ForgetAll(filepath.Dir(s.path))
 }
 
 // DeleteSession deletes one session, as DB.DeleteSession does.

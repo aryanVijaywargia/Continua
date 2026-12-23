@@ -295,8 +295,40 @@ func State(ctx context.Context, project string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
+// Ignored says which of these names the ignore rules of a project leave out. It asks Git in the project, never in the copy of a run.
+func Ignored(ctx context.Context, project string, names []string) (map[string]bool, error) {
+	ignored := map[string]bool{}
+	if len(names) == 0 {
+		return ignored, nil
+	}
+	cmd := gitCommand(ctx, project, "check-ignore", "--no-index", "-z", "--stdin")
+	cmd.Stdin = strings.NewReader(strings.Join(names, "\x00") + "\x00")
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 { // None of them.
+		return ignored, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ask Git what the project ignores: %w", err)
+	}
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		ignored[name] = name != ""
+	}
+	return ignored, nil
+}
+
 // git runs Git in a folder. It has no variables of the person, such as a GIT_DIR of a hook that started this.
 func git(ctx context.Context, folder string, args ...string) ([]byte, error) {
+	cmd := gitCommand(ctx, folder, args...)
+	var out, said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &said
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(said.String()))
+	}
+	return out.Bytes(), nil
+}
+
+func gitCommand(ctx context.Context, folder string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{ //nolint:gosec // G204: no shell, and the callers are above.
 		"-C", folder, "-c", "core.fsmonitor=false", "-c", "core.quotePath=false",
 	}, args...)...)
@@ -304,10 +336,5 @@ func git(ctx context.Context, folder string, args ...string) ([]byte, error) {
 		cmd.Env = append(cmd.Env, name+"="+os.Getenv(name))
 	}
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
-	var out, said bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &said
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(said.String()))
-	}
-	return out.Bytes(), nil
+	return cmd
 }

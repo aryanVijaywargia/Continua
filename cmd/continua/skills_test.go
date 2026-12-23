@@ -80,6 +80,6 @@ func TestSkills(t *testing.T) {
 
 	put(filepath.Join(home, ".claude", "settings.json"), `{"sandbox":{"excludedCommands":["docker"]}}`, 0o600)
 	_, err = run("test", "notes", "--yes")
-	require.ErrorContains(t, err, "lets commands out of the sandbox")
+	require.ErrorContains(t, err, "lets commands out")
 	assert.NoFileExists(t, filepath.Join(home, "started"))
 }

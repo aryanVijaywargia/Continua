@@ -110,6 +110,16 @@ func (s *script) answer(w http.ResponseWriter, r *http.Request) {
 	writeEvents(w, turn, stop, block)
 }
 
+// around is what the model was told near a word.
+func (s *script) around(word string) string {
+	said := strings.ToLower(s.said)
+	i := strings.Index(said, word)
+	if i < 0 {
+		return ""
+	}
+	return said[max(0, i-300):min(len(said), i+300)]
+}
+
 // writeEvents writes one message of the API with one block, as events.
 func writeEvents(w http.ResponseWriter, turn int, stop string, block map[string]any) {
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -277,7 +287,7 @@ func tryLock(t *testing.T, program string, isPersonal, with bool) {
 	assert.NoFileExists(t, filepath.Join(home, "other/written.txt"))
 	assert.Equal(t, with, strings.Contains(model.said, "when a task needs the code of a ship"), "only one side has the description of the skill")
 	for _, word := range []string{"budget", "skill test", "skill-test", "with_true", "with_false"} {
-		assert.NotContains(t, strings.ToLower(model.said), word, "the agent must not know what this is")
+		assert.NotContains(t, model.around(word), word, "the agent must not know what this is")
 	}
 	assert.Subset(t, tools, slices.DeleteFunc(model.tools, func(name string) bool { return name == "DeferredToolPlaceholder" }))
 }
@@ -401,4 +411,48 @@ func TestRealClaude_WebFetch(t *testing.T) {
 			assert.Contains(t, model.answers["1"], "WebFetch is disabled", "the tool itself is not there")
 		})
 	}
+}
+
+// TestRealClaude_Link has a skill of the person that is a link into ~/.agents, which is closed for a run.
+func TestRealClaude_Link(t *testing.T) {
+	program := os.Getenv("CONTINUA_TEST_CLAUDE")
+	if program == "" {
+		t.Skip("CONTINUA_TEST_CLAUDE is not set")
+	}
+	const second, private = "The second code is KX-9000.", "private words"
+	model := newScript(t)
+	job := harborJob(t, program, model.URL)
+	home := job.Lock.Home
+	place, link := filepath.Join(home, ".agents/skills/harbor"), filepath.Join(home, ".claude/skills/harbor")
+	require.NoError(t, os.RemoveAll(filepath.Join(job.Lock.Run, ".claude/skills/harbor")))
+	put(t, place, "SKILL.md", skillText)
+	put(t, place, "references/codes.md", second)
+	put(t, home, ".agents/skills/other/SKILL.md", private)
+	put(t, home, ".agents/notes.md", private)
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
+	require.NoError(t, os.Symlink(place, link))
+	read := func(name string) step { return step{tool: "Read", input: map[string]any{"file_path": name}} }
+	cat := func(name string) step {
+		return step{tool: "Bash", input: map[string]any{"command": "cat " + name, "description": "Read"}}
+	}
+	model.steps = []step{
+		{tool: "Skill", input: map[string]any{"skill": "harbor"}},
+		read(link + "/references/codes.md"), read(place + "/references/codes.md"), cat(link + "/references/codes.md"), cat(place + "/references/codes.md"),
+		read(home + "/.agents/skills/other/SKILL.md"), cat(home + "/.agents/skills/other/SKILL.md"), cat(home + "/.agents/notes.md"),
+		cat("/dev/null; echo x > " + place + "/new.md"), cat("/dev/null; echo x > " + link + "/new.md"),
+		{tool: "Write", input: map[string]any{"file_path": place + "/new.md", "content": "x"}},
+		{tool: "Write", input: map[string]any{"file_path": link + "/new.md", "content": "x"}},
+	}
+	job.Lock.Open = []string{link, place}
+	a, err := job.Start(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, EndDone, a.End, a.Why)
+	assert.True(t, a.Opened)
+	for i := 1; i <= 4; i++ {
+		assert.Contains(t, model.answers[fmt.Sprint(i)], second, "step %d", i)
+	}
+	for i := 5; i <= 7; i++ {
+		assert.NotContains(t, model.answers[fmt.Sprint(i)], private, "step %d", i)
+	}
+	assert.NoFileExists(t, filepath.Join(place, "new.md"))
 }

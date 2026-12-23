@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -91,9 +92,12 @@ func skillsTestCmd() *cobra.Command {
 Each run works in a copy of your project, behind the sandbox and the permission rules of Claude
 Code. It can't change your project, reach the internet or read the rest of your home folder. This is no wall
 against a skill that wants to do harm, so test only skills that you trust. Hooks, MCP servers and
-the memory of Claude Code are off in the runs, so a skill that needs them can't be tested.
+the memory of Claude Code are off in the runs, so a skill that needs them can't be tested. No test
+starts while your settings let commands out of the sandbox, such as with excludedCommands.
 
-A test that stops, by Ctrl-C or at the limit of your plan, goes on with the same command.`,
+The runs use a part of the limit of your plan, or cost money with an API key. A test that stops,
+by Ctrl-C or at the limit, goes on with the same command. So far, only macOS was tried with a real
+model.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -115,13 +119,9 @@ A test that stops, by Ctrl-C or at the limit of your plan, goes on with the same
 
 func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) error {
 	out, in := cmd.OutOrStdout(), cmd.InOrStdin()
-	if len(t.Person.Openings) > 0 {
-		opening := t.Person.Openings[0]
-		return fmt.Errorf("no test can start while %s has %s: it lets commands out of the sandbox", opening.File, opening.Setting)
-	}
 	last, err := t.Prepare(ctx, again)
 	if err != nil {
-		return err
+		return errors.Join(err, t.Forget())
 	}
 	if last != nil {
 		fmt.Fprintf(out, "This test was done on %s. --again does it once more.\n\n%s", last.FinishedAt.Local().Format("2 January 2006"), last.Text())
@@ -133,18 +133,26 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 			return errors.New("a test asks before it starts, and stdin is not a terminal: --yes starts it without asking")
 		}
 		fmt.Fprint(out, "\nDo these tasks show what the skill promises, and shall the runs start? [y/N] ")
-		answer, err := bufio.NewReader(in).ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
+		isYes, err := answered(ctx, in)
+		if err != nil {
+			return errors.Join(err, t.Forget())
 		}
-		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+		if !isYes {
 			fmt.Fprintln(out, "Nothing started.")
 			return t.Forget()
 		}
 	}
 	report, err := t.Play(ctx)
-	if errors.Is(err, skilltest.ErrPaused) || ctx.Err() != nil {
-		fmt.Fprintf(out, "What is done is kept. To go on later: continua skills test %s\n", name)
+	command := "continua skills test " + name
+	if t.Model != skillModel {
+		command += " --model " + t.Model
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, skilltest.ErrPaused), ctx.Err() != nil:
+		fmt.Fprintf(out, "What is done is kept. To go on later: %s\n", command)
+	case !errors.Is(err, skillsuite.ErrChanged):
+		fmt.Fprintf(out, "To start again from the beginning: %s --again\n", command)
 	}
 	if err != nil {
 		return err
@@ -153,26 +161,52 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 	return nil
 }
 
+// answered waits for a yes, or for Ctrl-C.
+func answered(ctx context.Context, in io.Reader) (isYes bool, err error) {
+	type line struct {
+		text string
+		err  error
+	}
+	read := make(chan line, 1)
+	go func() {
+		text, err := bufio.NewReader(in).ReadString('\n')
+		read <- line{text, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case l := <-read:
+		if l.err != nil && !errors.Is(l.err, io.EOF) {
+			return false, l.err
+		}
+		text := strings.ToLower(strings.TrimSpace(l.text))
+		return text == "y" || text == "yes", nil
+	}
+}
+
 // describe says what is about to happen, before the person answers.
 func describe(out io.Writer, t *skillsuite.Test) {
 	s := t.Suite
-	fmt.Fprintf(out, "Skill:   %s\nProject: %s\nModel:   %s\nPromise: %s\n", s.Skill, s.Project, t.Model, s.Promise)
+	fmt.Fprintf(out, "Skill:   %s\nProject: %s\nModel:   %s\nPromise: %s\n", s.Skill, s.Project, t.Model, skillsuite.Plain(s.Promise))
 	for i := range s.Tasks {
-		fmt.Fprintf(out, "\n%s: %s\n", s.Tasks[i].Name, s.Tasks[i].Ask)
+		fmt.Fprintf(out, "\n%s: %s\n", s.Tasks[i].Name, skillsuite.Plain(s.Tasks[i].Ask))
 		for j := range s.Tasks[i].Checks {
-			fmt.Fprintf(out, "  - %s\n", s.Tasks[i].Checks[j].Text())
+			fmt.Fprintf(out, "  - %s\n", skillsuite.Plain(s.Tasks[i].Checks[j].Text()))
 		}
 	}
 	if len(s.Requests) > 0 {
 		fmt.Fprintf(out, "\nDoes the agent open the skill for these requests?\n")
 		for _, request := range s.Requests {
-			fmt.Fprintf(out, "  %-8s %s\n", request.Kind, request.Ask)
+			fmt.Fprintf(out, "  %-8s %s\n", request.Kind, skillsuite.Plain(request.Ask))
 		}
 	}
 	fewest, most := s.Runs()
 	fmt.Fprintf(out, "\nThis takes %d to %d short runs of Claude Code. On a plan they use a part of its limit; with a paid API key\n"+
 		"they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is near,\n"+
 		"and goes on later with the same command.\n", fewest, most)
+	if runtime.GOOS != "darwin" {
+		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
+	}
 }
 
 // testName is a name, not a path.
@@ -196,6 +230,9 @@ func skillTest(cmd *cobra.Command, name, model string) (*skillsuite.Test, error)
 	data, err := dataFolder()
 	if err != nil {
 		return nil, err
+	}
+	if place, err := filepath.EvalSymlinks(data); err == nil { // The lock closes paths, not links to them.
+		data = place
 	}
 	folder := filepath.Join(data, skillsuite.FolderName, name)
 	text, err := os.ReadFile(filepath.Join(folder, skillsuite.FileName)) //nolint:gosec // G304: a name in the folder of Continua.

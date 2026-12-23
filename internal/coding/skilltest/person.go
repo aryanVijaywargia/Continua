@@ -38,6 +38,13 @@ type Person struct {
 // Opening is a setting that would let a run out of the lock.
 type Opening struct{ File, Setting string }
 
+func (p *Person) checkOpenings() error {
+	if len(p.Openings) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s in %s lets commands out", ErrLock, p.Openings[0].Setting, p.Openings[0].File)
+}
+
 // managed are the settings that an employer puts on a computer. They win over those of the lock.
 var managed = []string{"/Library/Application Support/ClaudeCode", "/etc/claude-code"}
 

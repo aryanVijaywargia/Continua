@@ -6,7 +6,8 @@ without it, in copies of the project, and compares how often the result is right
 Write the file to `%s/<name>/test.json`. The folder is outside of the project on purpose, so that no run finds the
 answers. Choose a short name of small letters, digits and dashes. Then run `continua skills check <name>`, which costs
 nothing, and repair what it says. At the end tell the person to run `continua skills test <name>` in their
-terminal. Don't start it yourself: it uses a part of the limit of their plan.
+terminal. Don't start it yourself: it uses a part of the
+limit of their plan, or costs money with an API key.
 
 ## What makes a test good
 
@@ -17,11 +18,12 @@ terminal. Don't start it yourself: it uses a part of the limit of their plan.
    an agent would not follow without it. But everything that a check wants must be in the request or belong to the
    promise. Otherwise the side without the skill fails for no good reason.
 4. Take 8 different tasks, not one task with 8 names. Real requests from earlier work are best.
-5. Each task must be done with files in the project, in a few minutes, without the internet and without a question to
+5. Files that the project ignores, and folders such as `node_modules`, do not count as changes.
+6. Each task must be done with files in the project, in a few minutes, without the internet and without a question to
    the person.
-6. Check the result, not the way to it. A check that accepts only one wording fails good answers. `right` is
+7. Check the result, not the way to it. A check that accepts only one wording fails good answers. `right` is
    a good answer in full, and `wrong` is the mistake that an agent without the skill would most likely make.
-7. Don't look at results and then change tasks until the skill wins.
+8. Don't look at results and then change tasks until the skill wins.
 
 ## The file
 

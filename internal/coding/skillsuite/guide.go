@@ -2,9 +2,12 @@ package skillsuite
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -19,21 +22,47 @@ func Guide(data string) string {
 	return strings.Replace(guide, "%s", filepath.Join(data, FolderName), 1)
 }
 
-// ForgetAll deletes what all tests came to, with the texts of the projects in it. The tests themselves stay, because
-// the person or their agent wrote them. It says if there was anything. data is the folder of Continua.
-func ForgetAll(data string) (wasThere bool, err error) {
-	results, err := filepath.Glob(filepath.Join(data, FolderName, "*", "*"))
-	if err != nil {
-		return false, err
+// resultFolder is the name of a folder with results. Nothing else beside a test is ours to delete.
+var resultFolder = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+// Results are the folders with what all tests came to. data is the folder of Continua.
+func Results(data string) (folders []string, err error) {
+	root := filepath.Join(data, FolderName)
+	tests, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	for _, name := range results {
-		if filepath.Base(name) == FileName {
+	if err != nil {
+		return nil, fmt.Errorf("look for the skill tests: %w", err)
+	}
+	for _, test := range tests {
+		if !test.IsDir() { // A link leads to a folder of the person.
 			continue
 		}
-		if err := os.RemoveAll(name); err != nil {
-			return wasThere, fmt.Errorf("delete the results of the skill tests: %w", err)
+		entries, err := os.ReadDir(filepath.Join(root, test.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("look for the skill tests: %w", err)
 		}
-		wasThere = true
+		for _, entry := range entries {
+			if entry.IsDir() && resultFolder.MatchString(entry.Name()) {
+				folders = append(folders, filepath.Join(root, test.Name(), entry.Name()))
+			}
+		}
 	}
-	return wasThere, nil
+	return folders, nil
+}
+
+// ForgetAll deletes the results of all tests, with the texts of the projects in them. The tests themselves stay,
+// because the person or their agent wrote them.
+func ForgetAll(data string) error {
+	folders, err := Results(data)
+	if err != nil {
+		return err
+	}
+	for _, folder := range folders {
+		if err := takeAway(folder); err != nil {
+			return fmt.Errorf("delete the results of the skill tests: %w", err)
+		}
+	}
+	return nil
 }

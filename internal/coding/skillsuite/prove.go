@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -47,6 +48,9 @@ func (s *Suite) Find(config string) (*Skill, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read the skill: %w", err)
 		}
+		if onlyByPerson.MatchString(headOf(string(text))) {
+			return nil, fmt.Errorf("%w: only you can start the skill %s, so an agent never opens it on its own", ErrSuite, s.Skill)
+		}
 		found = append(found, &Skill{Name: s.Skill, Folder: folder, IsPersonal: place.isPersonal, Text: string(text), Mark: mark})
 	}
 	switch len(found) {
@@ -58,7 +62,16 @@ func (s *Suite) Find(config string) (*Skill, error) {
 	return nil, fmt.Errorf("%w: the skill %s is in the project and in %s, so nobody could say which one was tested", ErrSuite, s.Skill, config)
 }
 
-// markOf is a hash of the names and texts of all files in a folder.
+// onlyByPerson is the setting of a skill that an agent can't open.
+var onlyByPerson = regexp.MustCompile(`(?m)^disable-model-invocation:\s*["']?true\b`)
+
+// headOf is the part of SKILL.md with its settings.
+func headOf(text string) string {
+	head, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(text), "---"), "\n---")
+	return head
+}
+
+// markOf is a hash of the names and texts of all files in a folder, without what programs leave behind.
 func markOf(folder string) (string, error) {
 	names, err := filesOf(folder)
 	if err != nil {
@@ -66,6 +79,9 @@ func markOf(folder string) (string, error) {
 	}
 	parts := make([]string, 0, 2*len(names))
 	for _, name := range sorted(names) {
+		if leftovers.MatchString(name) {
+			continue
+		}
 		text, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(name))) //nolint:gosec // G304: in the skill.
 		if err != nil {
 			return "", err
@@ -106,7 +122,8 @@ func (s *Suite) Prove(project string) error {
 	return nil
 }
 
-// linesIn looks for the lines of the skill in a copy without it, and returns those that only the skill has.
+// linesIn returns the lines by which a run without the skill shows that it saw it. Those that a file of the project has
+// too say nothing. copied is a copy without the skill.
 func (k *Skill) linesIn(ctx context.Context, copied string) ([]string, error) {
 	names, err := filesOf(copied)
 	if err != nil {
@@ -117,15 +134,21 @@ func (k *Skill) linesIn(ctx context.Context, copied string) ([]string, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	lines := linesOf(k.Text, func(yield func(string) bool) {
-		for name := range names {
-			if text, err := readIn(root, name); ctx.Err() != nil || err == nil && !yield(text) {
-				return
-			}
+	all := skilltest.LinesOf(k.Text)
+	lines := slices.Clone(all)
+	for _, name := range sorted(names) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-	})
-	if err := ctx.Err(); err != nil {
-		return nil, err
+		text, err := readIn(root, name)
+		if err != nil {
+			continue
+		}
+		isThere := func(line string) bool { return strings.Contains(text, line) }
+		if found := len(all) - len(slices.DeleteFunc(slices.Clone(all), isThere)); found > 1 {
+			return nil, fmt.Errorf("%w: %s has the text of the skill too, so the side without it could read it there", skilltest.ErrLock, name)
+		}
+		lines = slices.DeleteFunc(lines, isThere)
 	}
 	if len(lines) == 0 {
 		return nil, fmt.Errorf("%w: the skill has no line of its own of 40 letters or more, so nobody could see that a run without it read it", skilltest.ErrLock)

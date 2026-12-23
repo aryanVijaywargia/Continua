@@ -1,6 +1,7 @@
 package skillsuite
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,29 +138,25 @@ func hash(texts ...string) string {
 	return hex.EncodeToString(sum.Sum(nil)[:4])
 }
 
+// isModel is for the full name of a model. Behind a short one can be another model tomorrow.
+var isModel = regexp.MustCompile(`^claude-[a-z0-9.-]*\d[a-z0-9.-]*$`)
+
 // Prepare makes the copy of the project that all runs start from, and proves the checks on it. A test that was stopped
-// goes on with the copy that it has. A finished one starts anew only when isAgain is true: else its report comes back.
+// goes on with the copy that it has. With isAgain it starts anew, also after one that can't go on. Without it, the
+// report of a finished test comes back.
 func (t *Test) Prepare(ctx context.Context, isAgain bool) (*Report, error) {
-	text, err := json.Marshal(t.Suite)
-	if err != nil {
-		return nil, err
+	if !isModel.MatchString(t.Model) {
+		return nil, fmt.Errorf("%q is not the full name of a model, such as claude-opus-5-6", t.Model)
 	}
-	root := t.Folder
-	for n := 1; ; n++ {
-		t.Folder = filepath.Join(root, hash(string(text), t.Skill.Mark, t.Model, strconv.Itoa(n)))
-		data, err := os.ReadFile(filepath.Join(t.Folder, resultName)) //nolint:gosec // G304: in the folder of Continua.
-		if errors.Is(err, fs.ErrNotExist) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read the last result: %w", err)
-		}
-		if !isAgain {
-			report := &Report{}
-			return report, json.Unmarshal(data, report)
+	for _, folder := range []string{t.Data, t.Runs, t.Home} {
+		if isIn(t.Suite.Project, folder) { // The copies would have the answers, or each other.
+			return nil, fmt.Errorf("%w: the project %s has %s in it", ErrSuite, t.Suite.Project, folder)
 		}
 	}
-	t.project = filepath.Join(t.Folder, "project")
+	report, err := t.choose(isAgain)
+	if err != nil || report != nil {
+		return report, err
+	}
 	if err := os.MkdirAll(t.Folder, 0o700); err != nil {
 		return nil, fmt.Errorf("make the folder of the test: %w", err)
 	}
@@ -177,15 +175,69 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (*Report, error) {
 	}
 	// What the side without the skill starts from. It also fails when the skill can't be taken out.
 	without := filepath.Join(t.Runs, hash(t.Folder, "without"))
-	if err := os.RemoveAll(without); err != nil {
+	if err := takeAway(without); err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(without) }()
+	defer func() { _ = takeAway(without) }()
 	if _, err := skilltest.Copy(ctx, t.project, without, t.Suite.Skill); err != nil {
+		return nil, err
+	}
+	if err := (&skilltest.Lock{Run: without, Home: t.Home, Person: t.Person}).Check(); err != nil {
 		return nil, err
 	}
 	t.lines, err = t.Skill.linesIn(ctx, without)
 	return nil, err
+}
+
+// choose finds the folder of the runs. Each new start has its own, whose name is made from all that must stay the same.
+func (t *Test) choose(isAgain bool) (*Report, error) {
+	text, err := json.Marshal(t.Suite)
+	if err != nil {
+		return nil, err
+	}
+	root := t.Folder
+	place := func(n int) {
+		t.Folder = filepath.Join(root, hash(string(text), t.Skill.Mark, t.Model, strconv.Itoa(n)))
+		t.project = filepath.Join(t.Folder, "project")
+	}
+	last := 0
+	for n := 1; ; n++ {
+		place(n)
+		isStarted, err := t.isStarted()
+		if err != nil {
+			return nil, err
+		}
+		if !isStarted {
+			break
+		}
+		last = n
+	}
+	if last == 0 {
+		return nil, nil //nolint:nilnil // There is no report yet.
+	}
+	place(last)
+	data, err := os.ReadFile(filepath.Join(t.Folder, resultName)) //nolint:gosec // G304: in the folder of Continua.
+	isFinished := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("read the last result: %w", err)
+	}
+	if isFinished && !isAgain {
+		report := &Report{}
+		return report, json.Unmarshal(data, report)
+	}
+	if _, err := os.Stat(t.project); isAgain || errors.Is(err, fs.ErrNotExist) {
+		if err := takeAway(t.project); err != nil { // Nothing goes on from there.
+			return nil, err
+		}
+		place(last + 1)
+	}
+	return nil, nil //nolint:nilnil // As above.
+}
+
+// isIn says if path is the folder or in it.
+func isIn(folder, path string) bool {
+	rel, err := filepath.Rel(folder, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // isStarted is true when the test has results.
@@ -196,10 +248,13 @@ func (t *Test) isStarted() (bool, error) {
 
 // Forget takes away what Prepare made, when no run was done after it.
 func (t *Test) Forget() error {
+	if t.project == "" { // It came to no folder of its own.
+		return nil
+	}
 	if isStarted, err := t.isStarted(); err != nil || isStarted {
 		return err
 	}
-	return os.RemoveAll(t.Folder)
+	return errors.Join(takeAway(t.Folder), takeAway(t.Runs))
 }
 
 // copyProject copies under another name first, so that a stop in the middle leaves no half copy.
@@ -214,6 +269,11 @@ func (t *Test) copyProject(ctx context.Context) error {
 	}
 	if err := os.RemoveAll(t.project); err != nil {
 		return err
+	}
+	if !t.Skill.IsPersonal {
+		if _, err := os.Stat(filepath.Join(half, ".claude", "skills", t.Skill.Name, "SKILL.md")); err != nil {
+			return fmt.Errorf("%w: a copy of the project does not have the skill, because its folder is a link to a place outside of the project or to one that Git ignores", ErrSuite)
+		}
 	}
 	if len(copied.LeftOut) > 0 {
 		t.Say(fmt.Sprintf("Not in the copies, because they can hold a secret or lead out of the project: %s", list(copied.LeftOut)))
@@ -240,7 +300,7 @@ func list(names []string) string {
 func (t *Test) Play(ctx context.Context) (*Report, error) {
 	before, err := skilltest.State(ctx, t.Suite.Project)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w (it needs at least one commit)", err)
 	}
 	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, Model: t.Model}
 	if len(t.Suite.Requests) > 0 {
@@ -253,9 +313,8 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 			return nil, err
 		}
 	}
-	// A personal skill is read from its own folder in each run, so it must be the same until the end.
-	if mark, err := markOf(t.Skill.Folder); err != nil || mark != t.Skill.Mark {
-		return nil, errors.Join(errors.New("the skill was changed during the test, so its runs do not belong together; start the test again"), err)
+	if err := t.isSameSkill(); err != nil {
+		return nil, err
 	}
 	if after, err := skilltest.State(ctx, t.Suite.Project); err != nil || after != before {
 		t.Say("The project is not as it was before the test. If nobody worked in it, tell the makers of Continua: a run must not reach it.")
@@ -264,7 +323,28 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	if err := t.write(r); err != nil {
 		return nil, err
 	}
-	return r, errors.Join(os.RemoveAll(t.project), os.RemoveAll(t.Runs))
+	if err := errors.Join(takeAway(t.project), takeAway(t.Runs)); err != nil {
+		t.Say(fmt.Sprintf("Copies of the project are left: %v", err))
+	}
+	return r, nil
+}
+
+// ErrChanged is for a skill that the person changed during its test.
+var ErrChanged = errors.New("the skill was changed during the test, so its runs do not belong together; the next start is a new test")
+
+// isSameSkill looks at a personal skill, which each run reads from its own folder. One of the project is in the copy.
+func (t *Test) isSameSkill() error {
+	if !t.Skill.IsPersonal {
+		return nil
+	}
+	mark, err := markOf(t.Skill.Folder)
+	if err == nil && mark != t.Skill.Mark {
+		err = ErrChanged
+	}
+	if errors.Is(err, ErrChanged) {
+		return errors.Join(err, takeAway(t.project))
+	}
+	return err
 }
 
 func (t *Test) write(r *Report) error {
@@ -424,13 +504,16 @@ type kept struct {
 
 // one does a run in a fresh copy, grades it and takes the copy away.
 func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *skilltest.Job, task *Task) (*skilltest.Result, error) {
+	if err := t.isSameSkill(); err != nil {
+		return nil, err
+	}
 	place := hash(t.Folder, round, fmt.Sprint(spec))
 	folder := filepath.Join(t.Runs, place)
 	// What is there is from a run that was stopped before its result.
-	if err := os.RemoveAll(folder); err != nil {
+	if err := takeAway(folder); err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(folder) }()
+	defer func() { _ = takeAway(folder) }()
 	leftOut := ""
 	if !spec.With {
 		leftOut = t.Suite.Skill
@@ -445,11 +528,16 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 	}
 	job.Claude, job.Model, job.Out = t.Claude, t.Model, filepath.Join(folder, "out")
 	job.Lock = &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Suite.Project, t.Data}}
-	if t.Skill.IsPersonal && !spec.With {
+	link := filepath.Join(t.Person.Config, "skills", t.Skill.Name)
+	isLink := t.Skill.IsPersonal && t.Skill.Folder != link
+	switch {
+	case t.Skill.IsPersonal && !spec.With:
 		job.Lock.Off = t.Skill.Name
-		if t.Skill.Folder != filepath.Join(t.Person.Config, "skills", t.Skill.Name) {
-			job.Lock.Closed = append(job.Lock.Closed, t.Skill.Folder) // The skill is a link to it.
+		if isLink {
+			job.Lock.Closed = append(job.Lock.Closed, t.Skill.Folder)
 		}
+	case isLink:
+		job.Lock.Open = []string{link, t.Skill.Folder}
 	}
 	job.Expect = skilltest.Expect{Skill: t.Suite.Skill, With: spec.With, Model: t.Model, Lines: t.lines}
 	a, err := t.Do(ctx, job)
@@ -459,7 +547,7 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 	stays := &kept{Spec: spec, Answer: a.Answer}
 	passed := false
 	if task != nil {
-		o, err := outcomeOf(t.project, run, before)
+		o, err := outcomeOf(ctx, t.project, run, before, task.Checks)
 		if err != nil {
 			return nil, err
 		}
@@ -485,11 +573,13 @@ func (t *Test) keep(place string, try int, stays *kept) error {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return fmt.Errorf("keep what the run made: %w", err)
 	}
-	data, err := json.MarshalIndent(stays, "", " ")
-	if err != nil {
+	var text bytes.Buffer
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false) // Hide would not know a secret with an & in it.
+	if err := encoder.Encode(stays); err != nil {
 		return err
 	}
-	data, _ = t.Person.Hide(data)
+	data, _ := t.Person.Hide(text.Bytes())
 	if err := os.WriteFile(filepath.Join(folder, fmt.Sprintf("%s-%d.json", place, try)), data, 0o600); err != nil {
 		return fmt.Errorf("keep what the run made: %w", err)
 	}

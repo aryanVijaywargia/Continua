@@ -89,6 +89,9 @@ func realDir(t *testing.T) string {
 func newHome(t *testing.T) string {
 	t.Helper()
 	here, err := filepath.Abs("testdata")
+	if os.Getenv("CONTINUA_TEST_CLAUDE") != "" { // Claude Code reads the CLAUDE.md of each folder above, also ours.
+		here, err = os.UserHomeDir()
+	}
 	require.NoError(t, err)
 	home, err := os.MkdirTemp(here, "home")
 	require.NoError(t, err)
@@ -629,7 +632,7 @@ func TestSettings_Pages(t *testing.T) {
 	person, err := ReadPerson(nil, home)
 	require.NoError(t, err)
 	lock := &Lock{Run: run, Home: home, Person: person}
-	require.NoError(t, lock.checkFolders())
+	require.NoError(t, lock.Check())
 	data, err := lock.Settings("/tmp/c-1")
 	require.NoError(t, err)
 	var settings struct {

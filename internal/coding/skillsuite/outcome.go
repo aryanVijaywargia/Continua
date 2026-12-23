@@ -2,6 +2,7 @@ package skillsuite
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,14 +12,18 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
 // outcome is what a run made of the project. Everything in it was read without running anything, because an agent can
 // change the settings of Git in its copy, and Git would then start its programs.
 type outcome struct {
-	// changed has the new text of each file that the run changed or made. A file that is too large has none.
+	// changed has the new text of each file that the run changed or made.
 	changed map[string]string
-	gone    map[string]bool
+	// unread are those of them that have no text here: too large, a link out of the copy, or closed by the run.
+	unread map[string]bool
+	gone   map[string]bool
 	// start is the text of a file before the run.
 	start func(name string) (text string, isThere bool)
 }
@@ -77,19 +82,15 @@ func (t *Task) grade(o *outcome) (failed string) {
 }
 
 func (c *Check) look(o *outcome) (failed string) {
-	where, text, isThere := c.File, "", true
-	switch {
-	case c.File == "":
+	where := c.File
+	if where == "" {
 		where = "what the run added"
-		all := make([]string, 0, len(o.changed))
-		for name := range o.changed {
-			all = append(all, o.added(name)...)
-		}
-		text = strings.Join(all, "\n")
-	case c.MostAdded != nil:
+	}
+	text, isThere := o.text(c.File)
+	if c.File == "" {
+		text, isThere = o.allAdded(), true
+	} else if c.MostAdded != nil {
 		text = strings.Join(o.added(c.File), "\n")
-	default:
-		text, isThere = o.text(c.File)
 	}
 	if c.Gone {
 		return unless(!isThere, "%s is still there", where)
@@ -103,6 +104,9 @@ func (c *Check) look(o *outcome) (failed string) {
 	}
 	if !isThere {
 		return where + " is not there"
+	}
+	if why := c.unread(o); why != "" {
+		return why
 	}
 	switch {
 	case c.Is != nil:
@@ -124,6 +128,29 @@ func (c *Check) look(o *outcome) (failed string) {
 		}
 		return unless(n <= *c.MostAdded, "%s has %d new lines", where, n)
 	}
+}
+
+// unread fails a check about a text that nobody can read here: it must not hold only because nothing was found.
+func (c *Check) unread(o *outcome) string {
+	const why = " can't be read: it is too large, a link out of the project, or closed"
+	if c.File != "" {
+		return unless(!o.unread[c.File], "%s"+why, c.File)
+	}
+	if c.Has != "" || c.Matches != "" { // Another file can have it.
+		return ""
+	}
+	for _, name := range sorted(o.unread) {
+		return name + why
+	}
+	return ""
+}
+
+func (o *outcome) allAdded() string {
+	all := make([]string, 0, len(o.changed))
+	for name := range o.changed {
+		all = append(all, o.added(name)...)
+	}
+	return strings.Join(all, "\n")
 }
 
 func matches(pattern, text string) bool {
@@ -176,18 +203,18 @@ func startOf(project string) func(string) (string, bool) {
 // readIn reads a file, but never through a link that leads out of the folder: an agent can make one to a file of the
 // person.
 func readIn(root *os.Root, name string) (string, error) {
+	info, err := root.Stat(filepath.FromSlash(name))
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() { // Opening a pipe would wait for ever.
+		return "", errors.New("not a file")
+	}
 	file, err := root.Open(filepath.FromSlash(name))
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("not a file")
-	}
 	text, err := io.ReadAll(io.LimitReader(file, mostFile+1))
 	if err != nil || len(text) > mostFile {
 		return "", errors.Join(err, errors.New("too large"))
@@ -218,8 +245,30 @@ func filesOf(folder string) (names map[string]bool, err error) {
 	return names, err
 }
 
+// loosen gives the person back the right to read and delete the folders in a copy. Some programs take it away, such as
+// Go in the folder of its modules.
+func loosen(folder string) {
+	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+		if entry != nil && entry.IsDir() && err == nil { // It comes here before its files are read.
+			_ = os.Chmod(path, 0o700) //nolint:gosec // G302: a folder needs the x.
+		}
+		return nil
+	})
+}
+
+// takeAway deletes a folder of copies.
+func takeAway(folder string) error {
+	loosen(folder)
+	return os.RemoveAll(folder)
+}
+
+// leftovers are what programs leave behind, also in a project that does not ignore them.
+var leftovers = regexp.MustCompile(`(^|/)(__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.venv|\.DS_Store)(/|$)`)
+
 // outcomeOf compares a copy after its run with the project that it came from. before has the files that the copy had.
-func outcomeOf(project, folder string, before map[string]bool) (*outcome, error) {
+// New files that the project ignores do not count, but for those that a check names.
+func outcomeOf(ctx context.Context, project, folder string, before map[string]bool, checks []Check) (*outcome, error) {
+	loosen(folder)
 	after, err := filesOf(folder)
 	if err != nil {
 		return nil, fmt.Errorf("read what the run made: %w", err)
@@ -234,7 +283,22 @@ func outcomeOf(project, folder string, before map[string]bool) (*outcome, error)
 		return nil, err
 	}
 	defer func() { _ = is.Close() }()
-	o := &outcome{changed: map[string]string{}, gone: map[string]bool{}, start: startOf(project)}
+	o := &outcome{changed: map[string]string{}, unread: map[string]bool{}, gone: map[string]bool{}, start: startOf(project)}
+	made := []string{}
+	for name := range after {
+		if !before[name] && !slices.ContainsFunc(checks, func(c Check) bool { return c.File == name }) {
+			made = append(made, name)
+		}
+	}
+	ignored, err := skilltest.Ignored(ctx, project, made)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range made {
+		if ignored[name] || leftovers.MatchString(name) {
+			delete(after, name)
+		}
+	}
 	for name := range before {
 		if !after[name] {
 			o.gone[name] = true
@@ -244,7 +308,11 @@ func outcomeOf(project, folder string, before map[string]bool) (*outcome, error)
 		if before[name] && isSame(was, is, name) {
 			continue
 		}
-		o.changed[name], _ = readIn(is, name) // One that can't be read counts as changed, and has no text.
+		text, err := readIn(is, name)
+		o.changed[name] = text
+		if err != nil {
+			o.unread[name] = true
+		}
 	}
 	return o, nil
 }

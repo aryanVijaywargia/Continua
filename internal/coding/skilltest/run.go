@@ -38,7 +38,7 @@ type Job struct {
 // Start does one run and reads what it did. An error means that there was none: the caller must not go on with
 // the next one. A run that says nothing about the skill has the reason in Broken.
 func (j *Job) Start(ctx context.Context) (*Attempt, error) {
-	if err := j.Lock.checkFolders(); err != nil {
+	if err := j.Lock.Check(); err != nil {
 		return nil, err
 	}
 	if isIn(j.Lock.Run, j.Out) {

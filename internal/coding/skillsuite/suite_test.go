@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,6 +138,7 @@ func TestGrade(t *testing.T) {
 		{Check{MostAdded: ptr(2)}, true},
 		{Check{MostAdded: ptr(1)}, false},
 		{Check{File: "a.txt", MostAdded: ptr(1)}, true},
+		{Check{File: "none.txt", MostAdded: ptr(1)}, false},
 	} {
 		require.NoError(t, tt.check.valid())
 		assert.NotEmpty(t, tt.check.Text())
@@ -162,9 +164,34 @@ func TestOutcomeOf(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(home, "secret"), filepath.Join(run, "door.txt")))
 	require.NoError(t, os.Symlink(home, filepath.Join(run, "house")))
 
-	o, err := outcomeOf(project, run, before)
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	write(t, project, ".git/info/exclude", "dist/\n")
+	write(t, run, "dist/out.txt", "made")
+	write(t, run, "dist/more.txt", "made")
+	write(t, run, "tools/__pycache__/x.pyc", "x")
+	write(t, run, "huge.txt", strings.Repeat("TODO\n", mostFile/4))
+	write(t, run, "closed/a.txt", "x")
+	require.NoError(t, os.Chmod(filepath.Join(run, "closed"), 0))
+	pipe := []string{"huge.txt", "door.txt", "house"}
+	if err := exec.CommandContext(t.Context(), "mkfifo", filepath.Join(run, "pipe")).Run(); err == nil {
+		pipe = append(pipe, "pipe")
+	}
+
+	o, err := outcomeOf(t.Context(), project, run, before, []Check{{File: "dist/out.txt", Has: "made"}})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"changed.txt": "two", "deep/new.txt": "new", "door.txt": "", "house": ""}, o.changed, "no link leads out")
+	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x"}
+	for _, name := range pipe { // No link leads out, and nothing waits for a pipe.
+		want[name] = ""
+		assert.True(t, o.unread[name], name)
+		for _, check := range []Check{{Lacks: "x"}, {MatchesNot: "x"}, {MostAdded: ptr(9)}, {Lacks: "x"}, {Is: ptr("")}} {
+			check.File = name
+			assert.NotEmpty(t, check.look(o), "%s passes %+v", name, check)
+		}
+	}
+	assert.Equal(t, want, o.changed)
+	assert.Len(t, o.unread, len(pipe))
+	assert.NotEmpty(t, (&Check{Lacks: "nowhere"}).look(o), "one of the files can't be read")
+	assert.Empty(t, (&Check{Has: "two"}).look(o))
 	assert.Equal(t, map[string]bool{"gone.txt": true}, o.gone)
 	assert.Empty(t, (&Check{File: "large.bin", Same: true}).look(o))
 	assert.NotEmpty(t, (&Check{File: "house/secret", Has: "key"}).look(o))
@@ -192,17 +219,26 @@ func write(t *testing.T, folder, name, text string) {
 }
 
 func TestForgetAll(t *testing.T) {
-	data := t.TempDir()
-	wasThere, err := ForgetAll(data)
-	require.NoError(t, err)
-	assert.False(t, wasThere)
+	data, project := t.TempDir(), t.TempDir()
+	require.NoError(t, ForgetAll(data), "there are no tests")
 	write(t, data, "skill-tests/notes/test.json", "{}")
-	write(t, data, "skill-tests/notes/1234/runs/a.json", "{}")
-	write(t, data, "other/notes/a.json", "{}")
-	wasThere, err = ForgetAll(data)
+	write(t, data, "skill-tests/notes/example/a.md", "of the person")
+	write(t, data, "skill-tests/notes/0123abcd/runs/a.json", "{}")
+	write(t, data, "0123abcd/a.json", "{}")
+	write(t, project, "0123abcd/a.json", "of the person")
+	require.NoError(t, os.Symlink(project, filepath.Join(data, "skill-tests", "linked")))
+	require.NoError(t, os.Symlink(project, filepath.Join(data, "skill-tests", "notes", "4567abcd")))
+	found, err := Results(data)
 	require.NoError(t, err)
-	assert.True(t, wasThere)
-	names, err := filesOf(data)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"other/notes/a.json", "skill-tests/notes/test.json"}, sorted(names))
+	assert.Equal(t, []string{filepath.Join(data, "skill-tests/notes/0123abcd")}, found)
+	require.NoError(t, ForgetAll(data))
+	assert.NoDirExists(t, found[0])
+	assert.FileExists(t, filepath.Join(project, "0123abcd/a.json"))
+	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/example/a.md"))
+	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/test.json"))
+	assert.FileExists(t, filepath.Join(data, "0123abcd/a.json"))
+}
+
+func TestPlain(t *testing.T) {
+	assert.Equal(t, "a – ü\n    b<U+001B>[2J<U+202E>c", Plain("a – ü\nb\x1b[2J\u202ec"))
 }

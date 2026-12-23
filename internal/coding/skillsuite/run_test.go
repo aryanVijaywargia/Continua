@@ -104,7 +104,7 @@ func TestPlay(t *testing.T) {
 			assert.Equal(t, 64, r.Runs, "two rounds")
 			assert.Equal(t, TaskCount{Name: "note-0", Runs: 2, Without: 0, With: 2, Opened: 2}, r.Verdict.Tasks[0])
 			assert.Equal(t, verdict.SamePrice, r.Verdict.Cost.Price)
-			for _, want := range []string{"The skill helps with these tasks.", "New runs showed the same again.", "64 runs with Claude Code 2.1.356"} {
+			for _, want := range []string{"The skill helps with these tasks.", "New runs showed the same again.", "costs about as much", "64 runs with Claude Code 2.1.356"} {
 				assert.Contains(t, r.Text(), want)
 			}
 
@@ -176,17 +176,187 @@ func TestPlay_GoesOn(t *testing.T) {
 
 func TestPlay_SkillChanges(t *testing.T) {
 	t.Parallel()
-	test := ready(t, true, nil)
+	for name, isPersonal := range map[string]bool{"of the project": false, "of the person": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test, runs := ready(t, isPersonal, nil), 0
+			place := test.Skill.Folder
+			test.AtOnce = 1
+			test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+				if runs++; runs == 3 {
+					write(t, place, "more.md", "more")
+				}
+				write(t, place, ".DS_Store", strings.Repeat("x", runs)) // Finder does this.
+				return writer(ctx, job)
+			}
+			root := test.Folder
+			_, err := test.Prepare(t.Context(), false)
+			require.NoError(t, err)
+			_, err = test.Play(t.Context())
+			if !isPersonal {
+				assert.NoError(t, err, "the runs have the skill from the copy")
+				return
+			}
+			require.ErrorIs(t, err, ErrChanged)
+			assert.Equal(t, 3, runs, "no run is done in vain")
+			assert.NoDirExists(t, test.project)
+			require.NoError(t, os.Remove(filepath.Join(place, "more.md")))
+			old := test.Folder
+			test.Folder = root
+			_, err = test.Prepare(t.Context(), false)
+			require.NoError(t, err)
+			assert.NotEqual(t, old, test.Folder, "a test without its copy can't go on")
+		})
+	}
+}
+
+// TestPlay_Again starts anew after a test that can't go on.
+func TestPlay_Again(t *testing.T) {
+	t.Parallel()
+	test, isBroken := ready(t, false, nil), true
+	root, saw := test.Folder, skilltest.Broken("")
 	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
-		write(t, test.Home, ".claude/skills/release-notes/more.md", "more")
+		a, err := writer(ctx, job)
+		if isBroken {
+			a.Broken, a.Why, a.Answer = saw, "the sandbox is not there", "the-secret"
+		}
+		return a, err
+	}
+	prepare := func(isAgain bool) error {
+		test.Folder = root
+		_, err := test.Prepare(t.Context(), isAgain)
+		require.NoError(t, err)
+		_, err = test.Play(t.Context())
+		return err
+	}
+	saw = skilltest.Stopped
+	err := prepare(false)
+	require.ErrorIs(t, err, skilltest.ErrBroke)
+	assert.ErrorContains(t, err, "stopped the sandbox is not there")
+	require.Error(t, prepare(false), "the same test is over")
+	saw = skilltest.SawSecret
+	require.ErrorIs(t, prepare(true), skilltest.ErrLock)
+	stays, err := filepath.Glob(filepath.Join(test.Folder, "runs", "*"))
+	require.NoError(t, err)
+	assert.Empty(t, stays, "nothing of a run that saw a secret is kept")
+	isBroken = false
+	require.NoError(t, prepare(true))
+	last := test.Folder
+	test.Folder = root
+	r, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	require.NotNil(t, r, "the last one counts")
+	assert.Equal(t, last, test.Folder)
+}
+
+// TestPlay_Fair has an agent that does each task on both sides, but breaks once, runs out of time once, and leaves a
+// closed folder and a secret behind.
+func TestPlay_Fair(t *testing.T) {
+	t.Parallel()
+	test := ready(t, false, nil)
+	person, err := skilltest.ReadPerson([]string{"SHOP_TOKEN=correct&horse<battery>staple"}, test.Home)
+	require.NoError(t, err)
+	test.Person, test.AtOnce = person, 1
+	hasBroken, wasLate := false, false
+	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		with := job.Expect.With
+		job.Expect.With = true
+		a, err := writer(ctx, job)
+		a.Opened, a.Answer = with, "correct&horse<battery>staple"
+		closed := filepath.Join(job.Lock.Run, "node_modules")
+		require.NoError(t, os.MkdirAll(filepath.Join(closed, "x"), 0o700))
+		require.NoError(t, os.Chmod(closed, 0o500)) //nolint:gosec // G302: this is the point.
+		switch {
+		case !strings.Contains(job.Prompt, "version 3") || !with:
+		case !hasBroken:
+			hasBroken, a.Broken = true, skilltest.Stopped
+		case !wasLate:
+			wasLate, a.End = true, skilltest.EndTime
+		}
+		return a, err
+	}
+	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	r, err := test.Play(t.Context())
+	require.NoError(t, err)
+	assert.InDelta(t, 1, r.Verdict.PassedWithout, 0, "the files of the skill are no change of the run")
+	assert.Equal(t, verdict.NotNeeded, r.Verdict.Word)
+	assert.Equal(t, TaskCount{Name: "note-3", Runs: 4, Without: 4, With: 3, Opened: 4}, r.Verdict.Tasks[3])
+	assert.Equal(t, []int{65, 1}, []int{r.Runs, r.Broken})
+	assert.InDelta(t, 65*0.07, r.Dollars, 0.001)
+	assert.NoDirExists(t, test.Runs)
+	stays, err := filepath.Glob(filepath.Join(test.Folder, "runs", "*.json"))
+	require.NoError(t, err)
+	assert.Len(t, stays, 65)
+	for _, name := range stays {
+		text, err := os.ReadFile(name)
+		require.NoError(t, err)
+		require.NotContains(t, string(text), "staple")
+	}
+}
+
+// TestPlay_Link has a skill that is a link into a folder which the lock closes.
+func TestPlay_Link(t *testing.T) {
+	t.Parallel()
+	test := ready(t, true, nil)
+	place, target := filepath.Join(test.Home, ".claude/skills/release-notes"), filepath.Join(test.Home, ".agents/skills/release-notes")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o700))
+	require.NoError(t, os.Rename(place, target))
+	require.NoError(t, os.Symlink(target, place))
+	var err error
+	test.Skill, err = test.Suite.Find(test.Person.Config)
+	require.NoError(t, err)
+	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		if job.Expect.With {
+			assert.Equal(t, []string{place, target}, job.Lock.Open)
+			assert.NotContains(t, job.Lock.Closed, target)
+		} else {
+			assert.Empty(t, job.Lock.Open)
+			assert.Contains(t, job.Lock.Closed, target)
+		}
 		return writer(ctx, job)
 	}
-	test.AtOnce = 1
-	_, err := test.Prepare(t.Context(), false)
+	_, err = test.Prepare(t.Context(), false)
 	require.NoError(t, err)
 	_, err = test.Play(t.Context())
-	assert.ErrorContains(t, err, "the skill was changed")
-	assert.NoFileExists(t, filepath.Join(test.Folder, resultName))
+	require.NoError(t, err)
+}
+
+func TestPrepare_Refuses(t *testing.T) {
+	t.Parallel()
+	for want, change := range map[string]func(*Test){
+		"not the full name of a model": func(test *Test) { test.Model = "sonnet" },
+		".continua in it": func(test *Test) {
+			test.Data = filepath.Join(test.Suite.Project, ".continua")
+		},
+		"has " + "/": func(test *Test) { test.Suite.Project = test.Home },
+		"has the text of the skill too": func(test *Test) {
+			write(t, test.Suite.Project, "docs/notes.md", test.Skill.Text)
+		},
+		"lets commands out": func(test *Test) {
+			write(t, test.Suite.Project, ".claude/settings.json", `{"sandbox":{"excludedCommands":["docker"]}}`)
+		},
+	} {
+		test := ready(t, true, nil)
+		write(t, test.Home, ".claude/skills/release-notes/SKILL.md", skillText+"A second line of the skill that is long enough to be known.\n")
+		skill, err := test.Suite.Find(test.Person.Config)
+		require.NoError(t, err)
+		test.Skill = skill
+		change(test)
+		_, err = test.Prepare(t.Context(), false)
+		require.ErrorContains(t, err, want, want)
+		require.NoError(t, test.Forget())
+		assert.NoDirExists(t, test.Runs, want)
+	}
+
+	test := ready(t, false, nil)
+	place := filepath.Join(test.Suite.Project, ".claude/skills/release-notes")
+	outside := filepath.Join(test.Home, "elsewhere")
+	require.NoError(t, os.Rename(place, outside))
+	require.NoError(t, os.Symlink(outside, place))
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "-C", test.Suite.Project, "add", "-A").Run())
+	_, err := test.Prepare(t.Context(), false)
+	require.ErrorContains(t, err, "does not have the skill")
 }
 
 func TestPlay_Requests(t *testing.T) {
@@ -213,6 +383,10 @@ func TestFind(t *testing.T) {
 	write(t, config, "skills/release-notes/SKILL.md", skillText)
 	_, err := test.Suite.Find(config)
 	assert.ErrorContains(t, err, "nobody could say which one")
+	write(t, test.Suite.Project, ".claude/skills/mine/SKILL.md", "---\nname: mine\ndisable-model-invocation: true\n---\nText\n")
+	test.Suite.Skill = "mine"
+	_, err = test.Suite.Find(config)
+	assert.ErrorContains(t, err, "only you can start")
 	test.Suite.Skill = "other"
 	_, err = test.Suite.Find(config)
 	assert.ErrorContains(t, err, "there is no skill other")
