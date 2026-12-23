@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import importlib
 import json
 import re
 from typing import Any, TypeVar
@@ -95,9 +96,8 @@ def _session_type(base: type[Any], server: str | None) -> type[Any]:
             @property
             def experimental(self) -> Any:
                 # The one of the base is in the shared state, and belongs to one of the two clients.
-                from mcp.client import experimental
-
-                return experimental.ExperimentalClientFeatures(self)
+                module: Any = importlib.import_module("mcp.client.experimental")
+                return module.ExperimentalClientFeatures(self)
 
         # call_tool ends here. It checks the result against the schema of the tool after this, so
         # the journal has a result that does not fit.
