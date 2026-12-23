@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ArrowRight, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CodingRequest, CodingSession, CodingSessionDetail } from '../../../api/coding';
-import { formatDuration, formatTokens } from '../../../utils/format';
+import { formatTokens } from '../../../utils/format';
 import { LegendItem } from '../charts/parts';
 import { useModelColor } from '../home/useHomeChart';
 import { Bar, Card, Dot, Label, LoadError, MAIN_ACTION, Waiting } from '../kit';
@@ -16,11 +16,14 @@ import {
   costText,
   factText,
   isProblemFact,
-  longDuration,
   matchPath,
   modelName,
+  NO_RESULTS,
+  noProblemText,
   plural,
   PROBLEM_WORDS,
+  requestLength,
+  sessionLength,
   sessionPath,
   stepPath,
   whenText,
@@ -74,7 +77,7 @@ export function SessionPeek({ q = '', session }: { q?: string; session: CodingSe
 
       <Stats
         items={[
-          ['Worked', longDuration(session.length_ms)],
+          ['Worked', sessionLength(session.length_ms)],
           ['Requests', session.request_count.toLocaleString('en-US')],
           ['Steps', session.step_count.toLocaleString('en-US')],
           ['Est. cost', costText(session.estimated_cost).replace('no known price', 'no price')],
@@ -116,7 +119,8 @@ function Wrong({ detail: { problems, session } }: { detail: CodingSessionDetail 
   if (facts.length === 0) {
     return (
       <p className="m-0 mt-4 flex items-center gap-2 rounded-[8px] bg-soft px-3 py-2.5 text-fg-2">
-        <Dot color="var(--ok)" /> Continua saw no problem in this session.
+        <Dot color={NO_RESULTS.has(session.agent) ? 'var(--fg-3)' : 'var(--ok)'} />
+        {noProblemText(session)}
       </p>
     );
   }
@@ -199,7 +203,7 @@ function Asking({
           {request.prompt ?? `Request ${request.number}`}
         </span>
         <span className="w-[92px] shrink-0 text-right text-xs text-fg-3">
-          {formatDuration(request.length_ms)}
+          {requestLength(request.length_ms)}
           <span className="mt-1 block">
             <Bar
               color={isBad ? 'var(--alarm)' : 'var(--series-1)'}

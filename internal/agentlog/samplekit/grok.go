@@ -53,7 +53,9 @@ func (u *grokUsage) record() record {
 	}
 }
 
-func (s *grokSession) folderOf() string { return "grok/sessions/" + url.PathEscape(s.folder) + "/" + s.id + "/" }
+func (s *grokSession) folderOf() string {
+	return "grok/sessions/" + url.PathEscape(s.folder) + "/" + s.id + "/"
+}
 
 // update adds a line. In the copy that a fork has, the envelope is new and the rest is not.
 func (s *grokSession) update(kind string, fields record) {
@@ -137,10 +139,11 @@ func (s *grokSession) answer(a *taleAnswer) {
 func (s *grokSession) result(call *taleCall, id string) {
 	start := s.clock
 	s.wait(call.took)
-	status, text, raw := "completed", call.output, record{}
+	status, text := "completed", call.output
+	var raw record
 	switch {
 	case call.refused:
-		status, raw = "failed", nil
+		status = "failed"
 		text = "Tool `run_terminal_command` was not executed: Denied by permission policy: deny rule on bash matching \"git push*\""
 	case call.do == runs:
 		raw = record{"type": "Bash", "exit_code": call.exit, "truncated": false, "command": call.target}

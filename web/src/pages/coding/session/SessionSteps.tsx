@@ -7,12 +7,12 @@ import type {
   CodingStepRef,
 } from '../../../api/coding';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
-import { formatDuration, formatTokens } from '../../../utils/format';
+import { formatTokens } from '../../../utils/format';
 import { isTypingTarget } from '../../traces/keyboard';
 import { Card, QUIET_ACTION, TEXT_LINK } from '../kit';
 import { useCodingRequestText } from '../queries';
 import { SearchBox } from '../SearchBox';
-import { allTokens, NOT_TYPED, plural } from '../words';
+import { allTokens, NOT_TYPED, plural, requestLength } from '../words';
 import { findPlace } from './findPlace';
 import { FoundText } from './FoundText';
 import { MatchList } from './MatchList';
@@ -382,7 +382,7 @@ function RequestSteps({
         ) : null}
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-fg-3">
           {request.automatic ? <span>{NOT_TYPED}</span> : null}
-          <span>{formatDuration(request.length_ms)}</span>
+          <span>{requestLength(request.length_ms)}</span>
           <span>{plural(request.step_count, 'step')}</span>
           {allTokens(request.tokens) > 0 ? (
             <span>{formatTokens(request.tokens.output)} output</span>

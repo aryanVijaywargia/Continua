@@ -111,8 +111,16 @@ func (h *History) find(look *folder.Look) []agentlog.File {
 			}
 		}
 	}
+	parents := make(map[string]string, len(children))
+	for id := range children {
+		parents[id] = children[id].Parent
+	}
 	for i := range sessions {
-		sessions[i].Source = sourceOf(sessions[i].Source.SessionID, children)
+		id := sessions[i].Source.SessionID
+		sessions[i].Source = whole.SourceOf(agentlog.Grok, id, parents)
+		if subagent := sessions[i].Source.Subagent; subagent != nil {
+			subagent.Name, subagent.Task = children[id].Type, children[id].Description
+		}
 	}
 	return sessions
 }
@@ -135,28 +143,6 @@ func (h *History) findChildren(look *folder.Look, project, parent string, isMeta
 			children[known.Session] = known
 		}
 	}
-}
-
-// sourceOf says which session a session belongs to: that of a subagent has the one that started it.
-func sourceOf(id string, children map[string]child) agentlog.Source {
-	key := whole.Key(agentlog.Grok, id)
-	source := agentlog.Source{Agent: agentlog.Grok, SessionID: id, Key: key, MainKey: key}
-	self, ok := children[id]
-	if !ok || self.Parent == id {
-		return source
-	}
-	root := self.Parent
-	for range len(children) {
-		parent, ok := children[root]
-		if !ok || parent.Parent == root {
-			break
-		}
-		source.Parents = append(source.Parents, whole.Key(agentlog.Grok, root))
-		root = parent.Parent
-	}
-	source.SessionID, source.MainKey = root, whole.Key(agentlog.Grok, root)
-	source.Subagent = &agentlog.Subagent{ID: id, Name: self.Type, Task: self.Description}
-	return source
 }
 
 // readJSON reads a small file. One that is not there or that is broken says nothing.

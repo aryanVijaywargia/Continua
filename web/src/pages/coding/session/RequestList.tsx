@@ -1,9 +1,8 @@
 import { Link } from 'react-router-dom';
 import type { CodingRequest, CodingSession } from '../../../api/coding';
-import { formatDuration } from '../../../utils/format';
 import { TEXT_LINK } from '../kit';
 import { FactLine } from '../parts';
-import { plural, sessionPath } from '../words';
+import { plural, requestLength, sessionPath } from '../words';
 import { useKeptInView } from './useKeptInView';
 
 /** The requests of a session. The copies from an earlier session stay folded until asked for. */
@@ -65,7 +64,7 @@ export function RequestList({
                   {request.inherited ? ', copied' : request.automatic ? ', not typed' : ''}
                 </span>
                 <span>
-                  {formatDuration(request.length_ms)}, {plural(request.step_count, 'step')}
+                  {requestLength(request.length_ms)}, {plural(request.step_count, 'step')}
                 </span>
               </span>
               <span className="mt-0.5 line-clamp-2 text-fg">

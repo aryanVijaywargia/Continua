@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { CodingFact, CodingFinding } from '../../api/coding';
+import type { CodingFact, CodingFinding, CodingSession } from '../../api/coding';
 import { findingFor } from './problemFinding';
 import { differenceText } from './home/compare';
 import { fullName, hintOf } from './projectLook';
-import { factText, plainSentence, sentenceParts, serverName, shortAge, toolName } from './words';
+import {
+  factText,
+  modelName,
+  noProblemText,
+  plainSentence,
+  requestLength,
+  sentenceParts,
+  serverName,
+  sessionLength,
+  shortAge,
+  toolName,
+} from './words';
 
 describe('a sentence of the server', () => {
   it('has its commands apart from the words', () => {
@@ -115,4 +126,20 @@ it('says how long ago in a few letters', () => {
   const ages = ['2026-12-15T11:59:40Z', '2026-12-15T11:36:00Z', '2026-12-15T09:00:00Z'];
   expect(ages.map((time) => shortAge(time, now))).toEqual(['now', '24m', '3h']);
   expect(shortAge('2026-12-10T11:00:00Z', now)).toBe('5d');
+});
+
+describe('the length of what an agent did', () => {
+  it('is not known when no step has a time', () => {
+    expect([requestLength(1500), sessionLength(90_000)]).toEqual(['1.50s', '2 min']);
+    expect([requestLength(0), sessionLength(0)]).toEqual(['Time not known', 'Not known']);
+  });
+});
+
+describe('what the history of an agent leaves out', () => {
+  it('is not called good or zero', () => {
+    const of = (agent: string) => noProblemText({ agent } as CodingSession);
+    expect(of('codex')).toBe('Continua saw no problem in this session.');
+    expect(of('cursor')).toBe('Cursor keeps no results, so Continua cannot see what went wrong.');
+    expect(modelName('unknown')).toBe('Model not recorded');
+  });
 });

@@ -5,7 +5,7 @@ import type { CodingFact, CodingSession, CodingSessionDetail } from '../../../ap
 import { ApiError } from '../../../api/client';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
-import { formatDuration, formatTokens } from '../../../utils/format';
+import { formatTokens } from '../../../utils/format';
 import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
 import { ConfirmDialog } from '../ConfirmDialog';
 import {
@@ -46,12 +46,16 @@ import {
   isProblemFact,
   longDuration,
   modelName,
+  NO_RESULTS,
+  noProblemText,
   NOT_KNOWN,
   NOT_TYPED,
   PATHS,
   plural,
   problemOf,
   PROBLEM_WORDS,
+  requestLength,
+  sessionLength,
   sessionPath,
   stepPath,
   UNTITLED_SESSION,
@@ -231,9 +235,9 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
     <NumberCards label="This session in numbers">
       <NumberCard
         name="Worked"
-        value={longDuration(session.length_ms)}
+        value={sessionLength(session.length_ms)}
         note={
-          longest_wait_ms === undefined
+          !longest_wait_ms
             ? `since ${whenText(session.started_at)}`
             : `${longDuration(longest_wait_ms)} was the longest wait`
         }
@@ -293,10 +297,10 @@ function Problems({ detail }: { detail: CodingSessionDetail }) {
   const wrong = problems.filter(({ kind }) => kind !== 'long_wait').length;
   return (
     <p className={`m-0 flex items-center gap-2 ${PART}`}>
-      <Dot color={wrong > 0 ? 'var(--fg-3)' : 'var(--ok)'} />
+      <Dot color={wrong > 0 || NO_RESULTS.has(session.agent) ? 'var(--fg-3)' : 'var(--ok)'} />
       {wrong > 0
         ? `The agent went on after ${plural(wrong, 'step')} that did not work.`
-        : 'Continua saw no problem in this session.'}
+        : noProblemText(session)}
     </p>
   );
 }
@@ -345,7 +349,7 @@ function Requests({
                 </span>
                 <span className="w-[22%] min-w-[110px] shrink-0 text-xs">
                   <span className="flex justify-between gap-2 text-fg-3">
-                    <span className="font-medium text-fg">{formatDuration(length_ms)}</span>
+                    <span className="font-medium text-fg">{requestLength(length_ms)}</span>
                     {plural(step_count, 'step')}
                   </span>
                   <span className="mt-1.5 block">
