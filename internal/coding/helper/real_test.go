@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,7 +28,7 @@ func newHome(t *testing.T) string {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	t.Setenv("HOME", home)
-	for _, name := range []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"} {
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"} {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
@@ -99,7 +100,7 @@ func TestRealClaude(t *testing.T) {
 	claude.found = program
 	status, err := claude.Status(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, Status{Agent: "claude_code", State: Ready, Pays: PaysAPIKey, KeySource: KeyOfContinua}, status)
+	assert.Equal(t, Status{Agent: "claude_code", State: Ready, Pays: PaysAPIKey, KeySource: KeyOfContinua, Model: "Sonnet", Address: strings.TrimPrefix(model.URL, "http://")}, status)
 
 	says, err := claude.Run(t.Context(), &Task{Folder: work, Read: []string{project}, Prompt: "Repair the skill."})
 	require.NoError(t, err)

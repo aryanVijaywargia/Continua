@@ -34,7 +34,11 @@ func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, param
 		}
 		mapped := codingOverview(overview)
 		if withClaims {
-			claims := mapAll(overview.Claims, codingClaim)
+			scope, err := s.scopeOf(r, db, nil)
+			if err != nil {
+				return nil, err
+			}
+			claims := mapAll(overview.Claims, claimIn(scope))
 			mapped.Claims, mapped.ClaimTotal = &claims, &overview.ClaimTotal
 		}
 		return mapped, nil
@@ -66,7 +70,11 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 			claims = answers.Grouped(claims)
 		}
 		limit := int(normalizeLimit(params.Limit, defaultCodingClaims, maxCodingClaims))
-		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], codingClaim), Total: len(claims), Outdated: outdated}, nil
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return nil, err
+		}
+		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], claimIn(scope)), Total: len(claims), Outdated: outdated}, nil
 	})
 }
 
@@ -79,7 +87,14 @@ func (s *Server) GetCodingClaim(w http.ResponseWriter, r *http.Request, id strin
 		}
 		cases, total, err := claim.Cases(r.Context(), db,
 			int(normalizeLimit(params.Limit, defaultCodingCases, maxCodingCases)), max(0, valueOf(params.Offset)))
-		return CodingClaimDetail{Claim: codingClaim(claim), Cases: mapAll(cases, codingClaimCase), CaseTotal: total}, err
+		if err != nil {
+			return nil, err
+		}
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return nil, err
+		}
+		return CodingClaimDetail{Claim: claimIn(scope)(claim), Cases: mapAll(cases, codingClaimCase), CaseTotal: total}, nil
 	})
 }
 
@@ -145,6 +160,15 @@ func codingTotals(totals *answers.Totals) CodingTotals {
 		Sessions: totals.Sessions, WithProblems: totals.WithProblems, ActiveMs: totals.Active.Milliseconds(),
 		Tokens: codingTokens(totals.Tokens), EstimatedCost: codingCost(totals.Spent.Cost()),
 		WithoutResults: present(totals.WithoutResults),
+	}
+}
+
+// claimIn maps a claim, and says if Continua can write its change. scope has all projects.
+func claimIn(scope *answers.SetupScope) func(*answers.Claim) CodingClaim {
+	return func(claim *answers.Claim) CodingClaim {
+		mapped := codingClaim(claim)
+		mapped.CanAdd = scope.CanAdd(claim)
+		return mapped
 	}
 }
 

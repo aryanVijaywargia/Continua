@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,6 +64,20 @@ type Status struct {
 	// Pays is "" unless the State is Ready, and KeySource is "" unless Pays is PaysAPIKey.
 	Pays      Pays
 	KeySource KeySource
+	// Model is the one that a run asks for, in the user's words.
+	Model string
+	// Address is where the agent sends its requests when the user set another one than that of the provider, without
+	// the parts of it that can be a secret.
+	Address string
+}
+
+// Limit is the amount in dollars, at the prices of the API, at which a run stops, or 0 for a plan. Its own limit stops
+// that one.
+func (s *Status) Limit() int {
+	if s.State != Ready || s.Pays == PaysPlan {
+		return 0
+	}
+	return maxDollars
 }
 
 // keepStatus is how long a Status counts. The program needs about a tenth of a second to say it.
@@ -118,8 +133,16 @@ func (c *Claude) ask(ctx context.Context) (Status, error) {
 	if err != nil {
 		return status, err
 	}
-	status.State, status.Pays, status.KeySource = signIn(ctx, program, settings)
+	environment := environmentOf(os.Environ(), program, settings, "")
+	status.State, status.Pays, status.KeySource = signIn(ctx, program, settings, environment)
+	status.Model, status.Address = "Sonnet", addressIn(environment)
+	if other := valueIn(environment, "ANTHROPIC_DEFAULT_SONNET_MODEL"); other != "" {
+		status.Model = other
+	}
 	if status.State == Ready {
+		if status.Address != "" { // What a request costs there, only that place knows.
+			status.Pays, status.KeySource = PaysOther, ""
+		}
 		return status, nil
 	}
 	key, err := c.key(ctx)
@@ -134,15 +157,9 @@ func (c *Claude) ask(ctx context.Context) (Status, error) {
 
 // signIn reads what `claude auth status` says. An answer that Continua does not understand counts as signed out: the
 // user can sign in then, or copy the request.
-func signIn(ctx context.Context, program string, settings *settings) (State, Pays, KeySource) {
-	environment := environmentOf(os.Environ(), program, settings, "")
-	has := func(name string) bool {
-		return slices.ContainsFunc(environment, func(variable string) bool {
-			return strings.HasPrefix(variable, name+"=") && len(variable) > len(name)+1
-		})
-	}
+func signIn(ctx context.Context, program string, settings *settings, environment []string) (State, Pays, KeySource) {
 	switch { // The program does not count these two as a sign-in, but it works with them.
-	case has("ANTHROPIC_AUTH_TOKEN"):
+	case valueIn(environment, "ANTHROPIC_AUTH_TOKEN") != "":
 		return Ready, PaysOther, ""
 	case settings.APIKeyHelper != "":
 		return Ready, PaysAPIKey, KeyOfAgent
@@ -156,18 +173,53 @@ func signIn(ctx context.Context, program string, settings *settings) (State, Pay
 	var says struct {
 		LoggedIn   bool   `json:"loggedIn"`
 		AuthMethod string `json:"authMethod"`
+		Plan       string `json:"subscriptionType"`
 	}
 	if json.Unmarshal(out, &says) != nil || !says.LoggedIn {
 		return SignedOut, "", ""
 	}
 	switch says.AuthMethod {
 	case "claude.ai", "oauth_token":
+		if says.Plan == "enterprise" { // Its owner can pay for each use.
+			return Ready, PaysOther, ""
+		}
 		return Ready, PaysPlan, ""
 	case "api_key", "api_key_helper":
 		return Ready, PaysAPIKey, KeyOfAgent
 	default:
 		return Ready, PaysOther, ""
 	}
+}
+
+// valueIn returns the value of a variable, or "".
+func valueIn(environment []string, name string) string {
+	for _, variable := range environment {
+		if value, ok := strings.CutPrefix(variable, name+"="); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// addressIn returns the host and the port of a gateway or proxy that the user set, or "".
+func addressIn(environment []string) string {
+	address := valueIn(environment, "ANTHROPIC_BASE_URL")
+	for _, cloud := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		if valueIn(environment, cloud) != "" { // The requests go to the cloud then.
+			return ""
+		}
+	}
+	if address == "" {
+		return ""
+	}
+	parsed, err := url.Parse(address)
+	switch {
+	case err != nil || parsed.Host == "" || strings.Contains(address, "@") && parsed.User == nil: // A part of a secret can be in the wrong place.
+		return "another address"
+	case parsed.Hostname() == "api.anthropic.com":
+		return ""
+	}
+	return parsed.Host
 }
 
 // program finds Claude Code. A server that the system starts at the login has a short PATH, so the usual places

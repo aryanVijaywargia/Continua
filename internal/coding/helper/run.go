@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,8 +24,8 @@ const (
 	model    = "sonnet"
 	maxTurns = "80"
 	maxTime  = 15 * time.Minute
-	// maxDollars stops a run that costs money.
-	maxDollars = "5"
+	// maxDollars stops a run that can cost money.
+	maxDollars = 5
 )
 
 // tools are all that a run has.
@@ -114,8 +115,8 @@ func (c *Claude) Run(ctx context.Context, task *Task) (says string, err error) {
 		"--setting-sources", "project", // The folder has none, so this is without the settings of the user.
 		"--strict-mcp-config", "--tools", strings.Join(tools, ","), "--settings", rules, "--no-session-persistence", "--max-turns", maxTurns,
 	}
-	if status.Pays != PaysPlan { // A cloud or a gateway can cost money too.
-		args = append(args, "--max-budget-usd", maxDollars)
+	if limit := status.Limit(); limit > 0 { // A cloud or a gateway can cost money too.
+		args = append(args, "--max-budget-usd", strconv.Itoa(limit))
 	}
 	for _, folder := range task.Read {
 		args = append(args, "--add-dir", folder)
@@ -276,7 +277,7 @@ func (r *reading) add(line []byte) {
 		case e.Subtype == "error_max_turns":
 			r.fail("The agent needed too many steps, so Continua stopped it. Try it with fewer skills at once.")
 		case e.Subtype == "error_max_budget_usd":
-			r.fail("The agent used $" + maxDollars + ", so Continua stopped it. Try it with fewer skills at once.")
+			r.fail(Problem(fmt.Sprintf("The agent used $%d, counted at API prices, so Continua stopped it. Try it with fewer skills at once.", maxDollars)))
 		case e.Subtype != "success" || e.IsError: // An error of the API comes as "success" with is_error.
 			r.words = short(orElse(r.says, e.Subtype))
 			r.fail("Claude Code stopped with an error.")

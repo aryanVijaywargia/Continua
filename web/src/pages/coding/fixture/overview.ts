@@ -256,6 +256,7 @@ function claimOfFinding(
       })),
     next: change?.text ?? 'Offer the user to make a skill or a script from it.',
     ...(change ? { change: change.text, where: change.put_in } : {}),
+    can_add: change !== undefined,
     finding_id: id,
   };
 }
@@ -310,6 +311,7 @@ function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
             proof: [{ session_id: newest.id, at: newest.started_at }],
             next: 'Ask the user whether they still need it.',
             change: `Switch off the ${what}, unless you still need it.`,
+            can_add: false,
           };
         })
     );
@@ -361,6 +363,7 @@ function saidPassed(sessions: readonly BuiltSession[]): CodingClaim[] {
         change:
           'Before you say that the tests pass, run them after your last change and quote the line that shows the result. If you did not run them, or one failed, say so.',
         where: agent === 'claude_code' ? 'CLAUDE.md' : 'AGENTS.md',
+        can_add: true,
       },
     ];
   });
@@ -402,6 +405,7 @@ function longSessions(sessions: readonly BuiltSession[]): CodingClaim[] {
       change:
         'When a new task begins in a long conversation, suggest a new session, and write a short summary of what it needs to know.',
       where: agent === 'claude_code' ? 'CLAUDE.md' : 'AGENTS.md',
+      can_add: true,
     },
   ];
 }

@@ -794,6 +794,11 @@ class SampleApi implements CodingApi {
     return this.repairs.get(id);
   }
 
+  async listRepairFiles(names: readonly string[]) {
+    const { skills } = await this.listSkills({});
+    return this.repairs.files(skills.filter(({ name }) => names.includes(name)));
+  }
+
   async startRepair(body: CodingRepairRequest) {
     const { skills } = await this.listSkills({});
     return this.repairs.start(

@@ -5,6 +5,7 @@ import type {
   CodingRepair,
   CodingRepairChange,
   CodingRepairFile,
+  CodingRepairFileList,
   CodingRepairRequest,
   CodingSkillAdvice,
 } from '../../../api/coding';
@@ -19,7 +20,12 @@ function changeOf({ facts, files: [path], name }: CodingSkillAdvice): CodingRepa
     `---\nname: ${name}\n${matter}---\n\n# ${titleOf(name)}\n\n1. Look at what changed since the last time.\n2. ${step}\n3. Say in one paragraph what you did.\n`;
   const [fact] = facts;
   const about = `description: Use this for the task “${words(name)}”, before you open a pull request.\n`;
-  const own = { skill: name, path: path ?? `~/.claude/skills/${name}/SKILL.md`, saved: false };
+  const own = {
+    skill: name,
+    path: path ?? `~/.claude/skills/${name}/SKILL.md`,
+    saved: false,
+    in_git: false,
+  };
   if (fact.kind === 'no_description') {
     const step = 'Go through the list below and correct what is wrong.';
     return { ...own, before: file('', step), after: file(about, step) };
@@ -56,7 +62,7 @@ export class SampleRepairs {
       this.helper = {
         agent: 'claude_code',
         state,
-        ...(state === 'ready' ? { pays: 'plan' } : {}),
+        ...(state === 'ready' ? { pays: 'plan', model: 'Sonnet' } : {}),
       };
     }
   }
@@ -73,9 +79,19 @@ export class SampleRepairs {
           pays: 'api_key',
           key_source: 'continua',
           key_last4: key.slice(-4),
+          model: 'Sonnet',
+          max_usd: 5,
         }
       : { agent: 'claude_code', state: 'signed_out' };
     return this.helpers();
+  }
+
+  files(skills: readonly CodingSkillAdvice[]): CodingRepairFileList {
+    const places = skills.map(changeOf);
+    return {
+      files: places.map(({ path, skill }) => ({ skill, path, in_git: false })),
+      linked: [],
+    };
   }
 
   /** The skills whose faults are gone. */

@@ -3,9 +3,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { CodingRepair } from '../../../api/coding';
 import { Action, QUIET_ACTION } from '../kit';
-import { useChangeRepair, useCodingRepair, useStartRepair } from '../queries';
+import { useChangeRepair, useCodingRepair, useRepairFiles, useStartRepair } from '../queries';
 import { AGENT_NAMES, plural } from '../words';
 import { FileChanges } from './FileChanges';
+import { priceOf, useHelper } from './helper';
 import type { RepairKind } from './repairs';
 import { useNotice } from './useNotice';
 
@@ -44,6 +45,87 @@ export function RepairButton({
 
 const BOX = 'mt-3 rounded-[8px] border border-line bg-soft px-3 py-3 leading-[1.5]';
 const BUTTONS = 'mt-3 flex flex-wrap items-center gap-2';
+
+/** Which files the agent will work on, before the person starts it for several skills. */
+export function RepairPreview({
+  kind,
+  onClose,
+  skills,
+}: {
+  kind: RepairKind;
+  onClose: () => void;
+  skills: readonly string[];
+}) {
+  const { helper, name } = useHelper();
+  const { data, error, refetch } = useRepairFiles(skills);
+  const close = (
+    <button type="button" className={QUIET_ACTION} onClick={onClose}>
+      Cancel
+    </button>
+  );
+  if (!data) {
+    return (
+      <div className={BOX} role={error ? 'alert' : 'status'}>
+        {error ? error.message : 'Looking for the files…'}
+        <div className={BUTTONS}>
+          {error ? <Action onClick={() => void refetch()}>Try again</Action> : null}
+          {close}
+        </div>
+      </div>
+    );
+  }
+  const { files, linked } = data;
+  return (
+    <div className={BOX}>
+      <p role="status" className="m-0 font-medium">
+        {files.length === 0
+          ? linked.length > 0
+            ? 'Continua can’t repair these. Copy the prompt for your agent.'
+            : 'There is nothing to repair any more.'
+          : `${name} will work on a copy of ${files.length === 1 ? 'this file' : `these ${files.length} files`}.`}
+      </p>
+      {files.length > 0 ? (
+        <ul className="m-0 mt-2 max-h-[280px] list-none overflow-y-auto rounded-[8px] border border-line bg-panel px-3 py-2 font-mono text-xs leading-[1.7] text-fg-2">
+          {files.map(({ path }) => (
+            <li key={path} className="[overflow-wrap:anywhere]">
+              {path}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {linked.length > 0 ? (
+        <p className="m-0 mt-2 max-w-[76ch] text-fg-2">
+          Continua leaves out {linked.join(', ')}, because the file is a link to a place outside its
+          project.
+        </p>
+      ) : null}
+      <NotInGit files={files} />
+      {helper && files.length > 0 ? (
+        <p className="m-0 mt-2 max-w-[76ch] text-fg-2">
+          You see each change before it is saved. {priceOf(helper)}
+        </p>
+      ) : null}
+      <div className={BUTTONS}>
+        {files.length > 0 ? <RepairButton main kind={kind} label="Start" skills={skills} /> : null}
+        {close}
+      </div>
+    </div>
+  );
+}
+
+/** Git brings a text back that it has. For the others, there is only the undo of Continua. */
+function NotInGit({ files }: { files: ReadonlyArray<{ in_git?: boolean }> }) {
+  const known = files.filter(({ in_git }) => in_git !== undefined).length;
+  const count = files.filter(({ in_git }) => in_git === false).length;
+  if (count === 0) return null;
+  const which =
+    count < known ? `${count} of these ${known} files` : count === 1 ? 'the file' : 'these files';
+  return (
+    <p className="m-0 mt-2 max-w-[76ch] text-fg-2">
+      Git does not have the present text of {which}. Only Undo in Continua brings it back.
+    </p>
+  );
+}
 
 /** From the start of the agent to the yes or no of the person. */
 export function RepairPanel({ children, repair }: { children?: ReactNode; repair: CodingRepair }) {
@@ -134,6 +216,7 @@ function Ready({ repair }: { repair: CodingRepair }) {
             : undefined
         }
       />
+      <NotInGit files={files} />
       <div className={BUTTONS}>
         <Action
           main

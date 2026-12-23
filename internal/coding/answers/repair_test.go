@@ -13,8 +13,9 @@ import (
 func TestRepairTargets(t *testing.T) {
 	db, scope, s := openSkills(t)
 	targetsOf := func(names ...string) []RepairTarget {
-		targets, err := RepairTargets(t.Context(), db, scope, names, time.Now())
+		targets, linked, err := RepairTargets(t.Context(), db, scope, names, time.Now())
 		require.NoError(t, err)
+		assert.Empty(t, linked)
 		return targets
 	}
 	project, err := filepath.EvalSymlinks(s.project)
@@ -43,8 +44,10 @@ func TestRepairTargets(t *testing.T) {
 	for _, target := range []string{".aws/credentials", "other/SKILL.md", "harbor/.env"} {
 		s.write(t, target, "Private.\n")
 		require.NoError(t, os.Symlink(filepath.Join(s.root, target), bare))
-		_, err := RepairTargets(t.Context(), db, scope, []string{"bare"}, time.Now())
-		require.ErrorIs(t, err, ErrLinked, target)
+		targets, linked, err := RepairTargets(t.Context(), db, scope, []string{"bare", "release"}, time.Now())
+		require.NoError(t, err)
+		assert.Len(t, targets, 1)
+		assert.Equal(t, []string{"bare"}, linked, target)
 		require.NoError(t, os.Remove(bare))
 	}
 
