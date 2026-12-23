@@ -864,6 +864,31 @@ func TestARecordedResultThatCrossesTheCancel(t *testing.T) {
 	}
 }
 
+// Three sessions make the same write one after the other. A write that began after the third call came is
+// no cancelled one that the third repeats, so its end holds nothing up.
+func TestAWriteThatBeganLaterHoldsNothingUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second)
+		agent := f.agentLife("agent")
+		one, two, three := agent.connect(t), agent.connect(t), agent.connect(t)
+		write := func(c *connection) {
+			call, answer := c.call(`{}`, nil)
+			assert.Equal(t, calls.ActionExecute, answer.Action)
+			c.end(call, &answer, calls.Completion{Result: json.RawMessage(`"ran"`), AnswerFollows: true})
+			c.got(call, &answer)
+		}
+		write(one)
+		go write(two) // waits for the word about the first one
+		time.Sleep(100 * time.Millisecond)
+		start := time.Now()
+		write(three)
+		assert.Equal(t, 250*time.Millisecond, time.Since(start).Round(10*time.Millisecond))
+		synctest.Wait()
+	})
+}
+
 // A session cancels its write, and the agent makes it again in a session with another run. The many
 // equal writes of a newer run do not hide the first one.
 func TestACancelledWriteAndManyInAnotherRun(t *testing.T) {

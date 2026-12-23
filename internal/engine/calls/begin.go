@@ -621,12 +621,11 @@ func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, erro
 }
 
 // justEnded holds up a write when an equal one of another session of the pass ended, or got its
-// recorded outcome, less than CrossingWait before it came, or a little more: the agent gets the result
-// after the end. The agent
-// can have cancelled that one before it got the result: then its session says so within leaveWait,
-// and the call gets the result (owed). A write that began after this call is another one. After
-// unreadWait the call waits for no further one. The lookup is the call in its run, or in another
-// run of the pass.
+// recorded outcome, less than CrossingWait before it came, or a little more: the agent gets the
+// result after the end. The agent can have cancelled that one before it got the result: then its
+// session says so within leaveWait, and the call gets the result (owed). A write that began after
+// this call is another one. After unreadWait the call waits for no further one. The lookup is the
+// call in its run, or in another run of the pass.
 func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) error {
 	now := b.tx.Now()
 	if !b.heldSince.IsZero() && now.Sub(b.heldSince) >= unreadWait {
@@ -663,7 +662,7 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 		return err
 	}
 	for i := range read {
-		if st := &read[i]; b.call.is(&st.Step, lookup.ArgsHash) && st.HeldBy != b.call.ExecutorID {
+		if st := &read[i]; b.call.is(&st.Step, lookup.ArgsHash) && st.HeldBy != b.call.ExecutorID && !st.StartedAt.After(b.arrived) {
 			if err := wait(*st.ReadAt); err != nil {
 				return err
 			}
