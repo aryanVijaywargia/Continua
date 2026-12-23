@@ -139,6 +139,9 @@ func (r *Report) Text() string {
 // Notes says how the runs of the test went.
 func (r *Report) Notes() []string {
 	notes := []string{fmt.Sprintf("%d runs with Claude Code %s, %d of them broken and not counted.", r.Runs, strings.Join(r.Versions, ", "), r.Broken)}
+	if note := r.othersText(); note != "" {
+		notes = append(notes, note)
+	}
 	if len(r.Versions) > 1 {
 		notes = append(notes, "Claude Code changed its version during the test. That alone can make a difference, so do the test again if the answer matters.")
 	}
@@ -158,8 +161,86 @@ func (r *Report) Notes() []string {
 	return append(notes, fmt.Sprintf("With a paid API key these runs would cost about $%.2f. On a plan they use a part of its limit.", r.Dollars))
 }
 
+// othersText says which other skills the agent opened, because it can have the rules from there. A report from before they
+// were counted says nothing.
+func (r *Report) othersText() string {
+	if r.Verdict == nil || r.Others == nil {
+		return ""
+	}
+	if len(r.Others) == 0 {
+		return "Continua did not see the agent open another skill in these runs."
+	}
+	const most = 5
+	texts := []string{}
+	for _, other := range r.Others[:min(most, len(r.Others))] {
+		in := []string{}
+		if other.Without > 0 {
+			in = append(in, fmt.Sprintf("%d of %d %s without this one", other.Without, r.TaskRunsWithout, pick(r.TaskRunsWithout, "run", "runs")))
+		}
+		if other.With > 0 {
+			in = append(in, fmt.Sprintf("%d of %d %s with it", other.With, r.TaskRunsWith, pick(r.TaskRunsWith, "run", "runs")))
+		}
+		texts = append(texts, fmt.Sprintf("%s in %s", Plain(other.Name), strings.Join(in, " and ")))
+	}
+	if more := len(r.Others) - most; more > 0 {
+		texts = append(texts, fmt.Sprintf("and %d more", more))
+	}
+	return "The agent also opened other skills: " + strings.Join(texts, ", ") + ". What it did right can come from there."
+}
+
 // Warning says why the answer can be wrong though the test went well, or "".
 func (r *Report) Warning() string {
+	warnings := []string{}
+	if text := r.lockWarning(); text != "" {
+		warnings = append(warnings, text)
+	}
+	if r.Verdict != nil {
+		if text := r.Verdict.sameChecks(); text != "" {
+			warnings = append(warnings, text)
+		}
+	}
+	return strings.Join(warnings, " ")
+}
+
+// sameChecks is about tasks in which each run on both sides went wrong at the same check. Then nobody knows yet if the
+// check is wrong or the skill.
+func (v *Verdict) sameChecks() string {
+	const most, longest = 3, 100
+	texts := []string{}
+	n, isOpened := 0, false
+	for _, task := range v.Tasks {
+		if task.SameCheck == "" {
+			continue
+		}
+		isOpened = isOpened || task.Opened > 0
+		n++
+		if n > most {
+			continue
+		}
+		check := []rune(Plain(task.SameCheck))
+		if len(check) > longest {
+			check = append(check[:longest], '…')
+		}
+		texts = append(texts, fmt.Sprintf("%s (%s)", task.Name, string(check)))
+	}
+	if n == 0 {
+		return ""
+	}
+	if n > most {
+		texts = append(texts, fmt.Sprintf("and %d more", n-most))
+	}
+	runs, other := "in each run", "or the skill does not say this clearly"
+	if v.First != "" { // The counts of the tasks are those of the second round.
+		runs = "in each run of the second round"
+	}
+	if !isOpened {
+		other = "or the agent needs the skill there and did not open it"
+	}
+	return fmt.Sprintf("%s went wrong %s at the same check, with the skill and without it: %s. Look at %s: it can refuse good answers, %s.",
+		tasksOf(n, len(v.Tasks)), runs, strings.Join(texts, ", "), pick(n, "this check", "each of these checks"), other)
+}
+
+func (r *Report) lockWarning() string {
 	if r.LockMatters == nil || !*r.LockMatters {
 		return ""
 	}
