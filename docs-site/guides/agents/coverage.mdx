@@ -78,8 +78,8 @@ What a recorded call gives you today:
   doubt whose result you supply. `POST /v1/runs/{id}/undo` lists what an undo of the run would
   do, with `dry_run`, or starts it. The shim or the front of an open agent makes the calls, or
   `continua engine undo --run <run>`. Nothing runs the undo of a tool of an SDK program yet.
-- **Not yet built:** An SDK run waits for your decision and takes it. The shim and the
-  front do not wait yet: they refuse the call. You can store a
+- **Not yet built:** the shim and the front do not wait for your decision yet, as an SDK run does:
+  they refuse the call. You can store a
   [policy](/guides/agents/policy), but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
   trusts no read-only tool.
 

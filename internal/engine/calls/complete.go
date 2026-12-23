@@ -176,9 +176,10 @@ func Complete(
 //
 // A write that would have run again is not abandoned but in doubt again: this attempt did not
 // run, and an earlier one may have. Its next call waits for a decision, also when the abandoned
-// one had an approval, because a claim uses that up.
+// one had an approval, because a claim uses that up. A compensation has its own rules
+// (plans.NotSent), and reason is only for one.
 func Abandon(
-	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, clientCallID string,
+	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, clientCallID string, reason *string,
 ) (st journal.Step, err error) {
 	if clientCallID == "" {
 		return journal.Step{}, fmt.Errorf("%w: client_call_id is required", ErrInvalidCall)
@@ -190,7 +191,8 @@ func Abandon(
 		}
 		st = held
 		if st.Kind == journal.StepKindUndo {
-			return fmt.Errorf("step %d of run %s is a compensation, which completeCall ends: %w", seq, runID, ErrNotHeld)
+			st, err = plans.NotSent(ctx, tx, &run, &st, reason)
+			return err
 		}
 		switch st.Status {
 		case journal.StepStatusRunning, journal.StepStatusInDoubt:

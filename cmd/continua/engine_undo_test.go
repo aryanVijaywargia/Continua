@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -198,9 +199,9 @@ func TestTheCommandOfAnUndo(t *testing.T) {
 	assert.Contains(t, out, "nobody asked to undo a step of this run")
 	s.undo(t, `{"seqs":[3]}`)
 
-	out, code = ended(t, s.command(t, "--yes"))
+	out, code = ended(t, s.command(t, "--project", "default", "--yes"))
 	assert.Equal(t, 1, code)
-	assert.Contains(t, out, "--name toy -- ")
+	assert.Contains(t, out, "continua engine undo --run "+s.run.String()+" --project default --name toy -- ")
 	assert.Contains(t, out, "--api-key '[HIDDEN]'")
 	self, err := os.Executable()
 	require.NoError(t, err)
@@ -223,6 +224,21 @@ func TestTheCommandOfAnUndo(t *testing.T) {
 	assert.Contains(t, out, "The undo has ended.")
 }
 
+// When the MCP server of the command dies in a call that is safe to repeat, the command ends. The
+// next one goes on.
+func TestTheCommandOfAnUndoWithoutItsServer(t *testing.T) {
+	t.Parallel()
+	s := newUndoScene(t, `{"tool":"undo_line","args":{"path":"{{args.path}}","line":"undo {{args.line}}","die":true},"idempotent":true}`)
+	s.undo(t, `{"seqs":[3]}`)
+	out, code := ended(t, s.command(t, "--yes"))
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "the MCP server toy ended. Run the same command again to go on")
+	assert.Equal(t, []string{"3:queued"}, s.states(t))
+	out, code = ended(t, s.command(t, "--yes"))
+	assert.Zero(t, code, out)
+	assert.Equal(t, []string{"one", "two", "three", "undo three"}, linesOf(s.path))
+}
+
 func TestTheCommandOfAnUndoAsks(t *testing.T) {
 	t.Parallel()
 	s := newUndoScene(t, "")
@@ -240,9 +256,18 @@ func TestTheCommandOfAnUndoAsks(t *testing.T) {
 		assert.Contains(t, s.states(t), want)
 	}
 	p := s.command(t)
-	_, err := io.WriteString(p.stdin, "y\n")
+	printed := bufio.NewReader(p.stdout)
+	_, err := printed.ReadString('?')
 	require.NoError(t, err)
+	require.NoError(t, p.cmd.Process.Signal(os.Interrupt))
 	out, code := ended(t, p)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, out, "interrupted. Run the same command again to go on")
+
+	p = s.command(t)
+	_, err = io.WriteString(p.stdin, "y\n")
+	require.NoError(t, err)
+	out, code = ended(t, p)
 	assert.Zero(t, code, out)
 	assert.Equal(t, []string{"3:done", "2:done", "1:done"}, s.states(t))
 }

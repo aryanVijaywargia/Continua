@@ -152,9 +152,10 @@ func queue(ctx context.Context, tx *journal.Tx, st, compensation *journal.Step) 
 			return err
 		}
 	} else {
+		// It keeps the call id and the start of the last attempt, whose result can still come (Finish).
 		c := *compensation
-		c.Status, c.Attempt, c.ClientCallID, c.ExecutorID, c.GateID = journal.StepStatusPending, 0, nil, nil, nil
-		c.Output, c.IsError, c.Error, c.CompletionOrder, c.StartedAt, c.EndedAt = nil, false, nil, nil, nil, nil
+		c.Status, c.Attempt, c.ExecutorID, c.GateID = journal.StepStatusPending, 0, nil, nil
+		c.Output, c.IsError, c.Error, c.CompletionOrder, c.EndedAt = nil, false, nil, nil, nil
 		if _, err := tx.UpdateStep(ctx, &c); err != nil {
 			return err
 		}

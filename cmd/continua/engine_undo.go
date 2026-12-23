@@ -261,21 +261,26 @@ func (u *undoRun) await(ctx context.Context, item *contract.UndoPlanItem) (*cont
 		if now.State != item.State {
 			return plan, nil
 		}
-		if now.State != contract.UndoItemStateQueued || live(now) {
+		if now.State != contract.UndoItemStateQueued {
+			continue
+		}
+		var server *shim.Compensator
+		if now.UpstreamExecutorId != nil {
+			server = u.started[*now.UpstreamExecutorId]
+		}
+		if server != nil {
+			select {
+			case <-server.Ended():
+				return nil, fmt.Errorf("the MCP server %s ended. Run the same command again to go on", undoServer(item))
+			default:
+			}
+		}
+		if live(now) {
 			matched = time.Now()
 			continue
 		}
-		if now.UpstreamExecutorId == nil {
-			return plan, nil // start says why
-		}
-		server := u.started[*now.UpstreamExecutorId]
 		if server == nil {
-			return plan, nil // the agent that had the MCP server ended
-		}
-		select {
-		case <-server.Ended():
-			return nil, fmt.Errorf("the MCP server %s ended. Run the same command again to go on", undoServer(item))
-		default:
+			return plan, nil // the agent that had the MCP server ended, or start says why
 		}
 		if time.Since(matched) > undoMatchWait {
 			return nil, fmt.Errorf("continua does not take the MCP server %s for the one that the run used: "+
@@ -303,7 +308,7 @@ func (u *undoRun) start(ctx context.Context, item *contract.UndoPlanItem) error 
 		return fmt.Errorf("step %d is of the program that made the run, so only that program can undo it. "+
 			"Undo the step yourself, and mark it as done in the console: %s", item.Seq, u.page)
 	}
-	cfg, err := u.config(server, &of)
+	cfg, err := u.config(ctx, server, &of)
 	if err != nil {
 		return err
 	}
@@ -318,7 +323,7 @@ func (u *undoRun) start(ctx context.Context, item *contract.UndoPlanItem) error 
 
 // config returns how to start the MCP server that the run used: the one that the user gave, one of
 // `continua mcp add`, or the recorded command, when nothing in it is hidden and the user agrees.
-func (u *undoRun) config(server string, of *contract.Executor) (*shim.Config, error) {
+func (u *undoRun) config(ctx context.Context, server string, of *contract.Executor) (*shim.Config, error) {
 	if u.given != nil && u.given.Server == server {
 		cfg := *u.given
 		cfg.Continua, cfg.RunID = u.server, nil
@@ -331,7 +336,7 @@ func (u *undoRun) config(server string, of *contract.Executor) (*shim.Config, er
 			return cfg, err
 		}
 		return nil, fmt.Errorf("continua stores only the host of the MCP server %s, %s. Give its exact URL:\n"+
-			"  continua engine undo --run %s --name %s --url URL", server, *of.UpstreamUrl, u.id, shim.ShellWord(server))
+			"  %s --name %s --url URL", server, *of.UpstreamUrl, u.command(), shim.ShellWord(server))
 	}
 	if of.UpstreamArgv == nil {
 		return nil, fmt.Errorf("continua has no command of the MCP server %s", server)
@@ -345,19 +350,39 @@ func (u *undoRun) config(server string, of *contract.Executor) (*shim.Config, er
 	command := strings.Join(words, " ")
 	if hidden {
 		return nil, fmt.Errorf("continua does not store all of the command of the MCP server %s. Give the command of the run, "+
-			"with the values in place of %s:\n  continua engine undo --run %s --name %s -- %s",
-			server, shim.Hidden, u.id, shim.ShellWord(server), command)
+			"with the values in place of %s:\n  %s --name %s -- %s",
+			server, shim.Hidden, u.command(), shim.ShellWord(server), command)
 	}
 	fmt.Fprintf(u.out, "The run used this MCP server %s, in %s:\n  %s\n", server, of.Cwd, command)
 	if !u.yes {
 		fmt.Fprint(u.out, "Start it with your environment? [y/N] ")
-		answer, _ := u.in.ReadString('\n')
-		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+		answered := make(chan string, 1)
+		go func() { // it outlives a Ctrl-C, and the command ends then
+			answer, _ := u.in.ReadString('\n')
+			answered <- strings.ToLower(strings.TrimSpace(answer))
+		}()
+		var answer string
+		select {
+		case answer = <-answered:
+		case <-ctx.Done():
+			fmt.Fprintln(u.out)
+			return nil, errInterrupted
+		}
+		if answer != "y" && answer != "yes" {
 			return nil, errors.New("the MCP server was not started. Answer y, or give --yes")
 		}
 	}
 	cfg.Argv = *of.UpstreamArgv
 	return cfg, nil
+}
+
+// command is this command for the same run.
+func (u *undoRun) command() string {
+	command := "continua engine undo --run " + u.id.String()
+	if u.server.Project != "" {
+		command += " --project " + shim.ShellWord(u.server.Project)
+	}
+	return command
 }
 
 // registered sets the URL and the headers of the server of `continua mcp add` with this name and

@@ -2281,6 +2281,10 @@ class CallCompleteRequest(BaseModel):
 
 class CallAbandonRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
+    reason: str | None = Field(
+        None,
+        description="Why a compensation did not go upstream, for the person who undoes the run",
+    )
 
 
 class CallWithdrawRequest(BaseModel):

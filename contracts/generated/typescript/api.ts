@@ -970,6 +970,9 @@ export interface paths {
          *     `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
          *     `409 call_not_held`.
          *
+         *     A compensation that did not go upstream becomes `failed`. When an earlier attempt of it
+         *     may have run, it runs again if its undo is idempotent, or becomes `in_doubt`.
+         *
          */
         post: operations["abandonCall"];
         delete?: never;
@@ -4844,6 +4847,8 @@ export interface components {
         };
         CallAbandonRequest: {
             client_call_id: string;
+            /** @description Why a compensation did not go upstream, for the person who undoes the run */
+            reason?: string;
         };
         CallWithdrawRequest: {
             executor_id: string;

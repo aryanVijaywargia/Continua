@@ -111,6 +111,9 @@ func takeOf(ctx context.Context, tx *journal.Tx, runID uuid.UUID, executor *jour
 	if err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(plan.Items, func(i Item) bool { return i.State == StateRunning }) {
+		return nil, nil // a later request can put items before the one that runs
+	}
 	i := slices.IndexFunc(plan.Items, func(i Item) bool { return i.open() })
 	if i < 0 || plan.Items[i].State != StateQueued || plan.Items[i].Compensation == nil {
 		return nil, nil
@@ -160,11 +163,24 @@ type End struct {
 	OutcomeUnknown bool
 }
 
-// Finish records the end of the compensation st of the run. An End without an output and an error,
-// and one for a compensation that ended already or runs for another executor, changes nothing. A
-// late one settles a compensation in doubt.
+// Finish records the end of the last attempt of the compensation st. An End without an output and
+// an error, and one for a compensation that completed already, changes nothing. A late one settles a
+// compensation in doubt. When the user, or continua, went on without it, only a success still
+// counts: the step is undone, so the compensation does not run again.
 func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step, end *End) (journal.Step, error) {
-	if st.Status != journal.StepStatusRunning && st.Status != journal.StepStatusInDoubt || end.Output == nil && end.Error == nil {
+	switch st.Status {
+	case journal.StepStatusRunning, journal.StepStatusInDoubt:
+		if end.Output == nil && end.Error == nil {
+			return *st, nil
+		}
+	case journal.StepStatusPending, journal.StepStatusFailed, journal.StepStatusAbandoned:
+		if end.Output == nil || end.IsError {
+			return *st, nil
+		}
+		if err := dropSkip(ctx, tx, st); err != nil {
+			return *st, err
+		}
+	default:
 		return *st, nil
 	}
 	if end.OutcomeUnknown {
@@ -193,7 +209,56 @@ func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.S
 			state = journal.UndoStateDone
 		}
 	}
+	if state == journal.UndoStateFailed {
+		st.DropAttempt() // it is known how this one ended
+	}
 	return settled(ctx, tx, run, &original, st, state, output)
+}
+
+// dropSkip takes back that the user skipped the undo of the step: it ran.
+func dropSkip(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
+	item, err := tx.UndoItem(ctx, st.RunID, *st.CompensatesSeq)
+	if err != nil || item.Outcome == nil || *item.Outcome != journal.UndoOutcomeSkipped {
+		return err
+	}
+	item.Outcome, item.EndedAt = nil, nil
+	return tx.PutUndoItem(ctx, &item)
+}
+
+// notSent is the error of a compensation that did not go upstream.
+const notSent = "The undo did not run: it did not reach the MCP server."
+
+// notSentAgain is the error of one in doubt whose last attempt did not go upstream.
+const notSentAgain = "Nobody knows whether an earlier attempt of this undo ran. The last one did not reach the MCP server."
+
+// NotSent records that the last attempt of the compensation st did not go upstream. That is a
+// failure, unless an earlier attempt may have run: then the outcome is still unknown. The same
+// request again changes nothing. reason is why it did not, or nil.
+func NotSent(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step, reason *string) (journal.Step, error) {
+	if st.Status != journal.StepStatusRunning && (st.Status != journal.StepStatusInDoubt || st.Error != nil) {
+		return *st, nil
+	}
+	st.DropAttempt()
+	if st.RanAt != nil {
+		message := notSentAgain
+		st.Error = &message
+		if st.Status == journal.StepStatusInDoubt {
+			updated, err := tx.UpdateStep(ctx, st)
+			return updated, err
+		}
+		err := tx.LoseCompensation(ctx, st)
+		return *st, err
+	}
+	original, err := tx.Step(ctx, st.RunID, *st.CompensatesSeq)
+	if err != nil {
+		return journal.Step{}, err
+	}
+	now, message := tx.Now(), notSent
+	if reason != nil {
+		message += " " + *reason
+	}
+	st.Status, st.Error, st.EndedAt = journal.StepStatusFailed, &message, &now
+	return settled(ctx, tx, run, &original, st, journal.UndoStateFailed, journal.SpanPayload{})
 }
 
 // settled stores a compensation that ended, and what that makes of the undo of its step.

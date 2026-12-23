@@ -254,7 +254,7 @@ func TestTheStepsOfASelection(t *testing.T) {
 	_, err := calls.Complete(ctx, f.engine, f.project, f.run.ID, st.Seq, &calls.Completion{ClientCallID: failed.ClientCallID, Error: &message})
 	require.NoError(t, err)
 	abandoned, st := f.begin(t, "merge")
-	_, err = calls.Abandon(ctx, f.engine, f.project, f.run.ID, st.Seq, abandoned.ClientCallID)
+	_, err = calls.Abandon(ctx, f.engine, f.project, f.run.ID, st.Seq, abandoned.ClientCallID, nil)
 	require.NoError(t, err)
 	f.write(t, "merge") // 4
 	f.write(t, "merge") // 5

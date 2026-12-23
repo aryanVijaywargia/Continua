@@ -513,7 +513,7 @@ func TestACompletionWithoutAnEnd(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, journal.StepStatusRunning, st.Status)
 	}
-	_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, call.ClientCallID)
+	_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, call.ClientCallID, nil)
 	require.NoError(t, err)
 	_, err = complete(&yes)
 	require.ErrorIs(t, err, calls.ErrNotHeld)

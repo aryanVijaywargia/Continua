@@ -211,6 +211,177 @@ func TestALostCompensation(t *testing.T) {
 	}
 }
 
+// The result of an attempt can come after its executor is gone, and after the user decided without
+// it. The step is undone then, and the compensation does not run again.
+func TestALateResultOfACompensation(t *testing.T) {
+	t.Parallel()
+	decide := func(verdict journal.GateVerdict) func(t *testing.T, f *fixture) {
+		return func(t *testing.T, f *fixture) {
+			_, err := gates.Decide(context.Background(), f.engine, f.project, *f.current(t).Items[0].Gate,
+				&gates.Decision{ID: "d", Verdict: verdict, DecidedBy: "test"})
+			require.NoError(t, err)
+		}
+	}
+	settle := func(outcomes ...undo.Outcome) func(t *testing.T, f *fixture) {
+		return func(t *testing.T, f *fixture) {
+			for _, outcome := range outcomes {
+				f.settled(t, 1, outcome)
+			}
+		}
+	}
+	for name, tt := range map[string]struct {
+		tool string
+		then func(t *testing.T, f *fixture)
+	}{
+		"it can run again":            {"deploy", func(*testing.T, *fixture) {}},
+		"it can run again, a skip":    {"deploy", settle(undo.OutcomeSkipped)},
+		"it can run again, by hand":   {"deploy", settle(undo.OutcomeDone)},
+		"an approval":                 {"merge", decide(journal.GateVerdictApprove)},
+		"a rejection":                 {"merge", decide(journal.GateVerdictReject)},
+		"a retry":                     {"merge", settle(undo.OutcomeRetry)},
+		"a skip":                      {"merge", settle(undo.OutcomeSkipped)},
+		"a retry and a skip":          {"merge", settle(undo.OutcomeRetry, undo.OutcomeSkipped)},
+		"by hand":                     {"merge", settle(undo.OutcomeDone)},
+		"a skip and a second request": {"merge", func(t *testing.T, f *fixture) { settle(undo.OutcomeSkipped)(t, f); f.start(t, from(1), false) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.write(t, tt.tool)
+			f.start(t, from(1), false)
+			die := f.attach(t, shim("second", "github", "/work", "a"))
+			work := f.poll(t, "second")
+			die() // the shim still waits for the answer
+			tt.then(t, f)
+			before := f.current(t)
+
+			f.finish(t, work, calls.Completion{Error: ptr("it failed")})
+			if name != "by hand" {
+				assertStates(t, f.current(t), states(&before)...)
+			}
+			f.finish(t, work, undone)
+			plan := f.current(t)
+			assertStates(t, plan, "1:done")
+			assert.Equal(t, journal.UndoStateDone, plan.Items[0].Step.UndoState)
+			assert.Equal(t, journal.StepStatusCompleted, plan.Items[0].Compensation.Status)
+			status, ended, _ := f.span(t, &work.Step)
+			assert.Equal(t, []any{"completed", true}, []any{status, ended})
+			assertStates(t, f.start(t, from(1), false), "1:done")
+			assert.Nil(t, f.poll(t, "shim"))
+		})
+	}
+}
+
+// A compensation that did not reach its MCP server did not run. When an earlier attempt may have,
+// that is still open.
+func TestACompensationThatWasNotSent(t *testing.T) {
+	t.Parallel()
+	notSent := func(t *testing.T, f *fixture, work *undo.Work) {
+		t.Helper()
+		for range 2 { // the same request again changes nothing
+			_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, work.Step.Seq, *work.Step.ClientCallID, ptr("No route."))
+			require.NoError(t, err)
+		}
+	}
+	t.Run("the first attempt", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.write(t, "deploy")
+		f.start(t, from(1), false)
+		work := f.poll(t, "shim")
+		notSent(t, f, work)
+		plan := f.current(t)
+		assertStates(t, plan, "1:failed")
+		assert.Equal(t, "The undo did not run: it did not reach the MCP server. No route.", plan.Items[0].Reason)
+		status, ended, _ := f.span(t, &work.Step)
+		assert.Equal(t, []any{"failed", true}, []any{status, ended})
+
+		f.settled(t, 1, undo.OutcomeRetry)
+		notSent(t, f, f.poll(t, "shim"))
+		assertStates(t, f.current(t), "1:failed")
+	})
+	t.Run("after one that failed", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.write(t, "merge")
+		f.start(t, from(1), false)
+		f.finish(t, f.poll(t, "shim"), calls.Completion{Error: ptr("no such tool")})
+		f.settled(t, 1, undo.OutcomeRetry)
+		notSent(t, f, f.poll(t, "shim"))
+		assertStates(t, f.current(t), "1:failed")
+	})
+	t.Run("after one that may have run", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.write(t, "merge")
+		f.start(t, from(1), false)
+		f.finish(t, f.poll(t, "shim"), lost)
+		f.settled(t, 1, undo.OutcomeRetry) // it counts the attempts anew
+		notSent(t, f, f.poll(t, "shim"))
+		plan := f.current(t)
+		assertStates(t, plan, "1:in_doubt")
+		assert.NotNil(t, plan.Items[0].Gate)
+	})
+	t.Run("after its executor is gone", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.write(t, "merge")
+		f.start(t, from(1), false)
+		for attempt, want := range []string{"1:in_doubt", "1:in_doubt"} {
+			id := uuid.NewString()
+			die := f.attach(t, shim(id, "github", "/work", "a"))
+			work := f.poll(t, id)
+			require.NotNil(t, work)
+			die()
+			if attempt == 1 {
+				notSent(t, f, work)
+			}
+			assertStates(t, f.current(t), want)
+			f.settled(t, 1, undo.OutcomeRetry)
+		}
+	})
+	t.Run("only its executor is gone", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.write(t, "merge")
+		f.start(t, from(1), false)
+		die := f.attach(t, shim("second", "github", "/work", "a"))
+		work := f.poll(t, "second")
+		die()
+		gate := *f.current(t).Items[0].Gate
+		notSent(t, f, work)
+		assertStates(t, f.current(t), "1:failed")
+		assert.Equal(t, journal.GateStatusCancelled, f.gate(t, gate).Status)
+	})
+	t.Run("safe to repeat", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.write(t, "deploy")
+		f.start(t, from(1), false)
+		f.finish(t, f.poll(t, "shim"), lost)
+		for _, want := range []string{"1:queued", "1:in_doubt"} {
+			notSent(t, f, f.poll(t, "shim"))
+			assertStates(t, f.current(t), want)
+		}
+	})
+}
+
+// A request can put a step before the one whose compensation runs. Still only one runs at a time.
+func TestOneCompensationRunsAtATime(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.write(t, "merge")
+	f.write(t, "merge")
+	f.start(t, &undo.Selection{Seqs: []int64{1}}, false)
+	work := f.poll(t, "shim")
+	f.start(t, &undo.Selection{Seqs: []int64{2}}, false)
+	f.attach(t, shim("second", "github", "/work", "a"))
+	assert.Nil(t, f.poll(t, "second"))
+	assertStates(t, f.current(t), "2:queued", "1:running")
+	f.finish(t, work, undone)
+	assert.NotNil(t, f.poll(t, "second"))
+}
+
 func (f *fixture) gate(t *testing.T, id uuid.UUID) journal.Gate {
 	t.Helper()
 	reads, err := f.engine.Journal(context.Background())
@@ -311,11 +482,9 @@ func TestACompensationIsNoCallOfAnAgent(t *testing.T) {
 	f.write(t, "merge")
 	f.start(t, from(1), false)
 	work := f.poll(t, "shim")
-	_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, work.Step.Seq, *work.Step.ClientCallID)
-	require.ErrorIs(t, err, calls.ErrNotHeld)
 	require.NoError(t, calls.Withdraw(ctx, f.engine, f.project, "shim", *work.Step.ClientCallID))
 	f.finish(t, work, calls.Completion{Undelivered: ptr(true)})
 	assertStates(t, f.current(t), "1:running")
-	_, err = f.settle(1, undo.OutcomeSkipped)
+	_, err := f.settle(1, undo.OutcomeSkipped)
 	require.ErrorIs(t, err, undo.ErrRunning)
 }

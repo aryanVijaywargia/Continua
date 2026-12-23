@@ -320,7 +320,7 @@ func TestClaimsThatAreRefused(t *testing.T) {
 // giveUp abandons a call that holds the step.
 func (f *fixture) giveUp(t *testing.T, seq int64, c *calls.Call) journal.Step {
 	t.Helper()
-	st, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, seq, c.ClientCallID)
+	st, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, seq, c.ClientCallID, nil)
 	require.NoError(t, err)
 	return st
 }

@@ -136,14 +136,15 @@ const (
 
 // LoseCompensation handles a compensation that ran, or may have run, and whose outcome is lost. It
 // waits for an executor again when its policy says that the call is safe to send again, up to
-// maxUndoAttempts times. Otherwise it is in doubt, with a gate for the user.
+// maxUndoAttempts times. Otherwise it is in doubt, with a gate for the user. In both cases it keeps
+// the call id of the attempt, whose result can still come.
 func (t *Tx) LoseCompensation(ctx context.Context, st *Step) error {
 	original, err := t.Step(ctx, st.RunID, *st.CompensatesSeq)
 	if err != nil {
 		return err
 	}
 	if original.UndoSpec.Idempotent && st.Attempt < maxUndoAttempts {
-		st.Status, st.ClientCallID, st.ExecutorID, st.Error = StepStatusPending, nil, nil, nil
+		st.Status, st.ExecutorID, st.Error = StepStatusPending, nil, nil
 		_, err = t.UpdateStep(ctx, st)
 		return err
 	}
@@ -210,20 +211,20 @@ func (s *Store) CompensationRuns(ctx context.Context, executorID string) ([]uuid
 }
 
 // SealUpstreams replaces each upstream hash that an older continua stored as it came by what seal
-// makes of it.
-func (t *Tx) SealUpstreams(ctx context.Context, seal func(hash string) string) error {
+// makes of it. It returns how many there were.
+func (t *Tx) SealUpstreams(ctx context.Context, seal func(hash string) string) (int, error) {
 	rows, err := t.q.ListPlainUpstreams(ctx)
 	if err != nil {
-		return fmt.Errorf("list the upstream hashes: %w", err)
+		return 0, fmt.Errorf("list the upstream hashes: %w", err)
 	}
 	for i := range rows {
 		sealed := seal(*rows[i].UpstreamSha256)
 		err := t.q.SetUpstreamHash(ctx, enginesqlite.SetUpstreamHashParams{ExecutorID: rows[i].ExecutorID, UpstreamSha256: &sealed})
 		if err != nil {
-			return fmt.Errorf("seal the upstream hash of executor %q: %w", rows[i].ExecutorID, err)
+			return 0, fmt.Errorf("seal the upstream hash of executor %q: %w", rows[i].ExecutorID, err)
 		}
 	}
-	return nil
+	return len(rows), nil
 }
 
 // Executors returns the executors with these ids, in no order. An unknown id has none.

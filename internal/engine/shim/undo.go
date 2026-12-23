@@ -33,6 +33,9 @@ const (
 	// compensationTimeout is how long the answer of the MCP server to a compensation can take
 	// before its outcome counts as unknown. An answer that comes later still counts.
 	compensationTimeout = 10 * time.Minute
+	// lostDelay is the time before the next compensation after one with an unknown outcome. It
+	// doubles with each such outcome in a row.
+	lostDelay = time.Second
 	// idempotencyKeyMeta is the _meta field of a compensation with its idempotency key.
 	idempotencyKeyMeta = "continua/idempotencyKey"
 )
@@ -55,8 +58,18 @@ type compensation struct {
 	*undoWork
 	message message
 	// ended gets the outcome, once.
-	ended chan *contract.CallCompleteRequest
+	ended chan undoEnd
 }
+
+// undoEnd is the outcome of a compensation: what the MCP server answered or that this is unknown, or
+// why the request did not go upstream.
+type undoEnd struct {
+	*contract.CallCompleteRequest
+	notSent *contract.CallAbandonRequest
+}
+
+// known reports whether the outcome is known.
+func (e undoEnd) known() bool { return e.notSent != nil || e.OutcomeUnknown == nil }
 
 // undoWork is the contract's ExecutorWork.
 type undoWork struct {
@@ -106,7 +119,7 @@ func (u *undos) add(work *undoWork) *compensation {
 	meta, _ := json.Marshal(metadata) // strings, and what a decoder read
 	params := encodeFields(map[string]json.RawMessage{"name": name, "arguments": work.Args, "_meta": meta})
 	id := json.RawMessage(`"continua-undo-` + uuid.NewString() + `"`)
-	c := &compensation{undoWork: work, ended: make(chan *contract.CallCompleteRequest, 1), message: parseMessage(encodeFields(
+	c := &compensation{undoWork: work, ended: make(chan undoEnd, 1), message: parseMessage(encodeFields(
 		map[string]json.RawMessage{
 			"jsonrpc": json.RawMessage(`"2.0"`), "id": id, "method": json.RawMessage(`"` + methodToolsCall + `"`), "params": params,
 		}))}
@@ -132,7 +145,7 @@ func (u *undos) answered(m *message) bool {
 	if c == nil {
 		return false
 	}
-	end := &contract.CallCompleteRequest{}
+	end := undoEnd{CallCompleteRequest: &contract.CallCompleteRequest{}}
 	switch {
 	case m.result != nil:
 		var result struct {
@@ -165,8 +178,8 @@ func (u *undos) failed(m *message, sent bool, cause error) bool {
 	if sent {
 		c.ended <- unknownEnd(fmt.Sprintf("The answer of the MCP server is lost: %v. The undo may have run.", cause))
 	} else {
-		text := fmt.Sprintf("The undo did not run: it did not reach the MCP server (%v).", cause)
-		c.ended <- &contract.CallCompleteRequest{Error: &text}
+		text := cause.Error()
+		c.ended <- undoEnd{notSent: &contract.CallAbandonRequest{Reason: &text}}
 	}
 	return true
 }
@@ -184,12 +197,12 @@ func (u *undos) upstreamEnded() {
 	}
 }
 
-func unknownEnd(text string) *contract.CallCompleteRequest {
+func unknownEnd(text string) undoEnd {
 	unknown := true
-	return &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}
+	return undoEnd{CallCompleteRequest: &contract.CallCompleteRequest{Error: &text, OutcomeUnknown: &unknown}}
 }
 
-// runUndos runs compensations until the agent is gone.
+// runUndos runs compensations until the agent or the upstream is gone.
 func (s *shim) runUndos() {
 	select {
 	case <-s.undos.ready:
@@ -197,7 +210,12 @@ func (s *shim) runUndos() {
 		return
 	}
 	last := ""
-	for failures := 0; ; {
+	for failures, lost := 0, 0; ; {
+		select {
+		case <-s.upstream.ended():
+			return
+		default:
+		}
 		began := time.Now()
 		work, err := s.nextUndo()
 		switch {
@@ -208,7 +226,15 @@ func (s *shim) runUndos() {
 			continue
 		case err == nil && work != nil && work.ClientCallId != last:
 			failures, last = 0, work.ClientCallId
-			s.compensate(work)
+			if s.compensate(work) {
+				lost = 0
+				continue
+			}
+			// Continua can give it again at once, and the MCP server may need time.
+			lost++
+			if !sleep(s.attached, lostDelay<<min(lost-1, 3)) {
+				return
+			}
 			continue
 		}
 		// Continua is away, stops, or did not take the end of the last compensation.
@@ -246,8 +272,9 @@ func (s *shim) nextUndo() (*undoWork, error) {
 	return &work, nil
 }
 
-// compensate runs one compensation, and returns when continua has its outcome.
-func (s *shim) compensate(work *undoWork) {
+// compensate runs one compensation, and returns when continua has its outcome. known is false when
+// nobody knows the outcome.
+func (s *shim) compensate(work *undoWork) (known bool) {
 	s.answers.add()
 	c := s.undos.add(work)
 	if s.attached.Err() != nil {
@@ -263,35 +290,42 @@ func (s *shim) compensate(work *undoWork) {
 		s.answers.done()
 		s.recordUndo(c, end)
 		s.records.done()
-		return
+		return end.known()
 	case <-timeout.C:
 	case <-s.ctx.Done():
 		s.answers.done()
-		return // the server marks it at the end of the attachment
+		return false // the server marks it at the end of the attachment
 	}
 	s.recordUndo(c, unknownEnd(fmt.Sprintf("The MCP server did not answer within %s. The undo may have run.", compensationTimeout)))
 	go func() {
 		defer s.answers.done()
 		select {
 		case end := <-c.ended:
-			if end.OutcomeUnknown == nil {
+			if end.known() {
 				s.recordUndo(c, end)
 			}
 		case <-s.attached.Done(): // the shim waits no longer for it
 		}
 	}()
+	return false
 }
 
 // recordUndo tells continua how the compensation ended, until continua has it.
-func (s *shim) recordUndo(c *compensation, end *contract.CallCompleteRequest) {
-	end.ClientCallId = c.ClientCallId
-	path := fmt.Sprintf("/v1/runs/%s/calls/%d:complete?project_id=%s", c.RunId, c.Seq, c.ProjectId)
+func (s *shim) recordUndo(c *compensation, end undoEnd) {
+	path := func(action string) string {
+		return fmt.Sprintf("/v1/runs/%s/calls/%d:%s?project_id=%s", c.RunId, c.Seq, action, c.ProjectId)
+	}
 	record := func(ctx context.Context) error {
-		err := s.client.do(ctx, http.MethodPost, path, end, nil)
+		if end.notSent != nil {
+			end.notSent.ClientCallId = c.ClientCallId
+			return s.client.do(ctx, http.MethodPost, path("abandon"), end.notSent, nil)
+		}
+		end.ClientCallId = c.ClientCallId
+		err := s.client.do(ctx, http.MethodPost, path("complete"), end.CallCompleteRequest, nil)
 		var answered *apiError
 		if end.Result != nil && errors.As(err, &answered) && answered.status == http.StatusRequestEntityTooLarge {
 			end.Result = json.RawMessage(`{"content":[{"type":"text","text":"The result was too large to record."}]}`)
-			err = s.client.do(ctx, http.MethodPost, path, end, nil)
+			err = s.client.do(ctx, http.MethodPost, path("complete"), end.CallCompleteRequest, nil)
 		}
 		return err
 	}

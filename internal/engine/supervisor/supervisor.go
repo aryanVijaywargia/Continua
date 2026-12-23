@@ -219,10 +219,10 @@ func (s *Supervisor) prepare(ctx context.Context) (marked int64, err error) {
 	if s.upstreamKey, err = readUpstreamKey(s.db); err != nil {
 		return 0, err
 	}
+	if err := s.sealOldUpstreams(ctx); err != nil {
+		return 0, err
+	}
 	err = s.journal.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) (err error) {
-		if err := tx.SealUpstreams(ctx, s.seal); err != nil {
-			return err
-		}
 		marked, err = tx.MarkInDoubt(ctx, nil)
 		return err
 	})

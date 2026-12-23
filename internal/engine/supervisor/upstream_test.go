@@ -50,6 +50,7 @@ func TestTheHashOfAnUpstreamIsSealed(t *testing.T) {
 		content, err := os.ReadFile(file)
 		require.NoError(t, err)
 		assert.NotContains(t, string(content), string(key), file)
+		assert.NotContains(t, string(content), guess, file)
 	}
 
 	s.Close()

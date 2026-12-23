@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -96,7 +97,6 @@ func TestTheEndOfAnUndo(t *testing.T) {
 		"a question":      {func(w http.ResponseWriter, m *message) { answerJSON(w, m, `{"resultType":"input_required"}`) }, `type "input_required"`, false},
 		"no JSON":         {func(w http.ResponseWriter, m *message) { answerJSON(w, m, `{"content":[],"n":NaN}`) }, "may have run", true},
 		"no answer":       {func(http.ResponseWriter, *message) { panic(http.ErrAbortHandler) }, "may have run", true},
-		"a refused one":   {func(w http.ResponseWriter, _ *message) { w.WriteHeader(http.StatusForbidden) }, "did not run", false},
 		"a failed server": {func(w http.ResponseWriter, _ *message) { w.WriteHeader(http.StatusBadGateway) }, "may have run", true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -123,6 +123,45 @@ func TestTheEndOfAnUndo(t *testing.T) {
 			assert.Equal(t, tt.unknown, end.OutcomeUnknown != nil && *end.OutcomeUnknown)
 		})
 	}
+}
+
+// A compensation that the MCP server refused as a request did not run.
+func TestAnUndoThatIsNotSent(t *testing.T) {
+	t.Parallel()
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		answerJSON(w, m, `{}`)
+	}, nil)
+	f := withUndo(t, "u1")
+	s := startShim(t, f, server.URL)
+	s.initialize()
+	end := requireSent[contract.CallAbandonRequest](t, f, "abandon", 1)
+	assert.Equal(t, "u1", end.ClientCallId)
+	assert.Contains(t, *end.Reason, "403")
+	assert.Empty(t, f.sent("complete"))
+}
+
+// After an outcome that nobody knows, the MCP server gets time before the next attempt. When it is
+// gone, there is none.
+func TestTheNextUndoAfterALostOne(t *testing.T) {
+	t.Parallel()
+	var times []time.Time
+	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
+		if m.method == methodToolsCall {
+			times = append(times, time.Now())
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		answerJSON(w, m, `{}`)
+	}, nil)
+	f := withUndo(t, "u1", "u2")
+	s := startShim(t, f, server.URL)
+	s.initialize()
+	requireSent[contract.CallCompleteRequest](t, f, "complete", 2)
+	assert.GreaterOrEqual(t, times[1].Sub(times[0]), lostDelay)
 }
 
 // When the agent ends while a compensation runs, the shim waits for its result and records it.

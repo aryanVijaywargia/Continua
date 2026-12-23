@@ -1352,6 +1352,9 @@ type BindRunRequest struct {
 // CallAbandonRequest defines model for CallAbandonRequest.
 type CallAbandonRequest struct {
 	ClientCallId string `json:"client_call_id"`
+
+	// Reason Why a compensation did not go upstream, for the person who undoes the run
+	Reason *string `json:"reason,omitempty"`
 }
 
 // CallAction defines model for CallAction.
