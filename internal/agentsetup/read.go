@@ -119,15 +119,21 @@ type Setup struct {
 func Read(places *Places, projects []string) *Setup {
 	ctx, cancel := context.WithTimeout(context.Background(), gitFor)
 	defer cancel()
-	r := reader{places: places, ctx: ctx, Setup: Setup{offSomewhere: map[string]bool{}}}
+	r := reader{places: places, ctx: ctx, Setup: *ReadExtensions(places, projects)}
+	for _, project := range projects {
+		r.projectRules(project)
+	}
+	return &r.Setup
+}
+
+// ReadExtensions is Read without the rules, which take a question to Git.
+func ReadExtensions(places *Places, projects []string) *Setup {
+	r := reader{places: places, ctx: context.Background(), Setup: Setup{offSomewhere: map[string]bool{}}}
 	if places.ClaudeFolder != "" {
 		r.claude(projects)
 	}
 	if places.CodexFolder != "" {
 		r.codex(projects)
-	}
-	for _, project := range projects {
-		r.projectRules(project)
 	}
 	return &r.Setup
 }

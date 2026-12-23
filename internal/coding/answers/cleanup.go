@@ -55,6 +55,9 @@ type SetupItem struct {
 	State coding.SetupState
 	At    time.Time
 
+	// Habits has the ids of the habits that say that no session uses it: several for a plugin.
+	Habits []string
+
 	change coding.SetupChange
 	// same is what all rules with the same words share, and else the ID. The user keeps all of them.
 	// nth says which one of them it is.
@@ -86,34 +89,16 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 	if err != nil {
 		return nil, err
 	}
-	c := cleaner{projects: map[string]coding.Repository{}}
-	if c.may, err = db.Permission(ctx); err != nil {
+	c, err := newCleaner(ctx, db, scope, agentsetup.Read)
+	if err != nil {
 		return nil, err
 	}
-	folders := make([]string, len(scope.Projects))
-	for i := range scope.Projects {
-		project := scope.Projects[i]
-		folders[i] = project.Path
-		c.projects[project.Path] = project
-		c.ids = append(c.ids, project.ID)
-	}
-	c.setup = agentsetup.Read(scope.Places, folders)
 	if !scope.Reading {
 		habits, err := db.ExtensionHabits(ctx, &coding.Filter{})
 		if err != nil {
 			return nil, err
 		}
-		var ofPlugins []*coding.Habit
-		for i := range habits {
-			switch habit := &habits[i]; {
-			case habit.Kind != coding.HabitUnused:
-			case isOfPlugin(habit):
-				ofPlugins = append(ofPlugins, habit)
-			case habit.Decision.State != coding.DecisionRejected:
-				c.unused(habit, scope.Projects)
-			}
-		}
-		if err := c.plugins(ctx, db, ofPlugins); err != nil {
+		if err := c.unusedOf(ctx, db, habits, scope.Projects); err != nil {
 			return nil, err
 		}
 	}
@@ -144,6 +129,82 @@ type cleaner struct {
 	projects map[string]coding.Repository
 	ids      []string
 	may      *coding.Permission
+}
+
+func newCleaner(ctx context.Context, db *coding.DB, scope *SetupScope, read func(*agentsetup.Places, []string) *agentsetup.Setup) (*cleaner, error) {
+	may, err := db.Permission(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &cleaner{may: may, projects: map[string]coding.Repository{}}
+	folders := make([]string, len(scope.Projects))
+	for i := range scope.Projects {
+		project := scope.Projects[i]
+		folders[i] = project.Path
+		c.projects[project.Path] = project
+		c.ids = append(c.ids, project.ID)
+	}
+	c.setup = read(scope.Places, folders)
+	return c, nil
+}
+
+// unusedOf suggests what no session uses. habits has all of them, whatever the projects are.
+func (c *cleaner) unusedOf(ctx context.Context, db *coding.DB, habits []coding.Habit, projects []coding.Repository) error {
+	var ofPlugins []*coding.Habit
+	for i := range habits {
+		switch habit := &habits[i]; {
+		case habit.Kind != coding.HabitUnused:
+		case isOfPlugin(habit):
+			ofPlugins = append(ofPlugins, habit)
+		case habit.Decision.State != coding.DecisionRejected:
+			before := len(c.Items)
+			c.unused(habit, projects)
+			for j := range c.Items[before:] {
+				c.Items[before+j].Habits = []string{habit.ID}
+			}
+		}
+	}
+	return c.plugins(ctx, db, ofPlugins)
+}
+
+// unusedItems returns the suggestions of CleanUp about what no session uses, by the id of each habit
+// behind them. A claim about an unused extension needs one: the histories do not say what the user
+// can switch off.
+func unusedItems(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter, habits []coding.Habit) (map[string]*SetupItem, error) {
+	unused := slices.DeleteFunc(slices.Clone(habits), func(h coding.Habit) bool { return h.Kind != coding.HabitUnused })
+	if setup == nil || setup.Places == nil || setup.Reading || len(unused) == 0 {
+		return nil, nil
+	}
+	scope := *setup
+	if scope.Projects == nil {
+		projects, err := db.SetupProjects(ctx)
+		if err != nil {
+			return nil, err
+		}
+		scope.Projects = slices.DeleteFunc(projects, func(p coding.Repository) bool {
+			return len(filter.Projects) > 0 && !slices.Contains(filter.Projects, p.ID) ||
+				!slices.ContainsFunc(unused, func(h coding.Habit) bool { return h.SeenIn(p.ID) })
+		})
+	}
+	changes, err := db.SetupChanges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := newCleaner(ctx, db, &scope, agentsetup.ReadExtensions)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.unusedOf(ctx, db, unused, scope.Projects); err != nil {
+		return nil, err
+	}
+	c.settle(changes, false)
+	items := map[string]*SetupItem{}
+	for i := range c.Items {
+		for _, id := range c.Items[i].Habits {
+			items[id] = &c.Items[i]
+		}
+	}
+	return items, nil
 }
 
 func itemID(item *agentsetup.Item) string {
@@ -320,6 +381,9 @@ func (c *cleaner) plugin(plugin *agentsetup.Plugin, habits []*coding.Habit) {
 		Says: fmt.Sprintf("The plugin %s was there in %s over %d days with %s, and no session used anything of it.",
 			command(plugin.Name), sessions(most), int(last.Sub(first).Hours()/24), listed(partsOf(skills, len(habits)-skills))),
 		ByHand: "Type /plugin in Claude Code to switch it off.",
+	}
+	for _, habit := range habits {
+		item.Habits = append(item.Habits, habit.ID)
 	}
 	if plugin.Off != nil && plugin.Off.Try() == nil {
 		item.ByHand = ""

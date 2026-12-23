@@ -85,7 +85,7 @@ func TestDraw(t *testing.T) {
 	ctx := context.Background()
 	db, facts := openFacts(t)
 	filter := coding.Filter{Projects: []string{projectID(t, db, facts.Name)}}
-	all, err := Summarize(ctx, db, &filter)
+	all, err := Summarize(ctx, db, nil, &filter)
 	require.NoError(t, err)
 	total := Point{Count: coding.Count{Sessions: all.Total.Sessions, WithProblems: all.Total.WithProblems}, Tokens: sumOf(all.Total.Tokens), Spent: all.Total.Spent}
 

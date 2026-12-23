@@ -54,6 +54,8 @@ type Claim struct {
 
 	finding *coding.Finding
 	habit   *coding.Habit
+	// plugin is the name of a plugin that goes with all that it has, or "".
+	plugin string
 }
 
 // Extension is a skill or an MCP server.
@@ -77,19 +79,35 @@ func InstructionFile(agent agentlog.Agent) string {
 // Claims returns what the sessions that the filter picks show, the most useful first. kinds
 // empty returns all kinds. The numbers of a claim are those of all its cases, also of the ones
 // outside the period. What the user rejected is no claim, and Decided has it.
-func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...string) ([]Claim, error) {
+//
+// A skill or a server is only called unused when CleanUp suggests to switch it off. setup says where
+// to look for that. Its Projects can be nil for those of the filter, and without a setup no claim is
+// about something unused.
+func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter, kinds ...string) ([]Claim, error) {
 	var findings []coding.Finding
 	var habits []coding.Habit
 	var err error
+	habitsOf := db.Habits
 	if len(kinds) > 0 && !slices.ContainsFunc(kinds, func(kind string) bool {
 		return kind != string(coding.HabitUnused) && kind != string(coding.HabitFailingExtension)
 	}) {
-		habits, err = db.ExtensionHabits(ctx, filter)
-	} else if findings, err = db.FindingsOf(ctx, filter); err == nil {
-		habits, err = db.Habits(ctx, filter)
-	}
-	if err != nil {
+		habitsOf = db.ExtensionHabits
+	} else if findings, err = db.FindingsOf(ctx, filter); err != nil {
 		return nil, err
+	}
+	if habits, err = habitsOf(ctx, filter); err != nil {
+		return nil, err
+	}
+	var canGo map[string]*SetupItem
+	isUnused := func(h coding.Habit) bool { return h.Kind == coding.HabitUnused && !h.Decided() }
+	if (len(kinds) == 0 || slices.Contains(kinds, string(coding.HabitUnused))) && slices.ContainsFunc(habits, isUnused) {
+		all, err := habitsOf(ctx, &coding.Filter{}) // Another project can say more about a plugin.
+		if err != nil {
+			return nil, err
+		}
+		if canGo, err = unusedItems(ctx, db, setup, filter, all); err != nil {
+			return nil, err
+		}
 	}
 	var claims []Claim
 	for i := range findings {
@@ -97,10 +115,22 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 			claims = append(claims, ofFinding(&findings[i]))
 		}
 	}
+	slices.SortStableFunc(habits, func(a, b coding.Habit) int { return cmp.Compare(a.ID, b.ID) })
+	said := map[*SetupItem]bool{}
 	for i := range habits {
-		if !habits[i].Decided() && (habits[i].Kind != coding.HabitUnused || canGo(&habits[i])) {
-			claims = append(claims, ofHabit(&habits[i]))
+		if habits[i].Decided() {
+			continue
 		}
+		claim := ofHabit(&habits[i])
+		if habits[i].Kind == coding.HabitUnused {
+			item := canGo[habits[i].ID]
+			if item == nil || said[item] {
+				continue // A plugin is one claim, whatever it has.
+			}
+			said[item] = true
+			claim.unusedPlugin(item)
+		}
+		claims = append(claims, claim)
 	}
 	if len(kinds) > 0 {
 		claims = slices.DeleteFunc(claims, func(c Claim) bool { return !slices.Contains(kinds, c.Kind) })
@@ -109,6 +139,15 @@ func Claims(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ...
 		return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(b.Sessions, a.Sessions), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
 	return claims, nil
+}
+
+// unusedPlugin makes the claim one about the plugin, when only all of it can go.
+func (c *Claim) unusedPlugin(item *SetupItem) {
+	if item.Kind != KindPlugin {
+		return
+	}
+	c.plugin, c.Extension, c.Says = item.Name, nil, item.Says
+	c.Change = "Switch off the plugin " + command(item.Name) + ", unless you still need something of it."
 }
 
 // Decided returns the claims without a finding with which the user is done, the last one first.
@@ -199,6 +238,8 @@ func largeResults(group *Claim) string {
 // About names in a few words what the claim is about.
 func (c *Claim) About() string {
 	switch {
+	case c.plugin != "":
+		return "the plugin " + short(c.plugin)
 	case c.habit != nil && c.habit.Name != "":
 		return short(c.habit.Name)
 	case c.Kind == string(coding.HabitSaidPassed):
@@ -221,8 +262,8 @@ func (c *Claim) About() string {
 }
 
 // FindClaim finds one claim again, also one that the user is done with.
-func FindClaim(ctx context.Context, db *coding.DB, id string) (*Claim, error) {
-	claims, err := Claims(ctx, db, &coding.Filter{})
+func FindClaim(ctx context.Context, db *coding.DB, setup *SetupScope, id string) (*Claim, error) {
+	claims, err := Claims(ctx, db, setup, &coding.Filter{})
 	if err != nil {
 		return nil, err
 	}

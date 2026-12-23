@@ -156,7 +156,7 @@ func TestCleanUp(t *testing.T) {
 	assert.Equal(t, before[".claude.json"], s.read(t, ".claude.json"))
 
 	// The habit is answered, so it is no suggestion.
-	claims, err := Claims(ctx, db, &coding.Filter{}, string(coding.HabitUnused))
+	claims, err := Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)
 	assert.Empty(t, claims)
 	// What Continua keeps to undo it has nothing else of the files.
@@ -175,7 +175,7 @@ func TestCleanUp(t *testing.T) {
 		assert.Equal(t, before[file], s.read(t, file), file)
 	}
 	assert.NoFileExists(t, filepath.Join(s.project, ".claude", "settings.local.json"))
-	claims, err = Claims(ctx, db, &coding.Filter{}, string(coding.HabitUnused))
+	claims, err = Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)
 	assert.Len(t, claims, 2)
 
@@ -186,6 +186,9 @@ func TestCleanUp(t *testing.T) {
 	assert.Len(t, now.Items, len(first.Items)-1)
 	require.Len(t, now.Done, 1)
 	assert.Equal(t, coding.SetupKept, now.Done[0].State)
+	claims, err = Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
+	require.NoError(t, err)
+	assert.Equal(t, 2-len(first.Items[0].Habits), len(claims))
 	change(BringBack, now.Done[0].ID)
 	assert.Len(t, look().Items, len(first.Items))
 }
@@ -451,4 +454,34 @@ func TestCleanUp_OneFails(t *testing.T) {
 	c, err = CleanUp(ctx, db, scope)
 	require.NoError(t, err)
 	assert.Len(t, c.Done, 4)
+}
+
+// What no session uses is a claim only when CleanUp suggests to switch it off, for the same projects.
+func TestClaims_UnusedIsWhatCanGo(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openAllowed(t, true)
+	s := newMadeUpSetup(t)
+	about := func(setup *SetupScope, projects ...string) []string {
+		claims, err := Claims(ctx, db, setup, &coding.Filter{Projects: projects}, string(coding.HabitUnused))
+		require.NoError(t, err)
+		names := make([]string, 0, len(claims))
+		for i := range claims {
+			names = append(names, claims[i].About())
+			_, err := FindClaim(ctx, db, setup, claims[i].ID)
+			require.NoError(t, err)
+		}
+		slices.Sort(names)
+		return names
+	}
+	here := harborIn(s.project, facts.Folder)
+	assert.Equal(t, []string{"calendar", "pdf-forms"}, about(&SetupScope{Places: &s.places, Projects: here}))
+	assert.Equal(t, []string{"calendar"}, about(&SetupScope{Places: &s.places}), "the folder of the sessions is not on this machine")
+	assert.Equal(t, []string{"calendar"}, about(&SetupScope{Places: &s.places}, here[0].ID))
+	assert.Empty(t, about(nil), "nothing says what the user can switch off")
+	assert.Empty(t, about(&SetupScope{Places: &s.places, Projects: here, Reading: true}), "a session that is not read yet can use it")
+
+	// A server that no file sets up, such as one of the Claude app, and one that is off already.
+	s.write(t, ".claude.json", "{}")
+	s.write(t, "harbor/.claude/settings.local.json", `{"skillOverrides": {"pdf-forms": "off"}}`)
+	assert.Empty(t, about(&SetupScope{Places: &s.places, Projects: here}))
 }

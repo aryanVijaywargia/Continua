@@ -21,11 +21,14 @@ func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, param
 	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
-		answer, withClaims := answers.Summarize, params.Claims == nil || *params.Claims
-		if !withClaims {
-			answer = answers.Count
+		withClaims := params.Claims == nil || *params.Claims
+		var overview *answers.Overview
+		var err error
+		if withClaims {
+			overview, err = answers.Summarize(r.Context(), db, s.setupScope(), &filter)
+		} else {
+			overview, err = answers.Count(r.Context(), db, &filter)
 		}
-		overview, err := answer(r.Context(), db, &filter)
 		if err != nil {
 			return nil, err
 		}
@@ -54,7 +57,7 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 		if valueOf(params.Decided) {
 			claims, err = answers.Decided(r.Context(), db, &filter, kinds...)
 		} else {
-			claims, err = answers.Claims(r.Context(), db, &filter, kinds...)
+			claims, err = answers.Claims(r.Context(), db, s.setupScope(), &filter, kinds...)
 		}
 		if err != nil {
 			return nil, err
@@ -70,7 +73,7 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 // GetCodingClaim handles GET /api/coding/claims/{id}.
 func (s *Server) GetCodingClaim(w http.ResponseWriter, r *http.Request, id string, params GetCodingClaimParams) {
 	s.readCoding(w, func(db *coding.DB) (any, error) {
-		claim, err := answers.FindClaim(r.Context(), db, id)
+		claim, err := answers.FindClaim(r.Context(), db, s.setupScope(), id)
 		if err != nil {
 			return nil, err
 		}

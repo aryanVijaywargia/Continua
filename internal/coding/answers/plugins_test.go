@@ -103,10 +103,17 @@ func TestCleanUp_Plugins(t *testing.T) {
 	require.Empty(t, results[0].Problem)
 	assert.Equal(t, settings, s.read(t, ".claude/settings.json"))
 
-	claims, err := Claims(ctx, db, &coding.Filter{}, string(coding.HabitUnused))
+	claims, err := Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)
-	require.Len(t, claims, 1, "a suggestion is never about one part of a plugin, or about a name that nobody knows")
-	assert.Contains(t, claims[0].Says, "claude_ai_Calendar")
+	about := map[string]string{}
+	for i := range claims {
+		about[claims[i].About()] = claims[i].Change
+	}
+	assert.Equal(t, map[string]string{
+		"claude_ai_Calendar":   "Switch off the MCP server `claude_ai_Calendar`, unless you still need it.",
+		"the plugin elsewhere": "Switch off the plugin `elsewhere`, unless you still need something of it.",
+		"the plugin kit":       "Switch off the plugin `kit`, unless you still need something of it.",
+	}, about, "a suggestion is never about one part of a plugin, or about a name that nobody knows")
 
 	// Without the text of the prompts nobody knows which commands the user typed.
 	hide := true
