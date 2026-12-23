@@ -101,10 +101,7 @@ func (g *group) byHand(f *Finding, runs []*run, commands ...string) *measured {
 // too, and also in one line or in more than before. The cases of a finding leave most of that out, because
 // no suggestion may come from it, but the agent did the work, also where a command failed.
 func (g *group) rowsOf(commands []string) (rows []*run) {
-	wanted := make([]string, 0, len(commands))
-	for _, command := range commands {
-		wanted = append(wanted, g.partsOf(command)...)
-	}
+	wanted := g.workIn(commands)
 	if len(wanted) == 0 {
 		return nil
 	}
@@ -114,13 +111,15 @@ func (g *group) rowsOf(commands []string) (rows []*run) {
 			if r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked {
 				continue // It never ran.
 			}
-			for _, part := range r.parts() {
-				if part != wanted[next] {
-					continue
-				}
-				next++
-				if next == len(wanted) {
-					rows, next = append(rows, r), 0
+			for _, pipe := range r.pipes() {
+				for _, command := range pipe {
+					if command != wanted[next] {
+						continue
+					}
+					next++
+					if next == len(wanted) {
+						rows, next = append(rows, r), 0
+					}
 				}
 			}
 		}
@@ -128,23 +127,58 @@ func (g *group) rowsOf(commands []string) (rows []*run) {
 	return rows
 }
 
-// partsOf returns the single commands of a normalized line. What was cut off is in the text of a run.
-func (g *group) partsOf(normalized string) []string {
+// The programs that do no work in a line: those that only say something, and those that only choose what
+// to show of the output of another one.
+var (
+	sayers  = []string{"echo", "printf"}
+	filters = []string{"awk", "cut", "egrep", "fgrep", "grep", "head", "less", "more", "nl", "rg", "sed", "sort", "tail", "tee", "tr", "uniq", "wc"}
+)
+
+// workIn returns the single commands of normalized lines that do the work. An agent that runs a line in
+// another form often leaves the rest out.
+func (g *group) workIn(lines []string) []string {
+	var work, all []string
+	for _, line := range lines {
+		for _, pipe := range g.pipesOf(line) {
+			for i, command := range pipe {
+				program, _, _ := strings.Cut(command, " ")
+				if !slices.Contains(sayers, program) && (i == 0 || !slices.Contains(filters, program)) {
+					work = append(work, command)
+				}
+				all = append(all, command)
+			}
+		}
+	}
+	if len(work) == 0 {
+		return all
+	}
+	return work
+}
+
+// pipesOf splits a normalized line. What was cut off is in the text of a run.
+func (g *group) pipesOf(normalized string) [][]string {
 	if shell.IsCut(normalized) {
 		for _, lane := range g.lanes {
 			for _, r := range lane {
 				if r.normalized == normalized && r.text != "" {
-					return r.parts()
+					return r.pipes()
 				}
 			}
 		}
 	}
-	return (&run{normalized: normalized}).parts()
+	return (&run{normalized: normalized}).pipes()
 }
 
-func (r *run) parts() []string {
-	if shell.IsCut(r.normalized) && r.text != "" {
-		return shell.Parse(r.text).Parts()
+// pipes returns the pipelines of a run with their commands.
+func (r *run) pipes() [][]string {
+	line := r.normalized
+	if shell.IsCut(line) && r.text != "" {
+		line = shell.Parse(r.text).NormalizedInFull()
 	}
-	return strings.Split(strings.ReplaceAll(r.normalized, " | ", "; "), "; ")
+	lines := strings.Split(line, "; ")
+	pipes := make([][]string, len(lines))
+	for i := range lines {
+		pipes[i] = strings.Split(lines[i], " | ")
+	}
+	return pipes
 }

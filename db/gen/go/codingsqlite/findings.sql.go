@@ -257,9 +257,7 @@ func (q *Queries) ListRequestStarts(ctx context.Context, sessions []int64) ([]Li
 }
 
 const listSkillUses = `-- name: ListSkillUses :many
-SELECT sources.session, steps.skill, steps.started_at,
-  CAST(COALESCE(steps.mark IN ('denied', 'hook_blocked') OR steps.mark = 'error' AND steps.name = 'Skill', FALSE) AS BOOLEAN) AS failed
-FROM steps
+SELECT sources.session, steps.skill, steps.started_at, steps.mark, steps.name FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (/*SLICE:sessions*/?)
@@ -269,10 +267,10 @@ type ListSkillUsesRow struct {
 	Session   int64
 	Skill     *string
 	StartedAt int64
-	Failed    bool
+	Mark      *string
+	Name      string
 }
 
-// A command can fail and print the skill all the same.
 func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSkillUsesRow, error) {
 	query := listSkillUses
 	var queryParams []interface{}
@@ -296,7 +294,8 @@ func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSk
 			&i.Session,
 			&i.Skill,
 			&i.StartedAt,
-			&i.Failed,
+			&i.Mark,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}

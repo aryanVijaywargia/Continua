@@ -29,7 +29,10 @@ const minHash = 7
 // Normalized is the line with all paths, numbers, hashes and free texts made equal, and
 // without what prepares the shell or shortens the output. Two lines that do the same work
 // have the same one. It is empty for a line that only prepares.
-func (l *Line) Normalized() string {
+func (l *Line) Normalized() string { return shorten(l.NormalizedInFull()) }
+
+// NormalizedInFull is Normalized without a largest length.
+func (l *Line) NormalizedInFull() string {
 	var text strings.Builder
 	last := 0
 	for i := range l.Commands {
@@ -47,18 +50,7 @@ func (l *Line) Normalized() string {
 		last = command.pipeline
 		text.WriteString(command.normalized())
 	}
-	return shorten(text.String())
-}
-
-// Parts are the commands of a Normalized line, each in full.
-func (l *Line) Parts() []string {
-	var parts []string
-	for i := range l.Commands {
-		if command := &l.Commands[i]; !command.prepares() && !command.shortens() {
-			parts = append(parts, command.normalized())
-		}
-	}
-	return parts
+	return text.String()
 }
 
 // IsCut reports whether a Normalized line was too long, so that its last commands are not in it.

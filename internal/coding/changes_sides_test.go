@@ -316,9 +316,14 @@ func TestChanges_StillByHand(t *testing.T) {
 			skill(h, agentlog.OK)
 			row(h, release...)
 		}, TrendLower, false},
-		"another skill is new":         {asBefore, use("lint", agentlog.OK), TrendUnknown, true},
-		"another skill loads now":      {use("lint", agentlog.Failed), use("lint", agentlog.OK), TrendUnknown, true},
-		"in more lines than before":    {func(h *history) { row(h, strings.Join(long, " && ")) }, func(h *history) { row(h, long...) }, TrendUnknown, false},
+		"another skill is new":      {asBefore, use("lint", agentlog.OK), TrendUnknown, true},
+		"another skill loads now":   {use("lint", agentlog.Failed), use("lint", agentlog.OK), TrendUnknown, true},
+		"in more lines than before": {func(h *history) { row(h, strings.Join(long, " && ")) }, func(h *history) { row(h, long...) }, TrendUnknown, false},
+		"in more lines and without what the line said": {func(h *history) {
+			row(h, "make build 2>&1 | grep -v warning && make sign && echo signed && make upload CHANNEL=stable REGION=eu-west-1")
+		}, func(h *history) {
+			row(h, "make build 2>&1 | tail -5", "make sign", "make upload CHANNEL=stable REGION=eu-west-1")
+		}, TrendUnknown, false},
 		"in one line that is too long": {func(h *history) { row(h, long...) }, func(h *history) { row(h, strings.Join(long, " && ")) }, TrendUnknown, false},
 		"no more, and another skill is new": {asBefore, func(h *history) {
 			h.step(agentlog.Tool, "Skill", time.Second, func(step *agentlog.Step) { step.Skill = "lint" })
@@ -355,6 +360,33 @@ func TestChanges_StillByHand(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With a new skill that the user did not name, the row can be what the user wanted.
+func TestChanges_MoreOfItWithANewSkill(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(65, 60, func(i int, h *history) {
+		h.answer(1)
+		if i > 30 && i%5 < 2 {
+			h.step(agentlog.Tool, "Skill", time.Second, func(step *agentlog.Step) { step.Skill = "release" })
+		}
+		if i < 30 && i%3 == 0 || i > 30 && i%5 < 4 {
+			h.runs("make build", false).runs("make sign", false).runs("make upload", false)
+		}
+	})...)
+	a := applied(t, db, findingsOf(t, db, FindingRepeated)[0].ID, 35, "").Answered[0]
+	assert.Equal(t, TrendUnknown, a.Trend)
+}
+
+// Only the reader of Claude Code looks whether a command that failed did print the skill.
+func TestGroup_DidNotLoad(t *testing.T) {
+	claude, codex := &group{agent: agentlog.ClaudeCode}, &group{agent: agentlog.Codex}
+	assert.False(t, claude.didNotLoad(agentlog.Failed, "Bash"))
+	assert.True(t, claude.didNotLoad(agentlog.Failed, "Skill"))
+	assert.True(t, codex.didNotLoad(agentlog.Failed, "shell"))
+	assert.True(t, codex.didNotLoad(agentlog.Denied, "shell"))
+	assert.False(t, codex.didNotLoad(agentlog.OK, "shell"))
+	assert.False(t, codex.didNotLoad("", "shell"), "it still runs")
 }
 
 // Without a price nobody knows if a session has the problem.

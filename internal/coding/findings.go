@@ -588,7 +588,9 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 	}
 	for _, row := range rows.skills {
 		if g := bySession[row.Session]; g != nil {
-			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt), failed: row.Failed})
+			g.skills = append(g.skills, skillUse{
+				session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt), failed: g.didNotLoad(agentlog.Mark(deref(row.Mark)), row.Name),
+			})
 		}
 	}
 	for _, row := range rows.invoked {
@@ -729,6 +731,19 @@ func (f *Finding) setCases(cases []*run) {
 	f.FirstSeen, f.LastSeen = f.cases[len(f.cases)-1].at, f.cases[0].at
 	if !slices.ContainsFunc(f.cases, func(r *run) bool { return r.text != "" }) {
 		f.DraftsOff = "text_deleted"
+	}
+}
+
+// didNotLoad says it of a step with a skill. A command that printed the skill can fail all the same, but
+// only the reader of Claude Code looks whether it did.
+func (g *group) didNotLoad(mark agentlog.Mark, name string) bool {
+	switch mark {
+	case agentlog.Denied, agentlog.HookBlocked:
+		return true
+	case agentlog.Failed:
+		return name == "Skill" || g.agent != agentlog.ClaudeCode
+	default:
+		return false
 	}
 }
 
