@@ -705,7 +705,7 @@ func (q *Queries) ListSteps(ctx context.Context, arg ListStepsParams) ([]ListSte
 
 const listSubagentRows = `-- name: ListSubagentRows :many
 SELECT sources.id, sources.subagent_id, sources.subagent_name, texts.text AS task,
-       CAST(coalesce((SELECT steps.name FROM steps WHERE steps.source = sources.id AND steps.kind = 'LLM' ORDER BY steps.seq LIMIT 1), '') AS TEXT) AS model
+       CAST(coalesce((SELECT steps.name FROM steps WHERE steps.source = sources.id AND steps.kind = 'LLM' AND steps.name <> '<synthetic>' ORDER BY steps.seq LIMIT 1), '') AS TEXT) AS model
 FROM sources
 LEFT JOIN texts ON texts.source = sources.id AND texts.role = 'task' AND texts.n = 0
 WHERE sources.session = ? AND sources.subagent_id <> ''

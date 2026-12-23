@@ -113,8 +113,8 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 		ms := session.LongestCommand.Milliseconds()
 		mapped.LongestWaitMs = &ms
 	}
-	if session.Folder != nil {
-		folder := codingRepository(session.Folder)
+	if session.Copy != nil {
+		folder := codingRepository(session.Copy)
 		mapped.Folder = &folder
 	}
 	if from := session.ContinuedFrom; from != nil {

@@ -322,6 +322,7 @@ func (g *group) saidWrongly() []Habit {
 	}
 	h := g.habit(HabitSaidPassed, "", wrong)
 	h.OfTimes, h.OfSessions, h.StillTrue = len(g.said), len(sessionsOf(g.said)), g.truth(wrong, g.said)
+	h.measured = h.Decision.measure(wrong, sessionsOf(runsWith(g.said, func(r *run) bool { return r.said != ShownUnknown })))
 	h.Said = &Said{}
 	for _, r := range g.said {
 		h.Said.add(r.said)

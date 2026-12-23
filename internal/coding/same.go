@@ -94,7 +94,7 @@ func (db *DB) nameProjects(ctx context.Context, sessions []*Session) error {
 	for _, s := range sessions {
 		if of := folders[s.Repository.ID]; len(of) > 1 {
 			s.own = *of[s.own.ID]
-			s.Folder = of[s.own.ID]
+			s.Copy = of[s.own.ID]
 		}
 		// While the name of a project is not known, a session has that of its folder.
 		if project := projects[s.Repository.ID]; s.Repository.Name == project.Name && s.Repository.Path == project.Path {

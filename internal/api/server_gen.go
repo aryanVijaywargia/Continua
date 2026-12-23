@@ -155,12 +155,6 @@ const (
 	GeminiCli  CodingAgentId = "gemini_cli"
 )
 
-// Defines values for CodingAlikeProjectsBecause.
-const (
-	Moved       CodingAlikeProjectsBecause = "moved"
-	SameAddress CodingAlikeProjectsBecause = "same_address"
-)
-
 // Defines values for CodingCheckVerdict.
 const (
 	CodingCheckVerdictFailed  CodingCheckVerdict = "failed"
@@ -238,6 +232,49 @@ const (
 const (
 	CodingDraftKindEval  CodingDraftKind = "eval"
 	CodingDraftKindSkill CodingDraftKind = "skill"
+)
+
+// Defines values for CodingEffectKind.
+const (
+	Added        CodingEffectKind = "added"
+	Instructions CodingEffectKind = "instructions"
+	Model        CodingEffectKind = "model"
+	Removed      CodingEffectKind = "removed"
+	Suggestion   CodingEffectKind = "suggestion"
+	SwitchedOff  CodingEffectKind = "switched_off"
+)
+
+// Defines values for CodingEffectScope.
+const (
+	CodingEffectScopeAllProjects  CodingEffectScope = "all_projects"
+	CodingEffectScopeNoProject    CodingEffectScope = "no_project"
+	CodingEffectScopeProject      CodingEffectScope = "project"
+	CodingEffectScopeSomeProjects CodingEffectScope = "some_projects"
+)
+
+// Defines values for CodingEffectVerdict.
+const (
+	CodingEffectVerdictBetter  CodingEffectVerdict = "better"
+	CodingEffectVerdictMixed   CodingEffectVerdict = "mixed"
+	CodingEffectVerdictSame    CodingEffectVerdict = "same"
+	CodingEffectVerdictUnknown CodingEffectVerdict = "unknown"
+	CodingEffectVerdictWorse   CodingEffectVerdict = "worse"
+)
+
+// Defines values for CodingEffectNumberKind.
+const (
+	ItsProblem  CodingEffectNumberKind = "its_problem"
+	Problems    CodingEffectNumberKind = "problems"
+	RequestCost CodingEffectNumberKind = "request_cost"
+	SetupTokens CodingEffectNumberKind = "setup_tokens"
+)
+
+// Defines values for CodingEffectNumberTrend.
+const (
+	CodingEffectNumberTrendHigher  CodingEffectNumberTrend = "higher"
+	CodingEffectNumberTrendLower   CodingEffectNumberTrend = "lower"
+	CodingEffectNumberTrendSame    CodingEffectNumberTrend = "same"
+	CodingEffectNumberTrendUnknown CodingEffectNumberTrend = "unknown"
 )
 
 // Defines values for CodingExtensionKind.
@@ -1877,20 +1914,6 @@ type CodingAgentVersion struct {
 	Version      string `json:"version"`
 }
 
-// CodingAlikeProjects Not in use any more: nobody asks whether two projects are one.
-type CodingAlikeProjects struct {
-	Because CodingAlikeProjectsBecause `json:"because"`
-
-	// Other The id of a project in the list
-	Other string `json:"other"`
-
-	// Project The id of a project in the list
-	Project string `json:"project"`
-}
-
-// CodingAlikeProjectsBecause defines model for CodingAlikeProjects.Because.
-type CodingAlikeProjectsBecause string
-
 // CodingChange defines model for CodingChange.
 type CodingChange struct {
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
@@ -2239,6 +2262,94 @@ type CodingDraftFile struct {
 
 // CodingDraftKind defines model for CodingDraftKind.
 type CodingDraftKind string
+
+// CodingEffect defines model for CodingEffect.
+type CodingEffect struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+	At    time.Time     `json:"at"`
+
+	// Beside Other changes while the compared sessions ran, which can be the reason too
+	Beside *string          `json:"beside,omitempty"`
+	Id     string           `json:"id"`
+	Kind   CodingEffectKind `json:"kind"`
+
+	// Numbers Those that both sides have
+	Numbers []CodingEffectNumber `json:"numbers"`
+
+	// Open True while more sessions can count
+	Open bool `json:"open"`
+
+	// Repository The project, for the scope `project`
+	Repository *CodingRepository `json:"repository,omitempty"`
+
+	// Says The verdict in a sentence, with why it is `unknown`
+	Says string `json:"says"`
+
+	// Scope Of which projects sessions are compared. `no_project` is the home folder.
+	Scope          CodingEffectScope `json:"scope"`
+	SessionsAfter  int               `json:"sessions_after"`
+	SessionsBefore int               `json:"sessions_before"`
+
+	// Title What changed, in a sentence without its period. Names and commands are in backticks.
+	Title string `json:"title"`
+
+	// Until When the user took the change back
+	Until *time.Time `json:"until,omitempty"`
+
+	// Verdict `unknown` is for too few sessions, and for a difference that chance can explain.
+	Verdict CodingEffectVerdict `json:"verdict"`
+}
+
+// CodingEffectKind defines model for CodingEffect.Kind.
+type CodingEffectKind string
+
+// CodingEffectScope Of which projects sessions are compared. `no_project` is the home folder.
+type CodingEffectScope string
+
+// CodingEffectVerdict `unknown` is for too few sessions, and for a difference that chance can explain.
+type CodingEffectVerdict string
+
+// CodingEffectNumber One number before and after a change. A lower one is better.
+type CodingEffectNumber struct {
+	After  float64 `json:"after"`
+	Before float64 `json:"before"`
+
+	// Kind - `its_problem`: the part of the sessions with the problem that the change was for, of those
+	//   that could have it
+	// - `problems`: the part of the sessions in which something went wrong
+	// - `request_cost`: what one request took in dollars, an estimate at list prices
+	// - `setup_tokens`: how many tokens the agent read before it began to work
+	//
+	// The last two are those of the middle session.
+	Kind  CodingEffectNumberKind  `json:"kind"`
+	Says  string                  `json:"says"`
+	Trend CodingEffectNumberTrend `json:"trend"`
+}
+
+// CodingEffectNumberKind - `its_problem`: the part of the sessions with the problem that the change was for, of those
+//
+//	that could have it
+//
+// - `problems`: the part of the sessions in which something went wrong
+// - `request_cost`: what one request took in dollars, an estimate at list prices
+// - `setup_tokens`: how many tokens the agent read before it began to work
+//
+// The last two are those of the middle session.
+type CodingEffectNumberKind string
+
+// CodingEffectNumberTrend defines model for CodingEffectNumber.Trend.
+type CodingEffectNumberTrend string
+
+// CodingEffects defines model for CodingEffects.
+type CodingEffects struct {
+	Changes []CodingEffect `json:"changes"`
+
+	// Outdated True when the agents did something since Continua last searched all sessions. The numbers of
+	// the suggestions are from before that, and the server searches again on its own, so ask again
+	// after some seconds.
+	Outdated bool `json:"outdated"`
+}
 
 // CodingExtension defines model for CodingExtension.
 type CodingExtension struct {
@@ -2706,9 +2817,7 @@ type CodingProject struct {
 
 // CodingProjectList defines model for CodingProjectList.
 type CodingProjectList struct {
-	// Alike Always empty
-	Alike    []CodingAlikeProjects `json:"alike"`
-	Projects []CodingProject       `json:"projects"`
+	Projects []CodingProject `json:"projects"`
 }
 
 // CodingProjectPart defines model for CodingProjectPart.
@@ -6369,6 +6478,26 @@ type GetCodingHoursParams struct {
 	TimeZone *CodingTimeZone `form:"time_zone,omitempty" json:"time_zone,omitempty"`
 }
 
+// ListCodingEffectsParams defines parameters for ListCodingEffects.
+type ListCodingEffectsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // ListCodingClaimsParams defines parameters for ListCodingClaims.
 type ListCodingClaimsParams struct {
 	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
@@ -7238,6 +7367,9 @@ type ServerInterface interface {
 	// Read in which hours of the week the coding agents work
 	// (GET /api/coding/activity/hours)
 	GetCodingHours(w http.ResponseWriter, r *http.Request, params GetCodingHoursParams)
+	// Say for each change of the setup if it helped
+	// (GET /api/coding/changes)
+	ListCodingEffects(w http.ResponseWriter, r *http.Request, params ListCodingEffectsParams)
 	// List what the sessions show, in plain sentences
 	// (GET /api/coding/claims)
 	ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams)
@@ -7661,6 +7793,12 @@ func (_ Unimplemented) GetCodingActivity(w http.ResponseWriter, r *http.Request,
 // Read in which hours of the week the coding agents work
 // (GET /api/coding/activity/hours)
 func (_ Unimplemented) GetCodingHours(w http.ResponseWriter, r *http.Request, params GetCodingHoursParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Say for each change of the setup if it helped
+// (GET /api/coding/changes)
+func (_ Unimplemented) ListCodingEffects(w http.ResponseWriter, r *http.Request, params ListCodingEffectsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -9082,6 +9220,71 @@ func (siw *ServerInterfaceWrapper) GetCodingHours(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingHours(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingEffects operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingEffects(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingEffectsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingEffects(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13260,6 +13463,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/activity/hours", wrapper.GetCodingHours)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/changes", wrapper.ListCodingEffects)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/claims", wrapper.ListCodingClaims)

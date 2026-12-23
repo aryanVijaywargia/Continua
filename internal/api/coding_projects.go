@@ -51,6 +51,5 @@ func codingProjects(r *http.Request, db *coding.DB) (*CodingProjectList, error) 
 				Joined: mapAll(p.Joined, codingRepository),
 			}
 		}),
-		Alike: []CodingAlikeProjects{},
 	}, nil
 }

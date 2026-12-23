@@ -438,6 +438,17 @@ function showDecision(client: QueryClient, { ids, reason, skill, state }: Coding
 export const useDecideCoding = () =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decide(body), showDecision);
 
+/** What came after each change of the setup. */
+export function useCodingEffects(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'changes', query],
+    queryFn: ({ signal }) => api.listEffects(query, signal),
+    staleTime: FRESH_MS,
+    refetchInterval: searchPoll,
+  });
+}
+
 /** What can go from the setup. The server reads the files each time, so it is not asked again on its own. */
 export function useCodingCleanUp({ agent, project }: CodingFilter, enabled = true) {
   const api = useCodingApi();

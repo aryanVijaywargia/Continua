@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -123,7 +124,8 @@ type Finding struct {
 	hint       string
 	answeredAs storedAs
 	// checks counts the runs of the check of an Unmarked until the change.
-	checks CheckCount
+	checks   CheckCount
+	measured *measured
 }
 
 // Unmarked counts the failed runs of a check.
@@ -135,12 +137,16 @@ type Unmarked struct {
 // WorkedInstead is a command that failed, and the one that worked soon after it.
 type WorkedInstead struct {
 	Failed, Worked                 string
+	Class                          shell.ErrorClass
 	FailedSessions, WorkedSessions int
 	Within                         int
 }
 
 // Repeated has either Commands or Request.
 type Repeated struct {
+	// Row is the part of Commands that came back in the most sessions, when the user changed something:
+	// the change is judged by it.
+	Row      []string
 	Commands []string
 	Request  string
 	Times    int
@@ -236,6 +242,8 @@ type skillUse struct {
 	session *Session
 	skill   string
 	at      time.Time
+	// failed is true when the skill did not load.
+	failed bool
 }
 
 // group is what one agent did in one repository.
@@ -256,6 +264,8 @@ type group struct {
 	compacted map[*Session]time.Time
 	answers   *answers
 	now       time.Time
+	// Older sessions than textSince have no text.
+	textSince time.Time
 	// leftOut has the failures for which something worked instead, but it was refused elsewhere.
 	leftOut map[string]bool
 }
@@ -302,6 +312,8 @@ func (a *answers) find(repository string, key ...string) (id string, answeredAs 
 type foundAll struct {
 	findings []Finding
 	habits   []Habit
+	// rare has what was a habit until the user changed something. Only Changes needs it.
+	rare []Habit
 }
 
 func (all foundAll) known() map[string]known {
@@ -318,7 +330,7 @@ func (all foundAll) known() map[string]known {
 // decided returns a copy in which these findings and habits have the decision, which was made
 // just now. It is not ok when an older change of the user ends: then its cases count again.
 func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok bool) {
-	found = foundAll{slices.Clone(all.findings), slices.Clone(all.habits)}
+	found = foundAll{slices.Clone(all.findings), slices.Clone(all.habits), slices.Clone(all.rare)}
 	for i := range found.habits {
 		if slices.Contains(ids, found.habits[i].ID) {
 			found.habits[i].Decision, found.habits[i].answeredAs = decision, storedAs{id: found.habits[i].ID}
@@ -352,7 +364,7 @@ func (all foundAll) decided(ids []string, decision Decision) (found foundAll, ok
 
 // reviewed returns a copy in which this finding has the review. The kinds in trial are not proven.
 func (all foundAll) reviewed(id string, review Review, trial map[FindingKind]bool) foundAll {
-	found := foundAll{slices.Clone(all.findings), all.habits}
+	found := foundAll{slices.Clone(all.findings), all.habits, all.rare}
 	for i := range found.findings {
 		f := &found.findings[i]
 		f.Trial = trial[f.Kind]
@@ -411,7 +423,12 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 		return foundAll{}, err
 	}
 	var findings []Finding
+	textSince := expiry(int64(settings.KeepTextDays), time.Now())
+	if settings.HideText {
+		textSince = time.Now()
+	}
 	for _, g := range groups {
+		g.textSince = textSince
 		findings = append(findings, g.unmarkedFailures()...)
 		failures := g.failures()
 		findings = append(findings, failures...)
@@ -440,7 +457,15 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 	slices.SortStableFunc(habits, func(a, b Habit) int {
 		return cmp.Or(b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
-	return foundAll{findings, habits}, nil
+	found := foundAll{findings: findings}
+	for i := range habits {
+		if habits[i].rare {
+			found.rare = append(found.rare, habits[i])
+		} else {
+			found.habits = append(found.habits, habits[i])
+		}
+	}
+	return found, nil
 }
 
 func sortFindings(findings []Finding) {
@@ -563,7 +588,9 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 	}
 	for _, row := range rows.skills {
 		if g := bySession[row.Session]; g != nil {
-			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt)})
+			g.skills = append(g.skills, skillUse{
+				session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt), failed: g.didNotLoad(agentlog.Mark(deref(row.Mark)), row.Name),
+			})
 		}
 	}
 	for _, row := range rows.invoked {
@@ -707,6 +734,19 @@ func (f *Finding) setCases(cases []*run) {
 	}
 }
 
+// didNotLoad says it of a step with a skill. A command that printed the skill can fail all the same, but
+// only the reader of Claude Code looks whether it did.
+func (g *group) didNotLoad(mark agentlog.Mark, name string) bool {
+	switch mark {
+	case agentlog.Denied, agentlog.HookBlocked:
+		return true
+	case agentlog.Failed:
+		return name == "Skill" || g.agent != agentlog.ClaudeCode
+	default:
+		return false
+	}
+}
+
 func (g *group) sinceChange(f *Finding, chances map[*Session]bool, again []*run) {
 	if f.Decision.State != DecisionApplied {
 		return
@@ -717,7 +757,7 @@ func (g *group) sinceChange(f *Finding, chances map[*Session]bool, again []*run)
 	}
 	with := map[*Session]bool{}
 	for _, use := range g.skills {
-		if use.skill == f.Decision.Skill && !f.counts(use.at) && chances[use.session] {
+		if use.skill == f.Decision.Skill && !use.failed && !f.counts(use.at) && chances[use.session] {
 			with[use.session] = true
 		}
 	}
@@ -797,7 +837,7 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 	for _, tool := range sortedKeys(byTool) {
 		f := g.finding(FindingUnmarked, tool)
 		// An agent that looks for the failures knows of them.
-		runs := slices.DeleteFunc(byTool[tool], func(r *run) bool { return r.unmarked() && g.project.parse(r.text).LooksForFailures() })
+		runs := slices.DeleteFunc(slices.Clone(byTool[tool]), func(r *run) bool { return r.unmarked() && g.project.parse(r.text).LooksForFailures() })
 		var cases []*run
 		for _, r := range runs {
 			if r.unmarked() {
@@ -823,11 +863,21 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 		f.StillTrue = g.truth(cases, slices.DeleteFunc(slices.Clone(runs), func(r *run) bool { return r.verdict != string(shell.Failed) }))
 		if f.Decision.State == DecisionApplied {
 			f.Comparison = compare(before, after)
+			// A run whose text is gone, or that wrote its result into a file, can be one of them. Many
+			// checks print nothing when they pass.
+			isKnown := func(r *run) bool {
+				isRead := r.verdict == string(shell.Passed) || r.verdict == string(shell.Failed) || r.mark == agentlog.Failed
+				return r.text != "" && (isRead || !intoFile.MatchString(r.text))
+			}
+			f.measured = f.Decision.measure(runsWith(cases, isKnown), sessionsOf(runsWith(byTool[tool], isKnown)))
 		}
 		findings = append(findings, f)
 	}
 	return findings
 }
+
+// intoFile is a redirect, but not one such as 2>&1.
+var intoFile = regexp.MustCompile(`>\s*[^\s&>]`)
 
 func countChecks(runs []*run) (count CheckCount) {
 	for _, r := range runs {

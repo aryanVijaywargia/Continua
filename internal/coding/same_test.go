@@ -141,8 +141,8 @@ func TestProjects_Join(t *testing.T) {
 	assert.Equal(t, shop.Repository.ID, at.ID)
 	sessions, err := db.allSessions(ctx)
 	require.NoError(t, err)
-	assert.Nil(t, sessions[0].Folder, "the fork has only one folder")
-	assert.Equal(t, []string{"second", "second", "first"}, []string{sessions[1].Folder.Parent, sessions[2].Folder.Parent, sessions[3].Folder.Parent})
+	assert.Nil(t, sessions[0].Copy, "the fork has only one folder")
+	assert.Equal(t, []string{"second", "second", "first"}, []string{sessions[1].Copy.Parent, sessions[2].Copy.Parent, sessions[3].Copy.Parent})
 	require.ErrorIs(t, db.AnswerSame(ctx, shop.Repository.ID, shop.Repository.ID, true), ErrSameProject)
 	require.ErrorIs(t, db.AnswerSame(ctx, "gone", shop.Repository.ID, true), ErrNotFound)
 

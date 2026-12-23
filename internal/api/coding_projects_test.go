@@ -35,7 +35,6 @@ func TestCodingProjects(t *testing.T) {
 	list := getCoding[CodingProjectList](t, router, "/api/coding/projects")
 	require.Len(t, list.Projects, 2, "two copies are one project")
 	assert.Equal(t, 3, list.Projects[1].Sessions)
-	assert.Empty(t, list.Alike)
 	sessions := getCoding[CodingSessionList](t, router, "/api/coding/sessions?project="+list.Projects[1].Repository.Id)
 	assert.Equal(t, 3, sessions.Total)
 	assert.Equal(t, []string{"new", "dev"}, []string{*sessions.Sessions[0].Folder.Parent, *sessions.Sessions[1].Folder.Parent})

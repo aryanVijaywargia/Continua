@@ -46,6 +46,7 @@ import { problemOf } from '../words';
 import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
+import { sampleEffects } from './effects';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -109,7 +110,6 @@ class SampleApi implements CodingApi {
   /** The projects that the person said are another one, and that one. */
   private readonly joined = new Map<string, string>();
   /** The person said that the copy is a project of its own. */
-  private copyIsApart = false;
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
   private readonly setup = new SampleSetup();
@@ -268,10 +268,6 @@ class SampleApi implements CodingApi {
       projects: [...projects.values()].sort((a, b) =>
         b.last_activity_at.localeCompare(a.last_activity_at)
       ),
-      alike:
-        !this.copyIsApart && [COPY.repository.id, COPY.of.id].every((id) => projects.has(id))
-          ? [{ project: COPY.repository.id, other: COPY.of.id, because: 'same_address' }]
-          : [],
     };
   }
 
@@ -293,7 +289,6 @@ class SampleApi implements CodingApi {
       }
       this.joined.set(project, other);
     } else {
-      this.copyIsApart ||= [project, other].includes(COPY.repository.id);
     }
     return this.listProjects();
   }
@@ -317,7 +312,6 @@ class SampleApi implements CodingApi {
     this.decisions.clear();
     this.reviews.clear();
     this.joined.clear();
-    this.copyIsApart = false;
     this.sessions = undefined;
     this.status = {
       state: 'consent_needed',
@@ -624,6 +618,19 @@ class SampleApi implements CodingApi {
       throw new ApiError(409, 'coding_text_missing', 'Continua has no text of these sessions.');
     }
     return writeDraft(found, kind);
+  }
+
+  async listEffects({ agent, from, project }: CodingFilter) {
+    this.requireConsent();
+    return {
+      outdated: false,
+      changes: sampleEffects(
+        (effect) =>
+          (!agent || agent.includes(effect.agent)) &&
+          (!project || !effect.repository || project.includes(effect.repository.id)) &&
+          (!from || effect.at >= from)
+      ),
+    };
   }
 
   async getCleanUp({ agent, project }: CodingFilter) {

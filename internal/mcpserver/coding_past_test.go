@@ -152,6 +152,7 @@ func TestCoding_CopyInAnotherProject(t *testing.T) {
 			c.ask(t, "coding_extensions", map[string]any{"scope": scope})
 		}
 		c.ask(t, "coding_suggestions", nil)
+		c.ask(t, "coding_changes", nil)
 		assert.EqualValues(t, 2, c.ask(t, "coding_checkup", nil)["sessions"], name)
 		assert.NotContains(t, strings.Join(c.said, "\n"), "heliotrope", name)
 	}

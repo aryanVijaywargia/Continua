@@ -28,6 +28,9 @@ export type CodingDayPart = Schemas['CodingDayPart'];
 export type CodingDecisionRequest = Schemas['CodingDecisionRequest'];
 export type CodingDraft = Schemas['CodingDraft'];
 export type CodingDraftKind = Schemas['CodingDraftKind'];
+export type CodingEffect = Schemas['CodingEffect'];
+export type CodingEffects = Schemas['CodingEffects'];
+export type CodingEffectNumber = Schemas['CodingEffectNumber'];
 export type CodingExtension = Schemas['CodingExtension'];
 export type CodingExtensionList = Schemas['CodingExtensionList'];
 export type CodingFacetValue = Schemas['CodingFacetValue'];
@@ -181,6 +184,8 @@ export interface CodingApi {
   getDraft(findingId: string, kind: CodingDraftKind, signal?: AbortSignal): Promise<CodingDraft>;
   listExtensions(query: CodingFilter, signal?: AbortSignal): Promise<CodingExtensionList>;
   getHealth(signal?: AbortSignal): Promise<CodingHealth>;
+  /** Says for each change of the setup if it helped. */
+  listEffects(query: CodingFilter, signal?: AbortSignal): Promise<CodingEffects>;
   /** Reads the setup of the agents, for some projects and agents. */
   getCleanUp(
     query: Pick<CodingFilter, 'agent' | 'project'>,
@@ -240,6 +245,7 @@ export const codingServerApi: CodingApi = {
   getDraft: (finding, kind, signal) => get(`findings/${id(finding)}/drafts/${kind}`, {}, signal),
   listExtensions: (query, signal) => get('extensions', query, signal),
   getHealth: (signal) => get('health', {}, signal),
+  listEffects: (query, signal) => get('changes', query, signal),
   getCleanUp: (query, signal) => get('clean-up', query, signal),
   changeSetup: (body) => send('PUT', 'clean-up', body),
 };

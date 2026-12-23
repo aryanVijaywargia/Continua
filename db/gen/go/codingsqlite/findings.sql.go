@@ -257,7 +257,7 @@ func (q *Queries) ListRequestStarts(ctx context.Context, sessions []int64) ([]Li
 }
 
 const listSkillUses = `-- name: ListSkillUses :many
-SELECT sources.session, steps.skill, steps.started_at FROM steps
+SELECT sources.session, steps.skill, steps.started_at, steps.mark, steps.name FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
 WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (/*SLICE:sessions*/?)
@@ -267,6 +267,8 @@ type ListSkillUsesRow struct {
 	Session   int64
 	Skill     *string
 	StartedAt int64
+	Mark      *string
+	Name      string
 }
 
 func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSkillUsesRow, error) {
@@ -288,7 +290,13 @@ func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSk
 	items := []ListSkillUsesRow{}
 	for rows.Next() {
 		var i ListSkillUsesRow
-		if err := rows.Scan(&i.Session, &i.Skill, &i.StartedAt); err != nil {
+		if err := rows.Scan(
+			&i.Session,
+			&i.Skill,
+			&i.StartedAt,
+			&i.Mark,
+			&i.Name,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
