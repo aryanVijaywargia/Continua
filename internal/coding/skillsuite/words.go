@@ -10,18 +10,72 @@ import (
 	"github.com/continua-ai/continua/internal/coding/verdict"
 )
 
-// Runs is how few and how many runs the test can take. It stops at the first clear answer.
-func (s *Suite) Runs() (fewest, most int) {
+// Runs is how few and how many runs a test can take. It stops at the first clear answer.
+type Runs struct {
+	Fewest, Most int
+	// Usual is what a test seldom goes above, or 0 when nobody knows.
+	Usual int
+}
+
+// String is for the middle of a sentence: "usually 8 to 24 runs, and at most 29".
+func (r Runs) String() string {
+	if r.Usual > 0 {
+		return fmt.Sprintf("usually %d to %d runs, and at most %d", r.Fewest, r.Usual, r.Most)
+	}
+	return fmt.Sprintf("%d to %d runs", r.Fewest, r.Most)
+}
+
+// isSmall says if the runs are those of a small test. A file without tasks has only one kind of test.
+func (s *Suite) isSmall(thorough bool) bool { return !thorough && len(s.Tasks) > 0 }
+
+// Runs are those of the small test, or of the thorough one. The small one leaves the requests out.
+func (s *Suite) Runs(thorough bool) (runs Runs) {
 	const sides, firstLook, lastLook, rounds = 2, 2, 4, 2
 	n := len(s.Tasks)
-	fewest, most = n*sides*firstLook, n*sides*lastLook*rounds
+	if s.isSmall(thorough) {
+		runs.Fewest, runs.Usual, runs.Most = verdict.SmallRuns(n)
+		return runs
+	}
+	runs.Fewest, runs.Most = n*sides*firstLook, n*sides*lastLook*rounds
 	for i := range s.Requests {
-		fewest, most = fewest+1, most+1
+		runs.Fewest, runs.Most = runs.Fewest+1, runs.Most+1
 		if s.Requests[i].Kind != verdict.Far {
-			most++
+			runs.Most++
 		}
 	}
-	return fewest, most
+	return runs
+}
+
+// Advice is what to do with the skill.
+type Advice string
+
+// The advices, as in the contract.
+const (
+	Keep    Advice = "keep"
+	Drop    Advice = "drop"
+	NotSure Advice = "not_sure"
+)
+
+// Advice follows from the word. It is about these tasks and this model.
+func (v *Verdict) Advice() Advice {
+	switch v.Word {
+	case verdict.Helps:
+		return Keep
+	case verdict.Hurts, verdict.NotNeeded:
+		return Drop
+	}
+	return NotSure
+}
+
+// Text is the advice as a sentence.
+func (a Advice) Text() string {
+	switch a {
+	case Keep:
+		return "Keep it."
+	case Drop:
+		return "Try to work without it."
+	}
+	return "Not sure yet."
 }
 
 // words are the first sentence about a verdict. None of them says more than the tasks show.
@@ -43,6 +97,7 @@ var reasons = map[verdict.Reason]string{
 	verdict.NoGap:        "Both sides were about the same, and more runs would most likely not change that.",
 	verdict.NotAgain:     "The first round had a clear result, but new runs did not show it again.",
 	verdict.Unclear:      "Chance can explain the difference.",
+	verdict.Breaks:       "It makes some tasks right, and others that work without it go wrong with it.",
 }
 
 var reaches = map[verdict.Reach]string{
@@ -115,6 +170,9 @@ func (o *Opening) Lines() []OpeningLine {
 
 // Says is the answer of the test and its reasons, the answer first.
 func (v *Verdict) Says() []string {
+	if v.Small != nil {
+		return v.smallSays()
+	}
 	says := []string{words[v.Word]}
 	for _, reason := range v.Reasons {
 		says = append(says, reasons[reason])
@@ -153,8 +211,24 @@ func (v *Verdict) CostText() string {
 
 func (v *Verdict) text(say func(string, ...any)) {
 	say("")
+	say("%s", v.Advice().Text())
 	for _, line := range v.Says() {
 		say("%s", line)
+	}
+	if v.Small != nil {
+		say("  task: done right without it / with it")
+		for _, task := range v.Tasks {
+			with := "not tried"
+			if task.Runs > 0 {
+				with = fmt.Sprintf("%d of %d", task.With, task.Runs)
+			}
+			say("  %-20s %d of %d / %s", task.Name, task.Without, task.RunsWithout, with)
+		}
+		say("")
+		for _, line := range v.Limits() {
+			say("%s", line)
+		}
+		return
 	}
 	say("  done right without it: %.0f%%, with it: %.0f%%", 100*v.PassedWithout, 100*v.PassedWith)
 	if v.Word != verdict.NotTested {

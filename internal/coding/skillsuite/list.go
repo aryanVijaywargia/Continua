@@ -47,12 +47,14 @@ type Known struct {
 	State State
 	// Why is a sentence about the state, or "" when it says all itself.
 	Why string
-	// Model is the one of the runs that State is about, or "" when there are none.
-	Model string
+	// Model is the one of the runs that State is about, or "" when there are none. Thorough says the same of the kind.
+	Model    string
+	Thorough bool
 	// Done is how many runs a test without a report has.
 	Done int
 	// Results has the last report of each model, the newest first. One about the skill and the test as they are now goes
-	// before a newer one from before a change. An opening check does not take the place of a verdict.
+	// before a newer one from before a change. An opening check does not take the place of a verdict, and a small test
+	// not that of a thorough one.
 	Results []Result
 }
 
@@ -65,6 +67,9 @@ type Result struct {
 // HasVerdict is false for a test that only looked if the agent opens the skill, and for one without an answer.
 func (r *Result) HasVerdict() bool { return r.Verdict != nil && r.Verdict.Word != verdict.NotTested }
 
+// IsSmall is true for a test with few runs, which finds only a large difference.
+func (r *Report) IsSmall() bool { return r.Verdict != nil && r.Verdict.Small != nil }
+
 // Command starts the test, goes on with the runs that State is about, or checks a test that can't start.
 func (k *Known) Command() string {
 	if k.State == Invalid { // It says what is wrong now, and starts no run.
@@ -74,6 +79,9 @@ func (k *Known) Command() string {
 	if k.Model != "" && k.Model != Model {
 		command += " --model " + k.Model
 	}
+	if k.Thorough {
+		command += " --thorough"
+	}
 	if k.State == Finished || k.State == Over {
 		command += " --again"
 	}
@@ -82,8 +90,19 @@ func (k *Known) Command() string {
 
 // Again starts a new test like the one of a result.
 func (k *Known) Again(r *Result) string {
+	if r.HasVerdict() && !r.IsSmall() {
+		return k.LongTest(&r.Report) + " --again"
+	}
 	return fmt.Sprintf("continua skills test %s --model %s --again", k.Name, r.Model)
 }
+
+// LongTest starts the thorough test after a small one, or goes on with it.
+func (k *Known) LongTest(r *Report) string {
+	return fmt.Sprintf("continua skills test %s --model %s --thorough", k.Name, r.Model)
+}
+
+// Runs are those that Command takes.
+func (k *Known) Runs() Runs { return k.Suite.Runs(k.Thorough) }
 
 // List reads all tests in the folder of Continua. config is the folder of Claude Code with the skills of the person.
 func List(data, config string) ([]Known, error) {
@@ -137,8 +156,13 @@ func (k *Known) read(folder, config string, mark func(string) (string, error)) e
 	}
 	var last time.Time
 	for _, model := range models {
-		if err := k.look(&Test{Suite: k.Suite, Skill: k.Skill, Model: model, Folder: folder}, &last); err != nil {
-			return err
+		for _, thorough := range []bool{true, false} {
+			if err := k.look(&Test{Suite: k.Suite, Skill: k.Skill, Model: model, Thorough: thorough, Folder: folder}, &last); err != nil {
+				return err
+			}
+			if !k.Suite.isSmall(false) { // A check of the opening has only one kind.
+				break
+			}
 		}
 	}
 	return lastCheck(folder, k.Suite, k.Skill)
@@ -177,7 +201,7 @@ func (k *Known) look(t *Test, last *time.Time) error {
 	if k.State == Started && state != Started || (k.State == Started || state != Started) && at.Before(*last) {
 		return nil
 	}
-	k.State, k.Why, k.Model, k.Done, *last = state, why, t.Model, done, at
+	k.State, k.Why, k.Model, k.Thorough, k.Done, *last = state, why, t.Model, t.Thorough && k.Suite.isSmall(false), done, at
 	return nil
 }
 
@@ -200,12 +224,12 @@ func (k *Known) keep(reports []Report) {
 	}
 	slices.SortStableFunc(k.Results, func(a, b Result) int { return cmp.Compare(rank(&a), rank(&b)) }) //nolint:gocritic // hugeParam: a few.
 	type kind struct {
-		model      string
-		hasVerdict bool
+		model               string
+		hasVerdict, isSmall bool
 	}
 	has := map[kind]bool{}
 	k.Results = slices.DeleteFunc(k.Results, func(r Result) bool { //nolint:gocritic // As above.
-		is := kind{r.Model, r.HasVerdict()}
+		is := kind{r.Model, r.HasVerdict(), r.IsSmall()}
 		isOld := has[is]
 		has[is] = true
 		return isOld

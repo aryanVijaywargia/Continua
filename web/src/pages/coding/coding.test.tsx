@@ -2602,7 +2602,7 @@ describe('the other pages', () => {
     const help = () => screen.findByRole('region', { name: 'Does it help?' });
 
     await act(() => router.navigate('/agents/skills/commit-message'));
-    expect(await help()).toHaveTextContent('The skill helps with these tasks.');
+    expect(await help()).toHaveTextContent('Keep it. The skill helps with these tasks.');
     expect(await help()).toHaveTextContent('Likely difference+31 to +72 points');
     expect(await help()).toHaveTextContent('1 run broke');
     expect(await help()).toHaveTextContent('29 calls refused by the lock');
@@ -2615,16 +2615,28 @@ describe('the other pages', () => {
       'With a paid API key these runs would cost about $9.40.'
     );
     await user.click(within(await help()).getByRole('button', { name: 'Sonnet 5.6' }));
+    // A small test: tasks instead of a size, how sure it is, and the way to the long test.
     expect(await help()).toHaveTextContent('test commit-message --model claude-sonnet-5-6 --again');
+    expect(await help()).toHaveTextContent('Right without it4 of 8');
+    expect(await help()).toHaveTextContent('Of the others, right each time with it3 of 4');
+    expect(await help()).not.toHaveTextContent('Likely difference');
+    expect(await help()).toHaveTextContent('at most 1 gets this answer');
+    expect(await help()).toHaveTextContent('--model claude-sonnet-5-6 --thorough');
+
+    await act(() => router.navigate('/agents/skills/review-diff'));
+    expect(await help()).toHaveTextContent('Try to work without it. The agent does these tasks as');
+    expect(await help()).toHaveTextContent('Before you delete a skill that you like');
+    expect(await help()).toHaveTextContent('test review-diff --model claude-opus-5-6 --thorough');
+    expect(within(await help()).getAllByText('not tried').length).toBeGreaterThan(0);
 
     await act(() => router.navigate('/agents/skills/changelog'));
     expect(await help()).toHaveTextContent('The skill was changed after this test');
     expect(await help()).toHaveTextContent('Old result');
     await act(() => router.navigate('/agents/skills/database-change'));
     expect(await help()).toHaveTextContent('Switch it off, or ask your agent to repair it');
-    expect(screen.getAllByText(/^The skill makes the result worse/)).toHaveLength(1);
+    expect(screen.getAllByText(/The skill makes the result worse/)).toHaveLength(1);
     await act(() => router.navigate('/agents/skills/go-tests'));
-    expect(await help()).toHaveTextContent('41 of at most 128 runs are done');
+    expect(await help()).toHaveTextContent('13 of at most 29 runs are done');
     expect(await help()).toHaveTextContent('continua skills test go-tests');
 
     await act(() => router.navigate(PATHS.evals));

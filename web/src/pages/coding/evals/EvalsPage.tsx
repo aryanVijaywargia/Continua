@@ -361,12 +361,12 @@ const STEPS: ReadonlyArray<{ Icon: LucideIcon; title: string; text: string }> = 
   {
     Icon: Play,
     title: 'You start it',
-    text: 'In a terminal. It says first how many runs it takes, with the skill and without it, in copies of your project.',
+    text: 'In a terminal. For 8 tasks it usually takes 8 to 24 short runs in copies of your project, and it stops at the first clear answer.',
   },
   {
     Icon: Scale,
-    title: 'You see if it helps',
-    text: 'Helps, hurts, not needed, or can’t tell yet. For each model on its own.',
+    title: 'Keep it or not',
+    text: 'The test says keep it, try to work without it, or not sure yet. For each model on its own. Few runs see only a large difference.',
   },
 ];
 

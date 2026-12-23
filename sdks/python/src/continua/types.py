@@ -3525,6 +3525,21 @@ class State4(Enum):
     changed = "changed"
 
 
+class Advice(Enum):
+    """
+    What to do with the skill. It is about these tasks and this model.
+
+    - `keep`: it helps
+    - `drop`: try to work without it
+    - `not_sure`: this test has no answer
+
+    """
+
+    keep = "keep"
+    drop = "drop"
+    not_sure = "not_sure"
+
+
 class Word(Enum):
     helps = "helps"
     hurts = "hurts"
@@ -3533,9 +3548,34 @@ class Word(Enum):
     not_tested = "not_tested"
 
 
+class CodingSkillSmallCount(BaseModel):
+    """
+    What a small test saw, in tasks. Only a small test has it.
+    """
+
+    right: int = Field(
+        ..., description="Done right without the skill, at the first try"
+    )
+    rescued: int = Field(
+        ...,
+        description="Went wrong without the skill and came right with it, at the first try",
+    )
+    held: int = Field(
+        ...,
+        description="Those of `rescued` in which the skill made the difference each time that it was tried",
+    )
+    broke: int = Field(
+        ..., description="Those of `right` that went wrong with the skill"
+    )
+
+
 class CodingSkillTaskCount(BaseModel):
     name: str
-    runs: int = Field(..., description="How many runs each side had")
+    runs_without: int = Field(..., description="How many runs it had without the skill")
+    runs_with: int = Field(
+        ...,
+        description="How many it had with the skill. In a small test, a task can have none.",
+    )
     passed_without: int
     passed_with: int
     opened: int = Field(
@@ -4935,24 +4975,36 @@ class CodingSkillVerdict(BaseModel):
     What the tasks showed
     """
 
+    advice: Advice = Field(
+        ...,
+        description="What to do with the skill. It is about these tasks and this model.\n\n- `keep`: it helps\n- `drop`: try to work without it\n- `not_sure`: this test has no answer\n",
+    )
     word: Word
     says: list[str] = Field(
         ..., description="Sentences for the user, the answer first and then the reasons"
     )
+    limits: list[str] = Field(
+        ...,
+        description="Sentences that say how sure the answer of a small test is, and what the test does not see",
+    )
+    small: CodingSkillSmallCount | None = None
     cost_says: str | None = Field(
         None,
         description="What a run with the skill costs, compared with one without it",
     )
     passed_without: float = Field(
         ...,
-        description="The part of the runs without the skill that did the task right, from 0 to 1",
+        description="The part of the runs without the skill that did the task right, from 0 to 1. In a small test, only the first\nrun of each task counts.\n",
     )
-    passed_with: float
-    low: float = Field(
-        ...,
+    passed_with: float | None = Field(
+        None,
+        description="The same with the skill. A small test has neither it nor a range, because it goes on only with some tasks.",
+    )
+    low: float | None = Field(
+        None,
         description="The difference is most likely between `low` and `high`, from -1 to 1",
     )
-    high: float
+    high: float | None = None
     tasks: list[CodingSkillTaskCount]
 
 
@@ -5532,6 +5584,10 @@ class CodingSkillTestResult(BaseModel):
         ...,
         description="What the user runs in a terminal to test it again with this model",
     )
+    long_test: str | None = Field(
+        None,
+        description="What starts the long test, which also finds a smaller difference. Only a small test has it.",
+    )
     model: str
     finished_at: AwareDatetime
     skill_changed: bool = Field(
@@ -5648,7 +5704,12 @@ class CodingSkillTest(BaseModel):
         description="How many tasks it has. A test that only asks if the agent opens the skill has none.",
     )
     fewest_runs: int | None = Field(
-        None, description="How many runs of the agent a new test takes at least"
+        None,
+        description="How many runs of the agent the test of `command` takes at least",
+    )
+    usual_runs: int | None = Field(
+        None,
+        description="What a small test seldom goes above. Absent for the other kinds.",
     )
     most_runs: int | None = None
     runs_done: int | None = Field(
@@ -5656,7 +5717,7 @@ class CodingSkillTest(BaseModel):
     )
     results: list[CodingSkillTestResult] = Field(
         ...,
-        description="The last result of each model, the newest first. One about the skill and the test as they are now goes before\na newer one from before a change. A model can have two: one with a verdict, and one of a check that only\nlooked if the agent opens the skill.\n",
+        description="The last result of each model, the newest first. One about the skill and the test as they are now goes before\na newer one from before a change. A model can have three: one of a small test, one of a long test, which is\nthe surer one, and one of a check that only looked if the agent opens the skill.\n",
     )
 
 

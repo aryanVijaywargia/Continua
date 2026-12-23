@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
@@ -51,7 +52,7 @@ func (a *adviser) tests(scope *SetupScope, files map[skillOf][]*agentsetup.Item)
 			}
 			for j := range known[i].Results {
 				if r := &known[i].Results[j]; r.HasVerdict() && !r.SkillChanged {
-					results = append(results, tested{r, known[i].Skill})
+					results = append(results, tested{r, known[i].Skill, known[i].LongTest(&r.Report)})
 				}
 			}
 		}
@@ -89,15 +90,24 @@ func realPath(folder string) string {
 type tested struct {
 	*skillsuite.Result
 	skill *skillsuite.Skill
+	// longTest starts the thorough test.
+	longTest string
 }
 
-// showed adds the last result of each model.
+func isSmall(t tested) int {
+	if t.IsSmall() {
+		return 1
+	}
+	return 0
+}
+
+// showed adds the last result of each model. A long test sees more than a small one, so it counts more.
 func (a *adviser) showed(advice *SkillAdvice, results []tested, areSeveral bool) {
 	if len(results) == 0 {
 		return
 	}
 	slices.SortFunc(results, func(x, y tested) int {
-		return cmp.Or(cmp.Compare(x.skill.Folder, y.skill.Folder), cmp.Compare(x.Model, y.Model), y.FinishedAt.Compare(x.FinishedAt))
+		return cmp.Or(cmp.Compare(x.skill.Folder, y.skill.Folder), cmp.Compare(x.Model, y.Model), cmp.Compare(isSmall(x), isSmall(y)), y.FinishedAt.Compare(x.FinishedAt))
 	})
 	results = slices.CompactFunc(results, func(x, y tested) bool { return x.skill.Folder == y.skill.Folder && x.Model == y.Model })
 	advice.Facts = slices.DeleteFunc(advice.Facts, func(f SkillFact) bool { //nolint:gocritic // hugeParam: slices.DeleteFunc takes it by value.
@@ -105,6 +115,9 @@ func (a *adviser) showed(advice *SkillAdvice, results []tested, areSeveral bool)
 	})
 	for _, r := range results {
 		is := testWords[r.Verdict.Word]
+		if r.IsSmall() && r.Verdict.Word != verdict.Helps {
+			is.do = strings.TrimSpace(is.do + " This was a small test, which can miss a smaller benefit. Before you delete a skill that you like, do the long one: " + command(r.longTest) + ".")
+		}
 		says := fmt.Sprintf("%s That is from a test with %s on %s.", r.Verdict.Says()[0], command(r.Model), day(r.FinishedAt))
 		if areSeveral {
 			says += fmt.Sprintf(" It is about the skill in %s.", command(shownFile("", r.skill.Folder)))

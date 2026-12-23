@@ -32,6 +32,7 @@ type knownSkillTest struct {
 	// Command starts the runs, or goes on with them.
 	Command string            `json:"command,omitempty"`
 	Fewest  int               `json:"fewest_runs,omitempty"`
+	Usual   int               `json:"usual_runs,omitempty"`
 	Most    int               `json:"most_runs,omitempty"`
 	Done    int               `json:"runs_done,omitempty"`
 	Results []skillTestResult `json:"results,omitempty"`
@@ -41,9 +42,13 @@ type skillTestResult struct {
 	Model   string `json:"model"`
 	Date    string `json:"date"`
 	Verdict string `json:"verdict,omitempty"`
+	// Advice is keep, drop or not_sure.
+	Advice string `json:"advice,omitempty"`
 	// Says has the answer first, then the reasons.
-	Says  []string `json:"says"`
-	Older string   `json:"older,omitempty"`
+	Says []string `json:"says"`
+	// LongTest is there after a small test.
+	LongTest string `json:"long_test,omitempty"`
+	Older    string `json:"older,omitempty"`
 }
 
 type skillTestsAnswer struct {
@@ -80,6 +85,7 @@ type savedSkillTest struct {
 	Problem string `json:"problem,omitempty"`
 	Command string `json:"command,omitempty"`
 	Fewest  int    `json:"fewest_runs,omitempty"`
+	Usual   int    `json:"usual_runs,omitempty"`
 	Most    int    `json:"most_runs,omitempty"`
 	Next    string `json:"next"`
 }
@@ -118,7 +124,7 @@ func listSkillTests(q *question, name string, offset int) (answer, error) {
 	}
 	result := &skillTestsAnswer{
 		Project: q.project.Name, Tests: []knownSkillTest{}, URL: q.agents + "/skills", rest: rest{offset: offset},
-		Next: "Tell the user the first sentence of a result, then the numbers. Never make it stronger than it is. A command goes on with a test or does it: " + startSkillTest,
+		Next: "Tell the user the advice and the first sentence of a result, then the numbers and how sure it is. Never make it stronger than it is. A command goes on with a test or does it: " + startSkillTest,
 	}
 	here := coding.ProjectFolder(q.folder)
 	for i := range known {
@@ -140,14 +146,18 @@ func mapSkillTest(test *skillsuite.Known) knownSkillTest {
 	mapped := knownSkillTest{Name: test.Name, Skill: test.SkillName, State: string(test.State), Why: test.Why, Done: test.Done}
 	if test.State != skillsuite.Invalid && test.State != skillsuite.Finished {
 		mapped.Command = test.Command()
-		mapped.Fewest, mapped.Most = test.Suite.Runs()
+		runs := test.Runs()
+		mapped.Fewest, mapped.Usual, mapped.Most = runs.Fewest, runs.Usual, runs.Most
 	}
 	for i := range test.Results {
 		is := &test.Results[i]
 		result := skillTestResult{Model: is.Model, Date: date(is.FinishedAt)}
 		if v := is.Verdict; v != nil {
-			result.Verdict = string(v.Word)
-			result.Says = append(result.Says, v.Says()...)
+			result.Verdict, result.Advice = string(v.Word), string(v.Advice())
+			result.Says = append(append(result.Says, v.Says()...), v.Limits()...)
+			if is.IsSmall() {
+				result.LongTest = test.LongTest(&is.Report)
+			}
 			if cost := v.CostText(); cost != "" {
 				result.Says = append(result.Says, cost)
 			}
@@ -186,8 +196,8 @@ func saveSkillTest(ctx context.Context, q *question, name string, test json.RawM
 	if err := skillsuite.Save(q.data, name, suite); err != nil {
 		return nil, err
 	}
-	fewest, most := suite.Runs()
-	result := &savedSkillTest{Name: name, Fewest: fewest, Most: most}
+	runs := suite.Runs(false)
+	result := &savedSkillTest{Name: name, Fewest: runs.Fewest, Usual: runs.Usual, Most: runs.Most}
 	t, err := skillsuite.Open(q.data, name)
 	if err == nil {
 		err = t.Check(ctx)

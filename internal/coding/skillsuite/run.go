@@ -64,6 +64,9 @@ type Test struct {
 	// name tells the agent nothing.
 	Runs   string
 	AtOnce int
+	// Thorough is for the long test, which also finds a small difference. The other one takes few runs and finds only
+	// a large one.
+	Thorough bool
 	// Say gets a line about each step.
 	Say func(string)
 	Do  Agent
@@ -107,15 +110,19 @@ type Verdict struct {
 	ByChance      float64       `json:"by_chance"`
 	Cost          *verdict.Cost `json:"cost,omitempty"`
 	Tasks         []TaskCount   `json:"tasks"`
+	// Small is there for a small test, which has no PassedWith, range, chance and cost.
+	Small *verdict.SmallCount `json:"small,omitempty"`
 }
 
-// TaskCount has the passes of one task in the last round.
+// TaskCount has the passes of one task: in the last round of a thorough test, and in all of a small one.
 type TaskCount struct {
-	Name    string `json:"name"`
-	Runs    int    `json:"runs"`
-	Without int    `json:"without"`
-	With    int    `json:"with"`
-	Opened  int    `json:"opened"`
+	Name string `json:"name"`
+	// RunsWithout and Runs are the runs without the skill and with it. A report from before the small test has only Runs.
+	RunsWithout int `json:"runs_without,omitempty"`
+	Runs        int `json:"runs"`
+	Without     int `json:"without"`
+	With        int `json:"with"`
+	Opened      int `json:"opened"`
 }
 
 // Opening is the answer of an opening check.
@@ -182,6 +189,9 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 
 func (t *Test) playAll(ctx context.Context) (*Report, error) {
 	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, SuiteMark: t.Suite.mark(), Model: t.Model}
+	if t.Suite.isSmall(t.Thorough) {
+		return r, t.small(ctx, r)
+	}
 	if len(t.Suite.Requests) > 0 {
 		if err := t.openings(ctx, r); err != nil {
 			return nil, err
@@ -220,7 +230,7 @@ func (t *Test) plan(name string, tasks []string) *skilltest.Plan {
 const pause = 30 * time.Second
 
 // parts are the names of the parts of a test, which are those of their files, for the person.
-var parts = map[string]string{"requests": "Opening check", "tasks-1": "First round", "tasks-2": "Second round"}
+var parts = map[string]string{"requests": "Opening check", "tasks-1": "First round", "tasks-2": "Second round", "small": "Small test"}
 
 // sayProgress says now and then how many runs of a part are done, so that nobody thinks that the test hangs.
 func (t *Test) sayProgress(part string, began time.Time) func(done, of int) {
@@ -262,11 +272,33 @@ func seedOf(text string) (seed uint64) {
 	return seed
 }
 
-func (t *Test) rounds(ctx context.Context, r *Report) error {
-	names := make([]string, 0, len(t.Suite.Tasks))
-	for i := range t.Suite.Tasks {
-		names = append(names, t.Suite.Tasks[i].Name)
+func (s *Suite) taskNames() []string {
+	names := make([]string, 0, len(s.Tasks))
+	for i := range s.Tasks {
+		names = append(names, s.Tasks[i].Name)
 	}
+	return names
+}
+
+// small does the runs of a small test.
+func (t *Test) small(ctx context.Context, r *Report) error {
+	const part = "small"
+	names := t.Suite.taskNames()
+	played, err := t.plan(part, names).PlaySmall(ctx, func(ctx context.Context, spec skilltest.Spec) (*skilltest.Result, error) {
+		return t.task(ctx, part, spec)
+	})
+	if err != nil {
+		return err
+	}
+	r.count(played.Results)
+	r.Verdict = &Verdict{
+		Word: played.Word, Reasons: played.Reasons, PassedWithout: played.PassedWithout, Tasks: countTasks(names, played.Results), Small: played.Small,
+	}
+	return nil
+}
+
+func (t *Test) rounds(ctx context.Context, r *Report) error {
+	names := t.Suite.taskNames()
 	round := func(name string, look func(*verdict.Test) (*verdict.Verdict, error), looks ...int) (*skilltest.Played, error) {
 		plan := t.plan(name, names)
 		plan.Look, plan.Looks = look, looks
@@ -293,11 +325,17 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 	r.Verdict = &Verdict{
 		Word: played.Word, Reasons: played.Reasons, First: first, PassedWithout: played.PassedWithout, PassedWith: played.PassedWith,
 		Low: played.Low, High: played.High, ByChance: min(played.ByChanceHelps, played.ByChanceHurts), Cost: played.Cost,
+		Tasks: countTasks(names, played.Results),
 	}
+	return nil
+}
+
+func countTasks(names []string, results []skilltest.Result) []TaskCount {
+	counts := make([]TaskCount, 0, len(names))
 	for _, name := range names {
 		count := TaskCount{Name: name}
-		for i := range played.Results {
-			one := &played.Results[i]
+		for i := range results {
+			one := &results[i]
 			if one.Task != name || one.Broken != "" {
 				continue
 			}
@@ -306,12 +344,13 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 				count.With += number(one.Passed)
 				count.Opened += number(one.Opened)
 			} else {
+				count.RunsWithout++
 				count.Without += number(one.Passed)
 			}
 		}
-		r.Verdict.Tasks = append(r.Verdict.Tasks, count)
+		counts = append(counts, count)
 	}
-	return nil
+	return counts
 }
 
 func number(is bool) int {

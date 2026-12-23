@@ -22,6 +22,13 @@ const WORDS: Record<Word, ResultChip | undefined> = {
   not_tested: undefined,
 };
 
+/** What to do with the skill, before the sentence that says why. */
+export const ADVICE: Record<NonNullable<CodingSkillTestResult['verdict']>['advice'], string> = {
+  keep: 'Keep it.',
+  drop: 'Try to work without it.',
+  not_sure: 'Not sure yet.',
+};
+
 const OLD: ResultChip = { text: 'Old result', tone: 'plain' };
 
 /** One word for a result, and nothing for a check that only looked if the agent opens the skill. */
@@ -77,9 +84,12 @@ export function useSkillTests() {
   };
 }
 
-/** What is about the skill as it is now goes before what is newer. */
+/** What is about the skill as it is now goes first, then the long test, which sees more than a small one. */
 const byWorth = (a: SkillResult, b: SkillResult) =>
-  Number(a.skill_changed) - Number(b.skill_changed) || byAge(a, b);
+  Number(a.skill_changed) - Number(b.skill_changed) ||
+  Number(isSmall(a)) - Number(isSmall(b)) ||
+  byAge(a, b);
+const isSmall = ({ verdict }: SkillResult) => verdict?.small !== undefined;
 const byAge = (a: SkillResult, b: SkillResult) => b.finished_at.localeCompare(a.finished_at);
 
 export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {

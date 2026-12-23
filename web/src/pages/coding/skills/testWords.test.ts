@@ -35,6 +35,23 @@ describe('the results of a skill', () => {
     expect(result.opening).toEqual(opening);
   });
 
+  it('believes a long test more than a newer small one', () => {
+    const [, small] = helps.results;
+    const model = 'claude-opus-5-6';
+    const [result] = resultsOf([
+      testOf([{ finished_at: at(1) }, { ...small, model, finished_at: at(2) }]),
+    ]);
+    expect(small.verdict?.small).toBeDefined();
+    expect(result.finished_at).toBe(at(1));
+    const [changed] = resultsOf([
+      testOf([
+        { finished_at: at(1), skill_changed: true },
+        { ...small, model, finished_at: at(2) },
+      ]),
+    ]);
+    expect(changed.finished_at).toBe(at(2));
+  });
+
   it('tells two skills of one name apart by their projects', () => {
     const results = resultsOf([
       testOf([{}], { skill_in_project: true, project: '~/code/a' }),

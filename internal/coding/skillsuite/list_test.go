@@ -79,7 +79,7 @@ func TestList(t *testing.T) {
 	require.Len(t, k.Results, 2)
 	assert.Equal(t, "claude-haiku-4-5", k.Results[0].Model)
 
-	assert.Equal(t, "continua skills test notes --model claude-haiku-4-5 --again", k.Command())
+	assert.Equal(t, "continua skills test notes --model claude-haiku-4-5 --thorough --again", k.Command())
 
 	// Runs that can go on count more than a newer result, and the command names their model.
 	runs = 0
@@ -89,8 +89,8 @@ func TestList(t *testing.T) {
 	_, err = play(true, writer)
 	require.NoError(t, err)
 	k = know()
-	assert.Equal(t, []any{Started, 5, "continua skills test notes --model claude-haiku-4-5"}, []any{k.State, k.Done, k.Command()})
-	assert.Equal(t, "continua skills test notes --model claude-opus-5-6 --again", k.Again(&k.Results[0]))
+	assert.Equal(t, []any{Started, 5, "continua skills test notes --model claude-haiku-4-5 --thorough"}, []any{k.State, k.Done, k.Command()})
+	assert.Equal(t, "continua skills test notes --model claude-opus-5-6 --thorough --again", k.Again(&k.Results[0]))
 
 	// After a change, the command starts anew. So nothing is started, and all results are old.
 	promise := test.Suite.Promise

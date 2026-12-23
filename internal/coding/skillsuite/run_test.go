@@ -62,7 +62,7 @@ func readyIn(t *testing.T, home string, isPersonal bool, change func(*Suite)) *T
 	data := filepath.Join(home, ".continua")
 	return &Test{
 		Suite: s, Skill: skill, Model: "claude-opus-5-6", Home: home, Person: person, Data: data,
-		Folder: filepath.Join(data, FolderName, "notes"), Runs: filepath.Join(home, ".cache", "1234"), AtOnce: 3, Say: func(string) {},
+		Folder: filepath.Join(data, FolderName, "notes"), Runs: filepath.Join(home, ".cache", "1234"), AtOnce: 3, Thorough: true, Say: func(string) {},
 	}
 }
 
@@ -125,7 +125,7 @@ func TestPlay(t *testing.T) {
 			assert.Equal(t, verdict.Helps, r.Verdict.Word)
 			assert.Equal(t, verdict.Helps, r.Verdict.First)
 			assert.Equal(t, 64, r.Runs, "two rounds")
-			assert.Equal(t, TaskCount{Name: "note-0", Runs: 2, Without: 0, With: 2, Opened: 2}, r.Verdict.Tasks[0])
+			assert.Equal(t, TaskCount{Name: "note-0", RunsWithout: 2, Runs: 2, Without: 0, With: 2, Opened: 2}, r.Verdict.Tasks[0])
 			assert.Equal(t, verdict.SamePrice, r.Verdict.Cost.Price)
 			for _, want := range []string{"The skill helps with these tasks.", "It did better in 8 of 8 tasks.", "New runs showed the same again.", "costs about as much", "64 runs with Claude Code 2.1.356"} {
 				assert.Contains(t, r.Text(), want)
@@ -335,7 +335,7 @@ func TestPlay_Fair(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, 1, r.Verdict.PassedWithout, 0, "the files of the skill are no change of the run")
 	assert.Equal(t, verdict.NotNeeded, r.Verdict.Word)
-	assert.Equal(t, TaskCount{Name: "note-3", Runs: 4, Without: 4, With: 3, Opened: 4}, r.Verdict.Tasks[3])
+	assert.Equal(t, TaskCount{Name: "note-3", RunsWithout: 4, Runs: 4, Without: 4, With: 3, Opened: 4}, r.Verdict.Tasks[3])
 	assert.Equal(t, []int{65, 1}, []int{r.Runs, r.Broken})
 	assert.InDelta(t, 65*0.07, r.Dollars, 0.001)
 	assert.NoDirExists(t, test.Runs)
@@ -529,7 +529,7 @@ func TestWords(t *testing.T) {
 		assert.NotEmpty(t, words[word], word)
 	}
 	for _, reason := range []verdict.Reason{
-		verdict.Broken, verdict.NeverOpened, verdict.RarelyOpened, verdict.TooEasy, verdict.TooHard, verdict.OneTask, verdict.NoGap, verdict.NotAgain, verdict.Unclear,
+		verdict.Broken, verdict.NeverOpened, verdict.RarelyOpened, verdict.TooEasy, verdict.TooHard, verdict.OneTask, verdict.NoGap, verdict.NotAgain, verdict.Breaks, verdict.Unclear,
 	} {
 		assert.NotEmpty(t, reasons[reason], reason)
 	}
