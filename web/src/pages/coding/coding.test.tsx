@@ -550,7 +550,9 @@ describe('Home', () => {
   it('says that Continua reads only some projects', async () => {
     open('/agents', createSampleApi({ onlyProjects: ['harbor-api'] }));
     expect(
-      await screen.findByRole('link', { name: 'Continua does not read all sessions of Claude Code, Codex, and Gemini CLI' })
+      await screen.findByRole('link', {
+        name: 'Continua does not read all sessions of Claude Code, Codex, and Gemini CLI',
+      })
     ).toBeInTheDocument();
   });
 
@@ -693,11 +695,9 @@ describe('Home', () => {
     const { router, user } = open('/agents');
     const next = await screen.findByRole('region', { name: /Do next/ });
     expect(
-      await within(next).findByText(
-        'go test failed 18 times, and the agent got no error for 11 of them'
-      )
+      await within(next).findByText('A check fails, but your agent sees no error')
     ).toBeVisible();
-    await user.click(within(next).getByRole('link', { name: /^All 8/ }));
+    await user.click(within(next).getByRole('link', { name: /^All 6/ }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
   });
 
@@ -1304,10 +1304,12 @@ describe('two folders of one project', () => {
     ['the settings', async () => PATHS.settings],
   ])('have names that differ on %s', async (_page, pathIn) => {
     const api = createSampleApi({ withCopy: true });
-    const { client } = open(await pathIn(api), api);
+    const { client, user } = open(await pathIn(api), api);
     await screen.findByRole('button', { name: /^Projects: / });
     await waitFor(() => expect(client.isFetching()).toBe(0));
     const main = screen.getByRole('main');
+    const closed = within(main).queryByRole('button', { name: /more evals you could make/ });
+    if (closed) await user.click(closed);
     await waitFor(() => expect(main).toHaveTextContent(/tidepool-shop/));
     expect(bareNames()).toEqual([]);
   });
@@ -1992,22 +1994,55 @@ describe('a session', () => {
   });
 });
 
-/** The rows of the list of suggestions, when the open one stands beside it. */
+/** The rows of the list of problems, when the open one stands beside it. */
 const toDecide = async () =>
-  within(await screen.findByRole('region', { name: 'To decide' }))
+  within(await screen.findByRole('region', { name: 'Problems' }))
     .getAllByRole('button')
     .filter((button) => button.hasAttribute('aria-current'));
 
+/** Those that are in view before the person asks for more. */
+const FIRST = 5;
+const NEVER_USED = 'Some skills or MCP servers are never used';
+
 describe('the suggestions', () => {
-  it('shows what is open first, and what was decided below it', async () => {
+  it('says how many problems there are, and shows the first ones', async () => {
     const { user } = open(PATHS.suggestions);
-    expect(await toDecide()).toHaveLength(8);
+    expect(await screen.findByText('6 things to improve')).toBeInTheDocument();
+    expect(await toDecide()).toHaveLength(FIRST);
+    await user.click(screen.getByRole('button', { name: 'Show 1 more' }));
+    expect(await toDecide()).toHaveLength(6);
+  });
+
+  it('has a problem of several projects once, and the change of each of them', async () => {
+    const { user } = open(PATHS.suggestions);
+    const title = 'A check fails, but your agent sees no error';
+    const row = await screen.findByRole('button', { name: new RegExp(title) });
+    expect(row).toHaveTextContent('2 projects');
+    await user.click(row);
+    const item = within(screen.getByRole('article', { name: title }));
+    const pick = item.getByRole('combobox', { name: /Each project needs its own change/ });
+    const names = within(pick)
+      .getAllByRole('option')
+      .map((option) => option.textContent!);
+    expect(names).toHaveLength(2);
+    for (const name of names) {
+      await user.selectOptions(pick, name);
+      expect(item.getByRole('heading', { name: `What Continua saw in ${name}` })).toBeVisible();
+    }
+  });
+
+  it('keeps what was decided behind a closed line', async () => {
+    const { user } = open(PATHS.suggestions);
+    await toDecide();
     await user.click(within(screen.getByRole('article')).getByRole('button', { name: 'Dismiss' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
-    const decided = await screen.findByRole('region', { name: 'Not useful for you' });
-    expect(decided).toHaveTextContent('Your reason: I read the output myself');
-    await waitFor(async () => expect(await toDecide()).toHaveLength(7));
+    expect(await screen.findByText('5 things to improve')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Not useful for you' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^What you decided before/ }));
+    expect(screen.getByRole('region', { name: 'Not useful for you' })).toHaveTextContent(
+      'Your reason: I read the output myself'
+    );
   });
 
   it('opens the one that a link names, with its proof', async () => {
@@ -2017,40 +2052,11 @@ describe('the suggestions', () => {
     open(`${PATHS.suggestions}#${unused.id}`, api);
     await waitFor(() => expect(document.getElementById(unused.id)).toHaveFocus());
     const item = within(document.getElementById(unused.id)!);
-    expect(item.getByText('Your whole setup')).toBeInTheDocument();
+    expect(item.getByRole('heading', { level: 2 })).toHaveTextContent(NEVER_USED);
     expect(item.getByRole('link', { name: 'Show the newest one' })).toHaveAttribute(
       'href',
       `/agents/sessions/${unused.proof[0].session_id}`
     );
-  });
-
-  it('shows only the kind that the person picks', async () => {
-    const { user } = open(PATHS.suggestions);
-    expect(await toDecide()).toHaveLength(8);
-    const kinds = within(screen.getByRole('group', { name: 'What to show' }));
-    const kind = kinds.getByRole('button', { name: /^Clean up/ });
-    await user.click(kind);
-    const count = Number(/\d+/.exec(kind.textContent!)![0]);
-    expect(count).toBeLessThan(8);
-    const left = await toDecide();
-    expect(left).toHaveLength(count);
-    for (const row of left) expect(row).toHaveTextContent('Clean up');
-    expect(left[0]).toHaveAttribute('aria-current', 'true');
-    await user.click(kinds.getByRole('button', { name: /^All/ }));
-    expect(await toDecide()).toHaveLength(8);
-  });
-
-  it('shows all again after the last one of a kind is decided', async () => {
-    const { user } = open(PATHS.suggestions);
-    await toDecide();
-    const kinds = within(screen.getByRole('group', { name: 'What to show' }));
-    await user.click(kinds.getByRole('button', { name: 'Cost 1' }));
-    expect(await toDecide()).toHaveLength(1);
-    await user.click(
-      within(screen.getByRole('article')).getByRole('button', { name: 'I applied this' })
-    );
-    await waitFor(async () => expect(await toDecide()).toHaveLength(7));
-    expect(kinds.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('opens one at a time beside the list', async () => {
@@ -2064,7 +2070,7 @@ describe('the suggestions', () => {
       const title = screen.getByRole('article').getAttribute('aria-label')!;
       expect(second).toHaveTextContent(title);
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
-      expect(screen.getAllByRole('heading', { name: 'What Continua saw' })).toHaveLength(1);
+      expect(screen.getAllByRole('heading', { name: /^What Continua saw/ })).toHaveLength(1);
     }
   });
 
@@ -2073,13 +2079,13 @@ describe('the suggestions', () => {
 
     it('opens one at a time below its title, and closes it', async () => {
       const { user } = open(PATHS.suggestions);
-      const [first] = await screen.findAllByRole('button', { expanded: true });
-      const closed = within(screen.getByRole('region', { name: 'To decide' })).getAllByRole(
-        'button',
-        { expanded: false }
-      );
-      expect(closed).toHaveLength(7);
-      const [second] = closed;
+      const list = within(await screen.findByRole('region', { name: 'Problems' }));
+      // The titles alone fit on a phone, so none is open at first.
+      const closed = list.getAllByRole('button', { expanded: false });
+      expect(closed).toHaveLength(FIRST);
+      const [first, second] = closed;
+      await user.click(first);
+      expect(first).toHaveAttribute('aria-expanded', 'true');
       scrollIntoView.mockClear();
       await user.click(second);
       expect(second).toHaveAttribute('aria-expanded', 'true');
@@ -2105,37 +2111,37 @@ describe('the suggestions', () => {
   it('takes a decision about what has no finding, and takes it back', async () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decide');
-    const { user } = open(PATHS.suggestions, api);
+    const { claims } = await api.listClaims({ grouped: true });
+    const { id } = claims.find(({ kind }) => kind === 'unused_extension')!;
+    const { user } = open(`${PATHS.suggestions}#${id}`, api);
+    const item = within(await screen.findByRole('article', { name: NEVER_USED }));
+    await user.click(item.getByRole('button', { name: 'I did this' }));
+    await user.click(await screen.findByRole('button', { name: /^What you decided before/ }));
+    const done = screen.getByRole('region', { name: 'You made the change' });
     const title = 'Switch off 2 skills and 1 MCP server that no session used';
-    await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
-    const item = within(screen.getByRole('article', { name: title }));
-    await user.click(item.getByRole('button', { name: 'I applied this' }));
-    const done = await screen.findByRole('region', { name: 'You made the change' });
     expect(await within(done).findByText(title)).toBeInTheDocument();
-    expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: NEVER_USED })).not.toBeInTheDocument();
     expect(decide.mock.calls[0][0].ids).toHaveLength(3);
 
     await user.click(within(done).getByRole('button', { name: `Take this back: ${title}` }));
-    expect(await screen.findByRole('article', { name: title })).toBeInTheDocument();
+    expect(await screen.findByText('6 things to improve')).toBeInTheDocument();
   });
 
   it('offers to undo a decision, and says where it went', async () => {
-    const api = createSampleApi();
-    const { user } = open(PATHS.suggestions, api);
-    const [, second] = await toDecide();
-    await user.click(second);
+    const { user } = open(PATHS.suggestions);
+    const [first] = await toDecide();
     const item = within(screen.getByRole('article'));
     const title = item.getByRole('heading', { level: 2 }).textContent!;
-    await user.click(item.getByRole('button', { name: 'I applied this' }));
+    expect(first).toHaveTextContent(title);
+    await user.click(item.getByRole('button', { name: 'I did this' }));
     const saved = await screen.findByRole('status');
-    expect(saved).toHaveTextContent('under “You made the change”');
+    expect(saved).toHaveTextContent('in “What you decided before”');
     expect(saved).toHaveFocus();
-    expect(await toDecide()).toHaveLength(7);
+    expect(await screen.findByText('5 things to improve')).toBeInTheDocument();
     expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
     await user.click(within(saved).getByRole('button', { name: 'Undo' }));
-    await waitFor(async () => expect(await toDecide()).toHaveLength(8));
-    expect((await toDecide())[1]).toHaveTextContent(title);
-    expect(screen.getByRole('article', { name: title })).toBeInTheDocument();
+    expect(await screen.findByText('6 things to improve')).toBeInTheDocument();
+    expect((await toDecide())[0]).toHaveTextContent(title);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -2181,22 +2187,28 @@ describe('the suggestions', () => {
             outdated: false,
           }
     );
-    open(PATHS.suggestions, api);
-    const noted = await screen.findByRole('region', { name: 'Good to know' });
-    expect(noted).toHaveTextContent('The MCP server tracker failed 6 of 8 times');
-    expect(await toDecide()).toHaveLength(8);
+    const { user } = open(PATHS.suggestions, api);
+    // It is no problem of the list, because there is nothing to do about it.
+    expect(await screen.findByText('6 things to improve')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Also seen 1 thing/ }));
+    expect(screen.getByText(/failed 6 of 8 times/)).toHaveTextContent('The MCP server tracker');
   });
 
   it('puts all that no session used in one place', async () => {
-    const { user } = open(PATHS.suggestions);
-    const title = 'Switch off 2 skills and 1 MCP server that no session used';
-    await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
-    const item = within(screen.getByRole('article', { name: title }));
+    const api = createSampleApi();
+    const { claims } = await api.listClaims({ grouped: true });
+    const { id } = claims.find(({ kind }) => kind === 'unused_extension')!;
+    open(`${PATHS.suggestions}#${id}`, api);
+    const item = within(await screen.findByRole('article', { name: NEVER_USED }));
     const rows = item.getAllByRole('listitem').map((row) => row.textContent);
     expect(rows).toEqual(['Skills2 skillsbrand-colors, pdf-forms', 'MCP servers1 servercalendar']);
     expect(item.getByRole('link', { name: 'pdf-forms' })).toHaveAttribute(
       'href',
       '/agents/skills/pdf-forms'
+    );
+    expect(item.getByRole('link', { name: 'Choose what to switch off' })).toHaveAttribute(
+      'href',
+      PATHS.cleanUp
     );
     expect(item.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
@@ -2225,7 +2237,7 @@ describe('the suggestions', () => {
       return {
         api,
         count: checks.length,
-        title: `${checks.length} checks can fail without an error for the agent`,
+        title: 'A check fails, but your agent sees no error',
       };
     }
 
@@ -2244,8 +2256,9 @@ describe('the suggestions', () => {
       const decide = vi.spyOn(api, 'decide');
       const { user } = open(PATHS.suggestions, api);
       const item = within(await screen.findByRole('article', { name: title }));
-      await user.click(item.getByRole('button', { name: 'I applied this' }));
-      const done = await screen.findByRole('region', { name: 'You made the change' });
+      await user.click(item.getByRole('button', { name: 'I did this' }));
+      await user.click(await screen.findByRole('button', { name: /^What you decided before/ }));
+      const done = screen.getByRole('region', { name: 'You made the change' });
       await waitFor(() =>
         expect(within(done).getAllByText(/the agent got no error/).length).toBeGreaterThanOrEqual(
           count
@@ -2481,65 +2494,109 @@ describe('a draft', () => {
 });
 
 describe('the other pages', () => {
-  it('lists which skills were opened, and folds the others', async () => {
-    const { router, user } = open(PATHS.skills);
-    const list = await screen.findByRole('table', { name: 'Skills in use' });
-    expect(within(list).queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent(/remove|useless/i);
-    const others = within(screen.getByRole('region', { name: 'Not opened' }));
-    await user.click(others.getByRole('button', { name: /nobody opened/ }));
-    expect(others.getByRole('link', { name: /pdf-forms/ })).toHaveTextContent('0 of 28');
-
-    const link = within(list).getByRole('link', { name: 'release-notes' });
-    await user.click(link);
-    expect(router.state.location.pathname).toBe('/agents/skills/release-notes');
-    expect(screen.getByRole('region', { name: 'The skill release-notes' })).toBeInTheDocument();
-    // The list stays as it is, with the focus.
-    expect(link).toHaveFocus();
-    expect(link).toHaveAttribute('aria-current', 'true');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
-    await user.click(screen.getByRole('button', { name: /Codex/ }));
+  it('says what to do with the skills, and has all of them behind one line', async () => {
+    const api = createSampleApi();
+    const { router, user } = open(PATHS.skills, api);
     expect(
-      await screen.findByText(/^No session that you are looking at names this skill/)
+      await screen.findByText('1 skill needs a repair, and you could remove 5')
     ).toBeInTheDocument();
+    expect(
+      screen.getByText('Continua found no fault in the other 1 of your 7 skills so far.')
+    ).toBeInTheDocument();
+    const repair = screen.getByRole('region', { name: 'Repair' });
+    expect(repair).toHaveTextContent('It says to run npm run changelog, which failed.');
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(
+      within(repair).getByRole('button', { name: /^Copy repair prompt ?: release-notes$/ })
+    );
+    expect(writeText.mock.calls[0][0]).toMatch(/^This is about my skill release-notes \(.+\)\. /);
+    expect(writeText.mock.calls[0][0]).toContain('correct the skill');
+
+    // Skills with the same fault are one thing to do.
+    const remove = within(screen.getByRole('region', { name: 'Consider removing' }));
+    expect(remove.getByText('5 skills were never used')).toBeInTheDocument();
+    expect(remove.queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
+    await user.click(remove.getByRole('button', { name: 'Show them' }));
+    expect(remove.getByRole('link', { name: 'pdf-forms' })).toBeInTheDocument();
+    expect(remove.getByRole('link', { name: 'Choose in Clean up' })).toHaveAttribute(
+      'href',
+      PATHS.cleanUp
+    );
+    expect(screen.queryByRole('region', { name: /^Used often/ })).not.toBeInTheDocument();
+
+    expect(screen.queryByRole('list', { name: 'All skills' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^All 7 skills/ }));
+    const all = within(screen.getByRole('list', { name: 'All skills' }));
+    expect(all.getAllByRole('listitem')).toHaveLength(7);
+    expect(all.getByRole('link', { name: /^pdf-forms/ })).toHaveTextContent('Never used');
+    await user.type(screen.getByRole('textbox', { name: 'Find a skill' }), 'SQL');
+    expect(all.getAllByRole('listitem')).toHaveLength(1);
+    await user.click(all.getByRole('link', { name: /^sql-review/ }));
+    expect(router.state.location.pathname).toBe('/agents/skills/sql-review');
   });
 
-  it('shows a skill without another request for the skills', async () => {
+  it('shows the picked skill beside the page when there is room', async () => {
     const api = createSampleApi();
     const listExtensions = vi.spyOn(api, 'listExtensions');
     const { user } = open(PATHS.skills, api);
-    // The most used one shows beside the list until the person picks one.
-    expect(await screen.findByRole('region', { name: /^The skill / })).toBeInTheDocument();
+    const link = await screen.findByRole('link', { name: 'release-notes' });
+    expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
+    await user.click(link);
+    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
+    expect(card).toHaveTextContent('This skill needs a repair.');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
     const asked = listExtensions.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: /nobody opened/ }));
-    await user.click(screen.getByRole('link', { name: /pdf-forms/ }));
-    expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent('never');
+    await user.click(screen.getByRole('button', { name: /^All 7 skills/ }));
+    await user.click(
+      within(screen.getByRole('list', { name: 'All skills' })).getByRole('link', {
+        name: /^pdf-forms/,
+      })
+    );
+    expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent(
+      'No session used this skill.'
+    );
     expect(listExtensions).toHaveBeenCalledTimes(asked);
   });
 
   it('gives a skill a page of its own where there is no room beside the list', async () => {
     setMatchMediaMatches(false);
     const { router, user } = open(PATHS.skills);
-    const list = await screen.findByRole('table', { name: 'Skills in use' });
-    expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
-    await user.click(within(list).getByRole('link', { name: 'release-notes' }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
-    expect(screen.queryByRole('table', { name: 'Skills in use' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('link', { name: 'release-notes' }));
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
+    expect(screen.queryByRole('region', { name: 'Repair' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'All skills' }));
     expect(router.state.location.pathname).toBe(PATHS.skills);
-    expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Repair' })).toBeInTheDocument();
   });
 
-  it('leads from a skill to the sessions that used it', async () => {
-    const { router, user } = open(PATHS.skills);
-    const card = await screen.findByRole('region', { name: /^The skill / });
-    const last = within(card).getByRole('region', { name: 'Last sessions with it' });
+  it('leads from a skill to its proof and to the sessions that used it', async () => {
+    setMatchMediaMatches(false);
+    const { router, user } = open('/agents/skills/release-notes');
+    expect(await screen.findByRole('link', { name: 'See it in a session' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/agents\/sessions\//)
+    );
+    await user.click(screen.getByRole('button', { name: /^How it is used/ }));
+    expect(screen.getByRole('table', { name: 'Opened on each model' })).toHaveTextContent(
+      /\d of \d+ sessions/
+    );
+    const last = screen.getByRole('region', { name: 'Last sessions with it' });
     await user.click(await within(last).findByRole('link', { name: /^All \d+$/ }));
     expect(router.state.location.pathname).toBe(PATHS.sessions);
     const total = Number(/^All (\d+)/.exec(last.textContent!.replace(/.*?(All)/, '$1'))![1]);
     await screen.findByText(`${total} ${total === 1 ? 'session' : 'sessions'} found`);
     await user.click(screen.getByRole('button', { name: /^Leave out the filter Skill / }));
     expect(router.state.location.search).toBe('');
+  });
+
+  it('has the chart and the models of the skills only in the advanced view', async () => {
+    const { user } = open(PATHS.skills);
+    expect(await screen.findByText('How often your skills were opened')).toBeInTheDocument();
+    expect(screen.getByText('Which model opens which skill')).toBeInTheDocument();
+    await user.click(screen.getByRole('switch', { name: /Advanced/ }));
+    expect(screen.queryByText('How often your skills were opened')).not.toBeInTheDocument();
+    expect(screen.queryByText('Which model opens which skill')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Repair' })).toBeInTheDocument();
   });
 
   it('shows the commands that fail most and the built-in tools', async () => {
@@ -2561,57 +2618,7 @@ describe('the other pages', () => {
     expect(router.state.location.search).toContain('step=');
   });
 
-  it('tells a skill that nobody ever opened from one that was opened before', async () => {
-    keepView({ period: '7d' });
-    const api = createSampleApi();
-    const listExtensions = api.listExtensions.bind(api);
-    const before = new Date(Date.now() - 9 * 86_400_000).toISOString();
-    api.listExtensions = async (query) => {
-      const list = await listExtensions(query);
-      return {
-        ...list,
-        extensions: list.extensions.map((each) =>
-          each.name === 'pdf-forms' && !query.from
-            ? { ...each, uses: 4, used_sessions: 2, last_used_at: before }
-            : each
-        ),
-      };
-    };
-    const { user } = open(PATHS.skills, api);
-    await user.click(
-      await screen.findByRole('button', { name: /nobody opened in the last 7 days/ })
-    );
-    const others = within(screen.getByRole('region', { name: 'Not opened' }));
-    expect(others.getByRole('link', { name: /pdf-forms/ })).toHaveTextContent('9d ago');
-  });
-
-  it('says what to do with the skills, and why, with a way to the proof', async () => {
-    const api = createSampleApi();
-    const { router, user } = open(PATHS.skills, api);
-    const fix = await screen.findByRole('region', { name: 'Fix' });
-    expect(fix).toHaveTextContent('It says to run npm run changelog. That failed in 3 sessions');
-    const without = screen.getByRole('region', { name: 'Try without' });
-    expect(within(without).getAllByRole('listitem')).toHaveLength(4);
-    await user.click(within(without).getByRole('button', { name: 'Show 1 more' }));
-    expect(within(without).getAllByRole('listitem')).toHaveLength(5);
-    expect(within(without).getByRole('link', { name: /Clean up/ })).toHaveAttribute(
-      'href',
-      PATHS.cleanUp
-    );
-    expect(screen.queryByRole('region', { name: 'Worth a test' })).not.toBeInTheDocument();
-    expect(screen.getByText('1 other skill needs nothing.')).toBeInTheDocument();
-
-    await user.click(within(fix).getByRole('link', { name: 'release-notes' }));
-    const card = screen.getByRole('region', { name: 'The skill release-notes' });
-    expect(card).toHaveTextContent('Correct the command in the skill');
-    expect(within(card).getByRole('table', { name: 'Opened on each model' })).toHaveTextContent(
-      /\d of \d+ sessions/
-    );
-    await user.click(within(card).getByRole('link', { name: 'Show the proof' }));
-    expect(router.state.location.pathname).toMatch(/^\/agents\/sessions\//);
-  });
-
-  it('says what is so for the whole list, and which skill is worth a test', async () => {
+  it('says what is so for the whole list, and which skill nobody knows about', async () => {
     const api = createSampleApi();
     const list = await api.listSkills({});
     // Agents open the first one often too, but nothing says that it is worth a test.
@@ -2634,13 +2641,17 @@ describe('the other pages', () => {
       ],
     });
     const { router, user } = open(PATHS.skills, api);
-    expect(await screen.findByRole('region', { name: 'Worth a test' })).toHaveTextContent(
-      'The agent opened it in 6 of 20 sessions.'
+    const toTest = within(await screen.findByRole('region', { name: /^Used often/ }));
+    expect(toTest.getAllByRole('listitem')).toHaveLength(1);
+    expect(toTest.getByText('Used in 11 of 20 sessions')).toBeInTheDocument();
+    expect(await toTest.findByRole('link', { name: 'How to test it' })).toHaveAttribute(
+      'href',
+      `/agents/skills/${skill.name}`
     );
     expect(screen.getByText('Only the name of 3 skills.')).toBeInTheDocument();
     expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
 
-    // The page of the evals names the same skills.
+    // The page of the evals counts the same skill.
     await act(() => router.navigate(PATHS.evals));
     const listSkills = api.listSkills;
     api.listSkills = async () => Promise.reject(new Error('Broken'));
@@ -2648,99 +2659,135 @@ describe('the other pages', () => {
     const again = await screen.findByRole('button', { name: /again/i });
     api.listSkills = listSkills;
     await user.click(again);
-    const toTest = await screen.findByRole('region', { name: 'Skills worth a test' });
-    expect(within(toTest).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(toTest).getByRole('link', { name: 'How to test it' })).toHaveAttribute(
+    expect(await screen.findByText(/^1 more skill is used often and not tested/)).toBeVisible();
+    expect(screen.getByRole('link', { name: 'See it in Skills' })).toHaveAttribute(
       'href',
-      `/agents/skills/${skill.name}`
+      PATHS.skills
     );
-    expect(within(toTest).getByRole('link', { name: skill.name })).toBeInTheDocument();
-    expect(toTest).toHaveTextContent('Opened in 11 of 20 sessions');
   });
 
   it('says what the tests of the skills showed, the answer first', async () => {
+    setMatchMediaMatches(false);
     const api = createSampleApi({ manySkills: true });
-    const { router, user } = open(PATHS.skills, api);
-    const list = await screen.findByRole('table', { name: 'Skills in use' });
-    const row = (name: string) => within(list).getByRole('rowheader', { name: new RegExp(name) });
-    await waitFor(() => expect(row('commit-message')).toHaveTextContent('Helps'));
-    expect(row('database-change')).toHaveTextContent('Hurts');
-    expect(row('changelog')).toHaveTextContent('Old result');
-    expect(row('go-tests')).toHaveTextContent(/^go-tests$/);
-    const help = () => screen.findByRole('region', { name: 'Does it help?' });
-
-    await act(() => router.navigate('/agents/skills/commit-message'));
-    expect(await help()).toHaveTextContent('Keep it. The skill helps with these tasks.');
-    expect(await help()).toHaveTextContent('Likely difference+31 to +72 points');
-    expect(await help()).toHaveTextContent('1 run broke');
-    // Calls that the lock refused are a detail as long as they change nothing.
-    expect(await help()).not.toHaveTextContent('refused');
-    const tasks = within(await help()).getByRole('table', { name: 'Tasks of the test' });
-    expect(within(tasks).getAllByRole('row')).toHaveLength(5);
-    await user.click(within(await help()).getByRole('button', { name: 'Show 4 more' }));
-    expect(within(tasks).getAllByRole('row')).toHaveLength(9);
-    expect(await help()).toHaveTextContent('Opened in 10 of 12 runs when the request needs it');
-    expect(await help()).toHaveTextContent(
-      'With a paid API key these runs would cost about $9.40.'
+    const { router, user } = open('/agents/skills/commit-message', api);
+    const card = (name: string) => screen.findByRole('region', { name: `The skill ${name}` });
+    expect(await card('commit-message')).toHaveTextContent(
+      'Keep this skill.In the test, the results were better with it.'
     );
-    expect(await help()).toHaveTextContent('refused 29 calls of the agent. The answer does not');
+    const page = screen.getByRole('main');
+    // How the test went is behind a closed line.
+    expect(page).not.toHaveTextContent('Likely difference');
+    await user.click(screen.getByRole('button', { name: /^The test/ }));
+    expect(page).toHaveTextContent('Likely difference+31 to +72 points');
+    expect(page).toHaveTextContent('1 run broke');
+    // Calls that the lock refused are a detail as long as they change nothing.
+    expect(page).not.toHaveTextContent('refused');
+    const tasks = screen.getByRole('table', { name: 'Tasks of the test' });
+    expect(within(tasks).getAllByRole('row')).toHaveLength(5);
+    await user.click(screen.getByRole('button', { name: 'Show 4 more' }));
+    expect(within(tasks).getAllByRole('row')).toHaveLength(9);
+    expect(page).toHaveTextContent('Opened in 10 of 12 runs when the request needs it');
+    expect(page).toHaveTextContent('With a paid API key these runs would cost about $9.40.');
+    expect(page).toHaveTextContent('refused 29 calls of the agent. The answer does not');
     // The name of a task means nothing to a person who did not write the test.
-    expect(await help()).not.toHaveTextContent('is now called');
+    expect(page).not.toHaveTextContent('is now called');
     await user.click(within(tasks).getByRole('button', { name: 'breaking-change' }));
     expect(tasks).toHaveTextContent('Commit the change in src/api.ts.');
     await user.click(within(tasks).getByRole('button', { name: 'breaking-change' }));
     expect(tasks).not.toHaveTextContent('Commit the change in src/api.ts.');
     // The long test is the surer one, and the small one is still there.
-    expect(await help()).toHaveTextContent(/There is also a small test \(.+, 22 runs\): Helps\./);
-    await user.click(within(await help()).getByRole('button', { name: 'Show the small test' }));
-    expect(await help()).toHaveTextContent('Of 8 tasks:4 right without it3 more with it');
-    expect(await help()).toHaveTextContent(/There is also a long test/);
-    await user.click(within(await help()).getByRole('button', { name: 'Show the long test' }));
-    expect(await help()).toHaveTextContent('Likely difference');
-    await user.click(within(await help()).getByRole('button', { name: 'Sonnet 5.6' }));
-    await user.click(within(await help()).getByRole('button', { name: 'Show 4 more' }));
+    expect(page).toHaveTextContent(/There is also a small test \(.+, 22 runs\): Helps\./);
+    await user.click(screen.getByRole('button', { name: 'Show the small test' }));
+    expect(page).toHaveTextContent('Of 8 tasks:4 right without it3 more with it');
+    expect(page).toHaveTextContent(/There is also a long test/);
+    await user.click(screen.getByRole('button', { name: 'Show the long test' }));
+    expect(page).toHaveTextContent('Likely difference');
+    await user.click(screen.getByRole('button', { name: 'Sonnet 5.6' }));
+    await user.click(screen.getByRole('button', { name: 'Show 4 more' }));
     // A small test: tasks instead of a size, how sure it is, and the way to the long test.
-    expect(await help()).toHaveTextContent('test commit-message --model claude-sonnet-5-6 --again');
-    expect(await help()).toHaveTextContent('4 right without it3 more with it1 still wrong');
-    expect(await help()).not.toHaveTextContent('There is also');
-    expect(await help()).not.toHaveTextContent('Likely difference');
-    expect(await help()).toHaveTextContent('Could this be luck? Hardly');
-    expect(await help()).toHaveTextContent('--model claude-sonnet-5-6 --thorough');
+    expect(page).toHaveTextContent('test commit-message --model claude-sonnet-5-6 --again');
+    expect(page).toHaveTextContent(
+      '4 right without it3 more with it1 wrong with it and without it'
+    );
+    expect(page).not.toHaveTextContent('There is also');
+    expect(page).not.toHaveTextContent('Likely difference');
+    expect(page).toHaveTextContent('Could this be luck? Hardly');
+    expect(page).toHaveTextContent('--model claude-sonnet-5-6 --thorough');
 
     await act(() => router.navigate('/agents/skills/review-diff'));
-    expect(await help()).toHaveTextContent('Try to work without it. The agent does these tasks as');
-    expect(await help()).toHaveTextContent('Before you delete a skill that you like');
-    expect(await help()).toHaveTextContent('test review-diff --model claude-opus-5-6 --thorough');
-    expect(within(await help()).getAllByText('not tried').length).toBeGreaterThan(0);
+    expect(await card('review-diff')).toHaveTextContent('You may not need this skill.');
+    expect(await card('review-diff')).toHaveTextContent('to a place where I can get it back');
+    await user.click(screen.getByRole('button', { name: /^The test/ }));
+    expect(page).toHaveTextContent('Before you delete a skill that you like');
+    expect(page).toHaveTextContent('test review-diff --model claude-opus-5-6 --thorough');
+    expect(screen.getAllByText('not tried').length).toBeGreaterThan(0);
 
     await act(() => router.navigate('/agents/skills/changelog'));
-    expect(await help()).toHaveTextContent('The skill was changed after this test');
-    expect(await help()).toHaveTextContent('Old result');
+    expect(await card('changelog')).toHaveTextContent('The skill was changed after its test');
     await act(() => router.navigate('/agents/skills/database-change'));
-    expect(await help()).toHaveTextContent('Switch it off, or ask your agent to repair it');
-    expect(screen.getAllByText(/The skill makes the result worse/)).toHaveLength(1);
+    expect(await card('database-change')).toHaveTextContent(
+      'Remove this skill.In the test, the results were worse with it.'
+    );
     await act(() => router.navigate('/agents/skills/go-tests'));
-    expect(await help()).toHaveTextContent('13 of at most 29 runs are done');
-    expect(await help()).toHaveTextContent('continua skills test go-tests');
+    expect(await card('go-tests')).toHaveTextContent('13 of at most 29 runs are done');
+    expect(await card('go-tests')).toHaveTextContent('continua skills test go-tests');
+  });
 
-    await act(() => router.navigate(PATHS.evals));
-    expect(await screen.findByText('1 helps, 1 not needed, 1 hurts')).toBeVisible();
+  it('has the results of all skills on the page of the evals', async () => {
+    open(PATHS.evals, createSampleApi({ manySkills: true }));
+    expect(
+      await screen.findByText(
+        '4 skills tested: 1 to remove, 1 you may not need, 1 to test again, 1 to keep'
+      )
+    ).toBeVisible();
+    const rows = within(screen.getByRole('region', { name: 'Results' }))
+      .getAllByRole('listitem')
+      .map((row) => row.textContent);
+    expect(rows[0]).toMatch(/^database-changeRemove itHow to remove it.*42%.*92%/);
+    expect(rows[2]).toBe('changelogTest it againThe skill was changed after this test.');
+    expect(screen.getByRole('region', { name: 'Not finished' })).toHaveTextContent(
+      'go-tests13 runs done, 29 at most.Go on with the test'
+    );
+  });
+
+  it('names a test that nobody started, or that can’t start, on the page of the evals', async () => {
+    const api = createSampleApi();
+    const test = { command: 'continua skills test', results: [] };
+    api.listSkillTests = async () => ({
+      tests: [
+        { ...test, name: 'notes', skill: 'release-notes', state: 'invalid', why: 'it has no task' },
+        { ...test, name: 'sql', skill: 'sql-review', state: 'ready' },
+      ],
+    });
+    open(PATHS.evals, api);
+    const waiting = await screen.findByRole('region', { name: 'Not finished' });
+    expect(waiting).toHaveTextContent('The test can’t start: it has no task.');
+    expect(within(waiting).getByRole('link', { name: 'Start the test' })).toHaveAttribute(
+      'href',
+      '/agents/skills/sql-review'
+    );
   });
 
   it('says how to get a test for a skill, also when its test has a fault', async () => {
     const api = createSampleApi();
-    const { router } = open('/agents/skills/release-notes', api);
-    const help = () => screen.findByRole('region', { name: 'Does it help?' });
-    expect(await help()).toHaveTextContent('Write a Continua test for my skill release-notes.');
-    await act(() => router.navigate('/agents/skills/design-kit%3Aicons'));
-    expect(await help()).toHaveTextContent('Continua can test only skills in a folder');
     const list = await api.listSkills({});
-    api.listSkills = async () => ({
-      ...list,
-      skills: list.skills.map((skill) =>
-        skill.name === 'release-notes' ? { ...skill, tests: ['notes'] } : skill
-      ),
+    const [{ seen }] = list.skills;
+    const named = (name: string, can_test: boolean) => ({
+      ...list.skills.find((skill) => skill.name === name)!,
+      group: 'worth_a_test' as const,
+      facts: [{ kind: 'not_tested' as const, agent: seen[0].agent, says: 'Often.' }],
+      can_test,
     });
+    const skills = [named('release-notes', true), named('design-kit:icons', false)];
+    api.listSkills = async () => ({ ...list, skills });
+    setMatchMediaMatches(false);
+    const { router } = open('/agents/skills/release-notes', api);
+    const card = () => screen.findByRole('region', { name: /^The skill / });
+    expect(await card()).toHaveTextContent('Write a Continua test for my skill release-notes.');
+    await act(() => router.navigate('/agents/skills/design-kit%3Aicons'));
+    expect(await card()).toHaveTextContent('Continua can’t test it yet');
+
+    api.listSkills = async () => ({ ...list, skills: [{ ...skills[0], tests: ['notes'] }] });
     api.listSkillTests = async () => ({
       tests: [
         {
@@ -2755,10 +2802,8 @@ describe('the other pages', () => {
     });
     cleanup();
     open('/agents/skills/release-notes', api);
-    await waitFor(async () =>
-      expect(await help()).toHaveTextContent('The test notes can’t start: the project is gone')
-    );
-    expect(await help()).toHaveTextContent('continua skills check notes');
+    expect(await card()).toHaveTextContent('The test notes can’t start: the project is gone');
+    expect(await card()).toHaveTextContent('continua skills check notes');
 
     // Its skill is switched off, so there is no advice for it.
     const tests = sampleSkillTests()
@@ -2767,15 +2812,17 @@ describe('the other pages', () => {
     api.listSkillTests = async () => ({ tests });
     api.listSkills = async () => ({
       ...list,
-      skills: list.skills.filter(({ name }) => name !== 'release-notes'),
+      skills: [],
       other_tests: tests.map(({ name }) => name),
     });
     cleanup();
     open('/agents/skills/release-notes', api);
-    await waitFor(async () => expect(await help()).toHaveTextContent('The skill helps'));
+    expect(await card()).toHaveTextContent('Keep this skill.');
   });
 
   it('says on which models a skill was opened, also when nobody opened it lately', async () => {
+    setMatchMediaMatches(false);
+    keepView({ period: '7d' });
     const api = createSampleApi();
     const list = await api.listSkills({});
     const skill = list.skills.find(({ name }) => name === 'pdf-forms')!;
@@ -2784,14 +2831,11 @@ describe('the other pages', () => {
       ...list,
       skills: [{ ...skill, seen: [{ ...skill.seen[0], models }] }],
     });
-    const { router } = open('/agents/skills/pdf-forms', api);
-    const table = () => screen.findByRole('table', { name: 'Opened on each model' });
-    expect(await table()).toHaveTextContent('4 of 9 sessions');
-    // Without the advice, the card says who opened it in the chosen time.
-    await act(() => router.navigate('/agents/skills/release-notes'));
-    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
-    expect(within(card).getByRole('region', { name: 'Opened by' })).toBeInTheDocument();
-    expect(within(card).queryByRole('table')).not.toBeInTheDocument();
+    const { user } = open('/agents/skills/pdf-forms', api);
+    await user.click(await screen.findByRole('button', { name: /^How it is used/ }));
+    expect(screen.getByRole('table', { name: 'Opened on each model' })).toHaveTextContent(
+      '4 of 9 sessions'
+    );
   });
 
   it('says what is wrong with a skill that no session had, also on a narrow screen', async () => {
@@ -2811,29 +2855,18 @@ describe('the other pages', () => {
       ],
     });
     const { user } = open(PATHS.skills, api);
-    await user.click(await screen.findByRole('link', { name: 'brand-new' }));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('brand-new');
-    expect(await screen.findByRole('list', { name: 'What Continua found' })).toHaveTextContent(
+    expect(await screen.findByText(/^It points to/)).toHaveTextContent(
+      'It points to a.md, which is not there.'
+    );
+    await user.click(screen.getByRole('link', { name: 'brand-new' }));
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('brand-new');
+    expect(screen.getByRole('region', { name: 'The skill brand-new' })).toHaveTextContent(
       'the file a.md, and that file is not there'
     );
   });
 
-  it('counts for an unused skill only the sessions of the agents that never used it', async () => {
-    const api = createSampleApi();
-    const list = await api.listSkills({});
-    const skill = list.skills.find(({ group }) => group === 'try_without')!;
-    const seen = [
-      { ...skill.seen[0], sessions: 30 },
-      { ...skill.seen[0], agent: 'codex' as const, sessions: 3 },
-    ];
-    api.listSkills = async () => ({ ...list, skills: [{ ...skill, seen }] });
-    open(PATHS.skills, api);
-    expect(await screen.findByRole('region', { name: 'Try without' })).toHaveTextContent(
-      '30 sessions had it, and none used it.'
-    );
-  });
-
   it('asks if a skill would have helped with a request, and only then', async () => {
+    setMatchMediaMatches(false);
     const api = createSampleApi();
     api.listMissed = async (name) => ({
       looked: 9,
@@ -2849,11 +2882,12 @@ describe('the other pages', () => {
             ]
           : [],
     });
-    const { user } = open(PATHS.skills, api);
-    await user.click(await screen.findByRole('button', { name: /nobody opened/ }));
+    const { router, user } = open('/agents/skills/release-notes', api);
+    await user.click(await screen.findByRole('button', { name: /^How it is used/ }));
     expect(screen.queryByRole('list', { name: 'Requests that it may fit' })).toBeNull();
-    const others = within(screen.getByRole('region', { name: 'Not opened' }));
-    await user.click(others.getByRole('link', { name: /pdf-forms/ }));
+    await act(() => router.navigate('/agents/skills/pdf-forms'));
+    await screen.findByRole('region', { name: 'The skill pdf-forms' });
+    await user.click(screen.getByRole('button', { name: /^How it is used/ }));
     const requests = await screen.findByRole('list', { name: 'Requests that it may fit' });
     expect(within(requests).getByRole('link', { name: 'Fill the form' })).toHaveAttribute(
       'href',
@@ -2863,22 +2897,23 @@ describe('the other pages', () => {
   });
 
   it('shows a skill that only older sessions name, with the numbers of all time', async () => {
+    setMatchMediaMatches(false);
     keepView({ period: '7d' });
     const api = createSampleApi();
     const { listExtensions } = api;
     api.listExtensions = async (query) =>
       query.from ? { extensions: [], session_count: 0 } : listExtensions.call(api, query);
-    open('/agents/skills/release-notes', api);
-    const skill = await screen.findByRole('region', { name: 'The skill release-notes' });
-    await waitFor(() => expect(skill).toHaveTextContent('Numbers: all time'));
-    expect(screen.getByText(/look(ing)? at name no skills/)).toBeInTheDocument();
+    const { user } = open('/agents/skills/release-notes', api);
+    await user.click(await screen.findByRole('button', { name: /^How it is used/ }));
+    expect(screen.getByRole('region', { name: 'Use over time' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Last sessions with it' })).toBeVisible();
   });
 
   it('says so when no session names the skill of a link', async () => {
     setMatchMediaMatches(false);
     open('/agents/skills/no-such-skill');
     expect(
-      await screen.findByText(/^No session that you are looking at names this skill/)
+      await screen.findByText(/^No session that you are looking at has this skill/)
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('no-such-skill');
   });
@@ -3109,7 +3144,7 @@ describe('while an agent works', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Continua does not answer. What you see is from today/
     );
-    expect(await toDecide()).toHaveLength(8);
+    expect(await toDecide()).toHaveLength(FIRST);
   });
 
   it('keeps what it shows when a later request fails', async () => {

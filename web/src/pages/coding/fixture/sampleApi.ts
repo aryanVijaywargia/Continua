@@ -52,6 +52,7 @@ import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
 import { sampleEffects } from './effects';
+import { fullClaims, fullExtensions, fullSkills } from './fullSetup';
 import { moreServers, moreSkills } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
@@ -99,6 +100,8 @@ export interface SampleApiOptions {
   withCopy?: boolean;
   /** As on a computer with more than forty skills. */
   manySkills?: boolean;
+  /** With `manySkills`: as many faults and problems as a setup has after a year. */
+  fullSetup?: boolean;
   /** How long each answer of the import takes. */
   importTickMs?: number;
 }
@@ -112,6 +115,7 @@ class SampleApi implements CodingApi {
   private readonly importTickMs: number;
   private readonly withCopy: boolean;
   private readonly manySkills: boolean;
+  private readonly fullSetup: boolean;
   /** Built at the first question, so a page that needs only the status stays quick. */
   private sessions?: BuiltSession[];
   private status: CodingStatus;
@@ -131,11 +135,13 @@ class SampleApi implements CodingApi {
     importTickMs = 90,
     withCopy = false,
     manySkills = false,
+    fullSetup = false,
   }: SampleApiOptions) {
     this.now = now;
     this.importTickMs = importTickMs;
     this.withCopy = withCopy;
     this.manySkills = manySkills;
+    this.fullSetup = fullSetup;
     for (const change of APPLIED_CHANGES) {
       const repository = REPOSITORIES[change.repository];
       this.decisions.set(findingId(repository.id, change.agent, repository.check), {
@@ -565,13 +571,21 @@ class SampleApi implements CodingApi {
 
   async listClaims(query: CodingClaimsQuery) {
     const { findings } = await this.listFindings(query);
-    return listClaims(
-      this.visible().filter(({ session }) => matches(session, query)),
+    const sessions = this.visible().filter(({ session }) => matches(session, query));
+    const list = listClaims(
+      sessions,
       findings,
       new Map(this.found().map(({ cases, finding }) => [finding.id, cases])),
       (claim) => this.decisions.get(claim.id.replace(CLAIM_PREFIX, '')),
       query
     );
+    if (this.fullSetup && !query.decided) {
+      const isDecided = ({ id }: { id: string }) =>
+        (this.decisions.get(id.replace(CLAIM_PREFIX, ''))?.state ?? 'open') !== 'open';
+      list.claims.push(...fullClaims(sessions).filter((claim) => !isDecided(claim)));
+      list.total = list.claims.length;
+    }
+    return list;
   }
 
   async listFindings(query: CodingFilter) {
@@ -714,6 +728,7 @@ class SampleApi implements CodingApi {
       .map((key) => extensionRow(key, sessions))
       .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     if (this.manySkills) extensions.push(...moreSkills(query.from), ...moreServers(query.from));
+    if (this.fullSetup) extensions.push(...fullExtensions());
     extensions.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     return { extensions, session_count: sessions.length };
   }
@@ -722,7 +737,14 @@ class SampleApi implements CodingApi {
     const { extensions } = this.extensionsOf({ agent, project });
     const setup = await this.getCleanUp({ agent, project });
     const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
-    const list = sampleSkills(extensions, setup, sessions);
+    const own = this.fullSetup ? fullSkills() : [];
+    const names = new Set(own.map(({ name }) => name));
+    const list = sampleSkills(
+      extensions.filter(({ name }) => !names.has(name)),
+      setup,
+      sessions
+    );
+    list.skills.unshift(...own);
     const { tests } = await this.listSkillTests();
     return {
       ...list,

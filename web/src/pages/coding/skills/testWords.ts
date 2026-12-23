@@ -162,7 +162,7 @@ export function partsOf({ small, tasks }: Verdict): TaskPart[] {
     },
     {
       count: tasks.length - right - rescued - unopened,
-      text: 'still wrong',
+      text: 'wrong with it and without it',
     },
     { color: 'var(--err)', count: broke, text: 'wrong only with it' },
   ];

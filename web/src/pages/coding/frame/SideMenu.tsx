@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { Switch } from '../kit';
+import { problemsOf } from '../suggestions/kinds';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useCodingView } from '../view';
 import { PATHS } from '../words';
@@ -47,7 +48,7 @@ export function SideMenu() {
         <Section to={PATHS.evals} icon={FlaskConical}>
           Evals
         </Section>
-        <Section to={PATHS.suggestions} icon={Lightbulb} count={open.length}>
+        <Section to={PATHS.suggestions} icon={Lightbulb} count={problemsOf(open).length}>
           Suggestions
         </Section>
         <Section to={PATHS.cleanUp} icon={Eraser}>

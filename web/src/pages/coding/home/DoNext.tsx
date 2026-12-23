@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CodingActivity } from '../../../api/coding';
-import { Card, CardHead, LoadError, Planned, QUIET_ACTION, Sentence, Waiting } from '../kit';
-import { TypeAndPlace, Updating } from '../suggestions/parts';
-import { suggestionPath, useSuggestions } from '../suggestions/useSuggestions';
-import { modelName, PATHS, plainSentence } from '../words';
+import { Card, CardHead, LoadError, Planned, QUIET_ACTION, Waiting } from '../kit';
+import { placesOf, problemsOf } from '../suggestions/kinds';
+import { Updating } from '../suggestions/parts';
+import { useSuggestions } from '../suggestions/useSuggestions';
+import { modelName, PATHS } from '../words';
 
 const SHOWN = 4;
 /** The card is higher beside the chart of a wide window. */
@@ -28,28 +29,29 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
     );
   }
   if (findingsQuery.isPending || claimsQuery.isPending) return <Waiting className="h-[320px]" />;
+  const problems = problemsOf(open);
   return (
     <Card labelledBy="do-next">
       <CardHead id="do-next" title="Do next" note={outdated ? <Updating /> : null}>
-        {open.length > SHOWN ? (
+        {problems.length > SHOWN ? (
           <Link to={PATHS.suggestions} className={`-mr-2 ${QUIET_ACTION}`}>
-            All {open.length}
+            All {problems.length}
             <span className="sr-only"> suggestions</span>
           </Link>
         ) : null}
       </CardHead>
       <ul className="-mx-2 my-0 list-none divide-y divide-line p-0">
-        {open.slice(0, SHOWN_WIDE).map((suggestion, index) => (
+        {problems.slice(0, SHOWN_WIDE).map((problem, index) => (
           <li
-            key={suggestion.id}
+            key={problem.kind}
             className={index < SHOWN ? undefined : 'hidden min-[2160px]:block'}
           >
             <Row
-              to={suggestionPath(suggestion)}
-              label={`Open: ${plainSentence(suggestion.title)}`}
-              title={<Sentence>{suggestion.title}</Sentence>}
+              to={`${PATHS.suggestions}#${problem.suggestions[0].id}`}
+              label={`Open: ${problem.title}`}
+              title={problem.title}
             >
-              <TypeAndPlace suggestion={suggestion} />
+              <span className="block text-xs text-fg-3">{placesOf(problem)}</span>
             </Row>
           </li>
         ))}

@@ -2,7 +2,7 @@ import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/
 import { fullName } from '../projectLook';
 import { useCodingClaims, useCodingFindings } from '../queries';
 import { useAllTime } from '../view';
-import { findingPath, findingTitle, isOpen, PATHS, plural } from '../words';
+import { findingTitle, isOpen, plural } from '../words';
 
 /** One thing that a change is good for. */
 export interface Reason extends CodingSameChange {
@@ -34,11 +34,8 @@ export function placeOf(claim: CodingClaim): string {
   return project ? fullName(project) : WHOLE_SETUP;
 }
 
-/** The page of the one finding, or the place in the list for a suggestion without such a page. */
-export const suggestionPath = ({ id, reasons }: Suggestion) =>
-  reasons.length === 1 && reasons[0].finding
-    ? findingPath(reasons[0].finding.id)
-    : `${PATHS.suggestions}#${id}`;
+export const placeInSentence = (claim: CodingClaim) =>
+  projectOf(claim) ? placeOf(claim) : 'your whole setup';
 
 /** "12 skills and 1 MCP server" */
 export function extensionCounts(reasons: readonly Reason[]): string {

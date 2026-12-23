@@ -21,7 +21,7 @@ const NAMED = 3;
 
 /** The title of the page, and what every number on it is about. */
 export function TopBar({ place }: { place: Ref<HTMLDivElement> }) {
-  const { agent, period, setAgent, setPeriod } = useCodingView();
+  const { advanced, agent, period, setAgent, setPeriod } = useCodingView();
   const { pathname } = useLocation();
   const isHere = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   const agents = (useCodingFacets().data?.agents ?? []).map(({ value }) => value as CodingAgentId);
@@ -48,7 +48,7 @@ export function TopBar({ place }: { place: Ref<HTMLDivElement> }) {
               ]}
             />
           ) : null}
-          {ALL_TIME.some(isHere) ? (
+          {ALL_TIME.some(isHere) || (isHere(PATHS.skills) && !advanced) ? (
             <span className="text-xs text-fg-3">All time</span>
           ) : (
             <Segmented

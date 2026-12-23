@@ -2,8 +2,6 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Label, MAIN_ACTION } from '../kit';
 import { PATHS } from '../words';
-import { typeOf, TYPES, type SuggestionType } from './types';
-import { placeOf, type Suggestion } from './useSuggestions';
 
 /** Beside a title, where it moves nothing. It stays for as long as an agent works. */
 export function Updating() {
@@ -44,29 +42,6 @@ export function Change({ file, text }: { file: string; text: string }) {
         <span className="min-w-0">{text}</span>
       </div>
     </div>
-  );
-}
-
-/** The sign of what a suggestion is. */
-export function TypeIcon({ type }: { type: SuggestionType }) {
-  const { color, Icon } = TYPES[type];
-  return (
-    <span
-      aria-hidden="true"
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px]"
-      style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }}
-    >
-      <Icon className="h-3.5 w-3.5" />
-    </span>
-  );
-}
-
-/** What a suggestion is, and whether it is about one project or all that the agents share. */
-export function TypeAndPlace({ suggestion }: { suggestion: Suggestion }) {
-  return (
-    <span className="block text-xs text-fg-3">
-      {TYPES[typeOf(suggestion)].name} · <span>{placeOf(suggestion.claim)}</span>
-    </span>
   );
 }
 
