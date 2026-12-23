@@ -2265,7 +2265,7 @@ class CallClaimRequest(BaseModel):
     )
     pass_id: str | None = Field(
         None,
-        description="The pass of the executor. Only for a call that waits as an MCP task.",
+        description="The pass of the executor. Only for a call that waits as an MCP task. When such a claim\ngets the outcome of a write, the executor then says with completeCall and `undelivered`\nwhether its agent has it.\n",
         min_length=1,
     )
     wait_ms: int | None = Field(

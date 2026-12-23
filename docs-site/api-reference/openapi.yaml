@@ -9748,7 +9748,10 @@ components:
         pass_id:
           type: string
           minLength: 1
-          description: The pass of the executor. Only for a call that waits as an MCP task.
+          description: |
+            The pass of the executor. Only for a call that waits as an MCP task. When such a claim
+            gets the outcome of a write, the executor then says with completeCall and `undelivered`
+            whether its agent has it.
         wait_ms:
           type: integer
           minimum: 0

@@ -172,7 +172,7 @@ func Complete(
 			return err
 		}
 		if c.AnswerFollows && !undelivered && st.Effect == journal.StepEffectWrite {
-			if err := tx.KeepUnreadAnswer(ctx, &st, c.ClientCallID); err != nil {
+			if err := tx.KeepUnreadAnswer(ctx, &st, c.ClientCallID, *st.ExecutorID); err != nil {
 				return err
 			}
 		}

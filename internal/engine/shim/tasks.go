@@ -132,8 +132,9 @@ type taskState struct {
 	status, message string
 	updated         time.Time
 	result, err     json.RawMessage
-	// outcome is true when continua counts the outcome as one that the agent got.
-	outcome bool
+	// outcome is true when continua gave the outcome to this poll, and waits for the word that the agent
+	// has it. claimLost is true when continua has the outcome, and maybe gave it.
+	outcome, claimLost bool
 }
 
 // taskID returns the handle of a call: its run, its client_call_id, its step, and when it was made.
@@ -466,10 +467,13 @@ func (s *shim) pollTask(m *message, meta *requestMeta, t *task) (forward string)
 		return ""
 	}
 	if forward = t.upstreamTask(); forward != "" {
+		s.tellPolled(t, state) // the MCP server has the result
 		return forward
 	}
 	s.agent.answer(encodeLine(&response{JSONRPC: "2.0", ID: m.id, Result: t.fields(state)}), func(lost bool) {
-		if lost && state.outcome {
+		if !lost {
+			s.tellPolled(t, state)
+		} else if state.outcome {
 			// The next poll gets it again, and an equal call of any session.
 			s.recordEnd(t.key(), "that the agent did not get a result of "+s.cfg.Server, func(ctx context.Context) error {
 				return s.client.giveBack(ctx, t.step, t.clientCallID)
@@ -477,6 +481,18 @@ func (s *shim) pollTask(m *message, meta *requestMeta, t *task) (forward string)
 		}
 	})
 	return ""
+}
+
+// tellPolled tells continua in the background that the agent has the outcome of a poll. Until then an
+// equal write of another session of the agent waits, and gets it when this session ends without a
+// word (#907).
+func (s *shim) tellPolled(t *task, state *taskState) {
+	if !state.outcome && !state.claimLost {
+		return
+	}
+	s.inBackground("that the agent got a result of "+s.cfg.Server, func(ctx context.Context) error {
+		return s.client.delivered(ctx, t.step, t.clientCallID)
+	})
 }
 
 // key is the call key of the task, or an empty one when this shim does not know the call.
@@ -704,8 +720,8 @@ func withoutProgress(raw json.RawMessage, poll *requestMeta) json.RawMessage {
 }
 
 // endedTask returns the state of a task whose call this shim sent: what the MCP server answered. When
-// continua has that outcome, the claim says that the agent got it. Without this, the next equal call
-// gets the outcome again and does not run.
+// continua has that outcome, this poll claims it and then says that the agent got it. Without this, the
+// next equal call gets the outcome again and does not run.
 func (s *shim) endedTask(t *task, c *call) *taskState {
 	line, source := c.taskAnswer()
 	m := parseMessage(line)
@@ -730,7 +746,9 @@ func (s *shim) endedTask(t *task, c *call) *taskState {
 	defer t.mu.Unlock()
 	t.upstream = resultTask(state.result)
 	if c.isRecorded() {
-		if answer, err := s.claimTask(t); err == nil && answer != nil {
+		answer, err := s.claimTask(t)
+		state.claimLost = err != nil
+		if err == nil && answer != nil {
 			state.outcome = answer.givesOutcome()
 			if answer.EndedAt != nil {
 				state.updated = *answer.EndedAt

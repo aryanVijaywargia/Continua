@@ -741,11 +741,11 @@ func (t *Tx) DenyCall(ctx context.Context, st *Step, clientCallID, passID string
 	return t.DropUnreadAnswer(ctx, st, clientCallID)
 }
 
-// KeepUnreadAnswer records that the call got the outcome of the step, and that nobody
-// knows yet whether its agent did.
-func (t *Tx) KeepUnreadAnswer(ctx context.Context, st *Step, clientCallID string) error {
+// KeepUnreadAnswer records that the executor got the outcome of the step for the call, and that
+// nobody knows yet whether its agent did.
+func (t *Tx) KeepUnreadAnswer(ctx context.Context, st *Step, clientCallID, executorID string) error {
 	err := t.q.UpsertUnreadAnswer(ctx, enginesqlite.UpsertUnreadAnswerParams{
-		RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID,
+		RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID, ExecutorID: &executorID,
 	})
 	if err != nil {
 		return fmt.Errorf("keep the unread answer of call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
@@ -765,25 +765,56 @@ func (t *Tx) DropUnreadAnswer(ctx context.Context, st *Step, clientCallID string
 	return nil
 }
 
+// UnreadStep is a step whose recorded outcome an executor has, and maybe its agent does not.
+type UnreadStep struct {
+	Step
+	// HeldBy is that executor. The one of the step can be another, when an MCP task was polled.
+	HeldBy string
+}
+
 // UnreadSteps returns the steps of the run whose recorded outcome a call of the pass got
 // (KeepUnreadAnswer), in seq order.
-func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string) ([]Step, error) {
+func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string) ([]UnreadStep, error) {
 	rows, err := r.q.ListUnreadSteps(ctx, enginesqlite.ListUnreadStepsParams{RunID: runID, PassID: &passID})
 	if err != nil {
 		return nil, fmt.Errorf("list the unread answers of pass %q in run %s: %w", passID, runID, err)
 	}
-	return stepsFromRows(rows)
+	steps := make([]UnreadStep, len(rows))
+	for i := range rows {
+		if steps[i], err = unreadFromRow(&rows[i].EngineStep, rows[i].ExecutorID); err != nil {
+			return nil, err
+		}
+	}
+	return steps, nil
+}
+
+// unreadFromRow makes an UnreadStep. A row of a version before #907 has no executor of its own.
+func unreadFromRow(row *enginesqlite.EngineStep, executorID *string) (UnreadStep, error) {
+	st, err := stepFromRow(row)
+	if err != nil {
+		return UnreadStep{}, err
+	}
+	if executorID == nil {
+		executorID = st.ExecutorID
+	}
+	return UnreadStep{Step: st, HeldBy: *executorID}, nil
 }
 
 // UnreadStepsOfOtherRuns is UnreadSteps for the other runs, those of other projects too.
-func (r reader) UnreadStepsOfOtherRuns(ctx context.Context, runID uuid.UUID, passID string) ([]Step, error) {
+func (r reader) UnreadStepsOfOtherRuns(ctx context.Context, runID uuid.UUID, passID string) ([]UnreadStep, error) {
 	rows, err := r.q.ListUnreadStepsOfOtherRuns(ctx, enginesqlite.ListUnreadStepsOfOtherRunsParams{
 		RunID: runID, PassID: &passID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list the unread answers of pass %q outside of run %s: %w", passID, runID, err)
 	}
-	return stepsFromRows(rows)
+	steps := make([]UnreadStep, len(rows))
+	for i := range rows {
+		if steps[i], err = unreadFromRow(&rows[i].EngineStep, rows[i].ExecutorID); err != nil {
+			return nil, err
+		}
+	}
+	return steps, nil
 }
 
 // WithdrawCall records that the call of the executor is withdrawn. It changes nothing for an

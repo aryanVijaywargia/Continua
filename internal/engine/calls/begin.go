@@ -678,19 +678,19 @@ func (b *beginning) inOtherRuns(ctx context.Context) error {
 		}
 		if lookup, found, err := b.lookupIn(ctx, &run); err != nil {
 			return err
-		} else if !found || !b.call.is(st, lookup.ArgsHash) {
+		} else if !found || !b.call.is(&st.Step, lookup.ArgsHash) {
 			continue
 		}
 		if waits, lost, err := b.unreadStep(st); err != nil {
 			return err
 		} else if waits {
-			return unreadError{executorID: *st.ExecutorID}
+			return unreadError{executorID: st.HeldBy}
 		} else if lost {
 			b.moved = &run
-			if err := b.tx.DenyCall(ctx, st, *st.ClientCallID, *st.PassID); err != nil {
+			if err := b.tx.DenyCall(ctx, &st.Step, *st.ClientCallID, *st.PassID); err != nil {
 				return err
 			}
-			return b.tx.DropUnreadAnswer(ctx, st, *st.ClientCallID)
+			return b.tx.DropUnreadAnswer(ctx, &st.Step, *st.ClientCallID)
 		}
 	}
 	runs, err := b.otherRunsOfCall(ctx)
@@ -789,7 +789,7 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 	}
 	for i := range steps {
 		st := &steps[i]
-		if !b.sameCall(st) {
+		if !b.sameCall(&st.Step) {
 			continue
 		}
 		waits, lost, err := b.unreadStep(st)
@@ -797,9 +797,9 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 		case err != nil:
 			return Answer{}, false, err
 		case waits:
-			return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+			return Answer{}, false, unreadError{executorID: st.HeldBy}
 		case lost:
-			a, err := b.resume(ctx, st)
+			a, err := b.resume(ctx, &st.Step)
 			b.repeats(&a)
 			return a, true, err
 		}
@@ -810,11 +810,11 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 // unreadStep reports whether the call waits for the session that has the recorded outcome of the
 // equal step, or gets the outcome because that session is lost. Neither is true for one of the own
 // session: a session answers its calls itself, so it knows what became of an equal one.
-func (b *beginning) unreadStep(st *journal.Step) (waits, lost bool, err error) {
-	if equal(st.ExecutorID, &b.call.ExecutorID) {
+func (b *beginning) unreadStep(st *journal.UnreadStep) (waits, lost bool, err error) {
+	if st.HeldBy == b.call.ExecutorID {
 		return false, false, nil
 	}
-	gone, err := b.gone(*st.ExecutorID)
+	gone, err := b.gone(st.HeldBy)
 	lost = gone && b.lost
 	return err == nil && !lost, lost, err
 }

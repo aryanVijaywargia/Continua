@@ -4936,7 +4936,10 @@ export interface components {
             client_call_id: string;
             /** @description The attached executor of the caller, which runs the call after an approval */
             executor_id: string;
-            /** @description The pass of the executor. Only for a call that waits as an MCP task. */
+            /** @description The pass of the executor. Only for a call that waits as an MCP task. When such a claim
+             *     gets the outcome of a write, the executor then says with completeCall and `undelivered`
+             *     whether its agent has it.
+             *      */
             pass_id?: string;
             /**
              * @description How long to wait for a decision, in milliseconds

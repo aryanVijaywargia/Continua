@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -85,6 +86,93 @@ func TestATaskIsPolledFromAnotherShim(t *testing.T) {
 		assert.JSONEq(t, `"merged"`, string(polled.Value))
 	}
 	assert.Equal(t, int64(1), f.step(t, f.project, &held).Attempt)
+}
+
+// The session of a poll that got the outcome ends before its agent has that (#907). The next equal write
+// of the agent gets the outcome, and does not run. The poll can come from another session than the one
+// that made the call or ran it, and the handle is still good.
+func TestAPolledOutcomeThatTheAgentDidNotGet(t *testing.T) {
+	t.Parallel()
+	undelivered, delivered, failed := true, false, "merged, and then failed"
+	// runs polls the approved call of the session, which ends with c.
+	runs := func(t *testing.T, one *connection, c calls.Completion) (*calls.Call, calls.Answer) {
+		t.Helper()
+		call, held := one.call(`{"pr": 1}`, nil)
+		approve(t, one.f, &held)
+		one.requirePoll(call, &held, calls.ActionExecute)
+		c.Undelivered = &undelivered
+		one.end(call, &held, c)
+		return call, held
+	}
+	for name, tt := range map[string]struct {
+		outcome func(t *testing.T, one *connection) (*calls.Call, calls.Answer)
+		want    calls.Action
+	}{
+		"a result that the user supplies": {func(t *testing.T, one *connection) (*calls.Call, calls.Answer) {
+			t.Helper()
+			dies := one.f.shimOf(t, "dies")
+			dies.pass = one.pass
+			call, held := dies.call(`{"pr": 1}`, nil)
+			approve(t, one.f, &held)
+			dies.requirePoll(call, &held, calls.ActionExecute)
+			dies.die()
+			time.Sleep(time.Second)
+			call, held = one.call(`{"pr": 1}`, nil)
+			require.Equal(t, journal.GateKindInDoubt, held.Gate.Kind)
+			one.f.decide(t, &held, gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`"merged"`)})
+			return call, held
+		}, calls.ActionReplay},
+		"the result of the call": {func(t *testing.T, one *connection) (*calls.Call, calls.Answer) {
+			t.Helper()
+			return runs(t, one, calls.Completion{Result: json.RawMessage(`"merged"`)})
+		}, calls.ActionReplay},
+		"the error of the call": {func(t *testing.T, one *connection) (*calls.Call, calls.Answer) {
+			t.Helper()
+			return runs(t, one, calls.Completion{Error: &failed})
+		}, calls.ActionDeny},
+	} {
+		for _, then := range []string{"the agent has it", "the session ends", "the session ends, and another poll gets it"} {
+			for _, byOther := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, %s, polled by another session %t", name, then, byOther), func(t *testing.T) {
+					t.Parallel()
+					synctest.Test(t, func(t *testing.T) {
+						f := newFixture(t, shortGrace)
+						f.usePolicy(t, mergePolicy(askPolicy))
+						time.Sleep(time.Second)
+						session := func(id string) *connection {
+							c := f.shimOf(t, id)
+							c.pass = "agent"
+							return c
+						}
+						one, next := session("one"), session("next")
+						polls := one
+						if byOther {
+							polls = session("polls")
+						}
+						call, held := tt.outcome(t, one)
+						polls.requirePoll(call, &held, tt.want)
+						if then == "the agent has it" {
+							polls.end(call, &held, calls.Completion{Undelivered: &delivered})
+						}
+						polls.die()
+						time.Sleep(time.Second)
+						if strings.HasSuffix(then, "another poll gets it") {
+							next.requirePoll(call, &held, tt.want)
+							next.end(call, &held, calls.Completion{Undelivered: &delivered})
+						}
+						_, again := next.call(`{"pr": 1}`, nil)
+						if then == "the session ends" {
+							assert.Equal(t, tt.want, again.Action)
+							assert.Equal(t, held.Step.Seq, again.Step.Seq)
+						} else {
+							assert.Equal(t, calls.ActionWait, again.Action, "a new write")
+						}
+						synctest.Wait()
+					})
+				})
+			}
+		}
+	}
 }
 
 // Many polls at the same time get one approval once.
@@ -473,6 +561,10 @@ func randomPolls(t *testing.T, fixtureOf func(t *testing.T) *fixture) {
 					log = append(log, fmt.Sprintf("%s polls %s: %s %s %v", c.id, h.ClientCallID, polled.Action, polled.Reason, err))
 					check(err == nil || errors.Is(err, calls.ErrCallRunning) || errors.Is(err, calls.ErrWithdrawn), "poll: %v", err)
 					if err != nil || polled.Action != calls.ActionExecute {
+						if polled.Action == calls.ActionReplay {
+							undelivered := random.IntN(3) == 0
+							c.end(h.Call, &h.answer, calls.Completion{Undelivered: &undelivered})
+						}
 						continue
 					}
 					check(h.claimer == nil || h.claimer == c, "%s and %s get %s", c.id, fmt.Sprint(h.claimer), h.ClientCallID)

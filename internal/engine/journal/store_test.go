@@ -195,6 +195,7 @@ func TestOldRunsIgnoreNoArgumentsOfMCPCalls(t *testing.T) {
 	f := newFixture(t)
 	old := f.createRun(t, func(*journal.Run) {})
 	for _, statement := range []string{
+		`ALTER TABLE engine_unread_answers DROP COLUMN executor_id`,
 		`ALTER TABLE engine_runs DROP COLUMN mcp_ignore_args`,
 		`UPDATE schema_versions SET version = 13 WHERE component = 'engine'`,
 	} {
@@ -555,6 +556,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 			_, query, found := strings.Cut(source.String(), "-- name: "+tt.query+"\n")
 			require.True(t, found)
 			query, _, _ = strings.Cut(query, ";\n")
+			query = strings.ReplaceAll(query, "sqlc.embed(engine_steps)", "engine_steps.*")
 			arg := regexp.MustCompile(`sqlc\.n?arg\(\w+\)`)
 			args := make([]any, len(arg.FindAllString(query, -1)))
 			rows, err := f.db.ReadDB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+arg.ReplaceAllString(query, "?"), args...)

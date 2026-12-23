@@ -1530,7 +1530,9 @@ type CallClaimRequest struct {
 	// ExecutorId The attached executor of the caller, which runs the call after an approval
 	ExecutorId string `json:"executor_id"`
 
-	// PassId The pass of the executor. Only for a call that waits as an MCP task.
+	// PassId The pass of the executor. Only for a call that waits as an MCP task. When such a claim
+	// gets the outcome of a write, the executor then says with completeCall and `undelivered`
+	// whether its agent has it.
 	PassId *string `json:"pass_id,omitempty"`
 
 	// WaitMs How long to wait for a decision, in milliseconds
