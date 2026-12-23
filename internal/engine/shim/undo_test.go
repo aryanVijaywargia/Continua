@@ -144,7 +144,7 @@ func TestAnUndoThatIsNotSent(t *testing.T) {
 	assert.Empty(t, f.sent("complete"))
 }
 
-// After an outcome that nobody knows, the MCP server gets time before the next attempt. When it is
+// After an attempt without an answer, the MCP server gets time before the next attempt. When it is
 // gone, there is none.
 func TestTheNextUndoAfterALostOne(t *testing.T) {
 	t.Parallel()
@@ -152,16 +152,22 @@ func TestTheNextUndoAfterALostOne(t *testing.T) {
 	server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
 		if m.method == methodToolsCall {
 			times = append(times, time.Now())
-			w.WriteHeader(http.StatusServiceUnavailable)
+			status := http.StatusServiceUnavailable
+			if len(times) == 2 {
+				status = http.StatusTooManyRequests
+			}
+			w.WriteHeader(status)
 			return
 		}
 		answerJSON(w, m, `{}`)
 	}, nil)
-	f := withUndo(t, "u1", "u2")
+	f := withUndo(t, "u1", "u2", "u3")
 	s := startShim(t, f, server.URL)
 	s.initialize()
 	requireSent[contract.CallCompleteRequest](t, f, "complete", 2)
+	requireSent[contract.CallAbandonRequest](t, f, "abandon", 1)
 	assert.GreaterOrEqual(t, times[1].Sub(times[0]), lostDelay)
+	assert.GreaterOrEqual(t, times[2].Sub(times[1]), 2*lostDelay)
 }
 
 // When the agent ends while a compensation runs, the shim waits for its result and records it.

@@ -98,14 +98,15 @@ func Complete(
 				return lookup
 			}
 		}
-		if err != nil {
+		before := errors.Is(err, ErrNotHeld) && plans.WasAttempt(&held, c.ClientCallID)
+		if err != nil && !before {
 			return err
 		}
 		st = held
 		if st.Kind == journal.StepKindUndo {
 			st, err = plans.Finish(ctx, tx, &run, &held, &plans.End{
 				Output: output, IsError: c.IsError, Error: c.Error, OutcomeUnknown: c.OutcomeUnknown,
-			})
+			}, before)
 			return err
 		}
 		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
@@ -331,7 +332,7 @@ func heldStep(
 		return journal.Run{}, journal.Step{}, err
 	}
 	if st.ClientCallID == nil || *st.ClientCallID != clientCallID {
-		return journal.Run{}, st, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
+		return run, st, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
 	}
 	return run, st, nil
 }

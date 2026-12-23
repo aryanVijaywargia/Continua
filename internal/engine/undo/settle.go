@@ -124,25 +124,26 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 	return nil
 }
 
-// endByHand ends a compensation that the user settled. One that waited did not run. One in doubt
-// ran when the user says that the step is undone. One that failed stays failed.
+// endByHand ends a compensation that the user settled. One that may have run did so when the user
+// says that the step is undone. One that waits for its first attempt did not run. One that failed
+// stays failed.
 func endByHand(ctx context.Context, tx *journal.Tx, runID uuid.UUID, compensation *journal.Step, outcome Outcome) error {
 	now := tx.Now()
 	c := *compensation
+	mayHaveRun := c.Status == journal.StepStatusInDoubt || c.Status == journal.StepStatusPending && c.RanAt != nil
 	switch {
-	case c.Status == journal.StepStatusPending:
-		c.Status = journal.StepStatusAbandoned
-	case c.Status == journal.StepStatusInDoubt && outcome == OutcomeDone:
+	case mayHaveRun && outcome == OutcomeDone:
 		c.Status = journal.StepStatusCompleted
-	case c.Status == journal.StepStatusInDoubt:
+	case mayHaveRun:
 		message := leftOpen
 		c.Status, c.Error = journal.StepStatusFailed, &message
+	case c.Status == journal.StepStatusPending:
+		c.Status = journal.StepStatusAbandoned
 	default:
 		return nil
 	}
 	c.EndedAt = &now
-	inDoubt := compensation.Status == journal.StepStatusInDoubt
-	if _, err := tx.UpdateStep(ctx, &c); err != nil || !inDoubt {
+	if _, err := tx.UpdateStep(ctx, &c); err != nil || !mayHaveRun {
 		return err
 	}
 	if err := cancelGate(ctx, tx, &c); err != nil {

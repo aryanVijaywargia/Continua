@@ -210,23 +210,6 @@ func (s *Store) CompensationRuns(ctx context.Context, executorID string) ([]uuid
 	return read(ctx, s, nil, func(r reader) ([]uuid.UUID, error) { return r.CompensationRuns(ctx, executorID) })
 }
 
-// SealUpstreams replaces each upstream hash that an older continua stored as it came by what seal
-// makes of it. It returns how many there were.
-func (t *Tx) SealUpstreams(ctx context.Context, seal func(hash string) string) (int, error) {
-	rows, err := t.q.ListPlainUpstreams(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("list the upstream hashes: %w", err)
-	}
-	for i := range rows {
-		sealed := seal(*rows[i].UpstreamSha256)
-		err := t.q.SetUpstreamHash(ctx, enginesqlite.SetUpstreamHashParams{ExecutorID: rows[i].ExecutorID, UpstreamSha256: &sealed})
-		if err != nil {
-			return 0, fmt.Errorf("seal the upstream hash of executor %q: %w", rows[i].ExecutorID, err)
-		}
-	}
-	return len(rows), nil
-}
-
 // Executors returns the executors with these ids, in no order. An unknown id has none.
 func (s *Store) Executors(ctx context.Context, ids []string) ([]Executor, error) {
 	if len(ids) == 0 {

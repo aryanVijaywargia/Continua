@@ -33,8 +33,8 @@ const (
 	// compensationTimeout is how long the answer of the MCP server to a compensation can take
 	// before its outcome counts as unknown. An answer that comes later still counts.
 	compensationTimeout = 10 * time.Minute
-	// lostDelay is the time before the next compensation after one with an unknown outcome. It
-	// doubles with each such outcome in a row.
+	// lostDelay is the time before the next compensation after one without an answer. It doubles
+	// with each such one in a row.
 	lostDelay = time.Second
 	// idempotencyKeyMeta is the _meta field of a compensation with its idempotency key.
 	idempotencyKeyMeta = "continua/idempotencyKey"
@@ -68,8 +68,8 @@ type undoEnd struct {
 	notSent *contract.CallAbandonRequest
 }
 
-// known reports whether the outcome is known.
-func (e undoEnd) known() bool { return e.notSent != nil || e.OutcomeUnknown == nil }
+// answered reports whether the MCP server gave an outcome.
+func (e undoEnd) answered() bool { return e.notSent == nil && e.OutcomeUnknown == nil }
 
 // undoWork is the contract's ExecutorWork.
 type undoWork struct {
@@ -272,9 +272,9 @@ func (s *shim) nextUndo() (*undoWork, error) {
 	return &work, nil
 }
 
-// compensate runs one compensation, and returns when continua has its outcome. known is false when
-// nobody knows the outcome.
-func (s *shim) compensate(work *undoWork) (known bool) {
+// compensate runs one compensation, and returns when continua has its outcome. answered is false
+// when the MCP server gave none.
+func (s *shim) compensate(work *undoWork) (answered bool) {
 	s.answers.add()
 	c := s.undos.add(work)
 	if s.attached.Err() != nil {
@@ -290,7 +290,7 @@ func (s *shim) compensate(work *undoWork) (known bool) {
 		s.answers.done()
 		s.recordUndo(c, end)
 		s.records.done()
-		return end.known()
+		return end.answered()
 	case <-timeout.C:
 	case <-s.ctx.Done():
 		s.answers.done()
@@ -301,7 +301,7 @@ func (s *shim) compensate(work *undoWork) (known bool) {
 		defer s.answers.done()
 		select {
 		case end := <-c.ended:
-			if end.known() {
+			if end.answered() || end.notSent != nil {
 				s.recordUndo(c, end)
 			}
 		case <-s.attached.Done(): // the shim waits no longer for it

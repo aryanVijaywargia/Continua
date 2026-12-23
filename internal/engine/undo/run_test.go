@@ -272,17 +272,86 @@ func TestALateResultOfACompensation(t *testing.T) {
 	}
 }
 
+// A success of an earlier attempt counts too, but not while the last one runs.
+func TestALateResultOfAnEarlierAttempt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.write(t, "merge")
+	f.start(t, from(1), false)
+	first := f.poll(t, "shim")
+	f.finish(t, first, lost)
+	f.settled(t, 1, undo.OutcomeRetry)
+	second := f.poll(t, "shim")
+	late := func(c calls.Completion) error { //nolint:gocritic // a test helper
+		c.ClientCallID = *first.Step.ClientCallID
+		_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, first.Step.Seq, &c)
+		return err
+	}
+	require.ErrorIs(t, late(undone), calls.ErrNotHeld)
+	f.finish(t, second, lost)
+	require.NoError(t, late(calls.Completion{Error: ptr("it failed")}))
+	assertStates(t, f.current(t), "1:in_doubt")
+	gate := *f.current(t).Items[0].Gate
+	require.NoError(t, late(undone))
+	assertStates(t, f.current(t), "1:done")
+	assert.Equal(t, journal.GateStatusCancelled, f.gate(t, gate).Status)
+}
+
+// A late failure of an attempt that continua went on without says that this one had no effect.
+func TestALateFailureOfACompensation(t *testing.T) {
+	t.Parallel()
+	for name, late := range map[string]func(t *testing.T, f *fixture, work *undo.Work){
+		"an error": func(t *testing.T, f *fixture, work *undo.Work) {
+			f.finish(t, work, calls.Completion{Error: ptr("no such tool")})
+		},
+		"not sent": abandonCompensation,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.write(t, "merge")
+			f.start(t, from(1), false)
+			die := f.attach(t, shim("second", "github", "/work", "a"))
+			work := f.poll(t, "second")
+			die()
+			f.settled(t, 1, undo.OutcomeRetry)
+			late(t, f, work)
+			assertStates(t, f.current(t), "1:queued")
+			abandonCompensation(t, f, f.poll(t, "shim"))
+			assertStates(t, f.current(t), "1:failed")
+		})
+	}
+}
+
+// A skip of a compensation that waits for another attempt ends its span.
+func TestASkipBetweenTwoAttempts(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.write(t, "deploy")
+	f.start(t, from(1), false)
+	work := f.poll(t, "shim")
+	f.finish(t, work, lost)
+	assertStates(t, f.current(t), "1:queued")
+	assertStates(t, f.settled(t, 1, undo.OutcomeSkipped), "1:skipped")
+	status, ended, _ := f.span(t, &work.Step)
+	assert.Equal(t, []any{"failed", true}, []any{status, ended})
+}
+
+// abandonCompensation says twice that the compensation was not sent: the same request again
+// changes nothing.
+func abandonCompensation(t *testing.T, f *fixture, work *undo.Work) {
+	t.Helper()
+	for range 2 {
+		_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, work.Step.Seq, *work.Step.ClientCallID, ptr("No route."))
+		require.NoError(t, err)
+	}
+}
+
 // A compensation that did not reach its MCP server did not run. When an earlier attempt may have,
 // that is still open.
 func TestACompensationThatWasNotSent(t *testing.T) {
 	t.Parallel()
-	notSent := func(t *testing.T, f *fixture, work *undo.Work) {
-		t.Helper()
-		for range 2 { // the same request again changes nothing
-			_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, work.Step.Seq, *work.Step.ClientCallID, ptr("No route."))
-			require.NoError(t, err)
-		}
-	}
+	notSent := abandonCompensation
 	t.Run("the first attempt", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

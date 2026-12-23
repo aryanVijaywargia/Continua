@@ -2233,8 +2233,8 @@ type ExecutorRegisterRequest struct {
 }
 
 // ExecutorWork One compensation to run upstream. The executor reports its result with
-// completeCall on `run_id` and `seq`, with this `client_call_id`, and with
-// `project_id` as the project of that request.
+// completeCall, or that it did not go upstream with abandonCall, on `run_id` and `seq`,
+// with this `client_call_id`, and with `project_id` as the project of that request.
 type ExecutorWork struct {
 	// Args The compensator's arguments (any valid JSON)
 	Args interface{} `json:"args"`

@@ -931,6 +931,9 @@ export interface paths {
          *     `pending`. The server records it also when the run has ended, except for a read
          *     whose executor was gone then: that step is `failed` and stays so.
          *
+         *     A success of a compensation counts also after it waits for another attempt, or after the
+         *     user rejected or skipped it: the step is undone, and the compensation does not run again.
+         *
          *     A result over 8 MiB does not fail the call. The step completes, and the journal
          *     keeps the start of the result in its place: `output.truncated` is true. The
          *     server reads at most 64 MiB, and a result has at most 9,999 levels of nesting. It
@@ -970,8 +973,10 @@ export interface paths {
          *     `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
          *     `409 call_not_held`.
          *
-         *     A compensation that did not go upstream becomes `failed`. When an earlier attempt of it
-         *     may have run, it runs again if its undo is idempotent, or becomes `in_doubt`.
+         *     A compensation that did not go upstream becomes `failed`, never `abandoned`. When an
+         *     earlier attempt of it may have run, it becomes `pending` again if its undo is idempotent,
+         *     up to 3 attempts, or `in_doubt`. For one that has its outcome, or that the user settled,
+         *     the request returns the step as it is.
          *
          */
         post: operations["abandonCall"];
@@ -1135,7 +1140,8 @@ export interface paths {
          * Tick, skip or retry one item of an undo plan
          * @description Records that the user did a compensation by hand, skips the item, or runs a
          *     failed compensation again, so the rest of the plan can go on. `seq` is the
-         *     original step. The same request again changes nothing.
+         *     original step. The same request again changes nothing. When a skipped compensation
+         *     turns out to have run, its item becomes `done`.
          *
          *     A compensation that runs now answers `409` with code `undo_running`, and so does `done`
          *     for a step that itself runs. An item that the
@@ -1420,7 +1426,8 @@ export interface paths {
          *     those of the executor that the run used for that server. An executor of kind `sdk` gets
          *     the compensations of its own run, with the server `sdk`.
          *
-         *     The executor reports the end with completeCall, and asks again only then. While it has a
+         *     The executor reports the end with completeCall, or with abandonCall when the compensation
+         *     did not go upstream, and asks again only then. While it has a
          *     compensation that did not end, each poll returns the same one, with the same
          *     `client_call_id`: the answer before can be lost.
          *
@@ -5067,8 +5074,8 @@ export interface components {
             wait_ms: number;
         };
         /** @description One compensation to run upstream. The executor reports its result with
-         *     completeCall on `run_id` and `seq`, with this `client_call_id`, and with
-         *     `project_id` as the project of that request.
+         *     completeCall, or that it did not go upstream with abandonCall, on `run_id` and `seq`,
+         *     with this `client_call_id`, and with `project_id` as the project of that request.
          *      */
         ExecutorWork: {
             /** Format: uuid */
@@ -7224,7 +7231,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The step, `abandoned` or `in_doubt` */
+            /** @description The step, `abandoned` or `in_doubt`, or a compensation */
             200: {
                 headers: {
                     [name: string]: unknown;

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -104,6 +105,17 @@ func take(ctx context.Context, engine *supervisor.Supervisor, executor *journal.
 	return work, err
 }
 
+// callIDs is the start of the call id of each attempt of the compensation.
+func callIDs(st *journal.Step) string {
+	return "undo:" + st.RunID.String() + ":" + strconv.FormatInt(st.Seq, 10) + ":"
+}
+
+// WasAttempt reports whether the call id is of an attempt of the compensation st before the last.
+// While the last one runs, nothing of one before it counts.
+func WasAttempt(st *journal.Step, clientCallID string) bool {
+	return st.Kind == journal.StepKindUndo && st.Status != journal.StepStatusRunning && strings.HasPrefix(clientCallID, callIDs(st))
+}
+
 // takeOf starts the compensation of the first item that the plan of the run waits for, when the
 // executor can run it.
 func takeOf(ctx context.Context, tx *journal.Tx, runID uuid.UUID, executor *journal.Executor, servers []string) (*Work, error) {
@@ -128,7 +140,7 @@ func takeOf(ctx context.Context, tx *journal.Tx, runID uuid.UUID, executor *jour
 		return nil, nil
 	}
 	st := item.Compensation
-	now, call := tx.Now(), uuid.NewString()
+	now, call := tx.Now(), callIDs(st)+uuid.NewString()
 	st.Status, st.Attempt, st.StartedAt = journal.StepStatusRunning, st.Attempt+1, &now
 	st.ClientCallID, st.ExecutorID, st.GateID = &call, &executor.ID, nil
 	if *st, err = tx.UpdateStep(ctx, st); err != nil {
@@ -163,11 +175,15 @@ type End struct {
 	OutcomeUnknown bool
 }
 
-// Finish records the end of the last attempt of the compensation st. An End without an output and
-// an error, and one for a compensation that completed already, changes nothing. A late one settles a
-// compensation in doubt. When the user, or continua, went on without it, only a success still
-// counts: the step is undone, so the compensation does not run again.
-func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step, end *End) (journal.Step, error) {
+// Finish records the end of an attempt of the compensation st: of the last one, or, with before, of
+// one before it, of which only a success counts. An End without an output and an error, and one for
+// a compensation that completed already, changes nothing. A late one settles a compensation in
+// doubt. When the user, or continua, went on without it, only a success still settles the item: the
+// step is undone, so the compensation does not run again.
+func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step, end *End, before bool) (journal.Step, error) {
+	if before && (end.Output == nil || end.IsError) {
+		return *st, nil
+	}
 	switch st.Status {
 	case journal.StepStatusRunning, journal.StepStatusInDoubt:
 		if end.Output == nil && end.Error == nil {
@@ -175,7 +191,10 @@ func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.S
 		}
 	case journal.StepStatusPending, journal.StepStatusFailed, journal.StepStatusAbandoned:
 		if end.Output == nil || end.IsError {
-			return *st, nil
+			if end.OutcomeUnknown || end.Output == nil && end.Error == nil || !lastAttemptOpen(st) {
+				return *st, nil
+			}
+			return dropAttempt(ctx, tx, st)
 		}
 		if err := dropSkip(ctx, tx, st); err != nil {
 			return *st, err
@@ -235,16 +254,20 @@ const notSentAgain = "Nobody knows whether an earlier attempt of this undo ran. 
 // failure, unless an earlier attempt may have run: then the outcome is still unknown. The same
 // request again changes nothing. reason is why it did not, or nil.
 func NotSent(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step, reason *string) (journal.Step, error) {
-	if st.Status != journal.StepStatusRunning && (st.Status != journal.StepStatusInDoubt || st.Error != nil) {
-		return *st, nil
+	if !lastAttemptOpen(st) || st.Status == journal.StepStatusInDoubt && st.Error != nil {
+		return *st, nil // known already, or the executor said before that it was sent
+	}
+	switch st.Status {
+	case journal.StepStatusRunning, journal.StepStatusInDoubt:
+	default: // the user, or continua, went on without it
+		return dropAttempt(ctx, tx, st)
 	}
 	st.DropAttempt()
 	if st.RanAt != nil {
 		message := notSentAgain
 		st.Error = &message
 		if st.Status == journal.StepStatusInDoubt {
-			updated, err := tx.UpdateStep(ctx, st)
-			return updated, err
+			return tx.UpdateStep(ctx, st)
 		}
 		err := tx.LoseCompensation(ctx, st)
 		return *st, err
@@ -259,6 +282,17 @@ func NotSent(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 	}
 	st.Status, st.Error, st.EndedAt = journal.StepStatusFailed, &message, &now
 	return settled(ctx, tx, run, &original, st, journal.UndoStateFailed, journal.SpanPayload{})
+}
+
+// lastAttemptOpen reports whether nobody knows how the last attempt of the compensation ended.
+func lastAttemptOpen(st *journal.Step) bool {
+	return st.RanAt != nil && st.StartedAt != nil && st.RanAt.Equal(*st.StartedAt)
+}
+
+// dropAttempt records that the last attempt had no effect, and leaves the compensation as it is.
+func dropAttempt(ctx context.Context, tx *journal.Tx, st *journal.Step) (journal.Step, error) {
+	st.DropAttempt()
+	return tx.UpdateStep(ctx, st)
 }
 
 // settled stores a compensation that ended, and what that makes of the undo of its step.
