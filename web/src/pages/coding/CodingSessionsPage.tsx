@@ -27,7 +27,7 @@ import { useCodingView } from './view';
 import { FACT_FILTERS, modelName, plural, serverName } from './words';
 
 /** From here, a session fits beside the list. */
-const TWO_COLUMNS = '(min-width: 1500px)';
+const TWO_COLUMNS = '(min-width: 1800px)';
 
 /** All sessions, with a search in everything that was said and done in them. */
 export function CodingSessionsPage() {
@@ -208,7 +208,7 @@ export function CodingSessionsPage() {
           ) : null}
         </Card>
       ) : (
-        <div className="grid items-start gap-3 min-[1500px]:grid-cols-[minmax(0,1fr)_minmax(480px,34%)]">
+        <div className="grid items-start gap-3 min-[1800px]:grid-cols-[minmax(0,1fr)_minmax(480px,34%)]">
           <Card className="!pb-1.5 !pt-1">
             <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
               <SessionList

@@ -36,7 +36,7 @@ import { chipOfAll, chipOfNow, useSkillTests } from './testWords';
 import { useEver } from './useEver';
 import { allUsesIn, slotsOf, usesIn } from './uses';
 
-const TWO_COLUMNS = '(min-width: 1500px)';
+const TWO_COLUMNS = '(min-width: 1800px)';
 const NOT_IN: Record<Exclude<Period, 'all'>, string> = {
   today: ' today',
   '7d': ' in the last 7 days',
@@ -153,7 +153,7 @@ export function SkillsPage() {
                 title="How often your skills were opened"
                 note={`per ${slots.step}`}
               />
-              <div className="flex flex-1 flex-col gap-x-7 gap-y-4 min-[1600px]:grid min-[1600px]:grid-cols-[minmax(0,1fr)_260px]">
+              <div className="flex flex-1 flex-col gap-x-7 gap-y-4 min-[1920px]:grid min-[1920px]:grid-cols-[minmax(0,1fr)_260px]">
                 <StackedChart
                   label="Uses of skills over time"
                   least={1}
@@ -174,7 +174,7 @@ export function SkillsPage() {
                   slots={slots.slots}
                   write={(value) => value.toLocaleString('en-US')}
                 />
-                <div className="hidden min-[1600px]:block">
+                <div className="hidden min-[1920px]:block">
                   <RankedBars
                     parts={used.slice(0, 7).map((skill) => ({
                       id: skill.name,
@@ -190,7 +190,7 @@ export function SkillsPage() {
               </div>
             </Card>
           ) : null}
-          <div className="grid items-start gap-3 min-[1500px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
+          <div className="grid items-start gap-3 min-[1800px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
             <div className={STACK}>
               <Card labelledBy="in-use" className="!pb-1.5">
                 <CardHead id="in-use" title="In use" note={periodTitle(period)}>

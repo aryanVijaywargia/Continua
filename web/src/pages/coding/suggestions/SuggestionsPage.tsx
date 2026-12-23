@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type { CodingDecisionRequest, CodingFinding } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { zoomOf } from '../../../utils/zoomOf';
 import {
   Bar,
   Card,
@@ -31,9 +32,9 @@ import { typeOf, TYPES, type SuggestionType } from './types';
 import { useDecidedClaims, useSuggestions, type Suggestion } from './useSuggestions';
 
 /** From this width on, the open suggestion stands beside the list. */
-const WIDE = '(min-width: 1181px)';
+const WIDE = '(min-width: 1417px)';
 const LIST_AND_ONE =
-  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(280px,1fr)_minmax(0,1.6fr)]';
+  'grid items-start gap-3 min-[1417px]:grid-cols-[minmax(280px,1fr)_minmax(0,1.6fr)]';
 /** For what is scrolled to, below the bar. */
 const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
 
@@ -181,7 +182,7 @@ function showInList(row: HTMLElement | null) {
   const { bottom, top } = card.getBoundingClientRect();
   const place = row.getBoundingClientRect();
   if (place.top < top || place.bottom > bottom) {
-    card.scrollTop += place.top - top - (card.clientHeight - place.height) / 2;
+    card.scrollTop += (place.top - top - (bottom - top - place.height) / 2) / zoomOf(card);
   }
 }
 
@@ -189,7 +190,7 @@ function showInList(row: HTMLElement | null) {
 function showStart(article: HTMLElement | null) {
   if (!article) return;
   const bar = parseFloat(getComputedStyle(article).scrollMarginTop) || 0;
-  if (article.getBoundingClientRect().top < bar) article.scrollIntoView();
+  if (article.getBoundingClientRect().top < bar * zoomOf(article)) article.scrollIntoView();
 }
 
 /** Closes the open one, where it opens below its title. */

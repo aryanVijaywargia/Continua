@@ -23,7 +23,7 @@ import {
 /** On a phone the row keeps the request, the outcome, the project and the length. */
 const WIDE = 'hidden md:table-cell';
 /** With the side menu there is room for all columns only from here. */
-const WIDEST = 'hidden min-[1280px]:table-cell';
+const WIDEST = 'hidden min-[1536px]:table-cell';
 
 /** Sessions, one in a row. The whole row opens the session. */
 export function SessionsTable({
@@ -43,10 +43,10 @@ export function SessionsTable({
           <th scope="col" className={TH}>
             You asked
           </th>
-          <th scope="col" className={`${TH} ${WIDE} w-[24%] min-[1280px]:w-[21%]`}>
+          <th scope="col" className={`${TH} ${WIDE} w-[24%] min-[1536px]:w-[21%]`}>
             What went wrong
           </th>
-          <th scope="col" className={`${TH} ${WIDE} w-[17%] min-[1280px]:w-[14%]`}>
+          <th scope="col" className={`${TH} ${WIDE} w-[17%] min-[1536px]:w-[14%]`}>
             Project
           </th>
           <th scope="col" className={`${TH} ${WIDEST} w-[116px]`}>

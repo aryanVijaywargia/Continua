@@ -22,14 +22,14 @@ import { PATHS } from '../words';
 import { ProjectPicker } from './ProjectPicker';
 
 const ROW =
-  'flex min-h-[30px] items-center gap-[9px] rounded-[6px] px-2 text-[13px] text-fg-2 max-[919px]:min-h-[40px]';
+  'flex min-h-[30px] items-center gap-[9px] rounded-[6px] px-2 text-[13px] text-fg-2 max-[1103px]:min-h-[40px]';
 
 export function SideMenu() {
   const { advanced, setAdvanced } = useCodingView();
   const { open } = useSuggestions();
 
   return (
-    <div className="flex flex-1 flex-col gap-3 max-[919px]:pt-3">
+    <div className="flex flex-1 flex-col gap-3 max-[1103px]:pt-3">
       <ProjectPicker />
       <nav aria-label="Sections" className="flex flex-col gap-px border-t border-line pt-3">
         <Section to={PATHS.home} icon={Home} end>
@@ -61,7 +61,7 @@ export function SideMenu() {
         </Section>
       </nav>
       {/* Stays in view in a low window. */}
-      <div className="mt-auto flex flex-col gap-px border-t border-line bg-rail pt-3 -mb-3 pb-3 min-[920px]:sticky min-[920px]:-bottom-3">
+      <div className="mt-auto flex flex-col gap-px border-t border-line bg-rail pt-3 -mb-3 pb-3 min-[1104px]:sticky min-[1104px]:-bottom-3">
         <div className={ROW} title="Every step of a session, and its raw log">
           <span className="flex-1">Advanced view</span>
           <Switch label="Advanced view" on={advanced} onChange={setAdvanced} />

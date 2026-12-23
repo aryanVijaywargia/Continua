@@ -69,7 +69,7 @@ export function SkillToDo({
           </span>
         </p>
       ))}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))] gap-x-8 gap-y-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,250px),1fr))] gap-x-8 gap-y-4">
         {GROUPS.map(({ group, lead, title }) => (
           <ToDoGroup
             key={group}

@@ -81,7 +81,7 @@ export function MainChart({
       </CardHead>
       <div
         aria-busy={isOld}
-        className="grid min-h-[292px] flex-1 content-start gap-x-7 gap-y-4 transition-opacity aria-busy:opacity-50 min-[1181px]:grid-cols-[minmax(0,1fr)_288px] min-[1800px]:content-stretch"
+        className="grid min-h-[292px] flex-1 content-start gap-x-7 gap-y-4 transition-opacity aria-busy:opacity-50 min-[1417px]:grid-cols-[minmax(0,1fr)_288px] min-[2160px]:content-stretch"
       >
         <StackedChart
           label={`${TITLES[question]} over time`}

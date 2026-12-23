@@ -24,7 +24,7 @@ import { StepInspector } from './StepInspector';
 import { StepLane, SubagentSteps } from './StepLane';
 
 /** From here, the three columns fit beside the side menu. */
-const WIDE = '(min-width: 1181px)';
+const WIDE = '(min-width: 1600px)';
 // How many subagents without a start the page shows at first. A session can have hundreds.
 const firstOrphans = 20;
 
@@ -187,10 +187,10 @@ export function SessionSteps({
         selectedRequestId={request?.id}
         step={step}
       />
-      <div className="-mx-3 mt-3.5 grid border-t border-line md:-mx-4 min-[1181px]:grid-cols-[260px_minmax(0,1fr)_minmax(320px,30%)] min-[1800px]:grid-cols-[340px_minmax(0,1fr)_minmax(320px,33%)]">
+      <div className="-mx-3 mt-3.5 grid border-t border-line md:-mx-4 min-[1600px]:grid-cols-[260px_minmax(0,1fr)_minmax(320px,30%)] min-[2160px]:grid-cols-[340px_minmax(0,1fr)_minmax(320px,33%)]">
         {isWide ? (
           <div className="border-r border-line">
-            <div className="sticky top-[var(--top)] max-h-[calc(100vh-var(--top))] overflow-y-auto">
+            <div className="sticky top-[var(--top)] max-h-[calc(100*var(--vh)-var(--top))] overflow-y-auto">
               <div className="p-1.5 pb-0">{searchBox}</div>
               {matchList ?? (
                 <RequestList
@@ -208,7 +208,7 @@ export function SessionSteps({
           <div className="border-b border-line">
             <div className="p-1.5 pb-0">{searchBox}</div>
             {matchList ? (
-              <div className="relative mt-1.5 max-h-[40vh] overflow-y-auto border-t border-line">
+              <div className="relative mt-1.5 max-h-[calc(40*var(--vh))] overflow-y-auto border-t border-line">
                 {matchList}
               </div>
             ) : null}
@@ -270,7 +270,7 @@ export function SessionSteps({
         </div>
         {isWide ? (
           <div className="border-l border-line">
-            <div className="sticky top-[var(--top)] max-h-[calc(100vh-var(--top))] overflow-y-auto">
+            <div className="sticky top-[var(--top)] max-h-[calc(100*var(--vh)-var(--top))] overflow-y-auto">
               {inspector ?? (
                 <>
                   {about}
@@ -308,7 +308,7 @@ function Sheet({ children }: { children: ReactNode }) {
     <div
       ref={sheetRef}
       tabIndex={-1}
-      className="app-sheet-enter fixed inset-x-0 bottom-0 z-50 max-h-[68vh] overflow-y-auto rounded-t-[10px] border-t border-line-strong bg-panel min-[920px]:left-[248px] shadow-[0_-12px_32px_-18px_rgba(0,0,0,0.4)] focus-visible:!outline-none"
+      className="app-sheet-enter fixed inset-x-0 bottom-0 z-50 max-h-[calc(68*var(--vh))] overflow-y-auto rounded-t-[10px] border-t border-line-strong bg-panel min-[1104px]:left-[248px] shadow-[0_-12px_32px_-18px_rgba(0,0,0,0.4)] focus-visible:!outline-none"
     >
       {children}
     </div>

@@ -24,7 +24,7 @@ const SESSIONS = 118;
 const LEAST = 180;
 const MOST = 300;
 const SMALL =
-  'inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-[919px]:h-10 max-[919px]:w-10';
+  'inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-[1103px]:h-10 max-[1103px]:w-10';
 
 /** What every page is about: a button that chooses the projects, and their last sessions. */
 export function ProjectPicker() {
@@ -45,7 +45,7 @@ export function ProjectPicker() {
     if (!isError) {
       return (
         <div>
-          <Waiting className="mb-1.5 h-[30px] max-[919px]:h-10" />
+          <Waiting className="mb-1.5 h-[30px] max-[1103px]:h-10" />
           <Room height={MOST} />
         </div>
       );
@@ -88,7 +88,7 @@ export function ProjectPicker() {
           aria-expanded={isOpen}
           aria-label={`Projects: ${name}`}
           onClick={() => setIsOpen(true)}
-          className="flex min-h-[30px] min-w-0 flex-1 items-center gap-[9px] rounded-[6px] border border-line bg-raised px-[7px] text-left font-medium text-fg hover:bg-hover aria-expanded:bg-hover max-[919px]:min-h-[40px]"
+          className="flex min-h-[30px] min-w-0 flex-1 items-center gap-[9px] rounded-[6px] border border-line bg-raised px-[7px] text-left font-medium text-fg hover:bg-hover aria-expanded:bg-hover max-[1103px]:min-h-[40px]"
         >
           {picked.length === 0 ? (
             <Folder aria-hidden="true" strokeWidth={1.75} className="h-4 w-4 shrink-0" />
@@ -172,7 +172,7 @@ function Room({ children, height }: { children?: ReactNode; height: number }) {
   return (
     <div
       style={{ '--need': `${Math.min(MOST, Math.max(LEAST, height))}px` } as CSSProperties}
-      className="-mx-1 overflow-y-auto px-1 [scrollbar-width:thin] max-[919px]:max-h-[38vh] min-[920px]:h-[min(var(--need),max(150px,calc(100vh-545px)))]"
+      className="-mx-1 overflow-y-auto px-1 [scrollbar-width:thin] max-[1103px]:max-h-[calc(38*var(--vh))] min-[1104px]:h-[min(var(--need),max(150px,calc(100*var(--vh)-545px)))]"
     >
       {children}
     </div>

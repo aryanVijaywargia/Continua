@@ -35,10 +35,10 @@ import { PATHS, plural, whenInSentence } from '../words';
 import { SideMenu } from './SideMenu';
 import { TopBar } from './TopBar';
 
-const WIDE = '(min-width: 920px)';
+const WIDE = '(min-width: 1104px)';
 const RAIL =
-  'border-line bg-rail px-2.5 py-3 min-[920px]:sticky min-[920px]:top-0 min-[920px]:flex min-[920px]:h-screen min-[920px]:w-[248px] min-[920px]:shrink-0 min-[920px]:flex-col min-[920px]:gap-3 min-[920px]:overflow-y-auto min-[920px]:[scroll-padding-bottom:150px] max-[919px]:border-b min-[920px]:border-r';
-const RAIL_HEAD = 'flex h-8 items-center gap-1 pl-2 max-[919px]:h-10';
+  'border-line bg-rail px-2.5 py-3 min-[1104px]:sticky min-[1104px]:top-0 min-[1104px]:flex min-[1104px]:h-[calc(100*var(--vh))] min-[1104px]:w-[248px] min-[1104px]:shrink-0 min-[1104px]:flex-col min-[1104px]:gap-3 min-[1104px]:overflow-y-auto min-[1104px]:[scroll-padding-bottom:150px] max-[1103px]:border-b min-[1104px]:border-r';
+const RAIL_HEAD = 'flex h-8 items-center gap-1 pl-2 max-[1103px]:h-10';
 /** As high as the bar with one line, so that nothing moves when it comes. */
 const BAR = 'min-h-[53px] border-b border-line bg-ground';
 
@@ -70,7 +70,7 @@ export function CodingFrame() {
   }
   if (!status && !statusQuery.isError) return <WaitingFrame />;
   return (
-    <div className="logbook min-h-screen">
+    <div className="logbook min-h-[calc(100*var(--vh))]">
       <header className="flex h-[53px] items-center gap-3 border-b border-line bg-rail px-3 md:px-6">
         <Brand />
         <span className="flex-1" />
@@ -111,7 +111,7 @@ export function CodingFrame() {
 /** The frame while nobody knows yet whether there is something to show in it. */
 function WaitingFrame() {
   return (
-    <div className="logbook min-h-screen min-[920px]:flex min-[920px]:items-start">
+    <div className="logbook min-h-[calc(100*var(--vh))] min-[1104px]:flex min-[1104px]:items-start">
       <aside className={RAIL}>
         <div className={RAIL_HEAD}>
           <Brand />
@@ -189,7 +189,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
   return (
     <CodingViewContext.Provider value={view}>
       <CameFromContext.Provider value={cameFrom.current}>
-        <div className={`logbook min-h-screen ${isWide ? 'flex items-start' : ''}`}>
+        <div className={`logbook min-h-[calc(100*var(--vh))] ${isWide ? 'flex items-start' : ''}`}>
           <button
             type="button"
             onClick={() => content.current?.focus()}
@@ -225,7 +225,7 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
             // What sticks to the top of a page stands below the bar, which can have two lines.
             style={{ '--top': `${isWide ? topBarHeight : 0}px` } as CSSProperties}
           >
-            <div ref={topBar} className="z-30 min-[920px]:sticky min-[920px]:top-0">
+            <div ref={topBar} className="z-30 min-[1104px]:sticky min-[1104px]:top-0">
               <TopBar place={setBarPlace} />
             </div>
             {goneSince ? (

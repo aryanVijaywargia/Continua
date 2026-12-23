@@ -69,7 +69,7 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
   const { change, kind } = finding;
   const words = DECISIONS[kind];
   return (
-    <Card labelledBy="the-change" className={`min-[1181px]:row-span-2 ${ROOMY} ${BESIDE}`}>
+    <Card labelledBy="the-change" className={`min-[1417px]:row-span-2 ${ROOMY} ${BESIDE}`}>
       <CardHead id="the-change" title={TITLES[kind]}>
         <TrialMark finding={finding} />
       </CardHead>

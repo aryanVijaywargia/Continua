@@ -78,7 +78,7 @@ export function StackedChart({
       <div
         role="group"
         aria-label={label}
-        className="relative mb-[22px] ml-[34px] h-[200px] md:ml-[42px] md:h-[236px] min-[1800px]:h-auto min-[1800px]:max-h-[440px] min-[1800px]:min-h-[288px] min-[1800px]:flex-1"
+        className="relative mb-[22px] ml-[34px] h-[200px] md:ml-[42px] md:h-[236px] min-[2160px]:h-auto min-[2160px]:max-h-[440px] min-[2160px]:min-h-[288px] min-[2160px]:flex-1"
         onMouseLeave={() => setHot(undefined)}
       >
         {ticks.map((tick) => (

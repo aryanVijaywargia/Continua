@@ -222,7 +222,7 @@ function Change({ change }: { change: CodingEffect }) {
     verdict,
   } = change;
   return (
-    <li className="grid gap-x-8 gap-y-3 border-t border-line py-3.5 first:border-t-0 first:pt-1 min-[1181px]:grid-cols-2">
+    <li className="grid gap-x-8 gap-y-3 border-t border-line py-3.5 first:border-t-0 first:pt-1 min-[1417px]:grid-cols-2">
       <div className="min-w-0">
         <h3
           tabIndex={-1}
@@ -253,7 +253,7 @@ function Change({ change }: { change: CodingEffect }) {
         ) : null}
       </div>
       {numbers.length > 0 ? (
-        <ul className="m-0 list-none space-y-2 rounded-[8px] border border-line bg-raised px-3.5 py-3 min-[1181px]:self-start">
+        <ul className="m-0 list-none space-y-2 rounded-[8px] border border-line bg-raised px-3.5 py-3 min-[1417px]:self-start">
           {numbers.map((number) => (
             <NumberRow key={number.says} isClear={verdict !== 'unknown'} number={number} />
           ))}

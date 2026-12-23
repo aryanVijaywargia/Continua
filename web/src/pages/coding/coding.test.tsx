@@ -1080,6 +1080,24 @@ describe('the projects in the side menu', () => {
     expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
   });
 
+  it('opens the list of projects at its button, also where everything is drawn bigger', async () => {
+    Object.defineProperty(Element.prototype, 'currentCSSZoom', { configurable: true, value: 1.2 });
+    const place = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(12, 96, 240, 36));
+    try {
+      const { user } = open('/agents');
+      await openPicker(user);
+      expect(screen.getByRole('dialog', { name: 'Choose projects' })).toHaveStyle({
+        left: '10px',
+        top: '114px',
+      });
+    } finally {
+      place.mockRestore();
+      delete (Element.prototype as { currentCSSZoom?: number }).currentCSSZoom;
+    }
+  });
+
   it('opens the first project that is not in a temporary folder', async () => {
     const api = changedApi(({ repository }) => {
       if (repository.name === 'quill-parser') repository.temporary = true;

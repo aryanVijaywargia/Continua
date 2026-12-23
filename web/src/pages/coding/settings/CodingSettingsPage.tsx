@@ -96,7 +96,7 @@ function Agents({ status }: { status: CodingStatus }) {
   const read = status.agents.filter((source) => source.consented).map((source) => source.agent);
   return (
     <section aria-label="Agents" className={STACK}>
-      <div className="grid items-stretch gap-3 min-[720px]:grid-cols-2 min-[1500px]:grid-cols-4">
+      <div className="grid items-stretch gap-3 min-[864px]:grid-cols-2 min-[1800px]:grid-cols-4">
         {found.map((source) => {
           const health = healthQuery.data?.agents.find(({ agent }) => agent === source.agent);
           return (

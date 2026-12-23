@@ -32,8 +32,8 @@ const KEYS: Record<string, number> = { j: 1, k: -1 };
 const WIDE = 'hidden md:table-cell';
 /** The model and the cost need more room when a session stands beside the list. */
 const WIDEST = {
-  alone: 'hidden min-[1280px]:table-cell',
-  beside: 'hidden min-[1800px]:table-cell',
+  alone: 'hidden min-[1536px]:table-cell',
+  beside: 'hidden min-[2160px]:table-cell',
 };
 
 const dayOf = (session: CodingSession) => {
@@ -69,7 +69,7 @@ export function SessionList({
   };
   // A line that spans columns that are not there would take their room.
   const isMiddle = useMediaQuery('(min-width: 768px)');
-  const isWide = useMediaQuery(onPick ? '(min-width: 1800px)' : '(min-width: 1280px)');
+  const isWide = useMediaQuery(onPick ? '(min-width: 2160px)' : '(min-width: 1536px)');
   const widest = onPick ? WIDEST.beside : WIDEST.alone;
   const columns = isWide ? 6 : isMiddle ? 4 : 1;
   const isByDay = !sort || sort === 'last_activity';
@@ -110,7 +110,7 @@ export function SessionList({
           </th>
           <th
             scope="col"
-            className={`${TH} ${WIDE} ${onPick ? 'w-[30%] min-[1800px]:w-[25%]' : 'w-[25%]'}`}
+            className={`${TH} ${WIDE} ${onPick ? 'w-[30%] min-[2160px]:w-[25%]' : 'w-[25%]'}`}
           >
             What went wrong
           </th>

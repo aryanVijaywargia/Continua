@@ -93,7 +93,7 @@ export function Decided({ findings }: { findings: readonly CodingFinding[] }) {
   return groups.length > 0 ? (
     <Card labelledBy="no-longer-open">
       <CardHead id="no-longer-open" title="No longer open" />
-      <div className="grid gap-x-8 gap-y-4 min-[1500px]:grid-cols-2">
+      <div className="grid gap-x-8 gap-y-4 min-[1800px]:grid-cols-2">
         {groups.map(({ findings, others, title }) => (
           <section key={title} aria-label={title}>
             <Label as="h3">{title}</Label>

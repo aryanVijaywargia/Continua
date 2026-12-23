@@ -21,9 +21,9 @@ import { ServerPeek } from './ServerPeek';
 
 /** For what is scrolled to, below the bar. */
 const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
-const TWO_COLUMNS = '(min-width: 1181px)';
+const TWO_COLUMNS = '(min-width: 1417px)';
 const WITH_SIDE =
-  'grid items-stretch gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]';
+  'grid items-stretch gap-3 min-[1417px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]';
 const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
 const write = (value: number) => value.toLocaleString('en-US');
 
@@ -139,7 +139,7 @@ export function ToolsPage() {
           <Waiting className="h-full min-h-[320px]" />
         )}
       </div>
-      <div className="grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
+      <div className="grid items-start gap-3 min-[1417px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
         <div className={STACK}>
           <Card labelledBy="servers" className="!pb-1.5">
             <CardHead id="servers" title="MCP servers" note={periodTitle(period)}>

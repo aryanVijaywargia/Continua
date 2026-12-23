@@ -28,9 +28,9 @@ const MAP_WEEKS = 26;
  * one has them beside the line of the weeks.
  */
 const GRID =
-  'grid gap-3 [&>*]:min-w-0 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[1800px]:grid-cols-12';
-const WHOLE = 'min-[1181px]:col-span-full';
-const HALF = 'flex flex-col [&>*]:grow min-[1800px]:col-span-6';
+  'grid gap-3 [&>*]:min-w-0 min-[1417px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[2160px]:grid-cols-12';
+const WHOLE = 'min-[1417px]:col-span-full';
+const HALF = 'flex flex-col [&>*]:grow min-[2160px]:col-span-6';
 
 /** What the agents did, how well it went, and what to do next. No part waits for another. */
 export function HomePage() {
@@ -107,7 +107,7 @@ export function HomePage() {
       <div className={GRID}>
         {isEmpty ? null : (
           <div
-            className={`${WHOLE} flex flex-col [&>*]:grow min-[1800px]:-order-1 min-[1800px]:!col-span-9`}
+            className={`${WHOLE} flex flex-col [&>*]:grow min-[2160px]:-order-1 min-[2160px]:!col-span-9`}
           >
             {chart.data ? (
               chart.data.slots.length > 0 ? (
@@ -148,8 +148,8 @@ export function HomePage() {
           <Better findings={findings} happenings={happenings} />
         </div>
         <div
-          className={`flex flex-col [&>*]:grow min-[1800px]:-order-1 ${
-            isEmpty ? 'min-[1800px]:col-span-12' : 'min-[1800px]:col-span-3'
+          className={`flex flex-col [&>*]:grow min-[2160px]:-order-1 ${
+            isEmpty ? 'min-[2160px]:col-span-12' : 'min-[2160px]:col-span-3'
           }`}
         >
           <DoNext newest={newModels(days.data).at(-1)} />
