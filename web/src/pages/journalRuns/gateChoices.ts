@@ -90,9 +90,15 @@ export const UNDO_GATE_CHOICES: readonly GateChoice[] = [
   },
 ];
 
-/** True for the gate of the undo of a step. Without its run, no gate is one. */
+/**
+ * True for the gate of the undo of a step of the run. Without its run, no gate is one. A run has the
+ * gates that it opened for the calls of other runs too: their seq is of the other run.
+ */
 export function isUndoGate(run: RunDetail | undefined, gate: Gate): boolean {
-  return run !== undefined && run.steps.some((step) => step.seq === gate.seq && step.kind === 'undo');
+  return (
+    run?.id === gate.run_id &&
+    run.steps.some((step) => step.seq === gate.seq && step.kind === 'undo')
+  );
 }
 
 /** "github/create_issue", or the tool alone, or "step N" for a gate without one. */

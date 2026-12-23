@@ -235,8 +235,6 @@ func TestListRunsFiltersAndPages(t *testing.T) {
 	assert.ErrorIs(t, err, journal.ErrNotFound)
 }
 
-// The list has the step counts of the runs on its page. A step whose result is an error
-// counts as failed.
 // An open run shows that a call of it waits for a decision, until the gate is decided or its time is
 // over. The stored status stays open, so calls can join the run.
 func TestARunWithAPendingGateWaits(t *testing.T) {
@@ -290,6 +288,8 @@ func TestARunWithAPendingGateWaits(t *testing.T) {
 	assert.Equal(t, journal.RunStatusOpen, stored.Status)
 }
 
+// The list has the step counts of the runs on its page. A step whose result is an error
+// counts as failed.
 func TestListRunsCountsSteps(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
