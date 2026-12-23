@@ -79,6 +79,13 @@ type Habit struct {
 	// true when nothing but a hook refused the command.
 	HookSays string
 	ByHook   bool
+	// Programs has what a hook blocked with one sentence, the most often blocked first. It is nil for
+	// a habit about one program.
+	Programs []string
+	// AlsoDenied is true when the user or a rule refused one of the commands that a hook blocked.
+	AlsoDenied bool
+	// MostlyAllowed is true when a refused command is the exception for its program.
+	MostlyAllowed bool
 	// Class is why a command failed.
 	Class shell.ErrorClass
 	// Refused is true for a failing command when the same work, or what worked instead, was
@@ -357,9 +364,23 @@ func (g *group) failingCommands(failures []Finding) (habits []Habit) {
 	return habits
 }
 
-// refusedCommands finds the commands that the user, a rule or a hook refused.
+// mostlyAllowed reports whether a program ran more often than it was refused, and also after the last
+// refusal. Else the user can have begun to refuse all of it.
+func mostlyAllowed(tried []*run, refused int, last time.Time) bool {
+	ran, since := 0, false
+	for _, r := range tried {
+		if r.mark == agentlog.OK || r.mark == agentlog.Failed {
+			ran++
+			since = since || r.at.After(last)
+		}
+	}
+	return since && ran > refused
+}
+
+// refusedCommands finds the commands that the user, a rule or a hook refused: what a hook says again
+// and again, and for the rest each program.
 func (g *group) refusedCommands() (habits []Habit) {
-	refused, tried := map[string][]*run{}, map[string][]*run{}
+	refused, tried := map[string]int{}, map[string][]*run{}
 	for _, lane := range g.lanes {
 		for _, r := range lane {
 			if r.program == "" {
@@ -367,21 +388,24 @@ func (g *group) refusedCommands() (habits []Habit) {
 			}
 			tried[r.what()] = append(tried[r.what()], r)
 			if r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked {
-				refused[r.what()] = append(refused[r.what()], r)
+				refused[r.what()]++
 			}
 		}
 	}
+	habits, explained := g.hookRules(tried)
 	for _, what := range sortedKeys(refused) {
-		cases := refused[what]
+		cases := slices.DeleteFunc(slices.Clone(tried[what]), func(r *run) bool {
+			return explained[r] || r.mark != agentlog.Denied && r.mark != agentlog.HookBlocked
+		})
 		if !cameBack(cases) {
 			continue
 		}
 		h := g.habit(HabitRefused, what, cases)
 		h.Name, h.OfTimes, h.OfSessions = g.does(cases), len(tried[what]), len(sessionsOf(tried[what]))
-		if last := slices.IndexFunc(h.cases, func(r *run) bool { return r.text != "" }); last >= 0 {
-			h.Last = oneLine(h.cases[last].text)
-		}
+		h.MostlyAllowed = mostlyAllowed(tried[what], refused[what], h.LastSeen)
+		h.Last = g.lastRefused(&h)
 		h.StillTrue = g.truth(cases, tried[what])
+		g.setHook(&h)
 		h.measured = h.Decision.measure(cases, sessionsOf(tried[what]))
 		habits = append(habits, h)
 	}

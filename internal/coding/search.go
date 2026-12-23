@@ -141,6 +141,9 @@ func (db *DB) Matches(ctx context.Context, id, text string, limit int) ([]Match,
 
 func (db *DB) match(ctx context.Context, session string, n needle, row *codingsqlite.SearchSessionRow) (Match, error) {
 	m := Match{Role: agentlog.Role(row.Role), Kind: agentlog.Kind(row.Kind), Name: row.Name}
+	if m.Kind == agentlog.Answer {
+		m.Name = modelOf(m.Name)
+	}
 	if m.Role == agentlog.Prompt {
 		m.Request = row.N
 	} else {

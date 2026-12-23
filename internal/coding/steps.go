@@ -123,6 +123,9 @@ func stepOf(row *codingsqlite.ListStepsRow, query *StepQuery) Step {
 		StartedSubagent: row.Starts, Inherited: detail.CountedIn != nil, CountedIn: deref(row.Owner),
 		HasInput: row.HasInput == 1, HasOutput: row.HasOutput == 1,
 	}
+	if step.Kind == agentlog.Answer {
+		step.Name = modelOf(step.Name)
+	}
 	if step.StartedSubagent == "" {
 		step.StartedSubagent = deref(detail.StartedSubagent)
 	}

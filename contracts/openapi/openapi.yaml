@@ -4460,9 +4460,10 @@ paths:
       operationId: listCodingProjects
       summary: List the projects
       description: |
-        Every project with a session, the last used one first, and which of them look like one: two
-        copies of the same repository, or a folder that was moved. Only the user can say so, with
-        `answerCodingProject`.
+        Every project with a session, the last used one first. Folders with the same address on a
+        server, such as two copies of one repository, are one project, which `separateCodingProject`
+        undoes. When the user allowed single projects, that is so only while agents may read both or
+        neither of them. The user can join others with `answerCodingProject`.
       tags: [Coding agents]
       responses:
         '200':
@@ -4492,8 +4493,8 @@ paths:
       description: |
         With `same: true` all sessions of the project count as sessions of the `other` one, also those
         that come later, and the project is in no list any more. Its folder and its files stay as they
-        are, and `separateCodingProject` undoes it. With `same: false` they stay two projects, and the
-        list does not ask again.
+        are, and `separateCodingProject` undoes it. With `same: false` they stay two projects, also when
+        they have the same address.
       tags: [Coding agents]
       requestBody:
         required: true
@@ -4522,7 +4523,7 @@ paths:
       operationId: separateCodingProject
       summary: Undo the joining of two projects
       description: |
-        Makes a folder in `joined` a project of its own again. What the user decided about a finding
+        Makes a folder in `joined` a project of its own again, which stays apart. What the user decided about a finding
         while the two were one stays with the other project. The summaries of its check-ups go,
         because they can be about both.
       tags: [Coding agents]
@@ -10967,6 +10968,11 @@ components:
           description: |
             Only when another project has the same name and the `path` of this one is not known any
             more: the time of its last session
+        temporary:
+          type: boolean
+          description: |
+            True for a folder that is made for a short time, such as that of a test run, else absent.
+            A list can show such projects in one group.
 
     CodingProject:
       type: object
@@ -10981,43 +10987,18 @@ components:
           format: date-time
         joined:
           type: array
-          description: The folders that the user said are this project too
+          description: The other folders of this project, such as a second copy of its repository
           items:
             $ref: '#/components/schemas/CodingRepository'
 
-    CodingAlikeProjects:
-      type: object
-      description: |
-        A question to the user: are these two one project? With a yes, `project` joins `other`, which was
-        used last.
-      required: [project, other, because]
-      properties:
-        project:
-          type: string
-          description: The id of a project in the list
-        other:
-          type: string
-          description: The id of a project in the list
-        because:
-          type: string
-          enum: [same_address, moved]
-          description: |
-            `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-            the same name, and the folder of `project` is gone and was last used before `other` was.
-            Nobody asks this about a folder whose path is not known any more.
-
     CodingProjectList:
       type: object
-      required: [projects, alike]
+      required: [projects]
       properties:
         projects:
           type: array
           items:
             $ref: '#/components/schemas/CodingProject'
-        alike:
-          type: array
-          items:
-            $ref: '#/components/schemas/CodingAlikeProjects'
 
     CodingSameProject:
       type: object
@@ -11184,6 +11165,12 @@ components:
             line. Private text, and absent when the session has neither.
         repository:
           $ref: '#/components/schemas/CodingRepository'
+        folder:
+          description: |
+            Only when the project has several folders, such as two copies of a repository: the one that
+            the session was in
+          allOf:
+            - $ref: '#/components/schemas/CodingRepository'
         machine:
           $ref: '#/components/schemas/CodingMachine'
         branch:

@@ -27,7 +27,7 @@ INSERT INTO consents (agent, given_at) VALUES (?, ?);
 SELECT * FROM project_consents ORDER BY agent, project;
 
 -- name: ListAllowedProjects :many
-SELECT DISTINCT project_consents.project, repositories.name, repositories.path
+SELECT DISTINCT project_consents.project, repositories.name, repositories.path, repositories.temporary
 FROM project_consents LEFT JOIN repositories ON repositories.id = project_consents.project
 ORDER BY project_consents.project;
 
@@ -59,7 +59,8 @@ UPDATE texts SET state = 'hidden', text = NULL, cut = 0, masked = 0 WHERE state 
 UPDATE commands SET command = NULL, program = NULL, subcommand = NULL, normalized = NULL, evidence = NULL;
 
 -- name: HideRepositories :exec
-UPDATE repositories SET name = NULL, path = NULL, remote = NULL;
+-- What had an address stays one project with what it was joined with, and does not say the address.
+UPDATE repositories SET name = NULL, path = NULL, remote = iif(remote IS NULL, NULL, 'hidden');
 
 -- name: ReadAllAgain :exec
 -- No reader has version 0, so the reader starts again at every file that is still there. A

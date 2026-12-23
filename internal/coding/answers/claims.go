@@ -152,8 +152,8 @@ func Grouped(claims []Claim) []Claim {
 		switch c.Kind {
 		case string(coding.HabitUnused), string(coding.HabitLargeOutput):
 			key.kind, key.text = c.Kind, ""
-		case string(coding.FindingRepeated):
-			key.text = "" // Each one asks for a skill of its own.
+		case string(coding.FindingRepeated), string(coding.HabitRefused):
+			key.text = "" // Each one asks for a skill or a line of its own.
 		}
 		if key.kind == "" && key.text == "" {
 			groups = append(groups, c)
@@ -435,24 +435,7 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Change = "Before you say that the tests pass, run them after your last change and quote the line that shows the result. If you did not run them, or one failed, say so."
 		c.Where = InstructionFile(h.Agent)
 	case coding.HabitRefused:
-		c.Says = fmt.Sprintf("%s was refused in %d of the %s that tried it, by the user, a rule or a hook.",
-			command(h.Name), h.Sessions, sessions(h.OfSessions))
-		if h.ByHook {
-			c.Says = fmt.Sprintf("A hook blocked %s in %d of the %s that tried it.", command(h.Name), h.Sessions, sessions(h.OfSessions))
-		}
-		if h.Last != "" && h.Last != h.Name {
-			c.Says += " The last one was " + command(h.Last) + "."
-		}
-		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
-		if h.HookSays != "" {
-			c.Says += " In several sessions the hook said " + command(h.HookSays) + "."
-		}
-		if h.ByHook {
-			c.Next = "Read in a case what the hook asks for, and do that. If it does not say it, ask the user. Do not look for a way around the hook."
-			// The words of the hook are not the line: they can name a way to skip it, or be an error of the hook.
-			c.Change = "Say in one line what the hook asks for before " + command(h.Name) + ", in your own words, so that agents do it from the start. Leave out any way to skip the hook. If the hook itself is broken, repair it instead."
-			c.Where = InstructionFile(h.Agent)
-		}
+		c.refused(h)
 	case coding.HabitLargeOutput:
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",

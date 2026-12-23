@@ -4,7 +4,7 @@
 SELECT sqlc.embed(sessions),
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
-       project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       project.id AS project_id, project.name AS project_name, project.path AS project_path, project.temporary AS project_temporary,
        repositories.name AS folder_name, repositories.path AS folder_path,
        machines.name AS machine_name,
        CAST(coalesce(title.text, (
@@ -67,7 +67,7 @@ ORDER BY requests.number;
 
 -- name: ListSubagentRows :many
 SELECT sources.id, sources.subagent_id, sources.subagent_name, texts.text AS task,
-       CAST(coalesce((SELECT steps.name FROM steps WHERE steps.source = sources.id AND steps.kind = 'LLM' ORDER BY steps.seq LIMIT 1), '') AS TEXT) AS model
+       CAST(coalesce((SELECT steps.name FROM steps WHERE steps.source = sources.id AND steps.kind = 'LLM' AND steps.name <> '<synthetic>' ORDER BY steps.seq LIMIT 1), '') AS TEXT) AS model
 FROM sources
 LEFT JOIN texts ON texts.source = sources.id AND texts.role = 'task' AND texts.n = 0
 WHERE sources.session = ? AND sources.subagent_id <> ''

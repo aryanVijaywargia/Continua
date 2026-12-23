@@ -133,11 +133,16 @@
     --tip: #ffffff;
     --on-tip: #14161b;
 
+    /* Mixed into the color of a project, for the letters of its icon. */
+    --letters: #000 42%;
+
     /* The series of a chart, always in this order. The last one is for all the others. */
     --series-1: #2f5fe0;
     --series-2: #b87503;
     --series-3: #0f8a72;
     --series-4: #8a3fcf;
+    --series-5: #c2417c;
+    --series-6: #5c7a12;
     --series-rest: #9a9fad;
     /* From no session to many, and from few problems to many. */
     --heat-0: #eceef2;
@@ -188,10 +193,13 @@
     --tip: #0e0f12;
     --on-tip: #eef0f4;
 
+    --letters: #fff 30%;
     --series-1: #5b86f7;
     --series-2: #c88c25;
     --series-3: #2fa58c;
     --series-4: #b06fe6;
+    --series-5: #d9578b;
+    --series-6: #8d9a3a;
     --series-rest: #5d6272;
     --heat-0: #1d1f25;
     --heat-1: #253562;
@@ -400,8 +408,7 @@
   .app-surface {
     background: var(--c-surface);
     border: 1px solid var(--c-border);
-    box-shadow: 0 1px 0
-      color-mix(in srgb, var(--c-text-inverse) 35%, transparent);
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--c-text-inverse) 35%, transparent);
     @apply rounded-lg p-6;
   }
   .app-surface-muted {
@@ -495,8 +502,7 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-  .console-theme
-    :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  .console-theme :is(a, button, input, select, textarea, [tabindex]):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
   }

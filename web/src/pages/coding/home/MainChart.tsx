@@ -68,7 +68,7 @@ export function MainChart({
   };
 
   return (
-    <Card labelledBy="chart">
+    <Card labelledBy="chart" className="flex flex-col">
       <CardHead id="chart" title={TITLES[question]} note={noteOf(activity, question, overview)}>
         {splits.length > 1 ? (
           <Segmented
@@ -81,7 +81,7 @@ export function MainChart({
       </CardHead>
       <div
         aria-busy={isOld}
-        className="grid min-h-[292px] content-start gap-x-7 gap-y-4 transition-opacity aria-busy:opacity-50 min-[1181px]:grid-cols-[minmax(0,1fr)_288px]"
+        className="grid min-h-[292px] flex-1 content-start gap-x-7 gap-y-4 transition-opacity aria-busy:opacity-50 min-[1181px]:grid-cols-[minmax(0,1fr)_288px] min-[1800px]:content-stretch"
       >
         <StackedChart
           label={`${TITLES[question]} over time`}
@@ -164,7 +164,7 @@ function Parts({
         : parts.reduce((sum, { value }) => sum + value, 0);
 
   return (
-    <div>
+    <div className="min-w-0">
       <RankedBars
         parts={showsAll ? parts : parts.slice(0, BARS)}
         total={total}
