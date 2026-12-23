@@ -11,8 +11,8 @@ import { createPortal } from 'react-dom';
 import { Check, Folder, Pin, Plus, Search, X } from 'lucide-react';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { windowHeightFor, zoomOf } from '../../../utils/zoomOf';
-import { ProjectIcon, ProjectName } from '../ProjectIcon';
-import { fullName, isUnused, useProjectLook, type Project } from '../projectLook';
+import { ProjectIcon } from '../ProjectIcon';
+import { fullName, isUnused, UNUSED_DAYS, useProjectLook, type Project } from '../projectLook';
 import { ageText, plural } from '../words';
 
 /** The popover goes up over its button rather than have less room than this. */
@@ -27,6 +27,14 @@ const MAIN =
 /** Shows on its line. Without a mouse it always shows. */
 const SMALL =
   'inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 opacity-0 hover:bg-bar hover:text-fg group-hover/row:opacity-100 group-focus-within/row:opacity-100 aria-pressed:opacity-100 max-md:h-10 max-md:w-10 [@media(hover:none)]:opacity-100';
+
+/** Projects that few people look for stand behind one line of their kind. */
+type Fold = 'unused' | 'temporary';
+
+function foldOf({ lastUsed, temporary }: Pick<Project, 'lastUsed' | 'temporary'>) {
+  if (temporary) return 'temporary';
+  return isUnused(lastUsed) ? 'unused' : undefined;
+}
 
 /**
  * Chooses the projects. The arrow keys move the real focus, so a screen reader says each project
@@ -58,14 +66,15 @@ export function ProjectPopover({
   const [order, setOrder] = useState(() => projects.map(({ id }) => id));
   const added = projects.filter(({ id }) => !order.includes(id));
   if (added.length > 0) setOrder([...order, ...added.map(({ id }) => id)]);
-  const [aside] = useState(() =>
-    projects.every((project) => project.temporary)
-      ? []
-      : projects
-          .filter(({ id, temporary }) => temporary && !pins.includes(id) && !chosen.includes(id))
-          .map(({ id }) => id)
-  );
-  const [showsTemporary, setShowsTemporary] = useState(false);
+  const isWanted = (id: string) => pins.includes(id) || chosen.includes(id);
+  const [aside, setAside] = useState(() => {
+    const few = projects.filter((project) => !isWanted(project.id) && foldOf(project));
+    // With nothing else to show, those of one kind are the list.
+    const isAll = few.length === projects.length;
+    const main = isAll && (few.some(({ temporary }) => !temporary) ? 'unused' : 'temporary');
+    return few.filter((project) => foldOf(project) !== main).map(({ id }) => id);
+  });
+  const [openFolds, setOpenFolds] = useState<readonly Fold[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const place = usePlaceBelow(anchor);
@@ -83,7 +92,6 @@ export function ProjectPopover({
     );
   const hasAll = wanted === '';
   const isAside = ({ id }: Project) => hasAll && aside.includes(id);
-  const temporary = found.filter(isAside);
   const first = hasAll ? 'all projects' : found[0] && `only ${fullName(found[0])}`;
 
   const pick = (event: MouseEvent, id: string) => (event.shiftKey ? onToggle(id) : onOnly(id));
@@ -149,7 +157,12 @@ export function ProjectPopover({
               />
             ) : null}
           </span>
-          <ProjectName name={name} hint={hint ?? used} />
+          <span className="min-w-0 py-1 leading-[1.35] [overflow-wrap:anywhere]">
+            {name}
+            {hint || used ? (
+              <span className="ml-2 text-xs font-normal text-fg-3">{hint ?? used}</span>
+            ) : null}
+          </span>
           {isOn ? <Mark /> : null}
         </button>
         <button type="button" aria-label={addLabel} onClick={() => onToggle(id)} className={SMALL}>
@@ -172,6 +185,33 @@ export function ProjectPopover({
     );
   };
 
+  const fold = (kind: Fold, label: (count: number) => string) => {
+    const own = found.filter((project) => isAside(project) && foldOf(project) === kind);
+    if (own.length === 0) return null;
+    const isOpen = openFolds.includes(kind);
+    const change = () => {
+      setOpenFolds(isOpen ? openFolds.filter((other) => other !== kind) : [...openFolds, kind]);
+      // What was chosen or pinned in there stays in view, with the others above.
+      if (isOpen) setAside(aside.filter((id) => !isWanted(id)));
+    };
+    return (
+      <>
+        <li className={ROW}>
+          <button
+            type="button"
+            data-line=""
+            aria-expanded={isOpen}
+            onClick={change}
+            className={`${MAIN} !text-fg-3`}
+          >
+            {isOpen ? 'Hide' : 'Show'} {label(own.length)}
+          </button>
+        </li>
+        {isOpen ? own.map(line) : null}
+      </>
+    );
+  };
+
   return createPortal(
     <>
       <div aria-hidden="true" className="fixed inset-0 z-40" onClick={() => onClose(true)} />
@@ -185,7 +225,7 @@ export function ProjectPopover({
           if (relatedTarget && !currentTarget.contains(relatedTarget)) onClose(false);
         }}
         style={place}
-        className="group/pop fixed z-50 flex w-[288px] flex-col overflow-hidden rounded-[10px] border border-line-strong bg-raised shadow-[0_16px_40px_rgba(0,0,0,.35)] outline-none max-md:w-[calc(100*var(--vw)-20px)]"
+        className="group/pop fixed z-50 flex w-[min(400px,calc(100*var(--vw)-20px))] flex-col overflow-hidden rounded-[10px] border border-line-strong bg-raised shadow-[0_16px_40px_rgba(0,0,0,.35)] outline-none"
       >
         <label className="flex h-[38px] shrink-0 items-center gap-2 border-b border-line px-3 text-fg-3 focus-within:border-accent max-md:h-11">
           <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -224,20 +264,8 @@ export function ProjectPopover({
             </li>
           ) : null}
           {found.filter((project) => !isAside(project)).map(line)}
-          {temporary.length > 0 ? (
-            <li className={ROW}>
-              <button
-                type="button"
-                data-line=""
-                aria-expanded={showsTemporary}
-                onClick={() => setShowsTemporary(!showsTemporary)}
-                className={`${MAIN} !text-fg-3`}
-              >
-                {showsTemporary ? 'Hide' : 'Show'} {plural(temporary.length, 'temporary folder')}
-              </button>
-            </li>
-          ) : null}
-          {showsTemporary ? temporary.map(line) : null}
+          {fold('unused', (count) => `${count} not used for ${UNUSED_DAYS} days`)}
+          {fold('temporary', (count) => plural(count, 'temporary folder'))}
           {found.length === 0 ? (
             <li className="px-2 py-1.5 text-xs text-fg-3">No matching projects.</li>
           ) : null}

@@ -93,8 +93,8 @@ export function useProjects() {
   return { projects, isError, isFetching, refetch };
 }
 
-/** After so many days the list says when a project was used. */
-const UNUSED_DAYS = 30;
+/** A project that nobody used for so long is folded away. */
+export const UNUSED_DAYS = 30;
 
 export const isUnused = (lastUsed: string) =>
   Date.now() - Date.parse(lastUsed) >= UNUSED_DAYS * 86_400_000;

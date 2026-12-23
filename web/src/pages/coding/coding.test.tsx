@@ -1049,6 +1049,14 @@ describe('the projects in the side menu', () => {
     expect(screen.getByRole('main')).toHaveFocus();
     expect(await trigger()).toHaveAccessibleName('Projects: 2 projects');
     expect(await screen.findByText('15 sessions')).toBeInTheDocument();
+    // One press goes back.
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
+    picker = await openPicker(user);
+    await user.click(picker.getByRole('button', { name: 'quill-parser' }));
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
   });
 
   it('keeps the order while the page is open, and puts a new project last', async () => {
@@ -1143,15 +1151,41 @@ describe('the projects in the side menu', () => {
     expect(line('ferry-maps')).not.toHaveAttribute('aria-description');
   });
 
-  it('says when a project was used that nobody used for 30 days', async () => {
+  it('has the projects that nobody used for 30 days behind one line', async () => {
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
     const api = changedApi(({ repository, sessions }) => {
-      if (repository.name === 'ferry-maps') sessions[0].last_activity_at = old;
+      if (['harbor-api', 'ferry-maps'].includes(repository.name)) {
+        sessions[0].last_activity_at = old;
+      }
     });
     const { user } = open('/agents', api);
     const picker = await openPicker(user);
-    expect(picker.getByRole('button', { name: 'ferry-maps' })).toHaveTextContent(/used .+ ago/);
-    expect(picker.getByRole('button', { name: 'harbor-api' })).not.toHaveTextContent('used');
+    const line = (name: string) => picker.queryByRole('button', { name });
+    expect(line('ferry-maps')).toBeNull();
+    await user.type(picker.getByRole('searchbox'), 'ferry');
+    expect(line('ferry-maps')).toHaveTextContent(/used .+ ago/);
+    await user.clear(picker.getByRole('searchbox'));
+    await user.click(picker.getByRole('button', { name: 'Show 2 not used for 30 days' }));
+    expect(line('harbor-api')).toBeInTheDocument();
+    // A chosen one stays in view, also when the list opens again.
+    await user.click(picker.getByRole('button', { name: 'Also show ferry-maps' }));
+    await user.click(picker.getByRole('button', { name: 'Hide 2 not used for 30 days' }));
+    expect(line('harbor-api')).toBeNull();
+    expect(line('ferry-maps')).toBeInTheDocument();
+    expect(picker.getByRole('button', { name: 'Show 1 not used for 30 days' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    const again = await openPicker(user);
+    expect(again.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+    expect(again.queryByRole('button', { name: 'harbor-api' })).toBeNull();
+  });
+
+  it('has no fold when nobody used any project for 30 days', async () => {
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    const api = changedApi(({ sessions }) => (sessions[0].last_activity_at = old));
+    const { user } = open('/agents', api);
+    const picker = await openPicker(user);
+    expect(picker.getAllByRole('button', { name: /^Pin / })).toHaveLength(5);
+    expect(picker.queryByRole('button', { name: /not used for/ })).toBeNull();
   });
 
   it('adds a new project to the open list, below the others', async () => {
