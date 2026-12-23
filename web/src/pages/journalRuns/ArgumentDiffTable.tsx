@@ -1,5 +1,6 @@
 import type { RunStep } from '../../api/client';
 import { compactJson } from '../../utils/safeJson';
+import { visibleText } from '../../utils/visibleText';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { argumentDiff } from './argumentDiff';
 import { useStepValue } from './usePayloadValue';
@@ -28,7 +29,7 @@ export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step:
   // A long value scrolls in its cell.
   const show = (value: unknown) => (
     <div className="max-h-24 overflow-y-auto">
-      {value === undefined ? '—' : compactJson(value)}
+      {value === undefined ? '—' : visibleText(compactJson(value))}
     </div>
   );
   return (
@@ -43,7 +44,7 @@ export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step:
       <tbody>
         {changes.map((change) => (
           <tr key={change.path} className="align-top">
-            <td className="border-b border-line py-1 pr-2 text-fg-2">{change.path}</td>
+            <td className="border-b border-line py-1 pr-2 text-fg-2">{visibleText(change.path)}</td>
             <td className="border-b border-line py-1 pr-2 text-accent [overflow-wrap:anywhere]">
               {show(change.call)}
             </td>

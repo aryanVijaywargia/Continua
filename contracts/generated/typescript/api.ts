@@ -1125,18 +1125,36 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get the current undo plan of a run (not implemented yet)
-         * @description The plan of the undo in progress or the last one. `items` is empty when the run has no undo.
+         * Get the current undo plan of a run
+         * @description The plan of the undo in progress or the last one. `items` is empty when nobody undid a
+         *     step of the run.
+         *
          */
         get: operations["getUndoPlan"];
         put?: never;
         /**
-         * Plan or start the undo of a run's steps (not implemented yet)
-         * @description Plans the compensations of the chosen completed write steps in reverse
-         *     completion order, and with `dry_run: false` queues them. Executors run them one
-         *     at a time and the plan stops at the first failure. A plan with `cannot_undo`
-         *     items queues nothing until the request acknowledges them. A second undo of the
-         *     same steps plans nothing new.
+         * Plan or start the undo of a run's steps
+         * @description Plans the compensations of the chosen write steps in reverse completion order, and
+         *     without `dry_run` queues them. The run can go on or have ended. Continua starts no undo
+         *     by itself.
+         *
+         *     A plan has the completed writes and the writes that may have run. A read, a failed or
+         *     abandoned call and a replayed step have nothing to undo: `from_seq` leaves them out, and
+         *     `seqs` with one is a `400`.
+         *
+         *     Compensations run one at a time, in the order of `items`. The plan waits at the first
+         *     item with `blocks_plan`, until markUndoDone settles it. A step has
+         *     one compensation, which runs at least once, with the idempotency key
+         *     `undo:{run_id}:{seq}`.
+         *
+         *     A plan with new `cannot_undo` items queues nothing until the request acknowledges them:
+         *     the answer then has `dry_run: true`. So has one for steps that all cannot be undone.
+         *
+         *     A request while a plan is in progress adds its steps to that plan, and the answer has all
+         *     of the plan. A step that is in the plan or that was undone before stays as it is, so the
+         *     same request again plans nothing. When the plan has ended, a new request plans the
+         *     skipped steps again. A step that ran again after the user marked it as `done` is
+         *     planned again too.
          *
          */
         post: operations["undoRun"];
@@ -1156,10 +1174,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Tick, skip or retry one item of an undo plan (not implemented yet)
+         * Tick, skip or retry one item of an undo plan
          * @description Records that the user did a compensation by hand, skips the item, or runs a
          *     failed compensation again, so the rest of the plan can go on. `seq` is the
-         *     original step.
+         *     original step. The same request again changes nothing.
+         *
+         *     A compensation that runs now answers `409` with code `undo_running`, and so does `done`
+         *     for a step that itself runs. An item that the
+         *     outcome is not for, or that has another outcome, answers `409` with code
+         *     `undo_item_conflict`, and so does a step that is not in the plan.
          *
          */
         post: operations["markUndoDone"];
@@ -1205,9 +1228,9 @@ export interface paths {
         };
         /**
          * List gates
-         * @description Lists gates, newest first. Expiry is checked on read: a `pending` gate whose
-         *     `expires_at` has come is `expired`, also for the `status` filter. Without the engine
-         *     schema the list is empty.
+         * @description Lists gates, newest first, or the ones that expire first with `order=expiry`. Expiry
+         *     is checked on read: a `pending` gate whose `expires_at` has come is `expired`, also for
+         *     the `status` filter. Without the engine schema the list is empty.
          *
          */
         get: operations["listGates"];
@@ -4552,7 +4575,8 @@ export interface components {
          * @description `none`: the step has no undo, because it is no completed write or the policy has no
          *     `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
          *     user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
-         *     `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+         *     `queued`: undoRun put it in a plan. `failed`: its compensation failed. `done`: the
+         *     compensation completed, or a user undid the step by hand.
          *
          * @enum {string}
          */
@@ -4885,6 +4909,11 @@ export interface components {
          */
         GateStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed";
         /**
+         * @default newest
+         * @enum {string}
+         */
+        GateOrder: "newest" | "expiry";
+        /**
          * @description `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
          *     gate takes the choices of a call that may have run: `supply_result` (it ran, and this
          *     is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
@@ -5135,8 +5164,9 @@ export interface components {
          *     more becomes the value with its type. In a longer text, the value must be a text, a
          *     number, true or false, and it goes in without escaping. The step gets the `undo_state`
          *     `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-         *     the arguments that a template reads or the result have a key twice in one object, or when
-         *     the tool reported an error.
+         *     the arguments or the result that a template reads, or any MCP result, have a key twice in
+         *     one object, when the tool reported an error, or when the `isError` of an MCP result is
+         *     not true, false or null.
          *
          *     The first rule of the server whose `match` names the tool and whose `when` holds wins.
          *
@@ -5244,7 +5274,7 @@ export interface components {
             /** @description Undo these steps */
             seqs?: number[];
             /**
-             * @description Return the plan and queue nothing
+             * @description Return the plan of these steps and queue nothing
              * @default false
              */
             dry_run: boolean;
@@ -5257,9 +5287,12 @@ export interface components {
             acknowledge_cannot_undo: boolean;
         };
         /**
-         * @description `manual`: the user must do it by hand and tick it. `cannot_undo`: no
-         *     compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
-         *     first; the plan waits.
+         * @description `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
+         *     `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
+         *     tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
+         *     ran. The plan waits for its result, which can also be the one of a decision on its gate
+         *     once the agent has it, or for markUndoDone. `skipped`: the user skipped it, or the step did not run after
+         *     all.
          *
          * @enum {string}
          */
@@ -5270,33 +5303,64 @@ export interface components {
              * @description The original step
              */
             seq: number;
+            /** @description The server of the original step */
             server?: string;
+            /** @description The tool of the original step */
             tool?: string;
-            /** Format: int64 */
+            /** @description The name of the original step, for a step of an SDK program */
+            step_name?: string;
+            /**
+             * Format: int64
+             * @description Absent for a step that did not complete
+             */
             completion_order?: number;
             state: components["schemas"]["UndoItemState"];
+            /** @description The compensator and its arguments, or the text for the user */
+            undo_spec?: components["schemas"]["UndoSpec"];
+            /** @description True when the items after this one wait until markUndoDone settles it, or until the
+             *     outcome of its call arrives: for `failed`, `manual` and `in_doubt`, and for a
+             *     `cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.
+             *      */
+            blocks_plan?: boolean;
             /**
              * Format: int64
              * @description The `undo` step, once it is queued
              */
             compensation_seq?: number;
-            /** @description The executor of the original step */
+            /**
+             * Format: int32
+             * @description How many times the compensation began, since it was queued or retried
+             */
+            attempt?: number;
+            /** @description For an `in_doubt` item, the gate that decides it, if it has one */
+            gate_id?: string;
+            /** @description The executor that ran the original step */
             executor_id?: string;
-            /** @description True when a live executor has the same `upstream_sha256` and `cwd` as the
-             *     original step's executor. When false, `cli_command` runs the compensation.
+            /** @description For a compensation that did not complete. True when a live executor has the
+             *     `upstream_sha256` and the `cwd` that the run used for the server of the
+             *     compensator, or for `sdk` is the program of the run. When false, `cli_command`
+             *     runs the compensation, but not one of `sdk`.
              *      */
             executor_live?: boolean;
             /** @description For a `manual` item, what the user must do */
             instruction?: string;
+            /** @description Why the item is in this state, such as the error of a `failed` compensation */
             reason?: string;
+            /** @description What the user wrote when they ticked or skipped the item */
+            note?: string;
         };
         UndoPlan: {
             /** Format: uuid */
             run_id: string;
+            /** @description True when the plan is only a preview and the request queued nothing */
             dry_run: boolean;
-            /** @description `continua engine undo --run <id>`. Present when an item has no live executor. */
+            /** @description `continua engine undo --run <id>`. Present when a compensation that it can run has no
+             *     live executor.
+             *      */
             cli_command?: string;
-            /** @description In the order the compensations run, reverse completion order */
+            /** @description In the order in which the compensations run: the reverse of the order in which the
+             *     steps completed, after the steps that may have run
+             *      */
             items: components["schemas"]["UndoPlanItem"][];
         };
         /**
@@ -5308,6 +5372,7 @@ export interface components {
         UndoDoneOutcome: "done" | "skipped" | "retry";
         UndoDoneRequest: {
             outcome: components["schemas"]["UndoDoneOutcome"];
+            /** @description Stored with `done` and `skipped` */
             note?: string;
         };
     };
@@ -5416,7 +5481,8 @@ export interface components {
          *     and `run_not_armed` for bindRun. Code `invalid_policy` means that the
          *     stored policy has a rule that the server cannot apply to the call, such as an
          *     `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
-         *     `policy_changed` is for putPolicy.
+         *     `policy_changed` is for putPolicy. Codes `undo_running` and `undo_item_conflict` are for
+         *     markUndoDone.
          *
          *     Code `engine_owned_elsewhere` means that another `continua` process owns the engine of
          *     this home: only that process writes, and every process reads. Do not delete its
@@ -7395,6 +7461,8 @@ export interface operations {
                 status?: components["schemas"]["GateStatus"];
                 kind?: components["schemas"]["GateKind"];
                 run_id?: string;
+                /** @description `newest`, or `expiry` for an inbox: the gate that expires first comes first */
+                order?: components["schemas"]["GateOrder"];
                 limit?: number;
                 offset?: number;
             };

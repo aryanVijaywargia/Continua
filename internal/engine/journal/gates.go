@@ -143,8 +143,10 @@ type GateFilter struct {
 	Status    *GateStatus
 	Kind      *GateKind
 	RunID     *uuid.UUID
-	Limit     int
-	Offset    int
+	// ByExpiry lists the gate that expires first at the top, and not the newest one.
+	ByExpiry bool
+	Limit    int
+	Offset   int
 }
 
 // GateList is one page of gates, and the number of gates that the filter selects.
@@ -320,7 +322,7 @@ func (s *Store) ListGates(ctx context.Context, f GateFilter) (GateList, error) {
 	return read(ctx, s, nil, func(r reader) (GateList, error) {
 		rows, err := r.q.ListGates(ctx, enginesqlite.ListGatesParams{
 			ProjectID: f.ProjectID, Now: now.UnixMicro(), Status: optionalText(f.Status), Kind: optionalText(f.Kind),
-			RunID: uuidText(f.RunID), PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
+			RunID: uuidText(f.RunID), ByExpiry: f.ByExpiry, PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
 		})
 		if err != nil {
 			return GateList{}, fmt.Errorf("list gates: %w", err)

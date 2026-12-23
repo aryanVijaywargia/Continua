@@ -44,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -555,6 +556,13 @@ func (s *Supervisor) LiveInGroup(group string) (executorIDs []string) {
 		}
 	}
 	return executorIDs
+}
+
+// LiveExecutors returns the executors that hold an attachment, in no order.
+func (s *Supervisor) LiveExecutors() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.attached))
 }
 
 // AwaitLiveness starts the engine and waits until it knows whether the executor is live

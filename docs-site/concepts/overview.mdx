@@ -132,6 +132,11 @@ GET  /v1/payloads/{sha256}
 POST /v1/executors
 GET  /v1/executors/{id}
 GET  /v1/executors/{id}/attach
+GET  /v1/gates                         (order=expiry: the gate that expires first comes first)
+GET  /v1/gates/count
+GET  /v1/gates/{id}
+GET  /v1/gates/{id}/wait               (long poll until the gate is decided or expires)
+POST /v1/gates/{id}/decision           (the first decision wins)
 GET  /v1/policy
 PUT  /v1/policy                        (store a version, for the runs that begin after it)
 POST /v1/policy:test                   (what the active policy says about a call)

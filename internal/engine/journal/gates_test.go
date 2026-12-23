@@ -157,6 +157,7 @@ func TestListAndCountGates(t *testing.T) {
 			g := newGate(f.project, &step)
 			if i == 1 {
 				g.Kind, g.Status = journal.GateKindInDoubt, journal.GateStatusRejected
+				g.ExpiresAt = g.ExpiresAt.Add(time.Hour)
 			}
 			gate, err := tx.InsertGate(ctx, g)
 			require.NoError(t, err)
@@ -170,6 +171,7 @@ func TestListAndCountGates(t *testing.T) {
 		want   []journal.Gate
 	}{
 		{name: "newest first", want: []journal.Gate{gates[1], gates[0]}},
+		{name: "first to expire first", filter: journal.GateFilter{ByExpiry: true}, want: gates},
 		{name: "status", filter: journal.GateFilter{Status: ptr(journal.GateStatusPending)}, want: gates[:1]},
 		{name: "kind", filter: journal.GateFilter{Kind: ptr(journal.GateKindInDoubt)}, want: gates[1:]},
 		{name: "run", filter: journal.GateFilter{RunID: &runs[0].ID}, want: gates[:1]},

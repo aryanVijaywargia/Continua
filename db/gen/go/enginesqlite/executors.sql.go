@@ -7,6 +7,7 @@ package enginesqlite
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -108,6 +109,109 @@ func (q *Queries) GetRunHolder(ctx context.Context, runID *uuid.UUID) (EngineExe
 		&i.PassID,
 	)
 	return i, err
+}
+
+const listExecutors = `-- name: ListExecutors :many
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors WHERE executor_id IN (/*SLICE:executor_ids*/?)
+`
+
+func (q *Queries) ListExecutors(ctx context.Context, executorIds []string) ([]EngineExecutor, error) {
+	query := listExecutors
+	var queryParams []interface{}
+	if len(executorIds) > 0 {
+		for _, v := range executorIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:executor_ids*/?", strings.Repeat(",?", len(executorIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:executor_ids*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineExecutor{}
+	for rows.Next() {
+		var i EngineExecutor
+		if err := rows.Scan(
+			&i.ExecutorID,
+			&i.Kind,
+			&i.Server,
+			&i.UpstreamArgv,
+			&i.UpstreamUrl,
+			&i.Cwd,
+			&i.PidChain,
+			&i.ClientInfo,
+			&i.CaptureGroup,
+			&i.RunID,
+			&i.RegisteredAt,
+			&i.UpdatedAt,
+			&i.UpstreamSha256,
+			&i.RunBinding,
+			&i.PassID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunExecutors = `-- name: ListRunExecutors :many
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors
+WHERE engine_executors.run_id = ?1
+   OR engine_executors.executor_id IN (
+       SELECT engine_steps.executor_id FROM engine_steps WHERE engine_steps.run_id = ?1
+       UNION
+       SELECT engine_steps.ran_executor_id FROM engine_steps WHERE engine_steps.run_id = ?1)
+ORDER BY engine_executors.registered_at
+`
+
+// The executors that the run is bound to, or that ran a step of it.
+func (q *Queries) ListRunExecutors(ctx context.Context, runID *uuid.UUID) ([]EngineExecutor, error) {
+	rows, err := q.query(ctx, q.listRunExecutorsStmt, listRunExecutors, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineExecutor{}
+	for rows.Next() {
+		var i EngineExecutor
+		if err := rows.Scan(
+			&i.ExecutorID,
+			&i.Kind,
+			&i.Server,
+			&i.UpstreamArgv,
+			&i.UpstreamUrl,
+			&i.Cwd,
+			&i.PidChain,
+			&i.ClientInfo,
+			&i.CaptureGroup,
+			&i.RunID,
+			&i.RegisteredAt,
+			&i.UpdatedAt,
+			&i.UpstreamSha256,
+			&i.RunBinding,
+			&i.PassID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const registerExecutor = `-- name: RegisterExecutor :one

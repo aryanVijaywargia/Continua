@@ -28,17 +28,18 @@ WHERE run_id = sqlc.arg(run_id) OR origin_run_id = sqlc.arg(run_id)
 ORDER BY requested_at, id;
 
 -- name: ListGates :many
--- Newest first. A NULL filter matches every gate. The status filter checks expiry on
--- read: a pending gate whose expires_at is not after now counts as expired. The
--- filters bind as text, so that they can be NULL; the run_id column is a uuid.UUID
--- otherwise.
-SELECT * FROM engine_gates
+-- Newest first, or with by_expiry the gate that expires first. A NULL filter matches every
+-- gate. The status filter checks expiry on read: a pending gate whose expires_at is not
+-- after now counts as expired. The filters bind as text, so that they can be NULL; the
+-- run_id column is a uuid.UUID otherwise. sqlc finds no argument in an ORDER BY, so
+-- by_expiry comes from a table of one row.
+SELECT engine_gates.* FROM engine_gates, (SELECT CAST(sqlc.arg(by_expiry) AS BOOLEAN) AS by_expiry) AS list
 WHERE project_id = sqlc.arg(project_id)
   AND (CASE WHEN status = 'pending' AND expires_at <= sqlc.arg(now) THEN 'expired' ELSE status END
          = CAST(sqlc.narg(status) AS TEXT) OR sqlc.narg(status) IS NULL)
   AND (kind = sqlc.narg(kind) OR sqlc.narg(kind) IS NULL)
   AND (run_id = CAST(sqlc.narg(run_id) AS TEXT) OR sqlc.narg(run_id) IS NULL)
-ORDER BY requested_at DESC, id DESC
+ORDER BY CASE WHEN list.by_expiry THEN expires_at END, requested_at DESC, id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
 -- name: CountGates :one
