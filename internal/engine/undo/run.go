@@ -113,7 +113,7 @@ func callIDs(st *journal.Step) string {
 // WasAttempt reports whether the call id is of an attempt of the compensation st before the last.
 // While the last one runs, nothing of one before it counts.
 func WasAttempt(st *journal.Step, clientCallID string) bool {
-	return st.Kind == journal.StepKindUndo && st.Status != journal.StepStatusRunning && strings.HasPrefix(clientCallID, callIDs(st))
+	return st.Kind == journal.StepKindUndo && st.ClientCallID != nil && st.Status != journal.StepStatusRunning && strings.HasPrefix(clientCallID, callIDs(st))
 }
 
 // takeOf starts the compensation of the first item that the plan of the run waits for, when the
@@ -177,7 +177,7 @@ type End struct {
 
 // Finish records the end of an attempt of the compensation st: of the last one, or, with before, of
 // one before it, of which only a success counts. An End without an output and an error, and one for
-// a compensation that completed already, changes nothing. A late one settles a compensation in
+// a compensation that has its result, changes nothing. A late one settles a compensation in
 // doubt. When the user, or continua, went on without it, only a success still settles the item: the
 // step is undone, so the compensation does not run again.
 func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step, end *End, before bool) (journal.Step, error) {
@@ -185,6 +185,10 @@ func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.S
 		return *st, nil
 	}
 	switch st.Status {
+	case journal.StepStatusCompleted:
+		if !before || !st.IsError {
+			return *st, nil
+		}
 	case journal.StepStatusRunning, journal.StepStatusInDoubt:
 		if end.Output == nil && end.Error == nil {
 			return *st, nil
@@ -199,8 +203,6 @@ func Finish(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.S
 		if err := dropSkip(ctx, tx, st); err != nil {
 			return *st, err
 		}
-	default:
-		return *st, nil
 	}
 	if end.OutcomeUnknown {
 		if st.Status == journal.StepStatusInDoubt {

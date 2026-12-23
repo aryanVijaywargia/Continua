@@ -3,6 +3,7 @@ package undo_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -295,6 +296,31 @@ func TestALateResultOfAnEarlierAttempt(t *testing.T) {
 	require.NoError(t, late(undone))
 	assertStates(t, f.current(t), "1:done")
 	assert.Equal(t, journal.GateStatusCancelled, f.gate(t, gate).Status)
+
+	// The tool can report an error because the step was undone already.
+	f = newFixture(t)
+	f.write(t, "merge")
+	f.start(t, from(1), false)
+	first = f.poll(t, "shim")
+	f.finish(t, first, lost)
+	f.settled(t, 1, undo.OutcomeRetry)
+	f.finish(t, f.poll(t, "shim"), calls.Completion{Result: json.RawMessage(`{"content":[],"isError":true}`), IsError: true})
+	assertStates(t, f.current(t), "1:failed")
+	require.NoError(t, late(undone))
+	plan := f.current(t)
+	assertStates(t, plan, "1:done")
+	assert.False(t, plan.Items[0].Compensation.IsError)
+}
+
+// Nobody can end a compensation that did not start.
+func TestTheEndOfACompensationThatWaits(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.write(t, "merge")
+	st := f.start(t, from(1), false).Items[0].Compensation
+	_, err := calls.Complete(context.Background(), f.engine, f.project, f.run.ID, st.Seq,
+		&calls.Completion{ClientCallID: fmt.Sprintf("undo:%s:%d:x", f.run.ID, st.Seq), Result: undone.Result})
+	require.ErrorIs(t, err, calls.ErrNotHeld)
 }
 
 // A late failure of an attempt that continua went on without says that this one had no effect.
