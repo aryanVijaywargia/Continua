@@ -214,7 +214,7 @@ func TestSessions_AProjectThatMoves(t *testing.T) {
 
 	writeTree(t, root, map[string]string{"mono/shop/.git/": ""})
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, map[string]string{"web": mono + "/shop"}, projectsOf(t, db))
 
 	require.NoError(t, os.Rename(mono+"/shop/.git", mono+"/.git"))
@@ -226,7 +226,7 @@ func TestSessions_AProjectThatMoves(t *testing.T) {
 
 	t.Setenv("HOME", mono)
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, map[string]string{"web": mono + "/shop/web"}, projectsOf(t, db), "what is in the home folder is no part of it")
 }
 
@@ -244,13 +244,13 @@ func TestSessions_AFolderThatIsSomethingElseNow(t *testing.T) {
 
 	writeTree(t, root, map[string]string{"fix/.git": "gitdir: ../blog/.git/worktrees/fix", "shop/docs/.git/": ""})
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, want, projectsOf(t, db))
 
 	// A repository that was made by mistake holds nothing back.
 	require.NoError(t, os.RemoveAll(root+"/shop/.git"))
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, map[string]string{"fix": root + "/shop", "docs": root + "/shop/docs"}, projectsOf(t, db))
 }
 
@@ -270,7 +270,7 @@ func TestFindProjects_BringsNoOldPathBack(t *testing.T) {
 			return err
 		}))
 	}()
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, map[string]string{"web": ""}, projectsOf(t, db))
 }
 
@@ -305,7 +305,7 @@ func TestFindings_OfAFolderThatGetsAProject(t *testing.T) {
 
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	after := theFinding(t, db, FindingRepeated)
 	assert.NotEqual(t, before.ID, after.ID)
 	assert.Equal(t, DecisionRejected, after.Decision.State)
@@ -336,7 +336,7 @@ func TestFindings_OfAFolderThatIsEmptyNow(t *testing.T) {
 	}
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	for _, id := range []string{"s0", "s1", "s2"} {
 		require.NoError(t, db.DeleteSession(ctx, id))
 	}

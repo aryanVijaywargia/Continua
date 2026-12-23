@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -306,7 +308,7 @@ func TestHabits_OfAFolderThatGetsAProject(t *testing.T) {
 	rejected(t, db, before.ID)
 	writeTree(t, root, map[string]string{"shop/.git/": ""})
 	db.folders = &folders{}
-	require.NoError(t, db.FindProjects(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
 	after := theHabit(t, db, HabitFailing)
 	assert.NotEqual(t, before.ID, after.ID)
 	assert.True(t, after.Decided())
@@ -420,7 +422,7 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 			"force push is off", true,
 		},
 		"another sentence each time": {
-			[]*history{push(9, guard+"no 1", agentlog.HookBlocked), push(8, guard+"no 2", agentlog.HookBlocked), push(7, guard+"no 3", agentlog.HookBlocked)}, "", true,
+			[]*history{push(9, guard+"no curl", agentlog.HookBlocked), push(8, guard+"no wget", agentlog.HookBlocked), push(7, guard+"no ssh", agentlog.HookBlocked)}, "", true,
 		},
 		"the user too": {
 			[]*history{push(9, guard+"force push is off", agentlog.HookBlocked), push(8, "The user doesn't want to proceed", agentlog.Denied), push(7, guard+"force push is off", agentlog.HookBlocked)},
@@ -447,25 +449,44 @@ func TestBlockOf(t *testing.T) {
 		"PreToolUse:Bash hook error: [guard.sh]: No stderr output":                   "",
 		"": "",
 	} {
-		assert.Equal(t, want, blockOf(output, "grep -r x .").says, output)
+		assert.Equal(t, want, blockOf(output).says, output)
 	}
 	const guard, other = "PreToolUse:Bash hook error: [guard.sh]: ", "PreToolUse:Bash hook error: [other.sh]: "
-	assert.Equal(t, blockOf(guard+"rm -rf dist is not allowed", "rm -rf dist").rule, blockOf(guard+"rm -rf build is not allowed", "rm -rf build").rule)
-	assert.NotEqual(t, blockOf(guard+"no", "ls a").rule, blockOf(other+"no", "ls a").rule)
-	assert.NotEqual(t, blockOf(guard+"BLOCKED\nno reset", "ls a").rule, blockOf(guard+"BLOCKED\nno delete", "ls a").rule)
+	long := strings.Repeat("this command writes to a device ", 4)
+	const end = " is off in this repository, use the edit tool so that the change is formatted, and ask the user first"
+	for name, test := range map[string]struct {
+		one, other string
+		want       bool
+	}{
+		"another file":             {guard + "no write to /dev/disk1 is allowed", guard + "no write to '/dev/disk2' is allowed", false},
+		"the same quotes":          {guard + "no write to '/dev/disk1' is allowed", guard + "no write to '/dev/disk2' is allowed", true},
+		"a longer path":            {guard + "to write to /home/dev/a.go" + end, guard + "to write to /home/dev/shop/internal/coding/answers/b.go" + end, true},
+		"another time":             {guard + "blocked at 9:01 by the guard", guard + "blocked at 11:30 by the guard", true},
+		"another day":              {guard + "blocked at 2026-12-01T10:00:00Z by the guard", guard + "blocked at 2026-12-02T11:30:10Z by the guard", true},
+		"another end":              {guard + long + "one", guard + long + "two", true},
+		"another path of the hook": {guard + "never push to main", other + "never push to main", true},
+		"two programs":             {guard + "do not use cat here", guard + "do not use find here", false},
+		"two scripts":              {guard + "do not run bin/deploy here", guard + "do not run bin/seed here", false},
+		"two numbers of a rule":    {guard + "rule 7, see docs/rules.md", guard + "rule 12, see docs/rules.md", false},
+		"another second line":      {guard + "BLOCKED\nno reset", guard + "BLOCKED\nno delete", false},
+	} {
+		assert.Equal(t, test.want, blockOf(test.one).rule == blockOf(test.other).rule, name)
+	}
 }
 
-func TestWithoutFolder(t *testing.T) {
+func TestLineOf(t *testing.T) {
 	for line, want := range map[string]string{
 		"cd /home/dev/a-long-folder && mkdir -p out": "mkdir -p out",
 		`cd "/home/dev/my shop"; git push`:           "git push",
 		`cd /home/dev/my\ shop && git push`:          "git push",
 		"cd web && export A=1 && cat .env && npm t":  "export A=1 && cat .env && npm t",
-		"cd web":            "cd web",
-		"cd web || exit 1":  "cd web || exit 1",
-		"cat .env && npm t": "cat .env && npm t",
+		"cd web":                   "cd web",
+		"cd web || exit 1":         "cd web || exit 1",
+		"cat .env && npm t":        "cat .env && npm t",
+		"cd web && \\\n  cat .env": "cat .env",
+		"# read it\ncd web && # now\ncat .env # all": "cat .env # all",
 	} {
-		assert.Equal(t, want, withoutFolder(line), line)
+		assert.Equal(t, want, lineOf(line), line)
 	}
 }
 
@@ -500,15 +521,92 @@ func TestHabits_ARuleOfAHookEnds(t *testing.T) {
 	}
 }
 
-// A program that the user began to refuse is no exception, however often it ran before.
+// A program that ran between its refusals was not the reason for them. One that the user began to
+// refuse can be, however often it ran before.
 func TestMostlyAllowed(t *testing.T) {
-	at := func(day int, mark agentlog.Mark) *run { return &run{at: time.Unix(int64(day)*86400, 0), mark: mark} }
-	ran := []*run{at(1, agentlog.OK), at(2, agentlog.OK), at(3, agentlog.Failed), at(4, agentlog.Denied)}
-	last := ran[3].at
-	assert.False(t, mostlyAllowed(ran, 1, last))
-	assert.True(t, mostlyAllowed(append(ran, at(5, agentlog.OK)), 1, last))
-	assert.False(t, mostlyAllowed(append(ran, at(5, agentlog.OK)), 4, last))
-	assert.False(t, mostlyAllowed(append(ran, at(5, agentlog.Interrupted)), 1, last))
+	runs := func(marks string) (tried, refused []*run) {
+		for i, mark := range marks {
+			r := &run{session: &Session{}, at: time.Unix(int64(i)*86400, 0), mark: map[rune]agentlog.Mark{'o': agentlog.OK, 'f': agentlog.Failed, 'x': agentlog.Denied, 'i': agentlog.Interrupted}[mark]}
+			if tried = append(tried, r); mark == 'x' {
+				refused = append(refused, r)
+			}
+		}
+		return tried, refused
+	}
+	for marks, want := range map[string]bool{
+		"xxx":             false,
+		"oooooooxxx":      false,
+		"xoooooooxxx":     false,
+		"xoxox":           false,
+		"xoofxoox":        true,
+		"xooooxoooox":     true,
+		"xiiiixiiiix":     false,
+		"xxxoooo":         true,
+		"oxoooxoooxxoxoo": false,
+	} {
+		assert.Equal(t, want, mostlyAllowed(runs(marks)), marks)
+	}
+}
+
+// Of a program that mostly runs, only a line that was refused again and again is a habit.
+func TestHabits_ALineOfAnAllowedProgram(t *testing.T) {
+	refused := func(line func(daysAgo int) string) []Habit {
+		db := openTestDB(t)
+		for _, daysAgo := range []int{9, 7, 5} {
+			h := day(daysAgo, "x").sh(line(daysAgo), "", agentlog.Denied)
+			for i := range 3 {
+				h = h.sh(fmt.Sprintf("cat %d-%d.go", daysAgo, i), "", agentlog.OK)
+			}
+			store(t, db, mainFile(fmt.Sprint(daysAgo)), &h.Batch)
+		}
+		habits, err := db.Habits(context.Background(), &Filter{})
+		require.NoError(t, err)
+		return slices.DeleteFunc(habits, func(h Habit) bool { return h.Kind != HabitRefused })
+	}
+	assert.Empty(t, refused(func(daysAgo int) string { return fmt.Sprintf("cat notes-%d.txt", daysAgo) }))
+	assert.Empty(t, refused(func(int) string { return "cat <<E\nnotes\nE" }), "it has no name to show")
+	assert.Equal(t, "cat notes.txt", refused(func(int) string { return "cd /home/dev/shop && \\\n  cat notes.txt" })[0].Name)
+	same := refused(func(daysAgo int) string { return fmt.Sprintf("cd /home/dev/%d && cat notes.txt", daysAgo) })
+	require.Len(t, same, 1)
+	assert.Equal(t, []any{"cat notes.txt", "cat notes.txt", 3, 3}, []any{same[0].Name, same[0].Last, same[0].Times, same[0].OfTimes})
+}
+
+// What the user said about a program is about its lines too, and each line has an answer of its own.
+func TestHabits_AnswersAboutRefusedLines(t *testing.T) {
+	refused := func(db *DB) map[string]Habit {
+		habits, err := db.Habits(context.Background(), &Filter{})
+		require.NoError(t, err)
+		found := map[string]Habit{}
+		for i := range habits {
+			if habits[i].Kind == HabitRefused {
+				found[habits[i].Name] = habits[i]
+			}
+		}
+		return found
+	}
+	push := func(t *testing.T, db *DB, line string, mark agentlog.Mark, days ...int) {
+		for _, daysAgo := range days {
+			store(t, db, mainFile(fmt.Sprint(line, daysAgo)), &day(daysAgo, "x").sh(line, "", mark).Batch)
+		}
+	}
+	for _, state := range []DecisionState{DecisionRejected, DecisionApplied} {
+		db := openTestDB(t)
+		push(t, db, "git push origin main", agentlog.Denied, 20, 19, 18)
+		require.NoError(t, db.Decide(context.Background(), []string{refused(db)["git push"].ID}, &Decision{State: state}))
+		push(t, db, "git push origin feature", agentlog.OK, 9, 8, 7, 6)
+		assert.Empty(t, refused(db), "it is answered and mostly runs now")
+	}
+
+	db := openTestDB(t)
+	push(t, db, "cat a.go", agentlog.OK, 12, 11, 10, 9, 8, 7)
+	push(t, db, "cat .env", agentlog.Denied, 19, 17, 15, 13)
+	push(t, db, "cat secrets.txt", agentlog.Denied, 18, 16, 14)
+	both := refused(db)
+	require.Len(t, both, 2)
+	require.NoError(t, db.Decide(context.Background(), []string{both["cat .env"].ID}, &Decision{State: DecisionRejected}))
+	after := refused(db)
+	assert.Equal(t, []DecisionState{DecisionRejected, ""}, []DecisionState{after["cat .env"].Decision.State, after["cat secrets.txt"].Decision.State})
+	assert.Equal(t, []int{4, 4, 4}, []int{after["cat .env"].Times, after["cat .env"].OfTimes, after["cat .env"].OfSessions})
 }
 
 // A hook has one rule for many programs, so it is one habit, and what a person refused is another one.
@@ -538,5 +636,5 @@ func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
 	assert.Equal(t, "cp .env x", found["no secrets"].Last)
 	assert.Equal(t, []bool{false, true}, []bool{found["no device files"].AlsoDenied, found["no secrets"].AlsoDenied})
 	user := found[""]
-	assert.Equal(t, []any{"cat", 3, false, true}, []any{user.Name, user.Times, user.ByHook, user.MostlyAllowed})
+	assert.Equal(t, []any{"cat notes.txt", 3, false}, []any{user.Name, user.Times, user.ByHook})
 }

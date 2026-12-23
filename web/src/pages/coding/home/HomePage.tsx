@@ -163,7 +163,7 @@ export function HomePage() {
           </div>
         )}
       </div>
-      <div className="mt-1 max-w-[110ch] space-y-1 px-0.5 text-xs text-fg-3">
+      <div className="mt-1 max-w-[76ch] space-y-1 px-0.5 text-xs text-fg-3">
         {overview && overview.not_covered.length > 0 ? (
           <p className="m-0">What these numbers leave out: {overview.not_covered.join(' ')}</p>
         ) : null}

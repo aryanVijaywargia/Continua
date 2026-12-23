@@ -83,9 +83,6 @@ SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.
 -- name: ProjectOf :one
 SELECT project FROM repositories WHERE id = ?;
 
--- name: HasPath :one
-SELECT EXISTS (SELECT 1 FROM repositories WHERE id = ? AND path IS NOT NULL);
-
 -- name: SetProject :exec
 UPDATE repositories SET project = sqlc.narg(project) WHERE id = sqlc.arg(id);
 
@@ -94,6 +91,29 @@ UPDATE repositories SET project = sqlc.narg(project) WHERE project = sqlc.arg(be
 
 -- name: ListFolders :many
 SELECT * FROM repositories WHERE path IS NOT NULL ORDER BY id;
+
+-- name: ListFilesOfOldFolders :many
+-- The files of the folders whose path went away with their old text. The name stays then, and goes only
+-- with hide_text.
+SELECT sources.file_key, repositories.id AS folder, repositories.project FROM repositories
+JOIN sources ON sources.repository = repositories.id
+WHERE repositories.path IS NULL AND repositories.name IS NOT NULL AND sources.missing = 0
+ORDER BY sources.id;
+
+-- name: ListProjectsWithoutPath :many
+-- A worktree can be of one of these.
+SELECT id, name FROM repositories
+WHERE path IS NULL AND name IS NOT NULL AND project = id AND coalesce(temporary, 0) = 0;
+
+-- name: GetFolder :one
+SELECT * FROM repositories WHERE id = ?;
+
+-- name: ListWorktreeCommands :many
+-- The commands that made a worktree and did not fail.
+SELECT CAST(commands.command AS TEXT) AS command FROM commands
+WHERE commands.command LIKE '%worktree add%' AND coalesce(commands.exit_code, 0) = 0
+  AND EXISTS (SELECT 1 FROM steps WHERE steps.source = commands.source AND steps.seq = commands.seq AND steps.mark = 'ok')
+ORDER BY commands.source, commands.seq;
 
 -- name: ClearSource :exec
 UPDATE sources

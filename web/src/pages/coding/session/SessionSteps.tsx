@@ -248,7 +248,7 @@ export function SessionSteps({
                 <SubagentSteps
                   key={subagent.id}
                   sessionId={session.id}
-                  folder={session.repository.path}
+                  folder={(session.folder ?? session.repository).path}
                   showAll={showAll}
                   subagent={subagent}
                   subagents={detail.subagents}
@@ -373,7 +373,7 @@ function RequestSteps({
     <section aria-label={`Request ${request.number}`}>
       <div className="px-4 pb-2.5 pt-3.5">
         {prompt ? (
-          <p className="m-0 max-w-[80ch] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
+          <p className="m-0 max-w-[76ch] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
             {place ? <FoundText place={place} scrollTo={scrollTo} text={prompt} /> : prompt}
           </p>
         ) : null}
@@ -398,7 +398,7 @@ function RequestSteps({
         <StepLane
           key={request.id}
           sessionId={detail.session.id}
-          folder={detail.session.repository.path}
+          folder={(detail.session.folder ?? detail.session.repository).path}
           lane={{ request_id: request.id }}
           startedAt={request.started_at}
           lengthMs={request.length_ms}

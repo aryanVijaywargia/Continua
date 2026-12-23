@@ -183,6 +183,7 @@ func TestCodingStatus(t *testing.T) {
 		assert.Equal(t, CodingStatusStateConsentNeeded, status.State)
 		assert.Equal(t, CodingSettings{KeepTextDays: 90}, status.Settings)
 		assert.Nil(t, status.StoredBytes)
+		assert.Nil(t, status.Revision)
 		for method, target := range map[string]string{http.MethodGet: "/api/coding/sessions", http.MethodPut: "/api/coding/settings"} {
 			rec := codingRequestTo(router, method, target, `{}`)
 			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
@@ -195,10 +196,13 @@ func TestCodingStatus(t *testing.T) {
 	status := getCoding[CodingStatus](t, router, "/api/coding/status")
 	assert.Equal(t, CodingStatusStateReady, status.State)
 	assert.Positive(t, *status.StoredBytes)
+	assert.Equal(t, status.Revision, getCoding[CodingStatus](t, router, "/api/coding/status").Revision, "nothing changed")
 
 	rec := codingRequestTo(router, http.MethodPut, "/api/coding/settings", `{"hide_text":true,"keep_text_days":30}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, CodingSettings{HideText: true, KeepTextDays: 30}, decodeJSONBody[CodingStatus](t, rec).Settings)
+	changed := decodeJSONBody[CodingStatus](t, rec)
+	assert.NotEqual(t, status.Revision, changed.Revision)
+	assert.Equal(t, CodingSettings{HideText: true, KeepTextDays: 30}, changed.Settings)
 	assert.Nil(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions").Sessions[0].Title)
 
 	for target, body := range map[string]string{

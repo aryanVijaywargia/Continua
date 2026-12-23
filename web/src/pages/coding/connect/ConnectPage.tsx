@@ -47,7 +47,7 @@ export function ConnectPage() {
               ]}
             />
           </div>
-          <p className="m-0 mb-3 mt-1.5 text-fg-2">
+          <p className="max-w-[76ch] m-0 mb-3 mt-1.5 text-fg-2">
             It can look up what went wrong before, which skills are really used and what to change.
             Run this once in a terminal, for all your projects:
           </p>

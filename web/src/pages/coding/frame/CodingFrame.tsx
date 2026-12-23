@@ -22,11 +22,12 @@ import {
   Waiting,
 } from '../kit';
 import {
-  LIST_POLL_MS,
+  CHANGE_POLL_MS,
   useCodingFacets,
   useCodingProjects,
   useCodingStatus,
   useRefreshCoding,
+  useReloadAfterChanges,
 } from '../queries';
 import { ONE_CARD_PAGE } from '../Row';
 import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
@@ -47,7 +48,7 @@ const BAR = 'min-h-[53px] border-b border-line bg-ground';
  */
 export function CodingFrame() {
   // Again and again, so that the pages say it when Continua stops.
-  const statusQuery = useCodingStatus(LIST_POLL_MS);
+  const statusQuery = useCodingStatus(CHANGE_POLL_MS);
   const status = statusQuery.data;
   const refresh = useRefreshCoding();
   const importing = status?.state === 'importing';
@@ -56,6 +57,7 @@ export function CodingFrame() {
     if (wasImporting.current && !importing) refresh();
     wasImporting.current = importing;
   }, [importing, refresh]);
+  useReloadAfterChanges(status);
   useTopOfNewPage();
 
   if (status?.state === 'ready' || status?.state === 'importing') {

@@ -32,9 +32,14 @@ import type {
 import { useCodingApi } from './CodingApiContext';
 
 const IMPORT_POLL_MS = 1000;
-/** How often an open page looks for what the agents did meanwhile. */
-const LIVE_POLL_MS = 5000;
-export const LIST_POLL_MS = 15_000;
+/** How often an open page asks whether anything changed. */
+export const CHANGE_POLL_MS = 15_000;
+/** The least time between two loads of all numbers of a page, while an agent works all the time. */
+const RELOAD_MS = 60_000;
+/** Time alone changes little: which session is live, and what is too old for a finding. */
+const SLOW_POLL_MS = 5 * 60_000;
+/** For what grows while the agents work. `useReloadAfterChanges` asks for it again. */
+export const GROWS = { refetchInterval: SLOW_POLL_MS, meta: { grows: true } } as const;
 /** How soon to ask again while the server still searches what the agents did last. */
 const SEARCH_POLL_MS = 4000;
 /** A page that opens this soon after another one takes the same answers. */
@@ -55,6 +60,31 @@ export function useCodingStatus(pollMs: number | false = false) {
     queryFn: ({ signal }) => api.getStatus(signal),
     refetchInterval: (query) => (query.state.data?.state === 'importing' ? IMPORT_POLL_MS : pollMs),
   });
+}
+
+/** Loads what grows again after a change of the stored data, but not all the time. */
+export function useReloadAfterChanges(status: CodingStatus | undefined) {
+  const client = useQueryClient();
+  const revision = status?.revision;
+  const pause = status?.state === 'importing' ? CHANGE_POLL_MS : RELOAD_MS;
+  const loaded = useRef({ revision, at: 0 });
+  useEffect(() => {
+    const last = loaded.current;
+    if (last.revision === undefined) {
+      loaded.current = { revision, at: Date.now() };
+      return;
+    }
+    if (revision === undefined || revision === last.revision) return;
+    const reload = () => {
+      loaded.current = { revision, at: Date.now() };
+      void client.invalidateQueries({
+        queryKey: CODING_KEY,
+        predicate: ({ meta }) => meta?.grows === true,
+      });
+    };
+    const timer = setTimeout(reload, Math.max(0, last.at + pause - Date.now()));
+    return () => clearTimeout(timer);
+  }, [client, pause, revision]);
 }
 
 /** The sessions page by page. `sessionsRead` makes the list grow while the first import runs. */
@@ -78,7 +108,7 @@ export function useCodingSessions(query: CodingSessionsQuery, sessionsRead?: num
     },
     placeholderData: keepPreviousData,
     // A search reads all stored text, so it is not repeated on its own.
-    refetchInterval: query.q ? false : LIST_POLL_MS,
+    ...(query.q ? {} : GROWS),
   });
 }
 
@@ -89,7 +119,7 @@ export function useCodingFacets() {
     queryKey: [...CODING_KEY, 'facets'],
     queryFn: async ({ signal }) => (await api.listSessions({ limit: 1 }, signal)).facets,
     staleTime: FRESH_MS,
-    refetchInterval: LIST_POLL_MS,
+    ...GROWS,
   });
 }
 
@@ -102,7 +132,7 @@ export function useCodingProjects() {
     queryKey: PROJECTS_KEY,
     queryFn: ({ signal }) => api.listProjects(signal),
     staleTime: FRESH_MS,
-    refetchInterval: LIST_POLL_MS,
+    ...GROWS,
   });
 }
 
@@ -112,7 +142,7 @@ export function useCodingOverview(query: CodingFilter) {
     queryKey: [...CODING_KEY, 'overview', query],
     queryFn: ({ signal }) => api.getOverview(query, signal),
     staleTime: FRESH_MS,
-    refetchInterval: LIST_POLL_MS,
+    ...GROWS,
   });
 }
 
@@ -123,7 +153,7 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
     queryKey: [...CODING_KEY, 'some-sessions', query],
     queryFn: ({ signal }) => api.listSessions(query, signal),
     enabled,
-    refetchInterval: LIST_POLL_MS,
+    ...GROWS,
   });
 }
 
@@ -132,13 +162,16 @@ const SOON = 5;
 
 /**
  * An outdated list is from before the last things that the agents did. When the page opens, the new
- * one comes soon.
+ * one comes soon. Later the server can wait some minutes before it searches again.
  */
 const searchPoll = ({
   state,
 }: {
   state: { data?: { outdated: boolean }; dataUpdateCount: number };
-}) => (state.data?.outdated && state.dataUpdateCount <= SOON ? SEARCH_POLL_MS : LIST_POLL_MS);
+}) => {
+  if (!state.data?.outdated) return SLOW_POLL_MS;
+  return state.dataUpdateCount <= SOON ? SEARCH_POLL_MS : RELOAD_MS;
+};
 
 /** The most that the server gives. */
 const CLAIMS = 200;
@@ -154,6 +187,7 @@ export function useCodingClaims(query: CodingFilter, decided = false) {
     queryFn: ({ signal }) =>
       api.listClaims({ ...query, grouped: true, decided, limit: CLAIMS }, signal),
     staleTime: FRESH_MS,
+    ...GROWS,
     refetchInterval: searchPoll,
   });
 }
@@ -163,7 +197,7 @@ export function useCodingSession(id: string) {
   return useQuery({
     queryKey: [...CODING_KEY, 'session', id],
     queryFn: ({ signal }) => api.getSession(id, signal),
-    refetchInterval: ({ state }) => (state.data?.session.live ? LIVE_POLL_MS : LIST_POLL_MS),
+    ...GROWS,
   });
 }
 
@@ -240,6 +274,7 @@ export function useCodingFindings(query: CodingFilter = {}) {
     queryKey: [...CODING_KEY, 'findings', query],
     queryFn: ({ signal }) => api.listFindings(query, signal),
     staleTime: FRESH_MS,
+    ...GROWS,
     refetchInterval: searchPoll,
   });
 }
@@ -291,7 +326,8 @@ export function useCodingHealth() {
   return useQuery({
     queryKey: [...CODING_KEY, 'health'],
     queryFn: ({ signal }) => api.getHealth(signal),
-    refetchInterval: LIST_POLL_MS,
+    // It says when Continua last looked, which no change of the data tells.
+    refetchInterval: CHANGE_POLL_MS,
   });
 }
 
@@ -451,6 +487,7 @@ export function useCodingEffects(query: CodingFilter) {
     queryKey: [...CODING_KEY, 'changes', query],
     queryFn: ({ signal }) => api.listEffects(query, signal),
     staleTime: FRESH_MS,
+    ...GROWS,
     refetchInterval: searchPoll,
   });
 }

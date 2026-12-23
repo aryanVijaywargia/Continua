@@ -302,7 +302,7 @@ type SkillFailure struct {
 func (s *SkillSeen) Fails(commands []SkillCommand, now time.Time) (failures []SkillFailure) {
 	byStart := map[string][]*ranLine{}
 	for _, r := range s.ran {
-		if line := lineOf(r); line != nil {
+		if line := oneLineOf(r); line != nil {
 			byStart[line.start()] = append(byStart[line.start()], line)
 		}
 	}
@@ -360,8 +360,8 @@ type ranLine struct {
 	isIn bool
 }
 
-// lineOf returns nil for a run of more than one line.
-func lineOf(r *run) *ranLine {
+// oneLineOf returns nil for a run of more than one line.
+func oneLineOf(r *run) *ranLine {
 	command := strings.TrimSpace(r.text)
 	if command == "" || strings.Contains(command, "\n") {
 		return nil

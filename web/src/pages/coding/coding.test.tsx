@@ -437,6 +437,36 @@ describe('Home', () => {
     expect(listClaims.mock.calls.length).toBe(asked);
   });
 
+  it('loads its numbers again only after a change, and at most once a minute', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = createSampleApi();
+    const getStatus = api.getStatus.bind(api);
+    let revision = 'a';
+    api.getStatus = async () => ({ ...(await getStatus()), revision });
+    const getOverview = vi.spyOn(api, 'getOverview');
+    const listClaims = vi.spyOn(api, 'listClaims');
+    const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    keepView({ advanced: false, period: 'all' });
+    open('/agents', api);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(6);
+    await later(1000);
+    const asked = getOverview.mock.calls.length;
+    const askedClaims = listClaims.mock.calls.length;
+    await later(120_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked);
+    revision = 'b';
+    await later(16_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked + 1);
+    expect(listClaims.mock.calls.length).toBeGreaterThan(askedClaims);
+    revision = 'c';
+    await later(16_000);
+    revision = 'd';
+    await later(16_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked + 1);
+    await later(40_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked + 2);
+  });
+
   it('says when Continua can read another agent that the person has', async () => {
     const api = createSampleApi();
     const getStatus = api.getStatus.bind(api);
@@ -968,6 +998,40 @@ describe('the projects in the side menu', () => {
     await user.click(screen.getByRole('button', { name: 'Show only ferry-maps' }));
     expect(await screen.findByRole('list', { name: 'Sessions of ferry-maps' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /not used for/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps temporary folders in one folded line, and finds them by name', async () => {
+    const api = changedApi(({ repository }) => {
+      if (['harbor-api', 'ferry-maps'].includes(repository.name)) repository.temporary = true;
+    });
+    const { user } = open('/agents', api);
+    const line = await screen.findByRole('button', { name: '2 temporary folders' });
+    expect(await names()).not.toContain('ferry-maps');
+    await user.click(line);
+    expect((await names()).slice(-2).sort()).toEqual(['ferry-maps', 'harbor-api']);
+
+    await user.click(await trigger());
+    const popover = within(screen.getByRole('dialog', { name: 'Choose projects' }));
+    expect(popover.queryByRole('button', { name: 'ferry-maps' })).not.toBeInTheDocument();
+    await user.click(popover.getByRole('button', { name: 'Show 2 temporary folders' }));
+    expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+    // Its line stays where it is after a pin goes, so the keys still work.
+    await user.click(popover.getByRole('button', { name: 'Pin ferry-maps' }));
+    await user.click(popover.getByRole('button', { name: 'Pin ferry-maps' }));
+    expect(popover.getByRole('button', { name: 'Pin ferry-maps' })).toHaveFocus();
+    await user.click(popover.getByRole('button', { name: 'Hide 2 temporary folders' }));
+    await user.type(popover.getByRole('searchbox'), 'ferry');
+    expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+  });
+
+  it('opens the first project that is not in a temporary folder', async () => {
+    const api = changedApi(({ repository }) => {
+      if (repository.name === 'quill-parser') repository.temporary = true;
+    });
+    open('/agents', api);
+    await screen.findByRole('button', { name: '1 temporary folder' });
+    expect(await names()).not.toContain('quill-parser');
+    expect(screen.getAllByRole('list', { name: /^Sessions of / })).toHaveLength(1);
   });
 
   it('shows only the sessions of the one chosen project, whose name is on the button', async () => {

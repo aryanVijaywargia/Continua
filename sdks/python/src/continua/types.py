@@ -2820,7 +2820,7 @@ class CodingRepository(BaseModel):
     )
     name: str = Field(
         ...,
-        description="The last part of the folder's path. It stays when old text goes away, so the list of\nprojects is still of use. When `hide_text` is on, it is `repository-` and the start\nof `id`, so the filter still works.\n",
+        description="The last part of the folder's path. It stays when old text goes away, so the list of\nprojects is still of use. When `hide_text` is on, it is `repository-` and the start\nof `id`, so the filter still works. All chats that an app such as T3 Code keeps in\nfolders of its own are one project, `Chats without a project`.\n",
     )
     path: str | None = Field(
         None,
@@ -4571,6 +4571,10 @@ class CodingStatus(BaseModel):
     stored_bytes: int | None = Field(
         None,
         description="The size of the section's file on disk. Absent before the consent.",
+    )
+    revision: str | None = Field(
+        None,
+        description="Another text after each change of what the section stores or finds. A page that has the\nanswers of a revision needs to ask for them again only when it changes. Absent before\nthe consent.\n",
     )
 
 
