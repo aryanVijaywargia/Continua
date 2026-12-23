@@ -2692,7 +2692,7 @@ type Policy struct {
 	// more becomes the value with its type. In a longer text, the value must be a text, a
 	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
 	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the arguments that a template reads or the result have a key twice in one object, or when
 	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
@@ -2756,7 +2756,7 @@ type Policy struct {
 // more becomes the value with its type. In a longer text, the value must be a text, a
 // number, true or false, and it goes in without escaping. The step gets the `undo_state`
 // `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-// the arguments or the result that a template reads have a key twice in one object, or when
+// the arguments that a template reads or the result have a key twice in one object, or when
 // the tool reported an error.
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
@@ -2911,7 +2911,7 @@ type PutPolicyRequest struct {
 	// more becomes the value with its type. In a longer text, the value must be a text, a
 	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
 	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the arguments that a template reads or the result have a key twice in one object, or when
 	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
