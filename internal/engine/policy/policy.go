@@ -20,6 +20,9 @@
 // because an argument is missing or has another type. In all, a false comparison decides, and
 // in any, a true one: a missing value beside it changes nothing.
 //
+// No when can be evaluated for arguments that have a key twice in one object: programs do not agree
+// on which of the two values counts, so the tool can read another one than the policy.
+//
 // # Strict and stored documents
 //
 // Parse is strict: each unknown field, operator or value is a Problem that says where it is.

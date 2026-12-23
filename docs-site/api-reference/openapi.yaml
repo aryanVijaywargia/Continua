@@ -10131,7 +10131,8 @@ components:
         - `exists`: `value` is true (the default) or false. An argument that is null exists.
 
         A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-        have the path (`exists` can), or have a value of another type than `value` there. When a
+        have the path (`exists` can), or have a value of another type than `value` there. No
+        comparison can be evaluated when the arguments have a key twice in one object. When a
         `when` depends on such a comparison, the call gets the strictest of the results with and
         without the rule: `deny` before `require_approval` before `allow`, and `write` before
         `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
