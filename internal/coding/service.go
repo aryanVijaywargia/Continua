@@ -168,6 +168,9 @@ func (s *Service) adopt() {
 	s.read(ctx, nil)
 }
 
+// Folder is the folder of Continua, with the store and the skill tests.
+func (s *Service) Folder() string { return filepath.Dir(s.path) }
+
 // SetPlaces says where the agents keep the setup of the user. Without it there is none.
 func (s *Service) SetPlaces(places *agentsetup.Places) { s.places = *places }
 

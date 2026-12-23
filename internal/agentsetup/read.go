@@ -121,6 +121,8 @@ type Setup struct {
 	Items   []Item
 	Rules   []Rule
 	Plugins []Plugin
+	// Commands are the command files of Claude Code, in the form of skills. Only ReadSkills finds them.
+	Commands []Item
 
 	// offSomewhere has the names of the servers that Claude Code does not load in some project.
 	offSomewhere map[string]bool
@@ -140,7 +142,10 @@ func Read(places *Places, projects []string, others ...string) *Setup {
 
 // ReadSkills is Read without the rules, and with what is wrong in the text of each skill.
 func ReadSkills(places *Places, projects []string, others ...string) *Setup {
-	return read(places, projects, others, (*reader).checkSkills)
+	return read(places, projects, others, func(r *reader) {
+		r.checkSkills()
+		r.readCommands(projects)
+	})
 }
 
 // ReadItems is Read without the rules. It does not ask Git, so it is fast.
@@ -394,37 +399,46 @@ func skillsIn(folder string) (skills []*skillFile) {
 		if text == nil {
 			continue
 		}
-		var about struct {
-			Name, Description string
-			WhenToUse         string `yaml:"when_to_use"`
-			OnlyUser          bool   `yaml:"disable-model-invocation"`
-		}
-		matter := frontMatter(text)
-		if yaml.Unmarshal(matter, &about) != nil { // Then the folder has the name.
-			// A description with a colon in it is no YAML, and the agents read it anyway.
-			if line := descriptionLine.FindSubmatch(matter); line != nil && about.Description == "" {
-				about.Description = string(line[1])
-			}
-		}
+		name, skill := readSkill(text)
 		skills = append(skills, &skillFile{
-			name: cmp.Or(about.Name, entry.Name()), folder: entry.Name(), file: file, bytes: len(about.Name) + len(about.Description),
-			Skill: Skill{Description: strings.TrimSpace(about.Description + " " + about.WhenToUse), OnlyUser: about.OnlyUser, text: string(text)},
+			name: cmp.Or(name, entry.Name()), folder: entry.Name(), file: file, bytes: len(name) + skill.bytes, Skill: skill,
 		})
 	}
 	return skills
 }
 
-func frontMatter(text []byte) []byte {
+func readSkill(text []byte) (name string, skill Skill) {
+	var about struct {
+		Name, Description string
+		WhenToUse         string `yaml:"when_to_use"`
+		OnlyUser          bool   `yaml:"disable-model-invocation"`
+	}
+	matter, body := frontMatter(text)
+	if yaml.Unmarshal(matter, &about) != nil { // Then the folder has the name.
+		// A description with a colon in it is no YAML, and the agents read it anyway.
+		if line := descriptionLine.FindSubmatch(matter); line != nil && about.Description == "" {
+			about.Description = string(line[1])
+		}
+	}
+	skill = Skill{
+		Description: strings.TrimSpace(about.Description + " " + about.WhenToUse), OnlyUser: about.OnlyUser,
+		bytes: len(about.Description), text: string(text),
+	}
+	skill.OnlyComment = skill.Description == "" && bytes.HasPrefix(bytes.TrimSpace(body), []byte("<!--"))
+	return about.Name, skill
+}
+
+func frontMatter(text []byte) (matter, body []byte) {
 	text = bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n"))
 	rest, ok := bytes.CutPrefix(text, []byte("---\n"))
 	if !ok {
-		return nil
+		return nil, text
 	}
-	matter, _, ok := bytes.Cut(rest, []byte("\n---"))
+	matter, body, ok = bytes.Cut(rest, []byte("\n---"))
 	if !ok {
-		return nil
+		return nil, text
 	}
-	return matter
+	return matter, body
 }
 
 func (r *reader) codex(projects []string) {

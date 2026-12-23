@@ -54,7 +54,8 @@ how a command went, what goes wrong, which skills are used. They read only the p
 folder in which the agent runs, from coding.db in $CONTINUA_HOME, which has the sessions that
 the user lets Continua read. For a project without that permission, coding_checkup lets the
 agent ask the user, and reads its sessions after a yes. coding_clean_up changes the settings of
-the agents, and only after the user said yes to its question. These tools need no CONTINUA_AI_PREVIEW, and stop with CONTINUA_AI_DISABLED=1. --tools all serves both.`,
+the agents, and only after the user said yes to its question. coding_skill_test saves the test of
+a skill beside coding.db and tries its checks. Only the user starts its runs. These tools need no CONTINUA_AI_PREVIEW, and stop with CONTINUA_AI_DISABLED=1. --tools all serves both.`,
 		// Hidden until the AI features pass their release gate (#625).
 		Hidden: true,
 		Args:   cobra.NoArgs,

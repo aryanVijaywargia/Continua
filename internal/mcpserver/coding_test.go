@@ -28,7 +28,7 @@ import (
 var codingCaps = map[string]int{
 	"coding_check_command": 1536, "coding_overview": 4096, "coding_suggestions": 6144,
 	"coding_extensions": 4096, "coding_search": 5120, "coding_open": 6144, "coding_checkup": 4096,
-	"coding_clean_up": 6144, "coding_changes": 4096, "coding_skills": 6144,
+	"coding_clean_up": 6144, "coding_changes": 4096, "coding_skills": 6144, "coding_skill_test": 8192,
 }
 
 // codingFile imports the made-up history with the planted facts.
@@ -365,7 +365,8 @@ func TestCoding_WhatAClientReads(t *testing.T) {
 	names := make([]string, len(listed.Tools))
 	for i, tool := range listed.Tools {
 		names[i] = tool.Name
-		assert.Equal(t, tool.Name != "coding_checkup" && tool.Name != "coding_clean_up", tool.Annotations.ReadOnlyHint)
+		writes := []string{"coding_checkup", "coding_clean_up", "coding_skill_test"}
+		assert.Equal(t, !slices.Contains(writes, tool.Name), tool.Annotations.ReadOnlyHint)
 	}
 	assert.Len(t, names, len(codingCaps))
 	for name := range codingCaps {

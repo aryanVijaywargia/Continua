@@ -2852,6 +2852,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/skill-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the tests of skills and what they showed
+         * @description A test does the same tasks with a skill and without it, in copies of a project. An agent
+         *     writes it, and the user starts it in a terminal with `continua skills test`. The tests and
+         *     their results are files in the folder of Continua, read at each request.
+         *
+         */
+        get: operations["listCodingSkillTests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/extensions": {
         parameters: {
             query?: never;
@@ -6725,6 +6748,10 @@ export interface components {
             trend: "lower" | "higher" | "same" | "unknown";
         };
         CodingSkillList: {
+            /** @description The names of the tests in `GET /api/coding/skill-tests` whose skill is not in `skills`, such as one that is
+             *     switched off
+             *      */
+            other_tests: string[];
             /** @description True while Continua has not read all sessions. It does not say what is unused then.
              *      */
             reading: boolean;
@@ -6739,7 +6766,7 @@ export interface components {
             name: string;
             /**
              * @description - `fix`: something in it does not work, or the agent does not see when to use it
-             *     - `try_without`: no session used it
+             *     - `try_without`: no session used it, or a test showed that it does not help
              *     - `worth_a_test`: agents open it often, and nothing says whether it helps
              *     - `fine`: nothing to do
              *
@@ -6754,6 +6781,10 @@ export interface components {
             seen: components["schemas"]["CodingSkillSeen"][];
             /** @description True when `PUT /api/coding/clean-up` can switch it off */
             clean_up: boolean;
+            /** @description The names of its tests in `GET /api/coding/skill-tests` */
+            tests: string[];
+            /** @description False when Continua can't test it yet, such as a skill of a plugin or of Codex */
+            can_test: boolean;
         };
         CodingSkillFact: {
             /**
@@ -6768,10 +6799,12 @@ export interface components {
              *     - `too_early`: too few sessions had it
              *     - `not_opened`: nobody opened it so far
              *     - `in_use`: it was opened now and then
+             *     - `test_helps`, `test_hurts`, `test_not_needed`, `test_cant_tell`: what a test of the skill as it is
+             *       now showed for one model
              *
              * @enum {string}
              */
-            kind: "gone" | "command_fails" | "only_name" | "no_description" | "unused" | "not_tested" | "user_starts" | "kept" | "too_early" | "not_opened" | "in_use";
+            kind: "gone" | "command_fails" | "only_name" | "no_description" | "unused" | "not_tested" | "user_starts" | "kept" | "too_early" | "not_opened" | "in_use" | "test_helps" | "test_hurts" | "test_not_needed" | "test_cant_tell";
             agent: components["schemas"]["CodingAgentId"];
             says: string;
             /** @description What the user can do. Absent when there is nothing to do. */
@@ -6798,6 +6831,111 @@ export interface components {
             model: string;
             sessions: number;
             opened_sessions: number;
+        };
+        CodingSkillTestList: {
+            tests: components["schemas"]["CodingSkillTest"][];
+        };
+        CodingSkillTest: {
+            /** @description The name of the test, not of the skill */
+            name: string;
+            /**
+             * @description - `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not
+             *       work. `why` says it.
+             *     - `ready`: no run is done
+             *     - `started`: some runs are done, and it can be running now. `command` goes on.
+             *     - `over`: its last runs can't go on. `why` says it.
+             *     - `finished`: the last runs came to a result about the test and the skill as they are now
+             *     - `changed`: all results are from before a change of the test or the skill
+             *
+             * @enum {string}
+             */
+            state: "invalid" | "ready" | "started" | "over" | "finished" | "changed";
+            why?: string;
+            /** @description What the user runs in a terminal to start the test, to go on, or to check an `invalid` one */
+            command: string;
+            /** @description The name of the folder of the skill. A test that is `invalid` can have none. */
+            skill?: string;
+            /** @description True when the skill belongs to the project, so that another project can have one of this name. Absent
+             *     while nobody can find the skill.
+             *      */
+            skill_in_project?: boolean;
+            /** @description The folder of the project in which the tasks are done */
+            project?: string;
+            /** @description What the skill is for, in one sentence */
+            promise?: string;
+            /** @description How many tasks it has. A test that only asks if the agent opens the skill has none. */
+            tasks?: number;
+            /** @description How many runs of the agent a new test takes at least */
+            fewest_runs?: number;
+            most_runs?: number;
+            /** @description How many runs are done, for `started` and `over` */
+            runs_done?: number;
+            /** @description The last result of each model, the newest first. One about the skill and the test as they are now goes before
+             *     a newer one from before a change. A model can have two: one with a verdict, and one of a check that only
+             *     looked if the agent opens the skill.
+             *      */
+            results: components["schemas"]["CodingSkillTestResult"][];
+        };
+        CodingSkillTestResult: {
+            /** @description What the user runs in a terminal to test it again with this model */
+            again: string;
+            model: string;
+            /** Format: date-time */
+            finished_at: string;
+            /** @description True when the skill is another one now, or gone */
+            skill_changed: boolean;
+            test_changed: boolean;
+            /** @description How many runs of the agent it took */
+            runs: number;
+            /** @description Sentences about the runs */
+            notes: string[];
+            verdict?: components["schemas"]["CodingSkillVerdict"];
+            opening?: components["schemas"]["CodingSkillOpening"];
+        };
+        /** @description What the tasks showed */
+        CodingSkillVerdict: {
+            /** @enum {string} */
+            word: "helps" | "hurts" | "not_needed" | "cant_tell" | "not_tested";
+            /** @description Sentences for the user, the answer first and then the reasons */
+            says: string[];
+            /** @description What a run with the skill costs, compared with one without it */
+            cost_says?: string;
+            /**
+             * Format: double
+             * @description The part of the runs without the skill that did the task right, from 0 to 1
+             */
+            passed_without: number;
+            /** Format: double */
+            passed_with: number;
+            /**
+             * Format: double
+             * @description The difference is most likely between `low` and `high`, from -1 to 1
+             */
+            low: number;
+            /** Format: double */
+            high: number;
+            tasks: components["schemas"]["CodingSkillTaskCount"][];
+        };
+        CodingSkillTaskCount: {
+            name: string;
+            /** @description How many runs each side had */
+            runs: number;
+            passed_without: number;
+            passed_with: number;
+            /** @description In how many runs with the skill the agent opened it */
+            opened: number;
+        };
+        /** @description Whether the agent opens the skill when a request needs it */
+        CodingSkillOpening: {
+            says: string[];
+            /** @description One entry for each kind of request */
+            requests: components["schemas"]["CodingSkillRequestCount"][];
+        };
+        CodingSkillRequestCount: {
+            /** @description What the requests have to do with the skill */
+            about: string;
+            runs: number;
+            opened: number;
         };
         CodingMissedList: {
             /** @description How many requests Continua compared with the skill */
@@ -12548,6 +12686,29 @@ export interface operations {
                 };
             };
             400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingSkillTests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tests, by their names */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSkillTestList"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];

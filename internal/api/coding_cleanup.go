@@ -68,7 +68,7 @@ func (s *Server) setupScope() *answers.SetupScope {
 		return &answers.SetupScope{}
 	}
 	progress, reads := s.coding.Progress()
-	return &answers.SetupScope{Places: s.coding.Places(), Others: true, Reading: reads && progress.FinishedAt.IsZero()}
+	return &answers.SetupScope{Places: s.coding.Places(), Data: s.coding.Folder(), Others: true, Reading: reads && progress.FinishedAt.IsZero()}
 }
 
 func codingSetupItem(item *answers.SetupItem) CodingSetupItem {

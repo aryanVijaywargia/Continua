@@ -2,8 +2,11 @@ package skillsuite
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -28,7 +31,9 @@ type Skill struct {
 }
 
 // Find looks for the skill in the project and in the folder of Claude Code, which is most often ~/.claude.
-func (s *Suite) Find(config string) (*Skill, error) {
+func (s *Suite) Find(config string) (*Skill, error) { return s.find(config, markOf) }
+
+func (s *Suite) find(config string, markOf func(folder string) (string, error)) (*Skill, error) {
 	var found []*Skill
 	for _, place := range []struct {
 		folder     string
@@ -83,13 +88,28 @@ func markOf(folder string) (string, error) {
 		if leftovers.MatchString(name) {
 			continue
 		}
-		text, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(name))) //nolint:gosec // G304: in the skill.
+		sum, err := sumOf(filepath.Join(folder, filepath.FromSlash(name)))
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, name, string(text))
+		parts = append(parts, name, sum)
 	}
 	return hash(parts...), nil
+}
+
+// sumOf is a hash of a file, or "" for what is no file, such as a link to a folder. A pipe would never end.
+func sumOf(name string) (sum string, err error) {
+	if info, err := os.Stat(name); err != nil || !info.Mode().IsRegular() {
+		return "", err
+	}
+	file, err := os.Open(name) //nolint:gosec // G304: in the skill of the person.
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	of := sha256.New()
+	_, err = io.Copy(of, file)
+	return hex.EncodeToString(of.Sum(nil)), err
 }
 
 func sorted(names map[string]bool) []string {

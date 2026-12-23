@@ -98,7 +98,7 @@ func skills(ctx context.Context, q *question, args json.RawMessage) (answer, err
 	// The stored path is not there when the user hides the text.
 	here := *q.project
 	here.Path = coding.ProjectFolder(q.folder)
-	scope := &answers.SetupScope{Places: q.places, Projects: []coding.Repository{here}}
+	scope := &answers.SetupScope{Places: q.places, Data: q.data, Projects: []coding.Repository{here}}
 	filter := &coding.Filter{Projects: []string{q.project.ID}}
 	found, err := answers.Skills(ctx, q.db, scope, filter, q.now)
 	if err != nil {
@@ -107,7 +107,7 @@ func skills(ctx context.Context, q *question, args json.RawMessage) (answer, err
 	result := &skillsAnswer{
 		Project: q.project.Name, Skills: []skillAdvice{}, URL: q.agents + "/skills", Trust: trust, rest: rest{offset: in.Offset},
 		Next: "Tell the user what to fix first, with the numbers, and change a skill only after they agree. To switch one off, use coding_clean_up. " +
-			"Do not call a skill good or bad: how often it was opened does not show whether it helps.",
+			"Do not call a skill good or bad without a test: how often it was opened does not show whether it helps. coding_skill_test has the tests.",
 	}
 	if in.Name != "" {
 		return oneSkill(ctx, q, result, found, scope, filter, in.Name)
@@ -161,7 +161,7 @@ func oneSkill(ctx context.Context, q *question, result *skillsAnswer, found *ans
 	}
 	switch {
 	case slices.Contains(found.BuiltIn, name):
-		return nil, fmt.Errorf("%w: %q comes with the agent, so there is nothing to change in it", tools.ErrInvalidArguments, cut(name, 80))
+		return nil, fmt.Errorf("%w: %q comes with the agent or the Claude app, so it has no file to change", tools.ErrInvalidArguments, cut(name, 80))
 	case slices.Contains(found.Off, name):
 		return nil, fmt.Errorf("%w: the user switched %q off", tools.ErrInvalidArguments, cut(name, 80))
 	}

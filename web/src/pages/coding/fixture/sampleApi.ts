@@ -32,6 +32,7 @@ import type {
   CodingSetupItem,
   CodingSetupRequest,
   CodingSkillList,
+  CodingSkillTestList,
   CodingStatus,
   CodingStep,
   CodingText,
@@ -55,6 +56,7 @@ import { moreServers, moreSkills } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { sampleMissed, sampleSkills } from './skills';
+import { factsOfTests, sampleSkillTests } from './skillTests';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
 const HOUR = 3_600_000;
@@ -247,7 +249,10 @@ class SampleApi implements CodingApi {
       throw new ApiError(404, 'not_found', 'There is no such project.');
     }
     this.allowedBefore = [...this.allowedBefore, project];
-    this.status = { ...this.status, projects: left.length > 0 ? left : undefined };
+    this.status = {
+      ...this.status,
+      projects: left.length > 0 ? left : undefined,
+    };
     return structuredClone(this.status);
   }
 
@@ -363,7 +368,10 @@ class SampleApi implements CodingApi {
           }))
         ),
         machines: count(
-          matching('machine').map(({ machine }) => ({ value: machine.id, label: machine.name }))
+          matching('machine').map(({ machine }) => ({
+            value: machine.id,
+            label: machine.name,
+          }))
         ),
         facts: FACT_KINDS.flatMap((kind): CodingFacetValue[] => {
           const total = matching('fact').filter((session) => hasFact(session, kind)).length;
@@ -392,7 +400,10 @@ class SampleApi implements CodingApi {
   }
 
   async listLatestSessions({ per_project = 3, ...query }: CodingFilter & { per_project?: number }) {
-    const { facets, sessions } = await this.listSessions({ ...query, limit: MAX_LIMIT });
+    const { facets, sessions } = await this.listSessions({
+      ...query,
+      limit: MAX_LIMIT,
+    });
     const ids = [...new Set(sessions.map(({ repository }) => repository.id))];
     return {
       projects: ids.map((id) => {
@@ -672,7 +683,11 @@ class SampleApi implements CodingApi {
       const known = projects.find(({ repository }) => repository.id === item.repository?.id);
       return known ? { ...item, repository: known.repository } : item;
     };
-    return { ...list, items: list.items.map(named), done: list.done.map(named) };
+    return {
+      ...list,
+      items: list.items.map(named),
+      done: list.done.map(named),
+    };
   }
 
   async changeSetup(body: CodingSetupRequest) {
@@ -707,7 +722,28 @@ class SampleApi implements CodingApi {
     const { extensions } = this.extensionsOf({ agent, project });
     const setup = await this.getCleanUp({ agent, project });
     const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
-    return sampleSkills(extensions, setup, sessions);
+    const list = sampleSkills(extensions, setup, sessions);
+    const { tests } = await this.listSkillTests();
+    return {
+      ...list,
+      skills: list.skills.map((skill) => {
+        const own = tests.filter((test) => test.skill === skill.name).map(({ name }) => name);
+        const tested = factsOfTests(tests, skill.name);
+        if (tested.length === 0) return { ...skill, tests: own };
+        const facts = [...tested, ...skill.facts.filter(({ kind }) => kind !== 'not_tested')];
+        return {
+          ...skill,
+          facts,
+          tests: own,
+          group: tested[0].do ? 'try_without' : 'fine',
+        };
+      }),
+    };
+  }
+
+  async listSkillTests(): Promise<CodingSkillTestList> {
+    this.requireConsent();
+    return { tests: this.manySkills ? sampleSkillTests() : [] };
   }
 
   async listMissed(skill: string, { agent, project }: CodingFilter): Promise<CodingMissedList> {
@@ -1012,7 +1048,11 @@ function failingCommands(calls: readonly ToolCall[]): CodingFailingCommand[] {
           runs: runs.length,
           failed: failed.length,
           last_failed_at: last.started_at,
-          proof: { session_id: last.session_id, step: stepRef(last), at: last.started_at },
+          proof: {
+            session_id: last.session_id,
+            step: stepRef(last),
+            at: last.started_at,
+          },
         },
       ];
     })

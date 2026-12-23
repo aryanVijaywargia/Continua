@@ -1,13 +1,15 @@
 import type { CodingExtension } from '../../../api/coding';
 import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
-import { Card, Dot, Label, PlannedAction } from '../kit';
+import { Card, Dot, Label } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { periodTitle, useCodingView } from '../view';
 import { shortAge } from '../words';
 import { MissedRequests } from './MissedRequests';
 import { FactList, OnEachModel } from './SkillFacts';
+import { SkillAnswer, SkillNotTested } from './SkillTests';
+import { useSkillTests } from './testWords';
 import { Spark } from './UseList';
 import { barsOfUsers, usesIn, type UseSlots } from './uses';
 import { useSkillAdvice } from './useSkillAdvice';
@@ -34,6 +36,8 @@ export function SkillPeek({
   const { period } = useCodingView();
   const modelColor = useModelColor();
   const advice = useSkillAdvice(skill.name);
+  const { isReady, of } = useSkillTests();
+  const { results, tests } = of(skill.name);
   const hasModels = advice?.seen.some(({ models }) => models.length > 0);
   const Title = isPage ? 'h1' : 'h2';
   const heading = isPage ? 'h2' : 'h3';
@@ -60,7 +64,10 @@ export function SkillPeek({
           ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
-      {advice ? <FactList advice={advice} heading={heading} /> : null}
+      <SkillAnswer advice={advice} heading={heading} results={results} tests={tests} />
+      {advice ? (
+        <FactList advice={advice} heading={heading} isAnswered={results.length > 0} />
+      ) : null}
 
       {skill.uses > 0 ? (
         <>
@@ -100,18 +107,14 @@ export function SkillPeek({
       {advice && advice.seen.length > 0 ? (
         <MissedRequests heading={heading} name={skill.name} />
       ) : null}
-
-      <section aria-label="Does it help?" className="mt-5 border-t border-line pt-3.5">
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <h3 className="m-0 text-[13px] font-semibold">Does it help?</h3>
-            <p className="m-0 text-xs leading-[1.5] text-fg-3">
-              Not tested yet. A test runs the same tasks with it and without it, on each model.
-            </p>
-          </div>
-          <PlannedAction>Test it</PlannedAction>
-        </div>
-      </section>
+      {isReady && results.length === 0 && (advice || tests.length > 0) ? (
+        <SkillNotTested
+          heading={heading}
+          canTest={advice?.can_test ?? false}
+          name={skill.name}
+          tests={tests}
+        />
+      ) : null}
     </Card>
   );
 }

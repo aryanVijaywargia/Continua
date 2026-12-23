@@ -26,6 +26,7 @@ func (s *Server) ListCodingSkills(w http.ResponseWriter, r *http.Request, params
 		}
 		return CodingSkillList{
 			Reading: scope.Reading, BuiltIn: len(list.BuiltIn), Notes: mapAll(list.Notes, codingSkillFact), Skills: mapAll(list.Skills, codingSkillAdvice),
+			OtherTests: slices.Concat([]string{}, list.OtherTests),
 		}, nil
 	})
 }
@@ -63,6 +64,7 @@ func (s *Server) scopeOf(r *http.Request, db *coding.DB, wanted []string) (scope
 func codingSkillAdvice(skill *answers.SkillAdvice) CodingSkillAdvice {
 	return CodingSkillAdvice{
 		Name: skill.Name, Group: CodingSkillAdviceGroup(skill.Group), CleanUp: skill.CleanUp, Files: slices.Concat([]string{}, skill.Files),
+		Tests: slices.Concat([]string{}, skill.Tests), CanTest: skill.CanTest,
 		Facts: mapAll(skill.Facts, codingSkillFact), Seen: mapAll(skill.Seen, codingSkillSeen),
 	}
 }

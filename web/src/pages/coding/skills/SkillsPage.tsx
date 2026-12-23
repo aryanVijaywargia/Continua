@@ -32,6 +32,7 @@ import { SkillFacts } from './SkillFacts';
 import { SkillModels } from './SkillModels';
 import { SkillPeek } from './SkillPeek';
 import { SkillToDo } from './SkillToDo';
+import { chipOfAll, chipOfNow, useSkillTests } from './testWords';
 import { useEver } from './useEver';
 import { allUsesIn, slotsOf, usesIn } from './uses';
 
@@ -52,6 +53,7 @@ export function SkillsPage() {
   const { period, query } = useCodingView();
   const skillsQuery = useCodingExtensions(query);
   const { everOf, isPending } = useEver();
+  const { isReady, of } = useSkillTests();
   const skills = skillsQuery.data?.extensions.filter(({ kind }) => kind === 'skill');
   const isPage = !isWide && name !== undefined;
 
@@ -73,6 +75,7 @@ export function SkillsPage() {
   }
   const used = skills.filter(({ uses }) => uses > 0);
   const unused = skills.filter(({ uses }) => uses === 0);
+  const tested = used.filter((skill) => chipOfNow(of(skill.name).results)).length;
   const slots = slotsOf(used, period, query.from);
   const order = used.map((skill) => skill.name);
   const colorOf = (skill: string) => {
@@ -100,7 +103,7 @@ export function SkillsPage() {
     <Card label={`The skill ${name}`} className="!px-5 !py-4">
       <h2 className="m-0 truncate font-mono text-base font-semibold">{name}</h2>
       <p className="m-0 mt-1.5 text-fg-2">{NOT_HERE}</p>
-      <SkillFacts heading="h3" name={name} />
+      <SkillFacts key={name} heading="h3" name={name} />
     </Card>
   ) : null;
 
@@ -111,7 +114,7 @@ export function SkillsPage() {
           title={name}
           linkLabel="All skills"
           linkTo={PATHS.skills}
-          more={<SkillFacts heading="h2" name={name} />}
+          more={<SkillFacts key={name} heading="h2" name={name} />}
         >
           {NOT_HERE}
         </NotHere>
@@ -191,9 +194,13 @@ export function SkillsPage() {
             <div className={STACK}>
               <Card labelledBy="in-use" className="!pb-1.5">
                 <CardHead id="in-use" title="In use" note={periodTitle(period)}>
-                  <span className="text-xs text-fg-3">
-                    None of them is tested yet, so Continua does not say which ones help
-                  </span>
+                  {isReady ? (
+                    <span className="text-xs text-fg-3">
+                      {tested > 0
+                        ? `${tested} of ${used.length} tested`
+                        : 'None of them is tested yet, so Continua does not say which ones help'}
+                    </span>
+                  ) : null}
                 </CardHead>
                 {used.length === 0 ? (
                   <p className="m-0 pb-2 text-fg-2">No skill was opened in this time.</p>
@@ -209,6 +216,7 @@ export function SkillsPage() {
                     picked={isWide ? picked?.name : undefined}
                     replace={isWide}
                     slots={slots}
+                    tagOf={({ name: skill }) => chipOfAll(of(skill).results)}
                   />
                 )}
               </Card>

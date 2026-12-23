@@ -60,7 +60,7 @@ func TestSkills(t *testing.T) {
 	_, err = run("check", "../notes")
 	require.ErrorContains(t, err, "not the name of a test")
 	_, err = run("check", "notes")
-	require.ErrorContains(t, err, "there is no test notes")
+	require.ErrorContains(t, err, "there is no such test")
 
 	tasks := make([]map[string]any, 0, 6)
 	for i := range 6 {

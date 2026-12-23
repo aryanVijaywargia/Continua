@@ -10,15 +10,12 @@ import {
   Bar,
   Card,
   CardHead,
-  Chip,
   Label,
   LoadError,
   MAIN_ACTION,
   NUMBER,
   PAGE,
   PageTitle,
-  Planned,
-  PlannedAction,
   SECOND_ACTION,
   STACK,
   TD,
@@ -29,6 +26,7 @@ import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
 import { useCodingDraft, useCodingSkills } from '../queries';
 import { useAllTime } from '../view';
+import { chipOfNow, useSkillTests } from '../skills/testWords';
 import { useScrollToPicked } from '../scrollToPicked';
 import { Stats } from '../sessions/SessionPeek';
 import { useSuggestions } from '../suggestions/useSuggestions';
@@ -84,9 +82,7 @@ export function EvalsPage() {
               value={toTest ? `${toTest.length}` : '–'}
               note="used often, and nobody knows if they help"
             />
-            <NumberCard name="Skills tested" value="0" note="Continua cannot run tests yet">
-              <PartsBar colors={['var(--ok)', 'var(--bar)']} parts={[0, 1]} />
-            </NumberCard>
+            <SkillsTested />
           </NumberCards>
           <div className={TWO_COLUMNS}>
             <div className={STACK}>
@@ -312,7 +308,9 @@ function SkillsToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
                   Opened in {opened} of {plural(all, 'session')}, and nobody knows if it helps
                 </span>
               </span>
-              <PlannedAction>Test it</PlannedAction>
+              <Link to={skillPath(name)} className={SECOND_ACTION}>
+                How to test it
+              </Link>
             </li>
           );
         })}
@@ -321,17 +319,49 @@ function SkillsToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
   );
 }
 
-const STEPS: ReadonlyArray<{ Icon: LucideIcon; title: string; text: string; works?: boolean }> = [
+function SkillsTested() {
+  const { all, isReady } = useSkillTests();
+  const words = all.flatMap(({ results }) => chipOfNow(results)?.text ?? []);
+  const counts = [...new Set(words)].map((word) => ({
+    word,
+    count: words.filter((other) => other === word).length,
+  }));
+  return (
+    <NumberCard
+      name="Skills tested"
+      value={isReady ? `${words.length}` : '–'}
+      note={
+        counts.length > 0
+          ? counts.map(({ count, word }) => `${count} ${word.toLowerCase()}`).join(', ')
+          : 'your agent writes a test, you start it'
+      }
+    >
+      {counts.length > 0 ? (
+        <PartsBar
+          colors={counts.map(({ word }) => PART_COLORS[word] ?? 'var(--bar)')}
+          parts={counts.map(({ count }) => count)}
+        />
+      ) : null}
+    </NumberCard>
+  );
+}
+
+const PART_COLORS: Record<string, string> = {
+  Helps: 'var(--ok)',
+  Hurts: 'var(--err)',
+  'Not needed': 'var(--warn)',
+};
+
+const STEPS: ReadonlyArray<{ Icon: LucideIcon; title: string; text: string }> = [
   {
     Icon: FileText,
-    title: 'Continua writes it',
-    text: 'A task from your own sessions, and a check that says whether the agent got it right.',
-    works: true,
+    title: 'Your agent writes it',
+    text: 'About 8 tasks in your project, each with a check of the result. Continua proves that the checks work.',
   },
   {
     Icon: Play,
-    title: 'You run it',
-    text: 'With a skill and without it, on the models that you pick. It says first how many runs.',
+    title: 'You start it',
+    text: 'In a terminal. It says first how many runs it takes, with the skill and without it, in copies of your project.',
   },
   {
     Icon: Scale,
@@ -343,16 +373,13 @@ const STEPS: ReadonlyArray<{ Icon: LucideIcon; title: string; text: string; work
 function Steps() {
   return (
     <Card labelledBy="how">
-      <CardHead id="how" title="How an eval works" />
+      <CardHead id="how" title="How a test of a skill works" />
       <ol className="m-0 grid list-none gap-3 p-0 pb-1 md:grid-cols-3">
-        {STEPS.map(({ Icon, text, title, works }, index) => (
+        {STEPS.map(({ Icon, text, title }, index) => (
           <li key={title} className="relative rounded-[8px] border border-line bg-raised p-3">
             <span className="flex items-center gap-2">
               <Icon aria-hidden="true" className="h-4 w-4 text-accent" />
               <span className="font-medium">{title}</span>
-              <span className="ml-auto">
-                {works ? <Chip tone="good">Works today</Chip> : <Planned />}
-              </span>
             </span>
             <p className="m-0 mt-1.5 text-xs leading-[1.5] text-fg-3">{text}</p>
             {index < STEPS.length - 1 ? (
