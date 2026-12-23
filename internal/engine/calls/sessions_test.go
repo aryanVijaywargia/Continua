@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
@@ -490,6 +491,60 @@ func TestAnEndThatTheAgentDidNotGet(t *testing.T) {
 		_, err := calls.Complete(context.Background(), f.engine, f.project, answer.Step.RunID, answer.Step.Seq, &end)
 		require.ErrorIs(t, err, calls.ErrInvalidCall)
 	})
+}
+
+// The MCP server of a write ended before its answer. The agent has the error that says so, and the word
+// of that changes nothing: a user decides whether the write runs again (#903).
+func TestTheAgentHasTheWordThatAWriteIsInDoubt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	one := f.agentLife("agent").connect(t)
+	call, answer := one.call(`{}`, nil)
+	no, lost := false, "the MCP server ended"
+	one.end(call, &answer, calls.Completion{Error: &lost, OutcomeUnknown: true, Undelivered: &no, AnswerFollows: true})
+	one.end(call, &answer, calls.Completion{Undelivered: &no})
+	_, again := one.call(`{}`, nil)
+	assertInDoubt(t, &again, answer.Step.Seq)
+}
+
+// The session of a call that waited on a gate ends after its claim got an outcome, and before the
+// agent has that. The next equal write of the agent gets the outcome, and does not run.
+func TestAClaimedOutcomeThatTheAgentDidNotGet(t *testing.T) {
+	t.Parallel()
+	for _, got := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the agent has it %t", got), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				time.Sleep(time.Second)
+				agent := f.agentLife("agent")
+				zero, one, two := agent.connect(t), agent.connect(t), agent.connect(t)
+				zero.call(`{}`, nil)
+				zero.die()
+				time.Sleep(time.Second)
+				call, waiting := one.call(`{}`, nil)
+				assertInDoubt(t, &waiting, 1)
+				f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`"it ran"`)})
+				claimed := f.claim(t, &waiting, call)
+				require.Equal(t, calls.ActionReplay, claimed.Action)
+				if got {
+					one.got(call, &claimed)
+					f.claim(t, &waiting, call) // a request that comes late tells nothing new
+				}
+				one.die()
+				time.Sleep(time.Second)
+
+				_, again := two.call(`{}`, nil)
+				if got {
+					assert.Equal(t, calls.ActionExecute, again.Action, "a new write")
+				} else {
+					require.Equal(t, calls.ActionReplay, again.Action)
+					assert.JSONEq(t, `"it ran"`, string(again.Value))
+				}
+				synctest.Wait()
+			})
+		})
+	}
 }
 
 // The agent cancels a write that runs in one session, and makes it again in the other one. That

@@ -133,7 +133,8 @@ func Complete(
 			return tx.DropUnreadAnswer(ctx, &st, c.ClientCallID)
 		}
 		if noEnd {
-			if !undelivered {
+			// The agent of a write in doubt has the error that says so.
+			if !undelivered && st.Error == nil {
 				return fmt.Errorf("%w: step %d of run %s has no end that the agent can have", ErrInvalidCall, seq, runID)
 			}
 			return nil

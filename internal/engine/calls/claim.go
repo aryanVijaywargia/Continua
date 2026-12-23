@@ -151,7 +151,7 @@ func claim(
 		argsHash: *st.ArgsHash,
 		key:      st.StepKey[:strings.LastIndexByte(st.StepKey, '#')],
 	}, true)
-	found := false
+	found, given := false, false
 	if c.PassID != "" {
 		b.call.PassID = c.PassID
 		if a, found, err = b.ofTask(ctx, &st, holds); err != nil {
@@ -162,10 +162,18 @@ func claim(
 	case found:
 	case st.Status == journal.StepStatusAwaitingGate, st.Status == journal.StepStatusInDoubt && st.GateID != nil:
 		a, err = b.decided(ctx, &st, holds, supplied)
+		given = true
 	case holds:
-		a, err = b.answerFor(ctx, &st)
+		a, err = b.answerFor(ctx, &st) // the claim comes again, maybe late
 	default:
 		a, err = b.settled(ctx, &st)
+		given = true
+	}
+	// As in begin: the session can end before the agent has the outcome. A task has a handle for that.
+	if err == nil && given && c.PassID == "" && b.tellsRead(&a) {
+		if err := tx.KeepUnreadAnswer(ctx, &a.Step, c.ClientCallID); err != nil {
+			return Answer{}, err
+		}
 	}
 	// The gate of a superseded step is of another call. A task that runs learns its tool from the gate.
 	if err == nil && (a.Action == ActionDeny || a.Action == ActionExecute) && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
