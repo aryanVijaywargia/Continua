@@ -262,9 +262,9 @@ func (s *Server) beginCall(
 	}
 	answer, err := begin(r.Context(), engine, projectID, &calls.Call{
 		ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId, PassID: req.PassId,
-		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, JSONRPCID: req.JsonrpcId,
-		Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName, Args: req.Args,
-		EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
+		Occurrence: int64(req.Occurrence), OccurrenceRunID: req.OccurrenceRunId, IgnoreArgs: ignoreArgsFromAPI(req.IgnoreArgs),
+		JSONRPCID: req.JsonrpcId, Kind: journal.StepKind(req.Kind), Server: req.Server, Tool: req.Tool, StepName: req.StepName,
+		Args: req.Args, EffectHint: (*journal.StepEffect)(req.EffectHint), Trace: traceContextFromAPI(req.TraceContext),
 		ConfirmsErrors: req.ConfirmsErrors != nil && *req.ConfirmsErrors,
 	})
 	if err != nil {
@@ -272,6 +272,14 @@ func (s *Server) beginCall(
 		return
 	}
 	writeJSON(w, http.StatusOK, answerToAPI(&answer))
+}
+
+// ignoreArgsFromAPI keeps an empty list apart from none (calls.Call.IgnoreArgs).
+func ignoreArgsFromAPI(paths *[]string) []string {
+	if paths == nil {
+		return nil
+	}
+	return append([]string{}, *paths...)
 }
 
 // ClaimCall implements ServerInterface. It holds the request until the gate of the call is
@@ -289,8 +297,11 @@ func (s *Server) ClaimCall(w http.ResponseWriter, r *http.Request, id RunId, seq
 	if !ok {
 		return
 	}
-	answer, err := calls.Claim(r.Context(), engine, projectID, id, seq,
-		calls.Claimant{ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId}, wait)
+	claimant := calls.Claimant{ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId}
+	if req.PassId != nil {
+		claimant.PassID = *req.PassId
+	}
+	answer, err := calls.Claim(r.Context(), engine, projectID, id, seq, claimant, wait)
 	switch {
 	case err != nil:
 		writeEngineV2Error(w, r, err)
@@ -321,6 +332,7 @@ func (s *Server) CompleteCall(w http.ResponseWriter, r *http.Request, id RunId, 
 	step, err := calls.Complete(r.Context(), engine, projectID, id, seq, &calls.Completion{
 		ClientCallID: req.ClientCallId, Result: req.Result, IsError: req.IsError != nil && *req.IsError, Error: req.Error,
 		OutcomeUnknown: req.OutcomeUnknown != nil && *req.OutcomeUnknown, Undelivered: req.Undelivered,
+		AnswerFollows: req.AnswerFollows != nil && *req.AnswerFollows,
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)
@@ -357,7 +369,14 @@ func (s *Server) WithdrawCall(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
-	if err := calls.Withdraw(r.Context(), engine, projectID, req.ExecutorId, req.ClientCallId); err != nil {
+	var err error
+	if req.RunId != nil {
+		err = calls.CancelTask(r.Context(), engine, projectID, *req.RunId,
+			calls.Claimant{ClientCallID: req.ClientCallId, ExecutorID: req.ExecutorId})
+	} else {
+		err = calls.Withdraw(r.Context(), engine, projectID, req.ExecutorId, req.ClientCallId)
+	}
+	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return
 	}

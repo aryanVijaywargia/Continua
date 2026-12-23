@@ -34,6 +34,9 @@ type Decision struct {
 	HoldFor time.Duration
 	// Rule is the rule that decided, or nil when a default did.
 	Rule *Rule
+	// Ambiguous is true when another rule that asks for an approval can be for the call too: its when
+	// cannot be evaluated. An approval of other arguments under Rule says nothing about that one.
+	Ambiguous bool
 }
 
 // Evaluate returns the decision of the document about the call. Rules are tried in order, and
@@ -86,7 +89,7 @@ rules:
 			possible = append(possible, decide(rule, defaults, effect))
 		}
 	}
-	return strictest(certain, possible), nil
+	return strictest(&certain, possible), nil
 }
 
 // decide returns the decision of the rule, or of the defaults without one. effect is that of
@@ -117,8 +120,8 @@ var strictness = map[Verdict]int{VerdictAllow: 0, VerdictRequireApproval: 1, Ver
 // approval that comes later. When all of them allow, the call would run after the wait without
 // an approval, so the longest wait is the strictest. How long an agent waits allows nothing, so
 // HoldFor is the one of certain.
-func strictest(certain Decision, possible []Decision) Decision {
-	result := certain
+func strictest(certain *Decision, possible []Decision) Decision {
+	result := *certain
 	for i := range possible {
 		if strictness[possible[i].Verdict] > strictness[result.Verdict] {
 			result.Verdict, result.Rule = possible[i].Verdict, possible[i].Rule
@@ -132,9 +135,10 @@ func strictest(certain Decision, possible []Decision) Decision {
 		return result
 	}
 	waits := map[journal.GateTimeoutAction][]time.Duration{}
-	for _, d := range append(possible, certain) {
+	for _, d := range append(possible, *certain) {
 		if d.Verdict == VerdictRequireApproval {
 			waits[d.OnTimeout] = append(waits[d.OnTimeout], d.GateTimeout)
+			result.Ambiguous = result.Ambiguous || d.Rule != result.Rule
 		}
 	}
 	if denies := waits[journal.GateTimeoutDeny]; len(denies) > 0 {

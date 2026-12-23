@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 )
 
 // Path is a path in the arguments or the result of a call: object keys (string) and array indexes (int).
@@ -31,6 +32,29 @@ func ParsePath(text string) (Path, error) {
 			"A key with a character that is not a-z, A-Z, 0-9, _ or - needs the last form, and an invisible character its escape there", text)
 	}
 	return p, nil
+}
+
+// String returns the path as ParsePath reads it.
+func (p Path) String() string {
+	var b strings.Builder
+	b.WriteByte('$')
+	for _, step := range p {
+		switch step := step.(type) {
+		case int:
+			fmt.Fprintf(&b, "[%d]", step)
+		case string:
+			if key := pathKey.FindString("." + step); len(key) == len(step)+1 {
+				b.WriteString(key)
+				continue
+			}
+			b.WriteString(`["`)
+			for _, unit := range utf16.Encode([]rune(step)) {
+				fmt.Fprintf(&b, `\u%04x`, unit) // so also an invisible character can be read again
+			}
+			b.WriteString(`"]`)
+		}
+	}
+	return b.String()
 }
 
 // cutPath cuts the steps of a path, .key, [n] or ["key"], from the start of text, until

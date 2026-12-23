@@ -3,14 +3,15 @@ INSERT INTO engine_runs (
     id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq,
     replay_released, overrides, capture_group, launch, process_pid, process_start_time,
     policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at,
-    created_at, updated_at, ended_at
+    created_at, updated_at, ended_at, mcp_ignore_args
 ) VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(origin), sqlc.arg(name), sqlc.narg(run_key),
     sqlc.arg(status), sqlc.arg(mode), sqlc.narg(source_run_id), sqlc.narg(replay_through_seq),
     sqlc.arg(replay_released), sqlc.narg(overrides), sqlc.narg(capture_group), sqlc.narg(launch),
     sqlc.narg(process_pid), sqlc.narg(process_start_time), sqlc.narg(policy_version),
     sqlc.narg(tool_catalog_ref), sqlc.arg(trace_id), sqlc.narg(session_id), sqlc.narg(output_ref),
-    sqlc.narg(error), sqlc.narg(last_call_at), sqlc.arg(now), sqlc.arg(now), sqlc.narg(ended_at)
+    sqlc.narg(error), sqlc.narg(last_call_at), sqlc.arg(now), sqlc.arg(now), sqlc.narg(ended_at),
+    sqlc.narg(mcp_ignore_args)
 )
 RETURNING *;
 
@@ -53,27 +54,40 @@ LIMIT 1;
 SELECT * FROM engine_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id);
 
 -- name: ListRuns :many
--- Newest first. A NULL filter matches every run.
+-- Newest first. A NULL filter matches every run. An open run with a gate that waits for a decision
+-- has the status waiting_gate, which no row stores (ListWaitingRuns).
 SELECT * FROM engine_runs
-WHERE project_id = sqlc.arg(project_id)
-  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
-  AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
-  AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
-  AND (source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
-  AND (created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL)
-ORDER BY created_at DESC, id DESC
+WHERE engine_runs.project_id = sqlc.arg(project_id)
+  AND (sqlc.narg(status) IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
+          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
+        ) THEN 'waiting_gate' ELSE engine_runs.status END = sqlc.narg(status))
+  AND (engine_runs.origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
+  AND (engine_runs.name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+  AND (engine_runs.source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
+  AND (engine_runs.created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL)
+ORDER BY engine_runs.created_at DESC, engine_runs.id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: ListWaitingRuns :many
+-- Those of the runs that have a gate without a decision. The slice is last, because the arguments after
+-- it would have wrong numbers.
+SELECT DISTINCT run_id FROM engine_gates
+WHERE expires_at > sqlc.arg(now) AND status = 'pending' AND run_id IN (sqlc.slice(run_ids));
 
 -- name: CountRuns :one
 SELECT count(*) FROM engine_runs
-WHERE project_id = sqlc.arg(project_id)
-  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
-  AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
-  AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
-  AND (source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
-  AND (created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL);
+WHERE engine_runs.project_id = sqlc.arg(project_id)
+  AND (sqlc.narg(status) IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
+          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
+        ) THEN 'waiting_gate' ELSE engine_runs.status END = sqlc.narg(status))
+  AND (engine_runs.origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
+  AND (engine_runs.name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+  AND (engine_runs.source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
+  AND (engine_runs.created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL);
 
 -- name: UpdateRun :one
 -- Writes the columns that change after a run is created.
@@ -92,6 +106,7 @@ SET status = sqlc.arg(status),
     error = sqlc.narg(error),
     last_call_at = sqlc.narg(last_call_at),
     ended_at = sqlc.narg(ended_at),
+    mcp_ignore_args = sqlc.narg(mcp_ignore_args),
     updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id)
 RETURNING *;
@@ -118,6 +133,15 @@ SET status = sqlc.arg(status),
     updated_at = max(updated_at, CAST(sqlc.arg(now) AS INTEGER)),
     version = version + 1
 WHERE id = sqlc.arg(trace_id);
+
+-- name: ListOtherKeyingsOfPass :many
+-- How the other runs in which the pass began a call of this tool or name leave arguments out of its
+-- key. No join, as in GetPassExecutor.
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS mcp_ignore_args
+FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = sqlc.arg(pass_id) AND engine_pass_calls.called = sqlc.arg(called)
+  AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> sqlc.arg(run_id);
 
 -- name: ListArmedReplaysOfServer :many
 -- The armed runs of the project that replay a call of the server, the oldest first (#592): their

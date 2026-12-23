@@ -404,6 +404,12 @@ func (f *Front) session(w http.ResponseWriter, r *http.Request, route Route, m *
 			"The request has no _meta field io.modelcontextprotocol/clientCapabilities.")
 		return nil, false, false
 	}
+	if lacksTasks(m, &meta) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(missingTasks(m.id))
+		return nil, false, false
+	}
 	key := agentKey(route, r, meta.ClientInfo)
 	f.mu.Lock()
 	s = f.shared[key]
@@ -518,6 +524,11 @@ func headerMismatch(header http.Header, m *message, version string) string {
 		field = "name"
 	case "resources/read":
 		field = "uri"
+	case methodTasksGet, methodTasksUpdate, methodTasksCancel:
+		if header.Get("Mcp-Name") == "" {
+			return "" // only the extension asks for it
+		}
+		field = "taskId"
 	default:
 		return ""
 	}

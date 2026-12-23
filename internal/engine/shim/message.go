@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
@@ -197,8 +198,9 @@ type response struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 type toolResult struct {
@@ -217,21 +219,50 @@ func resultLine(id, result json.RawMessage) []byte {
 	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: result})
 }
 
-// withNote adds a text for the model to a recorded tool result.
-func withNote(result json.RawMessage, note string) json.RawMessage {
+// withNote adds a text for the model to a tool result, first or last. A handle of a task and a question
+// of the MCP server are no result yet, and stay as they are.
+func withNote(result json.RawMessage, note string, first bool) json.RawMessage {
 	var fields map[string]any
 	dec := json.NewDecoder(bytes.NewReader(result))
 	dec.UseNumber()
 	if dec.Decode(&fields) != nil || fields == nil {
 		return result // no tool result
 	}
+	if kind, ok := fields["resultType"]; ok && kind != "complete" {
+		return result
+	}
 	content, _ := fields["content"].([]any)
-	fields["content"] = append(content, textContent{Type: "text", Text: note})
+	at := len(content)
+	if first {
+		at = 0
+	}
+	fields["content"] = slices.Insert(content, at, any(textContent{Type: "text", Text: note}))
 	noted, err := json.Marshal(fields)
 	if err != nil {
 		return result
 	}
 	return noted
+}
+
+// withEditsNote returns the line of a response to a tools/call that begins with argumentsEdited: as
+// the first content of a result, or in the message of an error. A line that is no response stays.
+func (m *message) withEditsNote() []byte {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(m.line, &fields) != nil {
+		return m.line
+	}
+	if m.result != nil {
+		fields["result"] = withNote(m.result, argumentsEdited, true)
+		return encodeFields(fields)
+	}
+	var e map[string]json.RawMessage
+	var text string
+	if json.Unmarshal(m.rpcError, &e) != nil || json.Unmarshal(e["message"], &text) != nil {
+		return m.line
+	}
+	e["message"], _ = json.Marshal(argumentsEdited + " " + text) // a string encodes
+	fields["error"] = bytes.TrimSpace(encodeFields(e))
+	return encodeFields(fields)
 }
 
 // errorLine answers the request id with a JSON-RPC error.
@@ -242,12 +273,16 @@ func errorLine(id json.RawMessage, code int, text string) []byte {
 // toolErrorLine answers a tools/call with a result that has isError. A model reads the
 // text of it, and an agent does not stop at it as at a JSON-RPC error.
 func toolErrorLine(id json.RawMessage, protocolVersion, text string) []byte {
+	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: newToolError(protocolVersion, text)})
+}
+
+func newToolError(protocolVersion, text string) *toolResult {
 	result := &toolResult{Content: []textContent{{Type: "text", Text: text}}, IsError: true}
 	if protocolVersion != "" {
 		// Each result of 2026-07-28 says whether it is the final one.
 		result.ResultType = "complete"
 	}
-	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: result})
+	return result
 }
 
 func encodeLine(r *response) []byte {

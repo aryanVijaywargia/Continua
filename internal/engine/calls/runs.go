@@ -217,7 +217,8 @@ const idleWindow = 10 * time.Minute
 //     else a new run, on the caller's trace.
 //
 // A call that rules 4, 6 or 7 give a live run is unbound: nothing named its run, and an armed
-// replay holds its writes (armed).
+// replay holds its writes (armed). So is one of rule 3 whose executor has no fixed run, for when it
+// does not get the outcome: another pass can have taken the step over for a task.
 //
 // The run key in the URL of the HTTP front (#585) comes between 5 and 6.
 func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
@@ -245,6 +246,7 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 	}
 	if run, err := unsettledRun(ctx, tx, projectID, c); !errors.Is(err, journal.ErrNotFound) {
 		c.unsettled = err == nil
+		c.unbound = err == nil && executor.RunBinding != journal.RunBindingFixed
 		return run, err
 	}
 	traceID, _ := c.Trace.parent()
@@ -319,14 +321,31 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 // outcome the pass does not know. There the call is denied, or gets the outcome; in another
 // run it would run beside the one that may have run.
 func unsettledRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
-	runs, err := tx.UnsettledRuns(ctx, &journal.PassCall{PassID: c.PassID, Key: c.key})
+	unsettled, err := tx.UnsettledCalls(ctx, c.PassID, c.keyPrefix())
 	if err != nil {
 		return journal.Run{}, err
 	}
-	for _, id := range runs {
-		run, err := projectRun(ctx, tx, projectID, id)
-		if !errors.Is(err, journal.ErrNotFound) {
-			return run, err
+	var run journal.Run
+	var key string
+	for i := range unsettled {
+		if id := unsettled[i].RunID; id != run.ID { // the calls of a run follow each other
+			key = ""
+			if run, err = projectRun(ctx, tx, projectID, id); errors.Is(err, journal.ErrNotFound) {
+				run.ID = id
+				continue
+			} else if err != nil {
+				return journal.Run{}, err
+			}
+			// The pass began a call of the tool there, so a policy that cannot be read now is damaged. An
+			// error keeps the call from running beside an equal one.
+			argsHash, _, err := c.hashIn(ctx, tx, run.Keying())
+			if err != nil {
+				return journal.Run{}, err
+			}
+			key = c.callKey(argsHash)
+		}
+		if key != "" && unsettled[i].HasKey(key) {
+			return run, nil
 		}
 	}
 	return journal.Run{}, journal.ErrNotFound

@@ -44,6 +44,7 @@ import { appendProjectToPath } from '../../utils/projectSearchParams';
 import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import { indentedJson } from '../../utils/safeJson';
 import { extractStateChanges } from '../../utils/stateChanges';
+import { StepEdits } from '../journalRuns/EditedArguments';
 import { RunStepStatus, RunStepTraits } from '../journalRuns/RunStepParts';
 import { useFullPayload } from '../journalRuns/useFullPayload';
 import { useJournalRun } from '../journalRuns/useJournalRun';
@@ -438,6 +439,12 @@ function StepInspector({
               }
               value={detail.input}
             />
+            {runStep?.effective_input ? (
+              <section aria-label="Edited arguments" className="grid gap-1.5">
+                <h3 className="m-0 text-xs font-medium">A person edited the arguments</h3>
+                <StepEdits step={runStep} />
+              </section>
+            ) : null}
             <PayloadSection
               emptyLabel={
                 isFailed

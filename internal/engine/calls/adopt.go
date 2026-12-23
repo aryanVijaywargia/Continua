@@ -1,8 +1,10 @@
 package calls
 
 import (
+	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -51,7 +53,7 @@ func (b *beginning) adopted(ctx context.Context) (Answer, bool, error) {
 // origin is the run that would open a new gate for the call.
 func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decided bool, origin uuid.UUID) (Answer, bool, error) {
 	inRun := kind == journal.GateKindDivergence || b.call.Kind != journal.StepKindMCP
-	found, err := b.tx.AdoptableGates(ctx, b.lookup, kind, inRun)
+	found, err := b.adoptable(ctx, kind, inRun)
 	if err != nil {
 		return Answer{}, false, err
 	}
@@ -92,6 +94,61 @@ func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decide
 	return Answer{}, false, nil
 }
 
+// adoptable returns the gates of this kind of the equal calls: of the run of the call, or with inRun
+// false of all runs, the decided ones first and then the oldest. A gate of a run that leaves other
+// arguments out of its hashes is one of an equal call when all the arguments are the same.
+func (b *beginning) adoptable(ctx context.Context, kind journal.GateKind, inRun bool) ([]journal.Gate, error) {
+	own := b.run.Keying()
+	if inRun {
+		return b.tx.AdoptableGates(ctx, b.lookup, kind, true)
+	}
+	keyings, err := b.tx.GateKeyings(ctx, b.lookup, kind)
+	if err != nil {
+		return nil, err
+	}
+	var gates []journal.Gate
+	for _, keying := range keyings {
+		lookup := *b.lookup
+		var found bool
+		if lookup.ArgsHash, found, err = b.call.hashInOther(ctx, b.tx, keying); err != nil {
+			return nil, err
+		} else if !found {
+			continue
+		}
+		more, err := b.tx.AdoptableGates(ctx, &lookup, kind, false)
+		if err != nil {
+			return nil, err
+		}
+		for i := range more {
+			run, err := b.tx.Run(ctx, more[i].RunID)
+			if err != nil {
+				return nil, err
+			}
+			if run.Keying() != keying {
+				continue // it comes with its own keying
+			}
+			if keying != own {
+				if same, err := b.shows(ctx, &more[i]); err != nil {
+					return nil, err
+				} else if !same {
+					continue
+				}
+			}
+			gates = append(gates, more[i])
+		}
+	}
+	slices.SortStableFunc(gates, func(a, b journal.Gate) int {
+		if pending := a.Status == journal.GateStatusPending; pending != (b.Status == journal.GateStatusPending) {
+			if pending {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(a.RequestedAt.Compare(b.RequestedAt), bytes.Compare(a.ID[:], b.ID[:]))
+	})
+	return gates, nil
+}
+
 // sameUpstream reports whether the MCP server of the call is the one of the executor, which made an
 // equal call. Two repositories can each have a server with the name git, and the approval of a
 // commit in one is not for the other. So a stdio server has the same command and the same working
@@ -119,17 +176,17 @@ func (b *beginning) covers(ctx context.Context, gate *journal.Gate) (bool, error
 	if b.call.ruling.Verdict == policy.VerdictAllow || !b.call.ruling.ignores {
 		return true, nil
 	}
+	return b.shows(ctx, gate)
+}
+
+// shows reports whether the gate shows exactly the arguments of the call.
+func (b *beginning) shows(ctx context.Context, gate *journal.Gate) (bool, error) {
 	shown, err := b.tx.Value(ctx, *gate.Input)
 	if err != nil {
 		return false, err
 	}
-	var hashes [2]string
-	for i, args := range []json.RawMessage{shown, b.call.input.Value()} {
-		if hashes[i], err = hashArgs(args, nil); err != nil {
-			return false, err
-		}
-	}
-	return hashes[0] == hashes[1], nil
+	shownHash, err := hashArgs(shown, nil)
+	return shownHash == b.call.fullHash, err
 }
 
 // adopt makes a step for the call that holds the gate in place of the step holder.
@@ -149,6 +206,11 @@ func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journ
 		return Answer{}, err
 	}
 	if _, err := b.tx.UpdateGate(ctx, gate.ID, gate.Status, func(g *journal.Gate) {
+		if g.RunID != inserted.RunID && g.Decision != nil {
+			decision := *g.Decision
+			decision.Scope = journal.GateScopeOnce // "for this run" was about the run that the user saw
+			g.Decision = &decision
+		}
 		g.ProjectID, g.RunID, g.Seq = b.run.ProjectID, inserted.RunID, inserted.Seq
 		b.renew(g, origin)
 	}); err != nil {
@@ -164,7 +226,7 @@ func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journ
 // policy version, or end another way: a gate that allows its call on timeout must not do that for a
 // call that an armed replay holds, or that a later policy denies then. The time starts again, as for
 // a new gate. With the same terms it goes on, so an agent that repeats its call does not extend it.
-// A decision stays as it is.
+// A decision stays as it is, but for its scope in another run (adopt).
 func (b *beginning) renew(g *journal.Gate, origin uuid.UUID) {
 	if g.Status != journal.GateStatusPending {
 		return
@@ -178,9 +240,6 @@ func (b *beginning) renew(g *journal.Gate, origin uuid.UUID) {
 		g.PolicyVersion, g.PolicyRule = terms.PolicyVersion, terms.PolicyRule
 	}
 }
-
-// takenOver denies the call of a superseded step.
-const takenOver = "A later call took over the approval of this one."
 
 // supersede ends the step that held a gate. One that its caller gave up ended before.
 func (b *beginning) supersede(ctx context.Context, st *journal.Step) error {

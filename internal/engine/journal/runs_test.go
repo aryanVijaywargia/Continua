@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -232,6 +233,59 @@ func TestListRunsFiltersAndPages(t *testing.T) {
 
 	_, err = f.j.GetRun(ctx, other.ID, open.ID)
 	assert.ErrorIs(t, err, journal.ErrNotFound)
+}
+
+// An open run shows that a call of it waits for a decision, until the gate is decided or its time is
+// over. The stored status stays open, so calls can join the run.
+func TestARunWithAPendingGateWaits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	add := func(status journal.RunStatus, change func(g *journal.Gate)) journal.Run {
+		run := f.createRun(t, func(r *journal.Run) { r.Status = status })
+		f.write(t, func(ctx context.Context, tx *journal.Tx) {
+			step, err := tx.InsertStep(ctx, newStep(run.ID, "a"))
+			require.NoError(t, err)
+			gate := newGate(f.project, &step)
+			change(gate)
+			_, err = tx.InsertGate(ctx, gate)
+			require.NoError(t, err)
+		})
+		return run
+	}
+	waits := add(journal.RunStatusOpen, func(*journal.Gate) {})
+	decided := add(journal.RunStatusOpen, func(g *journal.Gate) { g.Status = journal.GateStatusApproved })
+	expired := add(journal.RunStatusOpen, func(g *journal.Gate) { g.ExpiresAt = time.Now().Add(-time.Minute) })
+	ended := add(journal.RunStatusCompleted, func(*journal.Gate) {})
+	want := map[uuid.UUID]journal.RunStatus{
+		waits.ID: journal.RunStatusWaitingGate, decided.ID: journal.RunStatusOpen,
+		expired.ID: journal.RunStatusOpen, ended.ID: journal.RunStatusCompleted,
+	}
+
+	list := func(status *journal.RunStatus) map[uuid.UUID]journal.RunStatus {
+		page, err := f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Status: status, Limit: 10})
+		require.NoError(t, err)
+		got := map[uuid.UUID]journal.RunStatus{}
+		for i := range page.Runs {
+			got[page.Runs[i].ID] = page.Runs[i].Status
+		}
+		assert.Equal(t, len(got), page.Total)
+		return got
+	}
+	assert.Equal(t, want, list(nil))
+	for _, status := range []journal.RunStatus{journal.RunStatusOpen, journal.RunStatusWaitingGate, journal.RunStatusCompleted} {
+		of := maps.Clone(want)
+		maps.DeleteFunc(of, func(_ uuid.UUID, s journal.RunStatus) bool { return s != status })
+		assert.Equal(t, of, list(&status), status)
+	}
+	for id, status := range want {
+		detail, err := f.j.GetRun(ctx, f.project, id)
+		require.NoError(t, err)
+		assert.Equal(t, status, detail.Status)
+	}
+	stored, err := f.j.Run(ctx, waits.ID)
+	require.NoError(t, err)
+	assert.Equal(t, journal.RunStatusOpen, stored.Status)
 }
 
 // The list has the step counts of the runs on its page. A step whose result is an error

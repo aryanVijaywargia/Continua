@@ -239,9 +239,9 @@ func TestDecisionsAndTheirGates(t *testing.T) {
 	}{
 		{
 			name: "approve with edits", kind: journal.GateKindApproval,
-			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`), Scope: journal.GateScopeRunTool},
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`), Scope: journal.GateScopeOnce},
 			want: &journal.GateDecision{
-				Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeRunTool,
+				Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeOnce,
 				EditedInput: &journal.PayloadRef{Value: json.RawMessage(`{"pr":8}`), Size: 8},
 			},
 		},
@@ -305,6 +305,42 @@ func TestDecisionsAndTheirGates(t *testing.T) {
 		{
 			name: "an unknown verdict", kind: journal.GateKindApproval,
 			decision: gates.Decision{ID: "d", Verdict: "maybe"}, wantErr: gates.ErrInvalidDecision,
+		},
+		{
+			name: "edits that also cover later calls", kind: journal.GateKindApproval,
+			decision: gates.Decision{
+				ID: "d", Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`), Scope: journal.GateScopeRunToolArgs,
+			},
+			wantErr: gates.ErrInvalidDecision,
+		},
+		{
+			name: "edits that are no object", kind: journal.GateKindApproval,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`[8]`)},
+			wantErr:  gates.ErrInvalidDecision,
+		},
+		{
+			name: "edits of a divergence", kind: journal.GateKindDivergence,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`)},
+			want: &journal.GateDecision{
+				Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeOnce,
+				EditedInput: &journal.PayloadRef{Value: json.RawMessage(`{"pr":8}`), Size: 8},
+			},
+		},
+		{
+			name: "a rejection of later calls", kind: journal.GateKindApproval,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictReject, Scope: journal.GateScopeRunToolArgs}, wantErr: gates.ErrInvalidDecision,
+		},
+		{
+			name: "later calls of a gate without a policy", kind: journal.GateKindApproval,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeRunToolArgs}, wantErr: gates.ErrInvalidDecision,
+		},
+		{
+			name: "later calls of a divergence", kind: journal.GateKindDivergence,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeRunTool}, wantErr: gates.ErrInvalidDecision,
+		},
+		{
+			name: "later calls of one in doubt", kind: journal.GateKindInDoubt,
+			decision: gates.Decision{ID: "d", Verdict: journal.GateVerdictApprove, Scope: journal.GateScopeRunToolArgs}, wantErr: gates.ErrInvalidDecision,
 		},
 		{
 			name: "an unknown scope", kind: journal.GateKindApproval,

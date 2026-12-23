@@ -600,17 +600,24 @@ func TestAReplayAdoptsItsDivergenceGate(t *testing.T) {
 	}
 }
 
-// How long the caller holds the call comes from the policy of the run, else it is 50 s.
+// How long the caller holds the call comes from the policy of the run, else from what was measured
+// with the MCP client over stdio, else it is 50 s.
 func TestHoldFor(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		policy string
+		client string
+		front  bool // the client uses the /mcp/ front
 		want   time.Duration
 	}{
-		"no policy":    {want: 50 * time.Second},
-		"no hold_for":  {policy: `{"defaults": {"verdict": "allow"}}`, want: 50 * time.Second},
-		"the defaults": {policy: `{"defaults": {"hold_for": "2m"}}`, want: 2 * time.Minute},
-		"a rule":       {policy: `{"defaults": {"hold_for": "2m"}, "servers": {"github": {"tools": [{"match": "merge", "hold_for": "4s"}]}}}`, want: 4 * time.Second},
+		"no policy":                      {want: 50 * time.Second},
+		"Claude Code":                    {client: "claude-code", want: 9 * time.Minute},
+		"Claude Code with a hold_for":    {client: "claude-code", policy: `{"defaults": {"hold_for": "2m"}}`, want: 2 * time.Minute},
+		"Claude Code on the /mcp/ front": {client: "claude-code", front: true, want: 50 * time.Second},
+		"another client":                 {client: "cursor", want: 50 * time.Second},
+		"no hold_for":                    {policy: `{"defaults": {"verdict": "allow"}}`, want: 50 * time.Second},
+		"the defaults":                   {policy: `{"defaults": {"hold_for": "2m"}}`, want: 2 * time.Minute},
+		"a rule":                         {policy: `{"defaults": {"hold_for": "2m"}, "servers": {"github": {"tools": [{"match": "merge", "hold_for": "4s"}]}}}`, want: 4 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -620,7 +627,17 @@ func TestHoldFor(t *testing.T) {
 			}
 			f.record(t, f.attach(t, "recorder").mergeCall(`{"pr": 1}`), `{"merged": 1}`)
 			f.replay(t, 0)
-			answer := f.begin(t, f.attach(t, "agent").mergeCall(`{"pr": 2}`))
+			agent := f.attach(t, "agent")
+			if tt.client != "" {
+				e := &journal.Executor{ID: agent.id, Kind: journal.ExecutorKindShim, Cwd: "/work", ClientInfo: &journal.ClientInfo{Name: tt.client}}
+				if !tt.front {
+					group := "terminal"
+					e.CaptureGroup = &group
+				}
+				_, err := calls.RegisterExecutor(context.Background(), f.engine, f.project, e)
+				require.NoError(t, err)
+			}
+			answer := f.begin(t, agent.mergeCall(`{"pr": 2}`))
 			require.Equal(t, calls.ActionWait, answer.Action)
 			assert.Equal(t, tt.want, answer.HoldFor)
 		})

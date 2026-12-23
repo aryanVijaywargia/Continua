@@ -160,7 +160,8 @@ Know these limits:
   dies before it reports the result, or when it reports that the answer is lost, the step is
   `in_doubt`. The first equal call of the run opens a gate of kind `in_doubt` on the step, and
   that call and each later equal call wait on this gate: check the system that the tool writes
-  to, and decide. The shim holds the call of the agent for 50 seconds, or the
+  to, and decide. The shim holds the call of the agent for 50 seconds, for 9
+  minutes with Claude Code, or for the
   [`hold_for`](/guides/agents/policy#how-long-a-call-waits) of the policy. After that the agent
   gets an error that says that the earlier call may have run, that it must not make it another
   way, and that it can repeat the call after the decision. When the gate expires, each equal call is denied with the same warning. The process can still report the result late. That
@@ -176,6 +177,7 @@ Know these limits:
 - **One approval runs one call.** A call that waits for an approval did not run. When its agent
   stops waiting or ends, the approval stays in the inbox, and the next equal call to the same
   server takes it over, also in another run or project. Two equal calls that wait at the same time need two approvals.
+  A user can also [approve later calls of the run](/guides/agents/approvals#approve-more-than-one-call).
 - **One agent process is one pass.** An agent can open an MCP session for each call. All
   sessions of one agent process are one pass: a result that one of them got is used up for all
   of them, and each further equal write runs. When a session ends, or the agent cancels a call,

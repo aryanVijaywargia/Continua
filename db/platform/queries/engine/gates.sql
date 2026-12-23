@@ -77,6 +77,16 @@ SET status = sqlc.arg(status),
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- name: ListKeyingsOfGates :many
+-- How the runs with a gate of the tool that ListAdoptableGates can return leave arguments out of the
+-- key of a call. No join, as in GetPassExecutor.
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS mcp_ignore_args
+FROM engine_gates
+WHERE engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.narg(tool)
+  AND engine_gates.status IN ('pending', 'approved', 'rejected')
+  AND engine_gates.kind = sqlc.arg(gate_kind) AND engine_gates.expires_at > sqlc.arg(now);
+
 -- name: ListAdoptableGates :many
 -- The gates of an equal call that can still get an answer from them: nobody claimed the
 -- decision, and their time has not passed. The step that holds the gate waits, or its caller
@@ -93,6 +103,28 @@ WHERE engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.nar
   AND engine_steps.kind = sqlc.arg(kind) AND engine_steps.step_name IS sqlc.narg(step_name)
   AND engine_steps.status IN ('awaiting_gate', 'abandoned') AND engine_runs.status <> 'cancelled'
 ORDER BY engine_gates.status = 'pending', engine_gates.requested_at, engine_gates.id;
+
+-- name: ListRunApprovals :many
+-- The approvals of a policy that also cover later calls of their run, such as this one. An equal
+-- call has the arguments of run_tool_args, and any call of the tool is one of run_tool; a step without
+-- a tool is known by its name. The rule is the one that asks for an approval of this call.
+SELECT engine_gates.* FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.kind = 'approval'
+  AND engine_gates.verdict = 'approve' AND engine_gates.status IN ('approved', 'consumed')
+  AND engine_gates.edited_input_ref IS NULL
+  AND engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.narg(tool)
+  AND engine_gates.policy_version = sqlc.arg(policy_version) AND engine_gates.policy_rule IS sqlc.narg(policy_rule)
+  AND engine_steps.kind = sqlc.arg(kind)
+  AND (engine_gates.scope = 'run_tool_args' AND engine_gates.args_hash = sqlc.arg(args_hash)
+         AND engine_steps.step_name IS sqlc.narg(step_name)
+    OR engine_gates.scope = 'run_tool' AND (engine_gates.tool IS NOT NULL OR engine_steps.step_name IS sqlc.narg(step_name)))
+ORDER BY engine_gates.decided_at, engine_gates.id;
+
+-- name: NarrowGateScopes :exec
+-- The decisions on the gates of the step cover only the call that they were for.
+UPDATE engine_gates SET scope = 'once'
+WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq) AND scope <> 'once';
 
 -- name: ListOpenRunGates :many
 -- The gates that the run holds and that wait for a decision. A gate whose time passed does

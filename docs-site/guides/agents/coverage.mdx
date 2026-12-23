@@ -40,11 +40,13 @@ What a recorded call gives you today:
   equal write runs again after the first one has its answer. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
   waits on a gate of kind `in_doubt` for your decision.
 - **A call that needs a decision waits for it.** The shim and the front hold the call for
-  [50 seconds, or the time of your policy](/guides/agents/policy#how-long-a-call-waits). Other
+  [50 seconds, 9 minutes with Claude Code, or the time of your policy](/guides/agents/policy#how-long-a-call-waits). Other
   calls go on. Then the model gets an error that says that nothing ran, and to repeat the exact
   call after the decision. For a call that is `in_doubt`, it says that the call may have run, and
   not to make it another way. The repeated call finds the decision, also after a restart of the
-  agent, and runs once.
+  agent, and runs once. A client that takes
+  [MCP tasks](/guides/agents/approvals#clients-that-take-mcp-tasks) gets a task at once, and polls
+  for the result.
 - **No second write when the agent stops waiting.** Some MCP clients stop waiting for a slow call
   and do not say so, and the model makes the same call again. While an equal call of the MCP
   session has no answer, Continua does not send the second one. It waits up to 5 seconds for the
@@ -125,6 +127,7 @@ P7, the client facts of Claude Code 2.1.350:
 | Environment of a stdio server | all of it: `CONTINUA_RUN_ID` of `continua run` reached the server |
 | Hold of a call without progress | no cut in 240 s, the length of our test (stdio) |
 | Hold of a call with progress every 5 s | no cut in 240 s; 47 progress messages passed through the shim |
+| Hold of a call that waits for a decision, with progress every 20 s | the answer arrived after 570 s, with the default settings (stdio, Claude Code 2.1.357) |
 | Hold of a call through the front | no cut in 240 s, without progress |
 | A server restart during an HTTP call | the model sees "MCP server "NAME" connection closed before the tool call was answered. The tool may have run: check whether it did before running it again." |
 | A shim killed with `kill -9` | the model sees `Connection closed`. In our test on macOS it saw that only when the MCP server ended too, 3 minutes later. Since [#750](https://github.com/aryanVijaywargia/Continua/issues/750) the connection closes with the shim, which a process test checks |

@@ -22,6 +22,9 @@ import (
 type Claimant struct {
 	ClientCallID string
 	ExecutorID   string
+	// PassID is the pass of the executor for a call that waits as an MCP task, else "". The executor
+	// can be another one than the one that began the call (ofTask).
+	PassID string
 }
 
 // The reasons to deny a claim.
@@ -79,7 +82,7 @@ func Claim(
 			if err := holdsRun(ctx, tx, run.ID, c.ExecutorID); err != nil {
 				return err
 			}
-			if ended(&run) {
+			if ended(&run) && c.PassID == "" {
 				return runEnded(&run)
 			}
 			if answer, err = claim(ctx, tx, engine, &run, seq, c, supplied); err != nil {
@@ -121,7 +124,14 @@ func claim(
 	}
 	holds := equal(st.ClientCallID, &c.ClientCallID)
 	passID := *st.PassID
-	if !holds {
+	switch {
+	case c.PassID != "" && holds:
+		passID = c.PassID
+	case c.PassID != "":
+		if passID, err = taskCall(ctx, tx, &st, c); err != nil {
+			return Answer{}, err
+		}
+	case !holds:
 		var denied int64
 		if passID, denied, err = tx.DeniedCall(ctx, run.ID, c.ClientCallID); errors.Is(err, journal.ErrNotFound) {
 			return Answer{}, notHeld
@@ -141,16 +151,32 @@ func claim(
 		argsHash: *st.ArgsHash,
 		key:      st.StepKey[:strings.LastIndexByte(st.StepKey, '#')],
 	}, true)
+	found, given := false, false
+	if c.PassID != "" {
+		b.call.PassID = c.PassID
+		if a, found, err = b.ofTask(ctx, &st, holds); err != nil {
+			return Answer{}, err
+		}
+	}
 	switch {
+	case found:
 	case st.Status == journal.StepStatusAwaitingGate, st.Status == journal.StepStatusInDoubt && st.GateID != nil:
 		a, err = b.decided(ctx, &st, holds, supplied)
+		given = true
 	case holds:
-		a, err = b.answerFor(ctx, &st)
+		a, err = b.answerFor(ctx, &st) // the claim comes again, maybe late
 	default:
 		a, err = b.settled(ctx, &st)
+		given = true
 	}
-	// The gate of a superseded step is of another call.
-	if err == nil && a.Action == ActionDeny && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
+	// As in begin: the session can end before the agent has the outcome. A task has a handle for that.
+	if err == nil && given && c.PassID == "" && b.tellsRead(&a) {
+		if err := tx.KeepUnreadAnswer(ctx, &a.Step, c.ClientCallID); err != nil {
+			return Answer{}, err
+		}
+	}
+	// The gate of a superseded step is of another call. A task that runs learns its tool from the gate.
+	if err == nil && (a.Action == ActionDeny || a.Action == ActionExecute) && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
 		gate, err := tx.Gate(ctx, *st.GateID)
 		if err != nil {
 			return Answer{}, err
@@ -213,6 +239,18 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 	if completesInDoubt(st, &gate) && supplied == nil {
 		return Answer{}, errSuppliedNow
 	}
+	var edited *journal.PayloadRef
+	if gate.Decision != nil {
+		edited = gate.Decision.EditedInput
+	}
+	if edited != nil {
+		// The gate stays approved. Nothing takes it over from a failed step, so the next equal call asks.
+		if refusal, err := b.checkEdits(ctx, st, *edited); err != nil {
+			return Answer{}, err
+		} else if refusal != "" {
+			return b.refused(ctx, st, refusal)
+		}
+	}
 	if _, err := b.tx.UpdateGate(ctx, gate.ID, stored, func(g *journal.Gate) {
 		g.Status, g.ConsumedRunID, g.ConsumedSeq = journal.GateStatusConsumed, &st.RunID, &st.Seq
 	}); err != nil {
@@ -223,12 +261,12 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 		return Answer{}, err
 	}
 	if !holds {
-		if err := b.tx.TakeCall(ctx, st); err != nil {
+		if err := b.takeCall(ctx, st); err != nil {
 			return Answer{}, err
 		}
 		st.ClientCallID, st.PassID = &b.call.ClientCallID, &b.call.PassID
 	}
-	st.ExecutorID = &b.call.ExecutorID
+	st.ExecutorID, st.PassID = &b.call.ExecutorID, &b.call.PassID
 	if verdict == journal.GateVerdictUseRecorded || verdict == journal.GateVerdictSupplyResult {
 		return b.answered(ctx, st, &gate, holds, supplied)
 	}
@@ -247,8 +285,8 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 	now := b.tx.Now()
 	st.Status, st.Error, st.StartedAt = journal.StepStatusRunning, nil, &now
 	st.Attempt++
-	if gate.Decision != nil && gate.Decision.EditedInput != nil {
-		st.EffectiveInput = gate.Decision.EditedInput // an in_doubt gate takes no edits: the step keeps its own
+	if edited != nil {
+		st.EffectiveInput = edited // an in_doubt gate takes no edits: the step keeps its own
 	}
 	updated, err := b.tx.UpdateStep(ctx, st)
 	if err != nil {

@@ -213,9 +213,13 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, calls.ErrNotArmed):
 		writeError(w, http.StatusConflict, "run_not_armed", err.Error())
 	case errors.As(err, &changed):
-		writeJSON(w, http.StatusConflict, EngineConflictError{
-			Code: "run_changed", Message: changed.Error(), RunId: &changed.RunID,
-		})
+		conflict := EngineConflictError{Code: "run_changed", Message: changed.Error(), RunId: &changed.RunID}
+		if changed.IgnoreArgs != nil {
+			conflict.IgnoreArgs = &changed.IgnoreArgs
+		}
+		writeJSON(w, http.StatusConflict, conflict)
+	case errors.Is(err, calls.ErrIgnoreArgs):
+		writeError(w, http.StatusConflict, "ignore_args_required", err.Error())
 	case errors.Is(err, calls.ErrOtherProject):
 		writeError(w, http.StatusConflict, "run_in_other_project", err.Error())
 	case errors.Is(err, calls.ErrNotAttached), errors.Is(err, undo.ErrNotAttached):
@@ -228,6 +232,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "run_has_other_key", err.Error())
 	case errors.Is(err, calls.ErrWithdrawn):
 		writeError(w, http.StatusConflict, "call_withdrawn", err.Error())
+	case errors.Is(err, calls.ErrCallRunning):
+		writeError(w, http.StatusConflict, "call_running", err.Error())
 	case errors.Is(err, calls.ErrAnswerUnread):
 		writeError(w, http.StatusConflict, "answer_unread", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):

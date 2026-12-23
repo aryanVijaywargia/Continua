@@ -455,6 +455,57 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineG
 	return items, nil
 }
 
+const listKeyingsOfGates = `-- name: ListKeyingsOfGates :many
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS mcp_ignore_args
+FROM engine_gates
+WHERE engine_gates.server IS ?1 AND engine_gates.tool IS ?2
+  AND engine_gates.status IN ('pending', 'approved', 'rejected')
+  AND engine_gates.kind = ?3 AND engine_gates.expires_at > ?4
+`
+
+type ListKeyingsOfGatesParams struct {
+	Server   *string
+	Tool     *string
+	GateKind string
+	Now      int64
+}
+
+type ListKeyingsOfGatesRow struct {
+	PolicyVersion *int64
+	McpIgnoreArgs *int64
+}
+
+// How the runs with a gate of the tool that ListAdoptableGates can return leave arguments out of the
+// key of a call. No join, as in GetPassExecutor.
+func (q *Queries) ListKeyingsOfGates(ctx context.Context, arg ListKeyingsOfGatesParams) ([]ListKeyingsOfGatesRow, error) {
+	rows, err := q.query(ctx, q.listKeyingsOfGatesStmt, listKeyingsOfGates,
+		arg.Server,
+		arg.Tool,
+		arg.GateKind,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKeyingsOfGatesRow{}
+	for rows.Next() {
+		var i ListKeyingsOfGatesRow
+		if err := rows.Scan(&i.PolicyVersion, &i.McpIgnoreArgs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNextGateExpiry = `-- name: ListNextGateExpiry :many
 SELECT expires_at FROM engine_gates WHERE status = 'pending' ORDER BY expires_at LIMIT 1
 `
@@ -523,6 +574,96 @@ func (q *Queries) ListOpenRunGates(ctx context.Context, arg ListOpenRunGatesPara
 	return items, nil
 }
 
+const listRunApprovals = `-- name: ListRunApprovals :many
+SELECT engine_gates.id, engine_gates.project_id, engine_gates.kind, engine_gates.status, engine_gates.run_id, engine_gates.seq, engine_gates.origin_run_id, engine_gates.server, engine_gates.tool, engine_gates.args_hash, engine_gates.input_ref, engine_gates.candidates, engine_gates.policy_version, engine_gates.policy_rule, engine_gates.on_timeout, engine_gates.requested_at, engine_gates.expires_at, engine_gates.decision_id, engine_gates.verdict, engine_gates.scope, engine_gates.edited_input_ref, engine_gates.supplied_output_ref, engine_gates.candidate_seq, engine_gates.comment, engine_gates.decided_by, engine_gates.decided_at, engine_gates.consumed_run_id, engine_gates.consumed_seq FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = ?1 AND engine_gates.kind = 'approval'
+  AND engine_gates.verdict = 'approve' AND engine_gates.status IN ('approved', 'consumed')
+  AND engine_gates.edited_input_ref IS NULL
+  AND engine_gates.server IS ?2 AND engine_gates.tool IS ?3
+  AND engine_gates.policy_version = ?4 AND engine_gates.policy_rule IS ?5
+  AND engine_steps.kind = ?6
+  AND (engine_gates.scope = 'run_tool_args' AND engine_gates.args_hash = ?7
+         AND engine_steps.step_name IS ?8
+    OR engine_gates.scope = 'run_tool' AND (engine_gates.tool IS NOT NULL OR engine_steps.step_name IS ?8))
+ORDER BY engine_gates.decided_at, engine_gates.id
+`
+
+type ListRunApprovalsParams struct {
+	RunID         uuid.UUID
+	Server        *string
+	Tool          *string
+	PolicyVersion *int64
+	PolicyRule    *string
+	Kind          string
+	ArgsHash      *string
+	StepName      *string
+}
+
+// The approvals of a policy that also cover later calls of their run, such as this one. An equal
+// call has the arguments of run_tool_args, and any call of the tool is one of run_tool; a step without
+// a tool is known by its name. The rule is the one that asks for an approval of this call.
+func (q *Queries) ListRunApprovals(ctx context.Context, arg ListRunApprovalsParams) ([]EngineGate, error) {
+	rows, err := q.query(ctx, q.listRunApprovalsStmt, listRunApprovals,
+		arg.RunID,
+		arg.Server,
+		arg.Tool,
+		arg.PolicyVersion,
+		arg.PolicyRule,
+		arg.Kind,
+		arg.ArgsHash,
+		arg.StepName,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineGate{}
+	for rows.Next() {
+		var i EngineGate
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Kind,
+			&i.Status,
+			&i.RunID,
+			&i.Seq,
+			&i.OriginRunID,
+			&i.Server,
+			&i.Tool,
+			&i.ArgsHash,
+			&i.InputRef,
+			&i.Candidates,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.OnTimeout,
+			&i.RequestedAt,
+			&i.ExpiresAt,
+			&i.DecisionID,
+			&i.Verdict,
+			&i.Scope,
+			&i.EditedInputRef,
+			&i.SuppliedOutputRef,
+			&i.CandidateSeq,
+			&i.Comment,
+			&i.DecidedBy,
+			&i.DecidedAt,
+			&i.ConsumedRunID,
+			&i.ConsumedSeq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunGates = `-- name: ListRunGates :many
 SELECT id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq FROM engine_gates
 WHERE run_id = ?1 OR origin_run_id = ?1
@@ -580,6 +721,22 @@ func (q *Queries) ListRunGates(ctx context.Context, runID uuid.UUID) ([]EngineGa
 		return nil, err
 	}
 	return items, nil
+}
+
+const narrowGateScopes = `-- name: NarrowGateScopes :exec
+UPDATE engine_gates SET scope = 'once'
+WHERE run_id = ?1 AND seq = ?2 AND scope <> 'once'
+`
+
+type NarrowGateScopesParams struct {
+	RunID uuid.UUID
+	Seq   int64
+}
+
+// The decisions on the gates of the step cover only the call that they were for.
+func (q *Queries) NarrowGateScopes(ctx context.Context, arg NarrowGateScopesParams) error {
+	_, err := q.exec(ctx, q.narrowGateScopesStmt, narrowGateScopes, arg.RunID, arg.Seq)
+	return err
 }
 
 const updateGate = `-- name: UpdateGate :one

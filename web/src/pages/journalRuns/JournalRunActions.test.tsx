@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Gate, Run, RunDetail, RunStep } from '../../api/client';
@@ -598,6 +598,129 @@ describe('the gate dialog', () => {
       verdicts
     );
     expect(GATE_CHOICES[kind].map((choice) => choice.verdict)).toEqual(verdicts);
+  });
+
+  const approval = (overrides: Partial<Gate> = {}) =>
+    gate({ kind: 'approval', candidates: undefined, policy_version: 1, ...overrides });
+  const decide = async (dialog: ReturnType<typeof within>, user: ReturnType<typeof userEvent.setup>) =>
+    user.click(dialog.getByRole('button', { name: 'Decide' }));
+  const sentDecision = () =>
+    postedBody(`/v1/gates/${GATE_ID}/decision`) as Record<string, unknown>;
+
+  it.each([
+    { kind: 'approval' as const, choice: /^Approve/ },
+    { kind: 'divergence' as const, choice: /^Run live/ },
+  ])('approves a $kind gate with edited arguments', async ({ kind, choice }) => {
+    const waiting = gate({ kind, policy_version: 1, input: { value: { id: 9007199254740993n, title: 'Fix' }, size_bytes: 40 } });
+    serve({ runs: [SOURCE, forkRun([waiting])] });
+    const { dialog, user } = await openGate([waiting]);
+
+    await user.click(dialog.getByRole('radio', { name: choice }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Edit the arguments' }));
+    const field = dialog.getByLabelText('Arguments to run with (JSON)');
+    expect(field).toHaveValue('{\n  "id": 9007199254740993,\n  "title": "Fix"\n}');
+    expect(dialog.queryByRole('radio', { name: /^Also equal calls/ })).toBeNull();
+    for (const [text, problem] of [
+      ['{{', 'must be valid JSON'],
+      ['[[1]', 'must be a JSON object'],
+      ['null', 'must be a JSON object'],
+    ]) {
+      await user.clear(field);
+      await user.type(field, text);
+      await decide(dialog, user);
+      expect(dialog.getByText(new RegExp(problem))).toBeInTheDocument();
+    }
+    expect(fetchMock.mock.calls.filter(([, init]) => (init as RequestInit)?.method === 'POST')).toEqual([]);
+    await user.clear(field);
+    await user.type(field, '{{"id": 9007199254740995}');
+    await decide(dialog, user);
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const [, init] = fetchMock.mock.calls.find(([input]) =>
+      readRequestUrl(input as RequestInput).includes('/decision')
+    )!;
+    expect(String((init as RequestInit).body)).toContain('"edited_args":{"id":9007199254740995}');
+  });
+
+  it('sends no edits when the arguments stay the same', async () => {
+    serve({ runs: [SOURCE, forkRun([approval()])] });
+    const { dialog, user } = await openGate([approval()]);
+    await user.click(dialog.getByRole('checkbox', { name: 'Edit the arguments' }));
+    await decide(dialog, user);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sentDecision()).toEqual({ decision_id: expect.any(String), verdict: 'approve' });
+  });
+
+  it('approves equal calls of the run, and drops the scope with a rejection or an edit', async () => {
+    serve({ runs: [SOURCE, forkRun([approval()])] });
+    const { dialog, user } = await openGate([approval()]);
+    expect(dialog.getByRole('radio', { name: /^This call/ })).toBeChecked();
+    await user.click(dialog.getByRole('radio', { name: /^Also equal calls of this run/ }));
+    await user.click(dialog.getByRole('radio', { name: /^Reject/ }));
+    expect(dialog.queryByRole('radio', { name: /^This call/ })).toBeNull();
+    await user.click(dialog.getByRole('radio', { name: /^Approve/ }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Edit the arguments' }));
+    await user.click(dialog.getByRole('checkbox', { name: 'Edit the arguments' }));
+    expect(dialog.getByRole('radio', { name: /^This call/ })).toBeChecked();
+    await user.click(dialog.getByRole('radio', { name: /^Also equal calls of this run/ }));
+    await decide(dialog, user);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sentDecision()).toEqual({
+      decision_id: expect.any(String),
+      verdict: 'approve',
+      scope: 'run_tool_args',
+    });
+  });
+
+  it('offers no edits for a write in doubt, and a scope only for the approval of a policy', async () => {
+    const inDoubt = gate({ kind: 'in_doubt', candidates: undefined, policy_version: 1 });
+    serve({ runs: [SOURCE, forkRun([inDoubt])] });
+    const first = await openGate([inDoubt]);
+    await first.user.click(first.dialog.getByRole('radio', { name: /^It did not run/ }));
+    expect(first.dialog.queryByRole('checkbox')).toBeNull();
+    expect(first.dialog.queryByRole('radio', { name: /^This call/ })).toBeNull();
+    cleanup();
+
+    const held = approval({ policy_version: undefined });
+    serve({ runs: [SOURCE, forkRun([held])] });
+    const second = await openGate([held]);
+    expect(second.dialog.getByRole('checkbox', { name: 'Edit the arguments' })).toBeInTheDocument();
+    expect(second.dialog.queryByRole('radio', { name: /^This call/ })).toBeNull();
+  });
+
+  it('shows the original and the edited arguments of a decided gate', async () => {
+    const decided = approval({
+      status: 'consumed',
+      decision: {
+        decision_id: 'd-1',
+        verdict: 'approve',
+        scope: 'once',
+        edited_args: { value: { repo: 'acme/app', title: 'Fix it later' }, size_bytes: 42 },
+        decided_by: 'local',
+        decided_at: '2026-12-16T10:03:00.000Z',
+      },
+    });
+    const scoped = approval({
+      id: '0193b6a0-0000-7000-8000-0000000000aa',
+      seq: 3,
+      status: 'consumed',
+      decision: { ...decided.decision!, edited_args: undefined, scope: 'run_tool_args' },
+    });
+    const run = forkRun([decided, scoped]);
+    run.steps[1] = { ...run.steps[1], effective_input: { size_bytes: 42 } };
+    serve({ runs: [SOURCE, run] });
+
+    renderTraceRoutes([`/engine/runs?run=${FORK_ID}`]);
+    const panel = await findPanel();
+    const gates = within(await panel.findByRole('region', { name: 'Gates' }));
+    expect(gates.getByText('Decision: Approve with edited arguments')).toBeInTheDocument();
+    expect(gates.getByText('Decision: Approve, also for equal calls of this run')).toBeInTheDocument();
+    const diff = await gates.findByRole('table', { name: 'Edited arguments' });
+    expect(within(diff).getAllByRole('row').map((row) => row.textContent)).toEqual([
+      'PathThe agent sentThe call ran with',
+      '$.title"Fix it now""Fix it later"',
+    ]);
+    expect(panel.getByText('edited arguments')).toBeInTheDocument();
   });
 
   it('links the armed fork that holds a write', async () => {

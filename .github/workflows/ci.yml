@@ -130,7 +130,7 @@ jobs:
         env:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
 
-      # With -race, internal/engine/calls takes 7 to 10 minutes on these runners, and the
+      # With -race, internal/engine/calls takes 10 to 17 minutes on these runners, and the
       # default limit of a package is 10.
       - name: Run tests
         run: go test -v -race -timeout 30m -coverprofile=coverage.out ./...

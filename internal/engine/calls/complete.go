@@ -18,8 +18,8 @@ import (
 type Completion struct {
 	ClientCallID string
 	// Result is the upstream result, any JSON value. It is nil for a call without one,
-	// which has an Error. With neither, and with Undelivered true, the call has no end yet, or
-	// continua has it already.
+	// which has an Error. With neither, and with Undelivered, the call has no end yet, or continua has
+	// it already.
 	Result json.RawMessage
 	// IsError is the error flag of the result.
 	IsError bool
@@ -31,6 +31,9 @@ type Completion struct {
 	// cancelled the call or its MCP session ended first. Nil is for a caller that does not say:
 	// then a step that is in doubt because its executor is gone counts as undelivered.
 	Undelivered *bool
+	// AnswerFollows is true when the caller gives the end to its agent only after this, and says
+	// with another completion that the agent has it (#903). The end of a write is unread until then.
+	AnswerFollows bool
 }
 
 // Complete records the end of a step of the project's run and closes its span. A
@@ -68,7 +71,7 @@ func Complete(
 		return journal.Step{}, fmt.Errorf("%w: client_call_id is required", ErrInvalidCall)
 	}
 	noEnd := c.Result == nil && c.Error == nil
-	if noEnd && (c.Undelivered == nil || !*c.Undelivered) || c.Result != nil && c.Error != nil {
+	if noEnd && c.Undelivered == nil || c.Result != nil && c.Error != nil {
 		return journal.Step{}, fmt.Errorf("%w: a completion has either a result or an error, or neither and undelivered", ErrInvalidCall)
 	}
 	if c.OutcomeUnknown && c.Error == nil {
@@ -123,10 +126,17 @@ func Complete(
 			}
 		}
 		if hasOutcome(&st) {
+			if c.AnswerFollows {
+				return nil // the caller sends it again, and the word about the agent comes after it
+			}
 			// The agent got the recorded outcome, or DenyCall gave it back.
 			return tx.DropUnreadAnswer(ctx, &st, c.ClientCallID)
 		}
 		if noEnd {
+			// The agent of a write in doubt has the error that says so.
+			if !undelivered && st.Error == nil {
+				return fmt.Errorf("%w: step %d of run %s has no end that the agent can have", ErrInvalidCall, seq, runID)
+			}
 			return nil
 		}
 		if c.OutcomeUnknown && st.Effect == journal.StepEffectWrite {
@@ -160,6 +170,11 @@ func Complete(
 		}
 		if err := settleGate(ctx, tx, &st); err != nil {
 			return err
+		}
+		if c.AnswerFollows && !undelivered && st.Effect == journal.StepEffectWrite {
+			if err := tx.KeepUnreadAnswer(ctx, &st, c.ClientCallID); err != nil {
+				return err
+			}
 		}
 		span.StartTime, span.EndTime = *st.StartedAt, &now
 		return tx.UpdateStepSpan(ctx, run.TraceID, st.SpanID, &span)

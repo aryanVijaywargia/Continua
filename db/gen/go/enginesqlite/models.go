@@ -96,6 +96,7 @@ type EngineRun struct {
 	CreatedAt        int64
 	UpdatedAt        int64
 	EndedAt          *int64
+	McpIgnoreArgs    *int64
 }
 
 type EngineStep struct {

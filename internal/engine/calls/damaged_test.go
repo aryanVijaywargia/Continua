@@ -55,7 +55,7 @@ func TestDamagedArgumentsOfAnApproval(t *testing.T) {
 	c := f.attach(t, "agent").mergeCall(`{"pr": 9}`)
 	answer := f.begin(t, c)
 	f.decide(t, &answer, gates.Decision{
-		Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`"` + strings.Repeat("x", journal.InlineLimit) + `"`),
+		Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": "` + strings.Repeat("x", journal.InlineLimit) + `"}`),
 	})
 	f.exec(t, `UPDATE engine_payloads SET body = CAST(replace(body, 'xx', 'xy') AS BLOB)`)
 	for range 2 {

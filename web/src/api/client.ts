@@ -771,6 +771,8 @@ export type ForkRunResponse = components['schemas']['ForkRunResponse'];
 export type Gate = components['schemas']['Gate'];
 export type GateKind = components['schemas']['GateKind'];
 export type GateVerdict = components['schemas']['GateVerdict'];
+export type GateScope = components['schemas']['GateScope'];
+export type GateDecision = components['schemas']['GateDecision'];
 export type GateDecisionRequest = components['schemas']['GateDecisionRequest'];
 
 /** Arms a replay run of the run (a fork). It does not start the agent: see launch_command. */

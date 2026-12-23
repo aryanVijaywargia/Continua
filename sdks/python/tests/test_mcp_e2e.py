@@ -21,7 +21,17 @@ from mcp.client.stdio import StdioServerParameters, stdio_client
 
 import continua
 from tests.local_server import CONTINUA_BIN
-from tests.test_run_e2e import Decider, environment, get, key, post, run_of, server
+from tests.test_run_e2e import (
+    CrashError,
+    Decider,
+    asks_for,
+    environment,
+    get,
+    key,
+    post,
+    run_of,
+    server,
+)
 
 __all__ = ["environment", "key", "server"]  # fixtures
 
@@ -57,10 +67,6 @@ class Notebook:
 @pytest.fixture
 def notebook(tmp_path: Path) -> Iterator[Notebook]:
     yield Notebook(tmp_path)
-
-
-class CrashError(Exception):
-    """Ends the block of a run early, as a crash does: the run stays open."""
 
 
 def text(result: Any) -> str:
@@ -148,6 +154,28 @@ async def test_a_lost_answer_waits_for_a_decision(
         assert text(given) == "by hand"
     assert decider.gate["kind"] == "in_doubt"
     assert notebook.done() == ["die"]
+
+
+async def test_the_result_of_edited_arguments_says_so(
+    server: str, notebook: Notebook, key: str
+) -> None:
+    results: list[Any] = []
+    for attempt in range(2):
+        async with notebook.connect() as session:
+            tools = continua.mcp.wrap(session, server="notes")
+            with asks_for(server, "write", of="notes"), contextlib.suppress(CrashError):
+                async with continua.run("agent", key=key) as run:
+                    if attempt == 0:
+                        Decider(server, run.run_id, verdict="approve", edited_args={"n": 2})
+                    results.append(await tools.call_tool("write", {"n": 1}))
+                    raise CrashError
+    assert notebook.done() == ["write"]
+    note = "Continua: a person edited the arguments of this call before it ran."
+    assert text(results[0]) == note
+    assert "2" in results[0].content[1].text
+    assert results[0] == results[1]
+    [step] = run_of(server, "agent", key)["steps"]
+    assert note not in str(step["output"]), "the journal has the result of the server"
 
 
 async def test_a_call_that_the_program_cancels_may_have_run(

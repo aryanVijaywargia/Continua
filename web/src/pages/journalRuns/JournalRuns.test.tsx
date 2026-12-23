@@ -556,6 +556,20 @@ describe('the panel of the selected run', () => {
 describe('a journal run on its trace page', () => {
   const inspector = () => screen.getByRole('complementary', { name: 'Inspector' });
 
+  it('shows the arguments that a person edited next to those of the agent', async () => {
+    const edited = step(1, {
+      input: { value: { pr: 1 }, size_bytes: 8 },
+      effective_input: { value: { pr: 2 }, size_bytes: 8 },
+    });
+    serve({ run: () => jsonResponse(runDetail({ steps: [edited] })) });
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}?span=span-1`]);
+
+    const table = await screen.findByRole('table', { name: 'Edited arguments' });
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('$.pr12');
+    expect(inspector()).toContainElement(table);
+    expect(within(inspector()).getByText('edited arguments')).toBeInTheDocument();
+  });
+
   it('links to the run, and shows its steps in doubt and what a step did', async () => {
     const user = userEvent.setup();
     serve();
