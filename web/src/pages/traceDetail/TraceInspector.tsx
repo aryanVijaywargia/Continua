@@ -194,7 +194,9 @@ function TraceSummaryInspector() {
             </KeyValueRow>
             <KeyValueRow label="Ended">
               {getTraceTiming(trace).running ? (
-                <span className="font-mono">Still running</span>
+                <span className="font-mono">
+                  {trace.run_status === 'inactive' ? 'Not ended' : 'Still running'}
+                </span>
               ) : (
                 <DateTime className="font-mono" value={trace.ended_at} />
               )}

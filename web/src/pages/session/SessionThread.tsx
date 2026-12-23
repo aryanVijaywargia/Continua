@@ -19,6 +19,7 @@ import {
   formatDerivedDuration,
   formatTokens,
   getTraceTiming,
+  shownTraceStatus,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
 import { compactJson } from '../../utils/safeJson';
@@ -136,7 +137,6 @@ function TurnCard({
     appendProjectToPath(`/traces/${trace.id}?span=${encodeURIComponent(spanId)}`, projectId);
   const failed = trace.status === 'FAILED';
   const running = trace.status === 'RUNNING';
-  const durationMs = trace.duration_ms ?? getTraceTiming(trace).durationMs;
   const usageVerified = !isUsageUnverified([
     trace.total_tokens_in,
     trace.total_tokens_out,
@@ -148,6 +148,10 @@ function TurnCard({
     compare.baseline_trace_id === trace.id || compare.candidate_trace_id === trace.id;
   const canCompareToParent = parent && isSelectable && isTerminalTraceStatus(parent.trace.status);
   const detail = detailQuery.data?.[0];
+  // Only the detail has the status of an engine run.
+  const withRun = { ...trace, run_status: detail?.run_status };
+  const shownStatus = shownTraceStatus(withRun);
+  const durationMs = trace.duration_ms ?? getTraceTiming(withRun).durationMs;
   const spans = detailQuery.data?.[1].spans;
 
   return (
@@ -183,7 +187,7 @@ function TurnCard({
         <StatusPill
           className="font-sans"
           label={trace.status === 'COMPLETED' ? 'OK' : undefined}
-          status={trace.status}
+          status={shownStatus}
         />
       </header>
 
@@ -230,7 +234,9 @@ function TurnCard({
       {detail ? (
         running ? (
           <TurnRow label="Assistant">
-            <p className="text-sm text-fg-3">Still running.</p>
+            <p className="text-sm text-fg-3">
+              {shownStatus === 'inactive' ? 'No agent is connected.' : 'Still running.'}
+            </p>
           </TurnRow>
         ) : (
           <MessageRow label="Assistant" value={detail.output} role="assistant" />
