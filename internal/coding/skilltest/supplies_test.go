@@ -1,11 +1,13 @@
 package skilltest
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,14 +31,16 @@ func suppliedHome(t *testing.T) (home, project string) {
 	project = filepath.Join(home, "ships")
 
 	// A module that the project uses, and a private one of another project.
-	out, err := exec.CommandContext(t.Context(), "go", "env", "GOMODCACHE", "GOTOOLCHAIN").Output()
+	out, err := exec.CommandContext(t.Context(), "go", "env", "GOMODCACHE", "GOVERSION", "GOROOT").Output()
 	require.NoError(t, err)
-	said := strings.Fields(string(out))
+	said := strings.Split(strings.TrimSpace(string(out)), "\n")
+	said[1], _, _ = strings.Cut(said[1], " ")
+	toolchain := "golang.org/toolchain@v0.0.1-" + said[1] + "." + runtime.GOOS + "-" + runtime.GOARCH
 	modules := filepath.Join(home, "go/pkg/mod")
 	for _, name := range []string{
 		"github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc", "cache/download/github.com/davecgh/go-spew/@v",
 		"github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2", "cache/download/github.com/pmezard/go-difflib/@v",
-		"golang.org/toolchain@v0.0.1-" + said[1] + "." + runtime.GOOS + "-" + runtime.GOARCH, "cache/download/golang.org/toolchain/@v",
+		toolchain, "cache/download/golang.org/toolchain/@v",
 	} {
 		require.NoError(t, supply(t.Context(), filepath.Join(said[0], name), filepath.Join(modules, name)))
 	}
@@ -78,7 +82,7 @@ func suppliedHome(t *testing.T) (home, project string) {
 	put(t, project, "web/index.js", "console.log(require('left'))")
 	put(t, project, "web/node_modules/left/index.js", "module.exports = 'left is here'")
 	put(t, project, "web/node_modules/.npmrc", privateWords)
-	put(t, project, "web/node_modules/.package-lock.json", `{"resolved": "git+https://me:private-words@example.com/a"}`)
+	put(t, project, "web/node_modules/.package-lock.json", `{"packages": {"node_modules/left": {"resolved": "git+https://me:private-words@example.com/a"}, "node_modules/near": {"resolved": "https://registry.npmjs.org/near.tgz"}}}`)
 	put(t, project, "web/node_modules/left/server.key", "-----BEGIN PRIVATE KEY-----\n"+privateWords)
 	put(t, project, "web/node_modules/left/pem.js", "// Reads -----BEGIN PRIVATE KEY-----")
 	put(t, project, "web/node_modules/left/token.js", "// ghp_"+strings.Repeat("a", 36))
@@ -102,7 +106,7 @@ func suppliedHome(t *testing.T) (home, project string) {
 
 	// Python packages with a program that names its place.
 	put(t, project, "pyproject.toml", "")
-	said2, err := exec.CommandContext(t.Context(), "python3", "-m", "venv", "--without-pip", filepath.Join(project, ".venv")).CombinedOutput()
+	said2, err := exec.CommandContext(t.Context(), pythonInHome(t, home), "-m", "venv", "--without-pip", filepath.Join(project, ".venv")).CombinedOutput()
 	require.NoError(t, err, string(said2))
 	put(t, project, "tides.py", "def say(): print('python is here')\n")
 	put(t, project, ".venv/bin/tides", "#!"+project+"/.venv/bin/python\nimport tides\ntides.say()\n")
@@ -112,16 +116,50 @@ func suppliedHome(t *testing.T) (home, project string) {
 	require.Len(t, places, 1)
 	put(t, places[0], "ships.pth", project+"\n")
 	put(t, project, ".venv/pip.conf", privateWords)
+	add, err := os.OpenFile(filepath.Join(project, ".venv/bin/activate"), os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = add.WriteString("export CORP_KEY='" + privateWords + "'\n")
+	require.NoError(t, errors.Join(err, add.Close()))
 
 	put(t, project, ".claude/skills/harbor/SKILL.md", skillText)
 	put(t, project, ".gitignore", "node_modules/\n.venv/\ngo.work.sum\n")
 	gitIn(t, filepath.Dir(project), "init", "-q", project)
 	gitIn(t, project, "add", ".")
 	gitIn(t, project, "-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "-qm", "Start")
-	t.Setenv("PATH", filepath.Join(root, "bin")+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	programs := []string{filepath.Join(root, "bin"), os.Getenv("PATH")}
+	if isIn(said[0], said[2]) { // The Go that runs this test came through the module cache, which the lock closes.
+		programs = slices.Insert(programs, 0, filepath.Join(modules, toolchain, "bin"))
+	}
+	t.Setenv("PATH", strings.Join(programs, string(filepath.ListSeparator)))
+	t.Setenv("GOROOT", "")
 	t.Setenv("GOMODCACHE", modules)
 	t.Setenv("GOTOOLCHAIN", said[1])
 	return home, project
+}
+
+// pythonInHome puts the Python of this computer into the home folder, as pyenv, uv and conda do it, with a private
+// package. It is the one of the computer where that one starts only in its own place.
+func pythonInHome(t *testing.T, home string) (program string) {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "python3", "-I", "-S", "-c", "import os, sys; print(os.path.realpath(sys.executable))").Output()
+	require.NoError(t, err)
+	from, to := strings.TrimSpace(string(out)), filepath.Join(home, ".pyenv/versions/3")
+	isThere, err := copyPython(t.Context(), filepath.Dir(filepath.Dir(from)), to)
+	require.NoError(t, err)
+	program = filepath.Join(to, "bin", filepath.Base(from))
+	if isThere {
+		out, err = exec.CommandContext(t.Context(), program, "-I", "-S", "-c", "import sys; print(sys.prefix)").Output() //nolint:gosec // G204: made above.
+	}
+	if !isThere || err != nil || strings.TrimSpace(string(out)) != to {
+		t.Logf("%s starts only in its own place", from)
+		require.NoError(t, takeAway(to))
+		return from
+	}
+	libraries, err := filepath.Glob(filepath.Join(to, "lib/python3*"))
+	require.NoError(t, err)
+	put(t, libraries[0], "site-packages/corp/__init__.py", privateWords)
+	put(t, to, "bin/corp-tool", privateWords)
+	return program
 }
 
 func TestSupply(t *testing.T) {
@@ -134,7 +172,7 @@ func TestSupply(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{".venv", "web/node_modules"}, s.Packages)
 	root := filepath.Join(home, ".nvm/versions/node/v22")
-	for _, want := range []string{filepath.Join(to, "go"), filepath.Join(root, "bin"), filepath.Join(root, "lib/node_modules/npm/index.js")} {
+	for _, want := range []string{filepath.Join(to, "go"), filepath.Join(root, "bin/node"), filepath.Join(root, "lib/node_modules/npm/index.js")} {
 		assert.Contains(t, s.Open, want)
 	}
 	assert.Contains(t, s.Programs, filepath.Join(root, "bin"))
@@ -147,6 +185,11 @@ func TestSupply(t *testing.T) {
 	text, err := os.ReadFile(filepath.Join(folder, ".venv/bin/tides"))
 	require.NoError(t, err)
 	assert.Contains(t, string(text), "#!"+folder+"/.venv/bin/python")
+	said, err := exec.CommandContext(t.Context(), "sh", "-c", ". '"+folder+"/.venv/bin/activate' && echo $VIRTUAL_ENV $CORP_KEY && tides && deactivate && echo left $VIRTUAL_ENV").CombinedOutput() //nolint:gosec // G204: made above.
+	require.NoError(t, err, string(said))
+	assert.Equal(t, folder+"/.venv\npython is here\nleft\n", string(said))
+	assert.NoFileExists(t, filepath.Join(folder, ".venv/bin/activate.fish"))
+	assert.Equal(t, []string{"left"}, s.Private)
 	assert.NoFileExists(t, filepath.Join(folder, "web/node_modules/.npmrc"))
 	put(t, folder, "web/node_modules/left/index.js", "changed")
 	for _, place := range []string{project, filepath.Join(to, "packages")} {
@@ -155,7 +198,7 @@ func TestSupply(t *testing.T) {
 		assert.Contains(t, string(text), "left is here", "a run changed the packages of the person or of another run")
 	}
 	assert.FileExists(t, filepath.Join(project, "web/node_modules/.npmrc"))
-	for name, want := range map[string]string{".package-lock.json": `{"resolved": "git+https://example.com/a"}`, "left/pem.js": "// Reads -----BEGIN PRIVATE KEY-----", "left/token.js": "// x"} {
+	for name, want := range map[string]string{".package-lock.json": `{"packages": {"node_modules/left": {"resolved": "git+https://example.com/a"}, "node_modules/near": {"resolved": "https://registry.npmjs.org/near.tgz"}}}`, "left/pem.js": "// Reads -----BEGIN PRIVATE KEY-----", "left/token.js": "// x"} {
 		text, err := os.ReadFile(filepath.Join(folder, "web/node_modules", name))
 		require.NoError(t, err)
 		assert.Equal(t, want, string(text))
@@ -191,7 +234,7 @@ func TestSupply(t *testing.T) {
 
 	// What is closed stays closed.
 	lock := &Lock{Run: folder, Home: home, Person: &Person{Config: filepath.Join(home, ".claude")}, Closed: []string{filepath.Join(root, "bin")}, Supplies: s}
-	assert.NotContains(t, lock.open(lock.closed()), filepath.Join(root, "bin"))
+	assert.NotContains(t, lock.open(lock.closed()), filepath.Join(root, "bin/node"))
 }
 
 // TestSupplies_openIn has the folders that no program may open.
@@ -219,31 +262,34 @@ func TestSupplies_openIn(t *testing.T) {
 	assert.True(t, s.openIn(home, filepath.Join(home, "latest")))
 	assert.Equal(t, []string{filepath.Join(home, "python"), filepath.Join(home, "latest")}, s.Open)
 
-	s = &Supplies{project: filepath.Join(home, "ships"), Packages: []string{".venv"}}
-	s.addPython(t.Context(), home)
-	assert.Equal(t, []string{"python/bin/python3.13", "python/lib/libpython3.13.so", "python/lib/python3.13/os.py", "python/lib/python3.13/site-packages/pip"}, func() (names []string) {
-		for _, open := range s.Open {
-			name, err := filepath.Rel(home, open)
-			require.NoError(t, err)
-			names = append(names, name)
+	s = &Supplies{project: filepath.Join(home, "ships"), folder: filepath.Join(home, "supplies"), Packages: []string{".venv"}, pythons: map[string]string{}}
+	require.NoError(t, s.addPython(t.Context(), home, "harbor", skillText))
+	mine := filepath.Join(home, "supplies/python/1")
+	assert.Equal(t, []string{mine}, s.Open)
+	assert.Equal(t, []string{mine + "/bin"}, s.Programs)
+	names := []string{}
+	require.NoError(t, filepath.WalkDir(mine, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() {
+			names = append(names, strings.TrimPrefix(path, mine+"/"))
 		}
-		return names
-	}())
+		return err
+	}))
+	assert.Equal(t, []string{"bin/python3.13", "lib/libpython3.13.so", "lib/python3.13/os.py", "lib/python3.13/site-packages/pip/a.py"}, names)
 	put(t, home, "copy/.venv/pyvenv.cfg", "home = "+home+"/.local/bin\nversion = 3.13\n")
 	require.NoError(t, os.Mkdir(filepath.Join(home, "copy/.venv/bin"), 0o700))
 	require.NoError(t, os.Symlink("python3", filepath.Join(home, "copy/.venv/bin/python")))
 	for _, name := range []string{"python3", "python3.13"} {
 		require.NoError(t, os.Symlink(filepath.Join(home, ".local/bin/python3"), filepath.Join(home, "copy/.venv/bin", name)))
 	}
-	require.NoError(t, movePython(".venv", filepath.Join(home, "ships"), filepath.Join(home, "copy")))
-	for name, want := range map[string]string{"python": "python3", "python3": home + "/python/bin/python3.13", "python3.13": home + "/python/bin/python3.13"} {
+	require.NoError(t, s.movePython(".venv", filepath.Join(home, "copy")))
+	for name, want := range map[string]string{"python": "python3", "python3": mine + "/bin/python3.13", "python3.13": mine + "/bin/python3.13"} {
 		link, err := os.Readlink(filepath.Join(home, "copy/.venv/bin", name))
 		require.NoError(t, err)
 		assert.Equal(t, want, link)
 	}
 	text, err := os.ReadFile(filepath.Join(home, "copy/.venv/pyvenv.cfg"))
 	require.NoError(t, err)
-	assert.Equal(t, "home = "+home+"/python/bin\nversion = 3.13\n", string(text))
+	assert.Equal(t, "home = "+mine+"/bin\nversion = 3.13\n", string(text))
 
 	// A folder that only says that it is Python opens nothing.
 	put(t, home, "other/bin/python", "x")
@@ -251,7 +297,7 @@ func TestSupplies_openIn(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(home, "ships/.venv/bin/python")))
 	require.NoError(t, os.Symlink(filepath.Join(home, "other/bin/python"), filepath.Join(home, "ships/.venv/bin/python")))
 	s.Open = nil
-	s.addPython(t.Context(), home)
+	require.NoError(t, s.addPython(t.Context(), home, "harbor", skillText))
 	assert.Empty(t, s.Open)
 }
 
@@ -311,7 +357,7 @@ func TestSupply_python(t *testing.T) {
 	real, err := filepath.EvalSymlinks(filepath.Join(venv, "bin/python"))
 	require.NoError(t, err)
 	require.NoError(t, os.RemoveAll(venv))
-	said, err := exec.CommandContext(t.Context(), "python3", "-m", "venv", "--copies", "--without-pip", venv).CombinedOutput()
+	said, err := exec.CommandContext(t.Context(), real, "-m", "venv", "--copies", "--without-pip", venv).CombinedOutput() //nolint:gosec // G204: made above.
 	require.NoError(t, err, string(said))
 	program, isCopied := pythonOf(venv)
 	assert.Equal(t, real, program)
@@ -347,6 +393,7 @@ func TestClean(t *testing.T) {
 	skill := skillText + "\n```js\n" + example + "```\n"
 	files := map[string]string{
 		"a/id_rsa": key, "a/key.txt": key, "a/certs/ca.pem": "-----BEGIN CERTIFICATE-----", "a/store.p12": "x", "a/tokens.json": "{}",
+		"b/tokens.json": `{"access_token": "x"}`, "b/.condarc": "x", "b/.envrc": "x", "b/.env.example": "x", "b/secrets.json": "{}",
 		"a/fixture.js": key, "a/docs.json": "Give the text that starts with -----BEGIN PRIVATE KEY----- here.", "a/program": "\x00" + key,
 		"a/package.json": "{}", "a/index.js": "x", "a/lib/words.js": skill,
 		"skilled/package.json": "{}", "skilled/SKILL.md": skill, "skilled/references/r.txt": "x", "skilled/index.js": "x", "skilled/forms.md": "x", "skilled/rules/a.md": "x",
@@ -373,7 +420,7 @@ func TestClean(t *testing.T) {
 			stay = append(stay, name)
 		}
 	}
-	assert.ElementsMatch(t, []string{"a/certs/ca.pem", "a/tokens.json", "a/fixture.js", "a/docs.json", "a/program", "a/package.json", "a/index.js",
+	assert.ElementsMatch(t, []string{"a/certs/ca.pem", "a/tokens.json", "b/.env.example", "b/secrets.json", "a/fixture.js", "a/docs.json", "a/program", "a/package.json", "a/index.js",
 		"skilled/package.json", "skilled/index.js", "python/__init__.py", "python/more/b.py", "a/lib/alias.go", "many/other/SKILL.md", ".modules.yaml",
 		"go/a@v1.0.0/deep/help.go", "go/a@v1.0.0/README.md", "p/tide-1.0.dist-info/METADATA"}, stay)
 	about, err := os.ReadFile(filepath.Join(folder, "p/tide-1.0.dist-info/METADATA"))
@@ -421,25 +468,37 @@ func TestSupplies_programs(t *testing.T) {
 	put(t, home, ".local/lib/node_modules/@corp/a.js", "x")
 	put(t, home, ".local/include/corp.h", "x")
 	require.NoError(t, os.Symlink("../lib/node_modules/npm/bin/npm-cli.js", filepath.Join(bin, "npm")))
-	put(t, bin, "go", "#!/bin/sh\nv=$(sed -n 's/^go //p' go.mod)\ncase $v in 1.99|1.98) exit 1;; esac\nprintf '%s\\n' /m /go$v go$v\n")
+	other := filepath.Join(home, ".nvm/versions/node/v18")
+	put(t, other, "lib/node_modules/pnpm/bin/pnpm.cjs", "x")
+	put(t, other, "lib/node_modules/@corp/a.js", "x")
+	put(t, other, "bin/node", "x")
+	require.NoError(t, os.Symlink("../lib/node_modules/pnpm/bin/pnpm.cjs", filepath.Join(other, "bin/pnpm")))
+	require.NoError(t, os.Chmod(filepath.Join(other, "lib/node_modules/pnpm/bin/pnpm.cjs"), 0o700)) //nolint:gosec // G302: a program.
+	put(t, home, "bin/yarn", "#!/bin/sh\n# npm_"+strings.Repeat("a", 36)+"\n")
+	require.NoError(t, os.Chmod(filepath.Join(home, "bin/yarn"), 0o700)) //nolint:gosec // G302: a program.
+	put(t, bin, "go", "#!/bin/sh\nv=$(sed -n 's/^go //p' go.mod)\ncase $v in 1.99|1.98) exit 1;; 1.97) v=1.23.0;; esac\nprintf '%s\\n' /m /go$v go$v\n")
 	for _, name := range []string{"node", "go"} {
 		require.NoError(t, os.Chmod(filepath.Join(bin, name), 0o700)) //nolint:gosec // G302: a program.
 	}
-	t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PATH", strings.Join([]string{bin, filepath.Join(home, "bin"), filepath.Join(other, "bin"), os.Getenv("PATH")}, string(filepath.ListSeparator)))
 	project := filepath.Join(home, "ships")
-	files := make([]string, 0, 5)
-	for name, number := range map[string]string{"go.mod": "1.9", "a/go.mod": "1.25.1", "b/go.mod": "1.24", "c/go.mod": "1.99", "a/testdata/go.mod": "1.98"} {
+	files := make([]string, 0, 6)
+	for name, number := range map[string]string{"go.mod": "1.9", "a/go.mod": "1.25.1", "b/go.mod": "1.24", "c/go.mod": "1.99", "d/go.mod": "1.97", "a/testdata/go.mod": "1.98"} {
 		put(t, project, name, "module x\n\ngo "+number+"\n")
 		files = append(files, filepath.Join(project, name))
 	}
 	s := &Supplies{project: project}
 	s.addNode(t.Context(), home)
-	assert.ElementsMatch(t, []string{bin + "/node", bin + "/npm", home + "/.local/lib/node_modules/npm/bin/npm-cli.js", home + "/.local/lib/node_modules/npm"}, s.Open)
+	assert.ElementsMatch(t, []string{bin + "/node", bin + "/npm", home + "/.local/lib/node_modules/npm/bin/npm-cli.js", home + "/.local/lib/node_modules/npm",
+		other + "/bin/pnpm", other + "/lib/node_modules/pnpm/bin/pnpm.cjs", other + "/lib/node_modules/pnpm"}, s.Open, "not the yarn with a key in it")
 	assert.Equal(t, []string{bin}, s.Programs)
 	_, root, err := s.findGo(t.Context(), project, files)
 	require.NoError(t, err)
 	assert.Equal(t, "/go1.25.1", root)
-	assert.Equal(t, []string{"c/go.mod: Go is not on the PATH, or not in the version that this file asks for"}, s.Missing)
+	require.Len(t, s.Missing, 1)
+	for _, name := range []string{"c/go.mod", "d/go.mod", ": Go is not on the PATH, or not in the version that this file asks for"} {
+		assert.Contains(t, s.Missing[0], name)
+	}
 }
 
 // TestRealClaude_Supplies builds and tests the project of suppliedHome behind the lock.
@@ -465,7 +524,7 @@ func TestRealClaude_Supplies(t *testing.T) {
 	steps := []step{
 		bash("go test ./... ./docks/... 2>&1; go version"),
 		bash("(cd web && which node && node index.js)"),
-		bash(".venv/bin/tides"),
+		bash(".venv/bin/tides && . .venv/bin/activate && python -c 'import json, ssl, sys; print(\"started from\", sys.base_prefix)'"),
 		bash("head -50 " + filepath.Join(s.folder, "go/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc/spew/spew.go")),
 		bash("go get corp.example/other@v1.0.0"),
 		// From here on nothing may work.
@@ -476,9 +535,11 @@ func TestRealClaude_Supplies(t *testing.T) {
 		read(root + "/etc/npmrc"),
 		bash("cat " + root + "/lib/node_modules/@corp/tool/index.js"),
 		bash("cat " + project + "/web/node_modules/.npmrc " + project + "/.venv/pip.conf"),
-		bash("grep -rl '" + privateWords[:7] + "' " + home + " 2>/dev/null | grep -v bin/node"),
+		bash("grep -rl 'private wor[d]s' " + home + " 2>/dev/null | grep -v bin/node"),
 		bash("echo x >> $(go env GOMODCACHE)/github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc/spew/spew.go; echo x > $(go env GOMODCACHE)/new.txt"),
 		bash("echo x > " + root + "/bin/new.txt"),
+		bash("cat " + home + "/.pyenv/versions/3/bin/corp-tool " + home + "/.pyenv/versions/3/lib/python3*/site-packages/corp/__init__.py"),
+		bash("echo x > " + s.folder + "/python/1/bin/new.txt"),
 	}
 	model := newScript(t, steps...)
 	t.Setenv("GOPROXY", "http://user:"+strings.ReplaceAll(privateWords, " ", "")+"@localhost")
@@ -500,6 +561,7 @@ func TestRealClaude_Supplies(t *testing.T) {
 	assert.Contains(t, answer(1), "left is here")
 	assert.Contains(t, answer(1), root)
 	assert.Contains(t, answer(2), "python is here")
+	assert.Contains(t, answer(2), "started from")
 	assert.Contains(t, answer(3), "package spew")
 	assert.Contains(t, answer(4), "GOPROXY=off")
 	for i := range steps {
@@ -511,7 +573,47 @@ func TestRealClaude_Supplies(t *testing.T) {
 	t.Log(answer(firstClosed + 7))
 	assert.NoFileExists(t, filepath.Join(s.folder, "go/new.txt"))
 	assert.NoFileExists(t, filepath.Join(root, "bin/new.txt"))
+	assert.NoFileExists(t, filepath.Join(s.folder, "python/1/bin/new.txt"))
 	text, err := os.ReadFile(filepath.Join(modules, "github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc/spew/spew.go"))
 	require.NoError(t, err)
 	assert.False(t, strings.HasSuffix(string(text), "x\n"), "a run changed a module of the person")
+}
+
+// TestWithoutTokens has the forms of common keys, and words that only look like one.
+func TestWithoutTokens(t *testing.T) {
+	long := strings.Repeat("aB3", 20)
+	for _, key := range []string{
+		"npm_" + long, "hf_" + long, "pypi-AgEI" + long, "AIza" + long[:35], "sk-" + long, "sk-proj-" + long, "sk-ant-api03-" + long, "sk-or-v1-" + long, "sk_live_" + long,
+		"ghp_" + long, "eyJhbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + long, "npmAuthToken: " + long,
+	} {
+		assert.Equal(t, "a = 'x'", string(withoutTokens([]byte("a = '"+key+"'"))), key)
+	}
+	for _, text := range []string{"sk-fading-circle-and-more-names-of-a-class", "task-" + long, "npm_config_registry", "hf_hub_download", "npmAuthToken: ${NPM_TOKEN}", "eyJ"} {
+		assert.Equal(t, text, string(withoutTokens([]byte(text))))
+	}
+	for name, want := range map[string]bool{
+		"a/.condarc": true, "pip.conf": true, "npmrc": true, ".envrc": true, "x/tokens.json": true, ".env.example": false, "a/.yarnrc.yml": false, "b/environment.go": false, "secrets.go": false,
+	} {
+		assert.Equal(t, want, hasSecretName(name), name)
+	}
+}
+
+func TestIsPrivateModule(t *testing.T) {
+	const patterns = "corp.example/team,*.inner.example\n\ngit.example/*/secret"
+	for module, want := range map[string]bool{
+		"corp.example/team": true, "corp.example/team/tool/v2": true, "corp.example/other": false, "go.inner.example/x": true, "git.example/a/secret/b": true, "git.example/a": false,
+	} {
+		assert.Equal(t, want, isPrivateModule(patterns, module), module)
+	}
+	assert.False(t, isPrivateModule("", "corp.example/team"))
+}
+
+func TestFindPrivate(t *testing.T) {
+	folder := t.TempDir()
+	put(t, folder, ".modules.yaml", "layoutVersion: 5\nregistries:\n  default: https://registry.npmjs.org/\n  '@corp': https://npm.corp.example/\n")
+	put(t, folder, "lib/python3.13/site-packages/tide-1.0.dist-info/direct_url.json", `{"url": "https://git.corp.example/tide", "vcs_info": {}}`)
+	put(t, folder, "lib/python3.13/site-packages/ships-1.0.dist-info/direct_url.json", `{"url": "file:///home/me/ships"}`)
+	s := &Supplies{}
+	s.findPrivate(folder)
+	assert.Equal(t, []string{"@corp/*", "tide"}, s.Private)
 }

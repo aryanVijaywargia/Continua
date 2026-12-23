@@ -257,6 +257,7 @@ func environment(all []string, temp string) []string {
 		"GOCACHE=" + temp + "/go-build",
 		"GOLANGCI_LINT_CACHE=" + temp + "/golangci-lint",
 		"GOPATH=" + temp + "/go",
+		"TEST_TELEMETRY_DIR=" + temp + "/go-telemetry", // Where Go counts its uses. Each command complains when it can't.
 		"GOENV=off",   // It is closed, and can have the address of a private server.
 		"GOPROXY=off", // Nothing can be loaded, and this says it at once.
 	}

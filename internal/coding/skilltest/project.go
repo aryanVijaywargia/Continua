@@ -165,14 +165,17 @@ func isOfSkill(name, skill string) bool {
 }
 
 var (
+	// signIns are the names of files with a password or a key, in a project and in its packages alike.
+	signIns = `\.env(\..*|rc(\..*)?)?|\.?npmrc|pip\.(conf|ini)|\.condarc|[._]netrc|\.pypirc|\.git-credentials|\.pgpass|auth\.json|` +
+		`settings\.local\.json|\.mcp\.json|id_(rsa|dsa|ecdsa|ed25519)[^/]*|kubeconfig[^/]*|\.?htpasswd|[^/]*\.(p12|pfx|keystore|jks|kdbx|tfvars|tfstate(\.backup)?)`
 	// secretName is for files that hold a password or a key by their name. An example of one does not.
-	secretName = regexp.MustCompile(`(?i)(^|/)(\.env(\..*|rc(\..*)?|s/.*)?|[^/]*\.env(\.local)?|\.npmrc|\.netrc|\.pypirc|\.git-credentials|\.pgpass|\.docker/config\.json|(auth|tokens?)\.json|\.aws/.*|\.kube/.*|` +
-		`settings\.local\.json|\.mcp\.json|id_(rsa|dsa|ecdsa|ed25519)[^/]*|kubeconfig[^/]*|[^/]*\.(pem|key|p12|pfx|keystore|jks|kdbx|tfvars|tfstate|tfstate\.backup)|` +
-		`[^/]*(credentials?|secrets?|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|txt)|htpasswd|\.htpasswd)$`)
+	secretName = regexp.MustCompile(`(?i)(^|/)(` + signIns + `|\.envs/.*|[^/]*\.env(\.local)?|\.docker/config\.json|tokens?\.json|\.aws/.*|\.kube/.*|[^/]*\.(pem|key)|` +
+		`[^/]*(credentials?|secrets?|service[-_]?account)[^/]*\.(json|ya?ml|toml|ini|txt))$`)
 	example = regexp.MustCompile(`(?i)\.(example|sample|template|dist)$`)
-	// secretText is for the forms of common keys, in a file of any name.
-	secretText = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{36}|\bgithub_pat_\w{40}|` +
-		`\bsk-ant-[\w-]{30}|\bxox[abpr]-[\w-]{20}|\bglpat-[\w-]{20}`)
+	// tokenForms are the forms of common keys, in a file of any name. The last one is a JWT.
+	tokenForms = `AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_\w{40,}|` +
+		`sk-(ant|proj|svcacct|admin|or-v1)-[\w-]{20,}|sk-[A-Za-z0-9]{32,}|[sr]k_live_\w{20,}|xox[abpr]-[\w-]{20,}|glpat-[\w-]{20,}|` +
+		`npm_[A-Za-z0-9]{36,}|hf_[A-Za-z0-9]{30,}|pypi-[\w-]{50,}|AIza[\w-]{35}|npmAuth(Token|Ident)["']?\s*:\s*["']?[\w+/=.-]{8,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{16,}`
 )
 
 func hasSecretName(name string) bool {
@@ -207,8 +210,14 @@ func copyFile(project, folder, name, without string) (bool, error) {
 	}
 	defer func() { _ = source.Close() }()
 	start, err := io.ReadAll(io.LimitReader(source, 1<<20)) // A key is in a small file or at the top of one.
-	if err != nil || secretText.Match(start) {
+	if err != nil || wholeKey.Match(start) || bytes.Contains(start, privateKey) && !code.MatchString(name) {
 		return false, err
+	}
+	if cleaned := withoutTokens(start); !bytes.Equal(cleaned, start) {
+		if !code.MatchString(name) {
+			return false, nil
+		}
+		start = cleaned // Code with a made-up key for a test is code that the rest needs.
 	}
 	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()|0o600) //nolint:gosec // G304: in the new folder.
 	if err != nil {

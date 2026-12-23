@@ -109,7 +109,11 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (report *Report, err e
 		return nil, err
 	}
 	if len(t.supplies.About) > 0 {
-		t.Say(fmt.Sprintf("To build and test the project the runs also get %s. The rest of your home folder stays closed for them.", list(t.supplies.About)))
+		t.Say(fmt.Sprintf("To build and test the project the runs also get %s. The rest of your home folder stays closed for them. "+
+			"As in any session in this project, the agent can read its packages, also private ones, and what it reads goes to the model.", list(t.supplies.About)))
+	}
+	if private := t.supplies.Private; len(private) > 0 {
+		t.Say(fmt.Sprintf("These packages are private or not from a public server: %s.", list(private)))
 	}
 	if len(t.supplies.Missing) > 0 {
 		t.Say(fmt.Sprintf("What the runs do not get, on both sides: %s.", list(t.supplies.Missing)))
