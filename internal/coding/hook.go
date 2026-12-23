@@ -32,7 +32,46 @@ func (db *DB) readHooks(ctx context.Context, g *group) error {
 			}
 		}
 	}
+	joinRules(g.hooks)
 	return nil
+}
+
+// joinRules gives all blocks of one rule the name that the oldest of them has. A hook can name a file
+// that stands in another form in one command than in the next one, add something at the end that
+// changes each time, or get another path, and it is still the same rule.
+func joinRules(hooks map[*run]hookBlock) {
+	runs := make([]*run, 0, len(hooks))
+	for r := range hooks {
+		runs = append(runs, r)
+	}
+	slices.SortFunc(runs, func(a, b *run) int {
+		return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.source, b.source), cmp.Compare(a.ref.Seq, b.ref.Seq))
+	})
+	// With each key, the block that is the oldest one known to be of the same rule.
+	rules, oldest := map[string]int{}, make([]int, len(runs))
+	root := func(i int) int {
+		for oldest[i] != i {
+			i = oldest[i]
+		}
+		return i
+	}
+	for i, r := range runs {
+		oldest[i] = i
+		for _, key := range hooks[r].sameAs {
+			at, ok := rules[key]
+			if !ok {
+				rules[key] = i
+				continue
+			}
+			a, b := root(at), root(i)
+			oldest[max(a, b)] = min(a, b)
+		}
+	}
+	for i, r := range runs {
+		block := hooks[r]
+		block.rule = hooks[runs[root(i)]].rule
+		hooks[r] = block
+	}
 }
 
 // hookRules finds what a hook says again and again, about whatever programs. The hook has one rule
@@ -132,7 +171,18 @@ type hookBlock struct {
 	says string
 	// rule is the hook with what it said, and equal for two commands that it names in the same sentence.
 	rule string
+	// sameAs has what two blocks of one rule can have in common: one of them is enough.
+	sameAs []string
 }
+
+const (
+	// ownWords is how many words a message needs to stand for a rule whichever hook said it. Two
+	// hooks can say "not allowed" about different things.
+	ownWords = 4
+	// maxShown is how many characters of a message a suggestion shows. Two that are equal so far look
+	// like one rule to the reader.
+	maxShown = 120
+)
 
 // saysNothing is what Claude Code writes for a hook that gave no reason.
 const saysNothing = "No stderr output"
@@ -165,5 +215,13 @@ func blockOf(output, command string) hookBlock {
 			words[i] = "<argument>"
 		}
 	}
-	return hookBlock{says: shorten(says, maxTitle), rule: hook + "\x00" + strings.Join(words, " ")}
+	masked := strings.Join(words, " ")
+	who := hook
+	if len(words) >= ownWords {
+		who = ""
+	}
+	return hookBlock{
+		says: shorten(says, maxTitle), rule: hook + "\x00" + masked,
+		sameAs: []string{who + "\x00" + shorten(masked, maxShown), who + "\x00" + shorten(says, maxShown)},
+	}
 }

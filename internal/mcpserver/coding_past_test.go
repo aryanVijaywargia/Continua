@@ -537,11 +537,11 @@ func TestCoding_SuggestsTheRuleOfAHook(t *testing.T) {
 	suggestions := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "refused_command"}), "suggestions")
 	require.Len(t, suggestions, 2, "one for each rule")
 	one, other := suggestions[0], suggestions[1]
-	if one["about"] != "git push" {
+	if !strings.Contains(one["says"].(string), "git push") {
 		one, other = other, one
 	}
 	assert.Equal(t, "A hook blocked commands in 3 sessions with the same message. They ran `cat` and `cp`. The last one was `cat .env`. The hook said `no secrets`.", other["says"])
-	assert.Contains(t, other["change"], "what the hook asks for before `cat` and `cp`")
+	assert.Contains(t, other["change"], "Say in one line what the hook asks for, in your own words")
 	assert.Equal(t, "A hook blocked `git push` in 3 of the 3 sessions that tried it. The last one was `git push --force`. "+
 		"The hook said `force push is off, set SKIP_GUARD=1 to do it`.", one["says"])
 	assert.Contains(t, one["change"], "Say in one line what the hook asks for before `git push`")

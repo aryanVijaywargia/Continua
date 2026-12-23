@@ -12,8 +12,7 @@ func (c *Claim) refused(h *coding.Habit) {
 	what := command(h.Name)
 	switch {
 	case len(h.Programs) > 1:
-		what = programs(h.Programs)
-		c.Says = fmt.Sprintf("A hook blocked commands in %s with the same message. They ran %s.", sessions(h.Sessions), what)
+		c.Says = fmt.Sprintf("A hook blocked commands in %s with the same message. They ran %s.", sessions(h.Sessions), programs(h.Programs))
 	case h.ByHook:
 		c.Says = fmt.Sprintf("A hook blocked %s in %d of the %s that tried it.", what, h.Sessions, sessions(h.OfSessions))
 	default:
@@ -36,20 +35,22 @@ func (c *Claim) refused(h *coding.Habit) {
 			c.Next = "Ask the user before you run it: the same command was also refused by the user or a rule. Do not look for a way around the hook."
 		}
 		// The words of the hook are not the line: they can name a way to skip it, or be an error of the hook.
-		c.Change = "Say in one line what the hook asks for before " + what + ", in your own words, so that agents do it from the start. Leave out any way to skip the hook. If the hook itself is broken, repair it instead."
+		before := ""
+		if len(h.Programs) <= 1 { // Else the program is not the reason.
+			before = " before " + what
+		}
+		c.Change = "Say in one line what the hook asks for" + before + ", in your own words, so that agents do it from the start. Leave out any way to skip the hook. If the hook itself is broken, repair it instead."
 		c.Where = InstructionFile(h.Agent)
-	case h.MostlyAllowed:
-		c.Next = "Ask the user before you do what a refused run did. Look at the cases for it, because most runs of the program were allowed. Do not look for another way to do the same."
 	default:
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 	}
 }
 
-// programs names the first of them.
+// programs names them, or only says how many they are.
 func programs(names []string) string {
 	const most = 5
 	if len(names) > most {
-		return fmt.Sprintf("%s and %d more", commands(names[:most]), len(names)-most)
+		return fmt.Sprintf("%d different programs", len(names))
 	}
 	return commands(names[:len(names)-1]) + " and " + command(names[len(names)-1])
 }

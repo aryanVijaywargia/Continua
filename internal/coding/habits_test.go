@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -415,15 +417,85 @@ func TestHabits_ARuleOfAHookEnds(t *testing.T) {
 	}
 }
 
-// A program that the user began to refuse is no exception, however often it ran before.
+// A program that ran between its refusals was not the reason for them. One that the user began to
+// refuse can be, however often it ran before.
 func TestMostlyAllowed(t *testing.T) {
-	at := func(day int, mark agentlog.Mark) *run { return &run{at: time.Unix(int64(day)*86400, 0), mark: mark} }
-	ran := []*run{at(1, agentlog.OK), at(2, agentlog.OK), at(3, agentlog.Failed), at(4, agentlog.Denied)}
-	last := ran[3].at
-	assert.False(t, mostlyAllowed(ran, 1, last))
-	assert.True(t, mostlyAllowed(append(ran, at(5, agentlog.OK)), 1, last))
-	assert.False(t, mostlyAllowed(append(ran, at(5, agentlog.OK)), 4, last))
-	assert.False(t, mostlyAllowed(append(ran, at(5, agentlog.Interrupted)), 1, last))
+	runs := func(marks string) (tried, refused []*run) {
+		for i, mark := range marks {
+			r := &run{session: &Session{}, at: time.Unix(int64(i)*86400, 0), mark: map[rune]agentlog.Mark{'o': agentlog.OK, 'f': agentlog.Failed, 'x': agentlog.Denied, 'i': agentlog.Interrupted}[mark]}
+			if tried = append(tried, r); mark == 'x' {
+				refused = append(refused, r)
+			}
+		}
+		return tried, refused
+	}
+	for marks, want := range map[string]bool{
+		"xxx":             false,
+		"oooooooxxx":      false,
+		"xoooooooxxx":     false,
+		"xoxox":           false,
+		"xoofxoox":        true,
+		"xooooxoooox":     true,
+		"xiiiixiiiix":     false,
+		"xxxoooo":         true,
+		"oxoooxoooxxoxoo": false,
+	} {
+		assert.Equal(t, want, mostlyAllowed(runs(marks)), marks)
+	}
+}
+
+// Of a program that mostly runs, only a line that was refused again and again is a habit.
+func TestHabits_ALineOfAnAllowedProgram(t *testing.T) {
+	refused := func(line func(daysAgo int) string) []Habit {
+		db := openTestDB(t)
+		for _, daysAgo := range []int{9, 7, 5} {
+			h := day(daysAgo, "x").sh(line(daysAgo), "", agentlog.Denied)
+			for i := range 3 {
+				h = h.sh(fmt.Sprintf("cat %d-%d.go", daysAgo, i), "", agentlog.OK)
+			}
+			store(t, db, mainFile(fmt.Sprint(daysAgo)), &h.Batch)
+		}
+		habits, err := db.Habits(context.Background(), &Filter{})
+		require.NoError(t, err)
+		return slices.DeleteFunc(habits, func(h Habit) bool { return h.Kind != HabitRefused })
+	}
+	assert.Empty(t, refused(func(daysAgo int) string { return fmt.Sprintf("cat notes-%d.txt", daysAgo) }))
+	same := refused(func(daysAgo int) string { return fmt.Sprintf("cd /home/dev/%d && cat notes.txt", daysAgo) })
+	require.Len(t, same, 1)
+	assert.Equal(t, []any{"cat notes.txt", "cat notes.txt", 3, 3}, []any{same[0].Name, same[0].Last, same[0].Times, same[0].OfTimes})
+}
+
+// One rule of a hook has one name, though the messages are not equal in every word.
+func TestJoinRules(t *testing.T) {
+	const hook = "PreToolUse:Bash hook error: "
+	long := strings.Repeat("this command writes to a device ", 5)
+	for name, test := range map[string]struct {
+		blocks [][2]string // The command and the message.
+		want   int
+	}{
+		"a file in another form": {[][2]string{
+			{"echo x > /dev/disk1", hook + "[g.sh]: no write to /dev/disk1 is allowed here"}, {"echo x >/dev/disk1", hook + "[g.sh]: no write to /dev/disk1 is allowed here"},
+			{"echo x > /dev/disk2", hook + "[g.sh]: no write to /dev/disk2 is allowed here"},
+		}, 1},
+		"another end":              {[][2]string{{"a b", hook + "[g.sh]: " + long + "at 10:01"}, {"c d", hook + "[g.sh]: " + long + "at 10:02"}}, 1},
+		"another path of the hook": {[][2]string{{"a b", hook + "[old/g.sh]: never push to main"}, {"c d", hook + "[new/g.sh]: never push to main"}}, 1},
+		"a few words of two hooks": {[][2]string{{"a b", hook + "[g.sh]: not allowed"}, {"c d", hook + "[h.sh]: not allowed"}}, 2},
+		"two rules":                {[][2]string{{"a b", hook + "[g.sh]: never push to main"}, {"c d", hook + "[g.sh]: never read the secrets"}}, 2},
+	} {
+		hooks, runs := map[*run]hookBlock{}, make([]*run, 0, len(test.blocks))
+		for i, block := range test.blocks {
+			r := &run{at: time.Unix(int64(i), 0), text: block[0]}
+			hooks[r], runs = blockOf(block[1], block[0]), append(runs, r)
+		}
+		oldest := hooks[runs[0]].rule
+		joinRules(hooks)
+		names := map[string]bool{}
+		for _, block := range hooks {
+			names[block.rule] = true
+		}
+		assert.Len(t, names, test.want, name)
+		assert.Equal(t, oldest, hooks[runs[0]].rule, name)
+	}
 }
 
 // A hook has one rule for many programs, so it is one habit, and what a person refused is another one.
@@ -453,5 +525,5 @@ func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
 	assert.Equal(t, "cp .env x", found["no secrets"].Last)
 	assert.Equal(t, []bool{false, true}, []bool{found["no device files"].AlsoDenied, found["no secrets"].AlsoDenied})
 	user := found[""]
-	assert.Equal(t, []any{"cat", 3, false, true}, []any{user.Name, user.Times, user.ByHook, user.MostlyAllowed})
+	assert.Equal(t, []any{"cat notes.txt", 3, false}, []any{user.Name, user.Times, user.ByHook})
 }
