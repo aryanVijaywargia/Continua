@@ -65,6 +65,22 @@ describe('what to do with the skills', () => {
     expect(tasksOf(mixed)[0].title).toBe('3 skills and commands have no description');
   });
 
+  it('does not say that a description behind a comment is missing', () => {
+    const says =
+      'It has a description, but a comment stands before it. So the agent sees only that.';
+    const hidden = (name: string) => skill(name, 'no_description', 'fix', says);
+    const tasks = tasksOf([hidden('a'), hidden('b'), skill('c', 'no_description')]);
+    expect(tasks.map(({ title, why }) => [title, why])).toEqual([
+      ['Your agent can’t see the description of 2 skills', 'A comment stands before it.'],
+      [undefined, 'It has no description, so your agent can’t tell when to use it.'],
+    ]);
+    expect(tasks[0].request).toContain('move that up');
+    expect(tasks[0].request).not.toContain(says);
+    expect(tasksOf([hidden('a')])[0].why).toBe(
+      'A comment stands before its description, so your agent does not see it.'
+    );
+  });
+
   it('asks for the repair of all faults of a skill', () => {
     const one = skill('notes', 'gone', 'fix', 'It names `lint`.');
     const text = requestFor('gone', [

@@ -151,7 +151,9 @@ function Parts({
   if (parts.length === 0) {
     return (
       <p className="m-0 pt-1 text-fg-3">
-        {question === 'wrong' ? 'Continua saw no session with a problem in this time.' : 'Nothing to show here.'}
+        {question === 'wrong'
+          ? 'Continua saw no session with a problem in this time.'
+          : 'Nothing to show here.'}
       </p>
     );
   }
