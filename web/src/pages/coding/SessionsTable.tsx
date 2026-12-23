@@ -1,10 +1,7 @@
-import { useEffect, useRef, type MouseEvent } from 'react';
-import { ArrowDown } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { CodingSession, CodingSessionSort } from '../../api/coding';
-import { isTypingTarget } from '../traces/keyboard';
+import type { CodingSession } from '../../api/coding';
 import { Dot, NUMBER, TD, TH } from './kit';
-import { MatchText } from './parts';
 import { ProjectName } from './ProjectIcon';
 import { fullName, hintOf } from './projectLook';
 import {
@@ -12,11 +9,8 @@ import {
   costText,
   factText,
   longDuration,
-  matchName,
-  matchPath,
   modelName,
   NO_COST,
-  plural,
   problemOf,
   PROBLEM_WORDS,
   sessionPath,
@@ -26,56 +20,19 @@ import {
   type ProblemFact,
 } from './words';
 
-const ROW_STEPS: Record<string, number> = { j: 1, k: -1 };
 /** On a phone the row keeps the request, the outcome, the project and the length. */
 const WIDE = 'hidden md:table-cell';
 /** With the side menu there is room for all columns only from here. */
 const WIDEST = 'hidden min-[1280px]:table-cell';
 
-/**
- * Sessions, one in a row. The whole row opens the session. With `keys`, J, K and Enter work as
- * in the traces table.
- */
+/** Sessions, one in a row. The whole row opens the session. */
 export function SessionsTable({
-  keys = false,
   label,
-  onSort,
-  q = '',
   sessions,
-  sort,
 }: {
-  keys?: boolean;
   label: string;
-  /** Gets the order that a click on a column asks for: undefined for the newest first. */
-  onSort?: (sort: CodingSessionSort | undefined) => void;
-  /** The text that the person searches for, or ''. */
-  q?: string;
   sessions: readonly CodingSession[];
-  /** By the longest wait, the column of the length shows the wait. */
-  sort?: CodingSessionSort;
 }) {
-  const byWait = sort === 'longest_wait';
-  const bodyRef = useRef<HTMLTableSectionElement>(null);
-
-  useEffect(() => {
-    if (!keys) return;
-    const moveFocus = (event: KeyboardEvent) => {
-      const step = ROW_STEPS[event.key];
-      if (!step || event.metaKey || event.ctrlKey || event.altKey || isTypingTarget(event.target)) {
-        return;
-      }
-      const rows = Array.from(
-        bodyRef.current?.querySelectorAll<HTMLElement>('tr[data-session-row]') ?? []
-      );
-      if (rows.length === 0) return;
-      event.preventDefault();
-      const current = rows.findIndex((row) => row.contains(document.activeElement));
-      rows[current === -1 ? 0 : Math.min(rows.length - 1, Math.max(0, current + step))].focus();
-    };
-    window.addEventListener('keydown', moveFocus);
-    return () => window.removeEventListener('keydown', moveFocus);
-  }, [keys]);
-
   return (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0">
       <thead className="max-md:sr-only">
@@ -95,88 +52,30 @@ export function SessionsTable({
           <th scope="col" className={`${TH} ${WIDEST} w-[116px]`}>
             Model
           </th>
-          <NumberHead
-            className={`${WIDE} ${byWait ? 'w-[112px]' : 'w-[88px]'}`}
-            onSort={onSort}
-            sort={byWait ? 'longest_wait' : 'length'}
-            sorted={sort}
-          >
-            {byWait ? 'Longest wait' : 'Worked'}
-          </NumberHead>
-          <NumberHead
-            className={`${WIDEST} w-[92px]`}
-            onSort={onSort}
-            sort="estimated_cost"
-            sorted={sort}
+          <th scope="col" className={`${TH} ${NUMBER} ${WIDE} w-[88px]`}>
+            Worked
+          </th>
+          <th
+            scope="col"
             title="Estimated from list prices"
+            className={`${TH} ${NUMBER} ${WIDEST} w-[92px]`}
           >
             Cost
-          </NumberHead>
+          </th>
         </tr>
       </thead>
-      <tbody ref={bodyRef}>
+      <tbody>
         {sessions.map((session) => (
-          <SessionRow
-            key={session.id}
-            ms={byWait ? (session.longest_wait_ms ?? 0) : session.length_ms}
-            q={q}
-            session={session}
-          />
+          <SessionRow key={session.id} session={session} />
         ))}
       </tbody>
     </table>
   );
 }
 
-/** The head of a column of numbers. A click puts the largest first, and one more the newest. */
-function NumberHead({
-  children,
-  className,
-  onSort,
-  sort,
-  sorted,
-  title,
-}: {
-  children: string;
-  className: string;
-  onSort?: (sort: CodingSessionSort | undefined) => void;
-  sort: CodingSessionSort;
-  sorted?: CodingSessionSort;
-  title?: string;
-}) {
-  const isSorted = sort === sorted;
-  return (
-    <th
-      scope="col"
-      aria-sort={isSorted ? 'descending' : undefined}
-      title={title}
-      className={`${TH} ${NUMBER} ${className}`}
-    >
-      {onSort ? (
-        <button
-          type="button"
-          onClick={() => onSort(isSorted ? undefined : sort)}
-          className={`group/sort inline-flex min-h-[24px] items-center gap-0.5 rounded-[4px] hover:text-fg ${
-            isSorted ? 'text-fg' : ''
-          }`}
-        >
-          <ArrowDown
-            aria-hidden="true"
-            className={`h-3 w-3 ${isSorted ? '' : 'opacity-0 group-hover/sort:opacity-60'}`}
-          />
-          {children}
-        </button>
-      ) : (
-        children
-      )}
-    </th>
-  );
-}
-
-function SessionRow({ ms, q, session }: { ms: number; q: string; session: CodingSession }) {
+function SessionRow({ session }: { session: CodingSession }) {
   const navigate = useNavigate();
-  const { found } = session;
-  const path = found && q ? matchPath(session.id, found.best, q) : sessionPath(session.id);
+  const path = sessionPath(session.id);
   const openRow = (event: MouseEvent<HTMLTableRowElement>) => {
     const onLink = (event.target as Element).closest('a, button') !== null;
     if (!onLink && !window.getSelection()?.toString()) navigate(path);
@@ -210,19 +109,11 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
             numbers not checked
           </span>
         )}
-        {found ? (
-          <p className="m-0 mb-1 mt-0.5 line-clamp-2 text-xs text-fg-2 [overflow-wrap:anywhere]">
-            <span className="text-fg-3">
-              {found.total > 1 ? `${plural(found.total, 'place')}, ` : ''}
-              {matchName(found.best)}:{' '}
-            </span>
-            <MatchText match={found.best} />
-          </p>
-        ) : null}
         <div className="mt-0.5 text-xs md:hidden">
           <Outcome session={session} />
           <span className="mb-1 mt-0.5 block text-fg-3">
-            {fullName(session.repository)}, {longDuration(ms)}, {whenText(session.last_activity_at)}
+            {fullName(session.repository)}, {longDuration(session.length_ms)},{' '}
+            {whenText(session.last_activity_at)}
           </span>
         </div>
       </th>
@@ -237,7 +128,7 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
       <td className={`${TD} ${WIDEST} text-fg-2`}>
         <Models session={session} />
       </td>
-      <td className={`${TD} ${NUMBER} ${WIDE} text-fg-2`}>{longDuration(ms)}</td>
+      <td className={`${TD} ${NUMBER} ${WIDE} text-fg-2`}>{longDuration(session.length_ms)}</td>
       <td className={`${TD} ${NUMBER} ${WIDEST} ${cost === NO_COST ? 'text-fg-3' : 'text-fg-2'}`}>
         {cost}
       </td>

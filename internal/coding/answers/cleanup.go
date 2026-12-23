@@ -33,8 +33,11 @@ const (
 // setupReasons has the clearest one first.
 var setupReasons = []string{SetupMissing, SetupDouble, SetupUnused, SetupOldRule}
 
-// KindRule is coding.KindRule.
-const KindRule = coding.KindRule
+// KindRule is coding.KindRule, and KindPlugin is for a plugin of Claude Code with all that it has.
+const (
+	KindRule   = coding.KindRule
+	KindPlugin = coding.KindPlugin
+)
 
 // SetupItem is something in the setup of the user's agents that they can switch off, or did.
 type SetupItem struct {
@@ -100,10 +103,18 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 		if err != nil {
 			return nil, err
 		}
+		var ofPlugins []*coding.Habit
 		for i := range habits {
-			if habits[i].Kind == coding.HabitUnused && habits[i].Decision.State != coding.DecisionRejected {
-				c.unused(&habits[i], scope.Projects)
+			switch habit := &habits[i]; {
+			case habit.Kind != coding.HabitUnused:
+			case isOfPlugin(habit):
+				ofPlugins = append(ofPlugins, habit)
+			case habit.Decision.State != coding.DecisionRejected:
+				c.unused(habit, scope.Projects)
 			}
+		}
+		if err := c.plugins(ctx, db, ofPlugins); err != nil {
+			return nil, err
 		}
 	}
 	c.doubles()
@@ -184,6 +195,9 @@ func setupID(parts ...string) string {
 // unused adds all that has the name of an extension that no session used. When the user lets Continua
 // read only some projects, another one can use it: it can go only from those then.
 func (c *cleaner) unused(habit *coding.Habit, projects []coding.Repository) {
+	if !canGo(habit) {
+		return
+	}
 	all := slices.Contains(c.may.Agents, habit.Agent)
 	says := ofHabit(habit).Says
 	found := false
@@ -220,33 +234,114 @@ func (c *cleaner) unused(habit *coding.Habit, projects []coding.Repository) {
 			}
 		}
 	}
-	menu := menuOf(habit, all)
-	if found || menu == "" || habit.StillTrue == coding.NoLonger || !habit.SeenIn(c.ids...) {
+	isClaudeAI := habit.Agent == agentlog.ClaudeCode && habit.Extension == agentlog.MCPServer && strings.HasPrefix(habit.Name, "claude_ai_")
+	if found || !isClaudeAI || !habit.SeenIn(c.ids...) {
 		return // The name of one that only another project has is not for these.
 	}
 	id := setupID(string(habit.Agent), string(habit.Extension), habit.Name)
 	c.Items = append(c.Items, SetupItem{
 		ID: id, same: id, Reason: SetupUnused, Kind: string(habit.Extension),
-		Agent: habit.Agent, Name: habit.Name, Project: habit.Repository, Says: says, ByHand: menu,
+		Agent: habit.Agent, Name: habit.Name, Project: habit.Repository, Says: says,
+		ByHand: "It comes from claude.ai. Type /mcp in Claude Code to switch it off.",
 	})
 }
 
-// menuOf says where to switch off what is in no file that Continua changes: what a plugin or
-// claude.ai brings. It returns "" for something that is not known, and for a plugin when Continua
-// does not read all sessions.
-func menuOf(habit *coding.Habit, all bool) string {
-	switch {
-	case habit.Agent != agentlog.ClaudeCode:
-		return ""
-	case habit.Extension == agentlog.Skill && strings.Contains(habit.Name, ":"), strings.HasPrefix(habit.Name, "plugin_"):
-		if !all {
-			return ""
+// isOfPlugin reports whether a skill or a server came with a plugin of Claude Code, or with the Claude
+// app. The user can switch only the whole plugin off.
+func isOfPlugin(habit *coding.Habit) bool {
+	return habit.Agent == agentlog.ClaudeCode &&
+		(habit.Extension == agentlog.Skill && strings.Contains(habit.Name, ":") || habit.Extension == agentlog.MCPServer && strings.HasPrefix(habit.Name, "plugin_"))
+}
+
+// canGo reports whether it is sure enough that nobody uses it, and whether the user can know what it
+// is. Codex reads a skill like any other file, and the reader does not see each form of that.
+func canGo(habit *coding.Habit) bool {
+	return !isOfPlugin(habit) && !connector.MatchString(habit.Name) && (habit.Agent != agentlog.Codex || habit.Extension != agentlog.Skill)
+}
+
+// plugins suggests a plugin of which no session used anything. When Continua may not read all sessions,
+// another project can use it.
+func (c *cleaner) plugins(ctx context.Context, db *coding.DB, habits []*coding.Habit) error {
+	unused := map[*agentsetup.Plugin][]*coding.Habit{}
+	for _, habit := range habits {
+		if plugin := c.setup.PluginOf(habit.Extension, habit.Name); plugin != nil && !plugin.IsOff && !plugin.WorksUnseen {
+			unused[plugin] = append(unused[plugin], habit)
 		}
-		return "It comes with a plugin. Type /plugin in Claude Code to switch the whole plugin off."
-	case habit.Extension == agentlog.MCPServer && (strings.HasPrefix(habit.Name, "claude_ai_") || connector.MatchString(habit.Name)):
-		return "It comes from claude.ai. Type /mcp in Claude Code to switch it off."
 	}
-	return ""
+	if len(unused) == 0 || !slices.Contains(c.may.Agents, agentlog.ClaudeCode) {
+		return nil
+	}
+	var first time.Time
+	for _, habit := range habits {
+		if first.IsZero() || habit.FirstSeen.Before(first) {
+			first = habit.FirstSeen
+		}
+	}
+	used, isKnown, err := db.ClaudeUses(ctx, first)
+	if err != nil {
+		return err
+	}
+	for plugin, habits := range unused {
+		// The use of a command that Claude Code does not list is only in the text of a prompt.
+		isListed := func(command string) bool {
+			return slices.ContainsFunc(habits, func(h *coding.Habit) bool { return h.Name == plugin.Name+":"+command })
+		}
+		if !isKnown && slices.ContainsFunc(plugin.Commands, func(command string) bool { return !isListed(command) }) {
+			continue
+		}
+		if slices.ContainsFunc(used[agentlog.Skill], func(name string) bool { return plugin.Has(agentlog.Skill, name) }) ||
+			slices.ContainsFunc(used[agentlog.MCPServer], func(name string) bool { return plugin.Has(agentlog.MCPServer, name) }) ||
+			!slices.ContainsFunc(habits, func(h *coding.Habit) bool { return h.SeenIn(c.ids...) }) ||
+			slices.ContainsFunc(habits, func(h *coding.Habit) bool { return h.Decision.State == coding.DecisionRejected }) { // The user wants a part of it.
+			continue
+		}
+		c.plugin(plugin, habits)
+	}
+	return nil
+}
+
+func (c *cleaner) plugin(plugin *agentsetup.Plugin, habits []*coding.Habit) {
+	id := setupID(string(agentlog.ClaudeCode), KindPlugin, plugin.Key)
+	first, last, most, skills := habits[0].FirstSeen, habits[0].LastSeen, 0, 0
+	for _, habit := range habits {
+		if habit.FirstSeen.Before(first) {
+			first = habit.FirstSeen
+		}
+		if habit.LastSeen.After(last) {
+			last = habit.LastSeen
+		}
+		most = max(most, habit.Sessions)
+		if habit.Extension == agentlog.Skill {
+			skills++
+		}
+	}
+	item := SetupItem{
+		ID: id, same: id, Reason: SetupUnused, Kind: KindPlugin, Agent: agentlog.ClaudeCode, Name: plugin.Name,
+		Says: fmt.Sprintf("The plugin %s was there in %s over %d days with %s, and no session used anything of it.",
+			command(plugin.Name), sessions(most), int(last.Sub(first).Hours()/24), listed(partsOf(skills, len(habits)-skills))),
+		ByHand: "Type /plugin in Claude Code to switch it off.",
+	}
+	if plugin.Off != nil && plugin.Off.Try() == nil {
+		item.ByHand = ""
+		item.Change = fmt.Sprintf("Continua switches it off in %s. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.", shownFile("", plugin.Off.File))
+		item.change = changeOf(&item, "", "", plugin.Off)
+	}
+	c.Items = append(c.Items, item)
+}
+
+func partsOf(skills, servers int) (parts []string) {
+	for _, part := range []struct {
+		n    int
+		name string
+	}{{skills, "skill"}, {servers, "MCP server"}} {
+		switch {
+		case part.n == 1:
+			parts = append(parts, "one "+part.name)
+		case part.n > 1:
+			parts = append(parts, fmt.Sprintf("%d %ss", part.n, part.name))
+		}
+	}
+	return parts
 }
 
 func (c *cleaner) doubles() {

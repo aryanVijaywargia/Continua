@@ -213,33 +213,39 @@ describe('Clean up', () => {
 
   it('switches off what is ticked with one click, and brings it back', async () => {
     const { api, user } = open(PATHS.cleanUp);
-    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeEnabled();
-    // A rule that can be corrected is not ticked, and what a plugin brings has no tick.
+    expect(await screen.findByRole('button', { name: 'Switch off 6' })).toBeEnabled();
+    // A rule that can be corrected is not ticked, and what is in no file has no tick.
     expect(ticks()).toEqual([
       'whiteboard',
       'Run the linter before each commit and fix what it finds.',
       'calendar',
       'pdf-forms',
       'brand-colors',
+      'design-kit',
     ]);
     const byHand = screen.getByRole('region', {
       name: 'Only you can switch these off',
     });
-    expect(byHand).toHaveTextContent('/plugin');
-    expect(byHand).toHaveTextContent('design-kit:icons, design-kit:palette, design-kit:poster');
+    expect(byHand).toHaveTextContent('/mcp');
 
     await user.click(screen.getByRole('checkbox', { name: 'pdf-forms' }));
     const change = vi.spyOn(api, 'changeSetup');
-    await user.click(screen.getByRole('button', { name: 'Switch off 4' }));
+    await user.click(screen.getByRole('button', { name: 'Switch off 5' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Switched off 4. New sessions start without them.'
+      'Switched off 5. New sessions start without them.'
     );
     expect(change).toHaveBeenCalledWith({
       action: 'switch_off',
-      ids: ['setup-whiteboard', 'setup-rule-tabs', 'setup-calendar', 'setup-brand-colors'],
+      ids: [
+        'setup-whiteboard',
+        'setup-rule-tabs',
+        'setup-calendar',
+        'setup-brand-colors',
+        'setup-design-kit',
+      ],
     });
     const off = await screen.findByRole('region', { name: 'Switched off' });
-    expect(within(off).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(off).getAllByRole('listitem')).toHaveLength(5);
     await user.click(within(off).getByRole('button', { name: 'Bring back: calendar' }));
     expect(await screen.findByRole('checkbox', { name: 'calendar' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('It is back');
@@ -247,10 +253,10 @@ describe('Clean up', () => {
 
   it('takes the whole change back', async () => {
     const { api, user } = open(PATHS.cleanUp);
-    await user.click(await screen.findByRole('button', { name: 'Switch off 5' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch off 6' }));
     const change = vi.spyOn(api, 'changeSetup');
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Switch off 6' })).toBeInTheDocument();
     expect(change.mock.calls[0][0].ids[0]).toBe('change-setup-whiteboard');
     expect(screen.queryByRole('region', { name: 'Switched off' })).not.toBeInTheDocument();
   });
@@ -282,7 +288,7 @@ describe('Clean up', () => {
       throw new Error('The server is gone.');
     };
     const looks = look.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: 'Switch off 4' }));
+    await user.click(screen.getByRole('button', { name: 'Switch off 5' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The server is gone.');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     await waitFor(() => expect(look.mock.calls.length).toBeGreaterThan(looks));
@@ -299,7 +305,7 @@ describe('Clean up', () => {
       })),
     });
     const { user } = open(PATHS.cleanUp, api);
-    await user.click(await screen.findByRole('button', { name: 'Switch off 5' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch off 6' }));
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('Nothing is changed.');
     expect(status).toHaveTextContent('calendar: The file has other text there now');
@@ -309,7 +315,7 @@ describe('Clean up', () => {
   it('shows only the setup of the chosen project and the whole one', async () => {
     keepView({ projects: ['r-91c2aa'] });
     open(PATHS.cleanUp);
-    expect(await screen.findByRole('button', { name: 'Switch off 4' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeEnabled();
     expect(screen.getByRole('checkbox', { name: /db:seed/ })).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: /linter/ })).not.toBeInTheDocument();
   });
@@ -389,13 +395,13 @@ describe('Home', () => {
   });
 
   it('goes back from a session to the list with its filters', async () => {
-    const { user } = open(`${PATHS.sessions}?model=claude-opus-5-6`);
+    const { router, user } = open(`${PATHS.sessions}?model=claude-opus-5-6`);
     const list = await screen.findByRole('table', { name: 'Sessions' });
-    await user.click(within(list).getAllByRole('link')[0]);
-    expect(await screen.findByRole('link', { name: 'All sessions' })).toHaveAttribute(
-      'href',
-      `${PATHS.sessions}?model=claude-opus-5-6`
-    );
+    await user.click(within(list).getAllByRole('link')[1]);
+    const back = `${PATHS.sessions}${router.state.location.search}`;
+    expect(back).toMatch(/\?model=claude-opus-5-6&show=.+/);
+    await user.click(await screen.findByRole('link', { name: 'Open session' }));
+    expect(await screen.findByRole('link', { name: 'All sessions' })).toHaveAttribute('href', back);
   });
 
   it('stops its requests when the person goes to another page', async () => {
@@ -990,8 +996,31 @@ describe('the projects in the side menu', () => {
     expect((await names()).slice(-2).sort()).toEqual(['ferry-maps', 'harbor-api']);
     // A chosen one is not away.
     await user.click(screen.getByRole('button', { name: 'Show only ferry-maps' }));
-    expect(await names()).toEqual(['ferry-maps']);
+    expect(await screen.findByRole('list', { name: 'Sessions of ferry-maps' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /not used for/ })).not.toBeInTheDocument();
+  });
+
+  it('shows only the sessions of the one chosen project, whose name is on the button', async () => {
+    const { user } = open('/agents');
+    await screen.findByRole('list', { name: 'Sessions of quill-parser' });
+    await user.click(screen.getByRole('button', { name: 'Show only harbor-api' }));
+    const button = await trigger();
+    expect(button).toHaveAccessibleName('Projects: harbor-api');
+    expect(button).toHaveFocus();
+    expect(await folders()).toEqual([]);
+    const sessions = within(screen.getByRole('list', { name: 'Sessions of harbor-api' }));
+    await waitFor(() => expect(sessions.getAllByRole('link').length).toBeGreaterThan(3));
+    expect((await menu()).getAllByText('harbor-api')).toHaveLength(1);
+    await user.click((await menu()).getByRole('button', { name: 'Show all projects' }));
+    expect(button).toHaveFocus();
+    expect(await names()).toContain('harbor-api');
+  });
+
+  it('stands above the sections of the menu', async () => {
+    open('/agents');
+    const projects = await screen.findByRole('group', { name: 'Projects' });
+    const sections = screen.getByRole('navigation', { name: 'Sections' });
+    expect(projects.compareDocumentPosition(sections)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('switches to one list of the latest sessions, and keeps that', async () => {
@@ -1211,7 +1240,7 @@ describe('the simple view', () => {
     ).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Requests' })).not.toBeInTheDocument();
 
-    await user.click(screen.getAllByRole('link', { name: /go test/ })[0]);
+    await user.click(within(problem).getAllByRole('link', { name: /go test/ })[0]);
     expect(router.state.location.search).toMatch(/^\?step=\d+$/);
     expect(await screen.findByRole('region', { name: 'Open step' })).toBeInTheDocument();
   });
@@ -1219,7 +1248,7 @@ describe('the simple view', () => {
   it('turns into the advanced view, and stays so', async () => {
     const api = createSampleApi();
     const { user } = open(`/agents/sessions/${await idOf(api, 'radar view')}`, api);
-    await user.click(await screen.findByRole('button', { name: 'Turn on the advanced view' }));
+    await user.click(await screen.findByRole('button', { name: 'Show every step' }));
     expect(await screen.findByRole('navigation', { name: 'Requests' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Advanced view' })).toBeChecked();
     expect(localStorage.getItem('continua_coding_advanced')).toBe('1');
@@ -1268,7 +1297,7 @@ describe('the session list', () => {
     const { router, user } = open(PATHS.sessions);
     await user.click(await screen.findByRole('button', { name: /Codex/ }));
     expect(await screen.findByText('10 sessions')).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Show'), 'blocked_calls');
+    await user.click(screen.getByRole('button', { name: /^Blocked calls/ }));
     expect(await screen.findByText('1 session found')).toBeInTheDocument();
     expect(router.state.location.search).toBe('?fact=blocked_calls');
 
@@ -1307,7 +1336,10 @@ describe('the session list', () => {
     keepView({ period: 'today', agent: 'codex' });
     open(`${PATHS.sessions}?fact=compacted`);
     expect(await screen.findByText(/^No session matches/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Show')).toHaveValue('compacted');
+    expect(screen.getByRole('button', { name: 'Compacted 0' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
   });
 
   it('finds text inside the sessions and opens the place', async () => {
@@ -1318,6 +1350,7 @@ describe('the session list', () => {
     expect(row).toHaveTextContent('Prompt');
     expect(within(row).getByText('Explain the rounding').tagName).toBe('MARK');
     await user.click(within(row).getByRole('link'));
+    await user.click(screen.getByRole('link', { name: 'Open session' }));
     expect(router.state.location.search).toBe('?request=3&q=explain%20the%20ROUNDING');
     const places = await screen.findByRole('region', { name: 'Places with the text' });
     expect(await within(places).findByText('1 place')).toBeInTheDocument();
@@ -1346,6 +1379,75 @@ describe('the session list', () => {
     expect(signals.at(-1)).toBeInstanceOf(AbortSignal);
     act(() => answer());
     expect(await screen.findByText(/sessions? found/)).toBeInTheDocument();
+  });
+
+  it('shows only the sessions of a day after a click on its column, and all after another', async () => {
+    const { router, user } = open(PATHS.sessions);
+    const days = await screen.findByRole('group', { name: 'Sessions over time' });
+    const day = within(days)
+      .getAllByRole('button')
+      .find((column) => !column.hasAttribute('disabled'))!;
+    const [, count] = /: (\d+) sessions?,/.exec(day.getAttribute('aria-label')!)!;
+    await user.click(day);
+    expect(await screen.findByText(new RegExp(`^${count} sessions? found$`))).toBeInTheDocument();
+    expect(router.state.location.search).toMatch(/^\?from=.+&to=.+/);
+    await user.click(
+      within(days).getByRole('button', { name: day.getAttribute('aria-label')!, pressed: true })
+    );
+    expect(await screen.findByText('44 sessions')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('shows a session beside the list, and opens it only from there', async () => {
+    const { router, user } = open(PATHS.sessions);
+    const list = await screen.findByRole('table', { name: 'Sessions' });
+    const link = within(list).getAllByRole('link')[2];
+    await user.click(link);
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    const peek = screen.getByRole('region', { name: `The session ${link.textContent}` });
+    expect(await within(peek).findByRole('region', { name: 'What you asked' })).toBeInTheDocument();
+    await user.keyboard('j');
+    expect(screen.queryByRole('region', { name: `The session ${link.textContent}` })).toBeNull();
+  });
+
+  it('opens a session with Enter, also where a click only shows it', async () => {
+    const { router } = open(PATHS.sessions);
+    const list = await screen.findByRole('table', { name: 'Sessions' });
+    const [first, second] = within(list).getAllByRole('link');
+    expect(first).toHaveAttribute('aria-current', 'true');
+    second.focus();
+    // The focus alone changes nothing beside the list.
+    expect(first).toHaveAttribute('aria-current', 'true');
+    // As the browser does for the key.
+    fireEvent.click(second, { detail: 0 });
+    await waitFor(() => expect(router.state.location.pathname).not.toBe(PATHS.sessions));
+  });
+
+  it('keeps the session beside the list when a newer one comes in', async () => {
+    const api = createSampleApi();
+    const { sessions } = await api.listSessions({ limit: 5 });
+    let shown = sessions.slice(1);
+    vi.spyOn(api, 'listSessions').mockImplementation(async () => ({
+      sessions: shown,
+      total: shown.length,
+      facets: { agents: [], facts: [], models: [], repositories: [] } as never,
+    }));
+    const { client } = open(PATHS.sessions, api);
+    const name = { name: `The session ${sessions[1].title}` };
+    expect(await screen.findByRole('region', name)).toBeInTheDocument();
+    shown = sessions;
+    await act(() => client.refetchQueries({ queryKey: ['coding'] }));
+    expect(await screen.findByRole('link', { name: sessions[0].title })).toBeInTheDocument();
+    expect(screen.getByRole('region', name)).toBeInTheDocument();
+  });
+
+  it('opens a session with one click where there is no room beside the list', async () => {
+    setMatchMediaMatches(false);
+    const { router, user } = open(PATHS.sessions);
+    const list = await screen.findByRole('table', { name: 'Sessions' });
+    expect(screen.queryByRole('region', { name: /^The session / })).not.toBeInTheDocument();
+    await user.click(within(list).getAllByRole('link')[2]);
+    expect(router.state.location.pathname).toMatch(/^\/agents\/sessions\/.+/);
   });
 
   it('loads more sessions page by page, also past the largest page', async () => {
@@ -1384,7 +1486,7 @@ describe('the models in a row', () => {
       total: 1,
     });
     open(PATHS.sessions, api);
-    const more = await screen.findByText('and 3 more');
+    const more = await screen.findByText('+3');
     expect(more.closest('td')).toHaveTextContent(/Opus 5\.6.*and 3 more$/i);
     expect(more.closest('[title]')).toHaveAttribute('title', expect.stringMatching(/Fable 5\.2/i));
   });
@@ -1734,7 +1836,9 @@ describe('a session', () => {
 
 /** The rows of the list of suggestions, when the open one stands beside it. */
 const toDecide = async () =>
-  within(await screen.findByRole('region', { name: 'To decide' })).getAllByRole('button');
+  within(await screen.findByRole('region', { name: 'To decide' }))
+    .getAllByRole('button')
+    .filter((button) => button.hasAttribute('aria-current'));
 
 describe('the suggestions', () => {
   it('shows what is open first, and what was decided below it', async () => {
@@ -1760,6 +1864,35 @@ describe('the suggestions', () => {
       'href',
       `/agents/sessions/${unused.proof[0].session_id}`
     );
+  });
+
+  it('shows only the kind that the person picks', async () => {
+    const { user } = open(PATHS.suggestions);
+    expect(await toDecide()).toHaveLength(8);
+    const kinds = within(screen.getByRole('group', { name: 'What to show' }));
+    const kind = kinds.getByRole('button', { name: /^Clean up/ });
+    await user.click(kind);
+    const count = Number(/\d+/.exec(kind.textContent!)![0]);
+    expect(count).toBeLessThan(8);
+    const left = await toDecide();
+    expect(left).toHaveLength(count);
+    for (const row of left) expect(row).toHaveTextContent('Clean up');
+    expect(left[0]).toHaveAttribute('aria-current', 'true');
+    await user.click(kinds.getByRole('button', { name: /^All/ }));
+    expect(await toDecide()).toHaveLength(8);
+  });
+
+  it('shows all again after the last one of a kind is decided', async () => {
+    const { user } = open(PATHS.suggestions);
+    await toDecide();
+    const kinds = within(screen.getByRole('group', { name: 'What to show' }));
+    await user.click(kinds.getByRole('button', { name: 'Cost 1' }));
+    expect(await toDecide()).toHaveLength(1);
+    await user.click(
+      within(screen.getByRole('article')).getByRole('button', { name: 'I applied this' })
+    );
+    await waitFor(async () => expect(await toDecide()).toHaveLength(7));
+    expect(kinds.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('opens one at a time beside the list', async () => {
@@ -1815,14 +1948,14 @@ describe('the suggestions', () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decide');
     const { user } = open(PATHS.suggestions, api);
-    const title = 'Switch off 5 skills and 1 MCP server that no session used';
+    const title = 'Switch off 2 skills and 1 MCP server that no session used';
     await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
     const item = within(screen.getByRole('article', { name: title }));
     await user.click(item.getByRole('button', { name: 'I applied this' }));
     const done = await screen.findByRole('region', { name: 'You made the change' });
     expect(await within(done).findByText(title)).toBeInTheDocument();
     expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
-    expect(decide.mock.calls[0][0].ids).toHaveLength(6);
+    expect(decide.mock.calls[0][0].ids).toHaveLength(3);
 
     await user.click(within(done).getByRole('button', { name: `Take this back: ${title}` }));
     expect(await screen.findByRole('article', { name: title })).toBeInTheDocument();
@@ -1896,22 +2029,17 @@ describe('the suggestions', () => {
     expect(await toDecide()).toHaveLength(8);
   });
 
-  it('puts all that no session used in one place, by plugin', async () => {
+  it('puts all that no session used in one place', async () => {
     const { user } = open(PATHS.suggestions);
-    const title = 'Switch off 5 skills and 1 MCP server that no session used';
+    const title = 'Switch off 2 skills and 1 MCP server that no session used';
     await user.click(await screen.findByRole('button', { name: new RegExp(title) }));
     const item = within(screen.getByRole('article', { name: title }));
     const rows = item.getAllByRole('listitem').map((row) => row.textContent);
-    expect(rows).toEqual([
-      'Plugin design-kit3 skillsicons, palette, poster',
-      'Skills that are not from a plugin2 skillsbrand-colors, pdf-forms',
-      'MCP servers1 servercalendar',
-    ]);
-    expect(item.getByRole('link', { name: 'icons' })).toHaveAttribute(
+    expect(rows).toEqual(['Skills2 skillsbrand-colors, pdf-forms', 'MCP servers1 servercalendar']);
+    expect(item.getByRole('link', { name: 'pdf-forms' })).toHaveAttribute(
       'href',
-      '/agents/skills/design-kit%3Aicons'
+      '/agents/skills/pdf-forms'
     );
-    expect(item.getByText(/A plugin goes off as a whole/)).toBeInTheDocument();
     expect(item.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 
@@ -2195,18 +2323,16 @@ describe('a draft', () => {
 });
 
 describe('the other pages', () => {
-  it('lists which skills were used, and does not judge the others', async () => {
+  it('lists which skills were opened, and folds the others', async () => {
     const { router, user } = open(PATHS.skills);
-    const row = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
-    expect(row).toHaveTextContent('0 of 28 sessions');
+    const list = await screen.findByRole('table', { name: 'Skills in use' });
+    expect(within(list).queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/remove|useless/i);
-    expect(row).toHaveTextContent('Loaded, never used');
-    await user.click(screen.getByRole('button', { name: '30 days' }));
-    await waitFor(() => expect(row).not.toBeInTheDocument());
-    const later = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
-    // As the suggestion to switch it off says, whatever the period is.
-    expect(later).toHaveTextContent('Loaded, never used');
-    const link = screen.getByRole('link', { name: 'release-notes' });
+    const others = within(screen.getByRole('region', { name: 'Not opened' }));
+    await user.click(others.getByRole('button', { name: /nobody opened/ }));
+    expect(others.getByRole('link', { name: /pdf-forms/ })).toHaveTextContent('0 of 28');
+
+    const link = within(list).getByRole('link', { name: 'release-notes' });
     await user.click(link);
     expect(router.state.location.pathname).toBe('/agents/skills/release-notes');
     expect(screen.getByRole('region', { name: 'The skill release-notes' })).toBeInTheDocument();
@@ -2220,30 +2346,73 @@ describe('the other pages', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows a skill without another request', async () => {
+  it('shows a skill without another request for the skills', async () => {
     const api = createSampleApi();
     const listExtensions = vi.spyOn(api, 'listExtensions');
     const { user } = open(PATHS.skills, api);
-    // The first one shows beside the list until the person picks one.
+    // The most used one shows beside the list until the person picks one.
     expect(await screen.findByRole('region', { name: /^The skill / })).toBeInTheDocument();
     const asked = listExtensions.mock.calls.length;
-    await user.click(screen.getByRole('link', { name: 'pdf-forms' }));
-    expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent(
-      'Loaded, never used'
-    );
+    await user.click(screen.getByRole('button', { name: /nobody opened/ }));
+    await user.click(screen.getByRole('link', { name: /pdf-forms/ }));
+    expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent('never');
     expect(listExtensions).toHaveBeenCalledTimes(asked);
   });
 
   it('gives a skill a page of its own where there is no room beside the list', async () => {
     setMatchMediaMatches(false);
     const { router, user } = open(PATHS.skills);
-    await user.click(await screen.findByRole('link', { name: 'release-notes' }));
+    const list = await screen.findByRole('table', { name: 'Skills in use' });
+    expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
+    await user.click(within(list).getByRole('link', { name: 'release-notes' }));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
-    expect(screen.queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Skills in use' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'All skills' }));
     expect(router.state.location.pathname).toBe(PATHS.skills);
-    expect(await screen.findByRole('link', { name: 'pdf-forms' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
+  });
+
+  it('has no charts over time from a server that does not count the times', async () => {
+    const api = createSampleApi();
+    const listExtensions = api.listExtensions.bind(api);
+    api.listExtensions = async (query) => {
+      const { extensions, ...rest } = await listExtensions(query);
+      return {
+        ...rest,
+        extensions: extensions.map((each) => ({ ...each, uses_over_time: undefined })),
+      };
+    };
+    const { router } = open(PATHS.skills, api);
+    expect(await screen.findByRole('table', { name: 'Skills in use' })).toBeInTheDocument();
+    expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ per (day|week)/)).not.toBeInTheDocument();
+    await act(() => router.navigate(PATHS.tools));
+    expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
+    expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
+  });
+
+  it('tells a skill that nobody ever opened from one that was opened before', async () => {
+    keepView({ period: '7d' });
+    const api = createSampleApi();
+    const listExtensions = api.listExtensions.bind(api);
+    const before = new Date(Date.now() - 9 * 86_400_000).toISOString();
+    api.listExtensions = async (query) => {
+      const list = await listExtensions(query);
+      return {
+        ...list,
+        extensions: list.extensions.map((each) =>
+          each.name === 'pdf-forms' && !query.from
+            ? { ...each, uses: 4, used_sessions: 2, last_used_at: before }
+            : each
+        ),
+      };
+    };
+    const { user } = open(PATHS.skills, api);
+    await user.click(
+      await screen.findByRole('button', { name: /nobody opened in the last 7 days/ })
+    );
+    const others = within(screen.getByRole('region', { name: 'Not opened' }));
+    expect(others.getByRole('link', { name: /pdf-forms/ })).toHaveTextContent('9d ago');
   });
 
   it('shows a skill that only older sessions name, with the numbers of all time', async () => {
@@ -2269,7 +2438,8 @@ describe('the other pages', () => {
 
   it('counts the calls to each tool of a server', async () => {
     const { user } = open(PATHS.tools);
-    await user.click(await screen.findByRole('button', { name: 'tracker' }));
+    const servers = await screen.findByRole('table', { name: 'MCP servers' });
+    await user.click(within(servers).getByRole('link', { name: 'tracker' }));
     expect(screen.getByRole('region', { name: 'The server tracker' })).toHaveTextContent(
       /Loaded in \d+ sessions/
     );
@@ -2307,7 +2477,7 @@ describe('the other pages', () => {
     expect(await screen.findByText(/^claude mcp add --scope user/)).toHaveTextContent(
       /-- continua mcp serve --tools coding/
     );
-    expect(screen.getByText('/mcp__continua__check_up')).toBeInTheDocument();
+    expect(screen.getAllByText('/mcp__continua__check_up')).not.toHaveLength(0);
     expect(await screen.findByText(/so it does not ask again/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Codex' }));
     expect(screen.getByText(/^codex mcp add continua -- continua mcp serve/)).toBeInTheDocument();

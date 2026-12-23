@@ -382,6 +382,7 @@ const (
 // Defines values for CodingSetupItemKind.
 const (
 	CodingSetupItemKindMcpServer CodingSetupItemKind = "mcp_server"
+	CodingSetupItemKindPlugin    CodingSetupItemKind = "plugin"
 	CodingSetupItemKindRule      CodingSetupItemKind = "rule"
 	CodingSetupItemKindSkill     CodingSetupItemKind = "skill"
 )
@@ -3160,7 +3161,7 @@ type CodingSettingsUpdate struct {
 // CodingSettingsUpdateKeepTextDays The days to keep text; 0 keeps it for ever
 type CodingSettingsUpdateKeepTextDays int
 
-// CodingSetupItem A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+// CodingSetupItem A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
 // when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
 type CodingSetupItem struct {
 	// Agent A coding agent whose session histories Continua can read

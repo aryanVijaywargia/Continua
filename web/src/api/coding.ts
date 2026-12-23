@@ -31,8 +31,13 @@ export type CodingDraftKind = Schemas['CodingDraftKind'];
 export type CodingEffect = Schemas['CodingEffect'];
 export type CodingEffects = Schemas['CodingEffects'];
 export type CodingEffectNumber = Schemas['CodingEffectNumber'];
-export type CodingExtension = Schemas['CodingExtension'];
-export type CodingExtensionList = Schemas['CodingExtensionList'];
+export type CodingExtension = Schemas['CodingExtension'] & {
+  /** Each quarter of an hour in which it was used. The server does not count them yet. */
+  uses_over_time?: ReadonlyArray<{ at: string; uses: number }>;
+};
+export type CodingExtensionList = Omit<Schemas['CodingExtensionList'], 'extensions'> & {
+  extensions: CodingExtension[];
+};
 export type CodingFacetValue = Schemas['CodingFacetValue'];
 export type CodingFact = Schemas['CodingFact'];
 export type CodingFactKind = Schemas['CodingFactKind'];

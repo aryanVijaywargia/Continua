@@ -5,7 +5,7 @@ import type { CodingStatus } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { formatBytes } from '../../../utils/format';
-import { Action, PageTitle, Planned, Switch, Waiting } from '../kit';
+import { Action, Card, PAGE, PageTitle, Planned, STACK, Switch, Waiting } from '../kit';
 import { fullName, useProjects } from '../projectLook';
 import {
   CHANGE_POLL_MS,
@@ -14,7 +14,7 @@ import {
   useGiveConsent,
   useTakeBackPermission,
 } from '../queries';
-import { Group, NARROW_PAGE, Problem, Row } from '../Row';
+import { COLUMNS, Group, Problem, Row } from '../Row';
 import { useCodingView } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, plural } from '../words';
 import { AgentHealth } from './AgentHealth';
@@ -29,47 +29,49 @@ export function CodingSettingsPage() {
   const { advanced, setAdvanced } = useCodingView();
 
   return (
-    <div className={NARROW_PAGE}>
+    <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Settings</PageTitle>
-      <Group title="View">
-        <Row
-          title="Advanced view"
-          help="On: also each step, each tool call and more tables. Off: summaries and pictures, with one link to the proof."
-        >
-          <Switch label="Show the advanced view" on={advanced} onChange={setAdvanced} />
-        </Row>
-      </Group>
       <Agents status={status} />
-      <StoredText status={status} />
-      <Group title="Changes that Continua may make">
-        <Row
-          title="Ask me first"
-          help="Continua writes a draft. You decide, and you make the change."
-        >
-          <State>In use</State>
-        </Row>
-        <Row
-          title="Full access"
-          help="It makes the kinds of change that you allowed, and lists each one so you can undo it."
-        >
-          <Planned />
-        </Row>
-      </Group>
-      <Group title="Environments" note="One environment is one machine where agents run.">
-        <Row
-          title="This computer"
-          help="Reads the session files that the agents already keep here."
-        >
-          <State>Connected</State>
-        </Row>
-        <Row
-          title="Another computer, and cloud sessions"
-          help="A second machine that you own, and what ran on the servers of an agent."
-        >
-          <Planned />
-        </Row>
-      </Group>
-      <Projects />
+      <div className={COLUMNS}>
+        <Group title="View">
+          <Row
+            title="Advanced view"
+            help="On: also each step, each tool call and more tables. Off: summaries and pictures, with one link to the proof."
+          >
+            <Switch label="Show the advanced view" on={advanced} onChange={setAdvanced} />
+          </Row>
+        </Group>
+        <StoredText status={status} />
+        <Group title="Changes that Continua may make">
+          <Row
+            title="Ask me first"
+            help="Continua writes a draft. You decide, and you make the change."
+          >
+            <State>In use</State>
+          </Row>
+          <Row
+            title="Full access"
+            help="It makes the kinds of change that you allowed, and lists each one so you can undo it."
+          >
+            <Planned />
+          </Row>
+        </Group>
+        <Group title="Environments" note="One environment is one machine where agents run.">
+          <Row
+            title="This computer"
+            help="Reads the session files that the agents already keep here."
+          >
+            <State>Connected</State>
+          </Row>
+          <Row
+            title="Another computer, and cloud sessions"
+            help="A second machine that you own, and what ran on the servers of an agent."
+          >
+            <Planned />
+          </Row>
+        </Group>
+        <Projects />
+      </div>
     </div>
   );
 }
@@ -93,97 +95,102 @@ function Agents({ status }: { status: CodingStatus }) {
   const found = status.agents.filter((source) => source.found || source.consented);
   const read = status.agents.filter((source) => source.consented).map((source) => source.agent);
   return (
-    <Group
-      title="Agents"
-      note={
-        healthQuery.data ? (
-          <>
-            Last read <DateTime relative value={healthQuery.data.last_read_at} />
-          </>
-        ) : null
-      }
-    >
-      {found.map((source) => {
-        const health = healthQuery.data?.agents.find(({ agent }) => agent === source.agent);
-        return (
-          <Row
-            key={source.agent}
-            title={
-              <>
-                <span aria-hidden="true" className="inline-block w-[18px] text-fg-3">
+    <section aria-label="Agents" className={STACK}>
+      <div className="grid items-stretch gap-3 min-[720px]:grid-cols-2 min-[1500px]:grid-cols-4">
+        {found.map((source) => {
+          const health = healthQuery.data?.agents.find(({ agent }) => agent === source.agent);
+          return (
+            <Card key={source.agent} label={AGENT_NAMES[source.agent]} className="!pb-3">
+              <div className="flex min-h-7 items-center gap-2">
+                <span aria-hidden="true" className="text-fg-2">
                   {AGENT_MARKS[source.agent]}
                 </span>
-                {AGENT_NAMES[source.agent]}
-              </>
-            }
-            help={
-              source.consented ? (
-                <span className="break-all font-mono">{source.folder}</span>
-              ) : (
-                `${plural(source.files, 'file')} found, ${formatBytes(source.bytes)}, ${
-                  allowed.length > 0 ? 'only the projects below are read.' : 'not read.'
-                }`
-              )
-            }
-            more={
-              health ? (
+                <h2 className="m-0 text-[15px] font-semibold">{AGENT_NAMES[source.agent]}</h2>
+                <span className="ml-auto">
+                  {source.consented ? <State>Connected</State> : null}
+                </span>
+              </div>
+              <p className="m-0 mb-1 text-xs text-fg-3">
+                {source.consented ? (
+                  <span className="break-all font-mono text-[11px]">{source.folder}</span>
+                ) : (
+                  `${plural(source.files, 'file')} found, ${formatBytes(source.bytes)}, ${
+                    allowed.length > 0 ? 'only the projects below are read.' : 'not read.'
+                  }`
+                )}
+              </p>
+              {source.consented ? null : (
+                <Action
+                  busy={consent.isPending}
+                  onClick={() => {
+                    takeBack.reset();
+                    consent.mutate({ agents: [...read, source.agent] });
+                  }}
+                >
+                  Read all sessions
+                </Action>
+              )}
+              {health ? (
                 <AgentHealth health={health} />
               ) : source.consented && healthQuery.isPending ? (
                 <Waiting className="h-7 !border-0 !bg-soft" />
-              ) : null
-            }
-          >
-            {source.consented ? (
-              <State>Connected</State>
-            ) : (
-              <Action
-                busy={consent.isPending}
-                onClick={() => {
-                  takeBack.reset();
-                  consent.mutate({ agents: [...read, source.agent] });
-                }}
+              ) : null}
+            </Card>
+          );
+        })}
+        <div className="flex flex-col justify-between gap-2 rounded-[10px] border border-dashed border-line-strong px-4 py-3">
+          <div>
+            <h2 className="m-0 text-[15px] font-semibold leading-7 text-fg-2">
+              Antigravity and Cursor
+            </h2>
+            <p className="m-0 text-xs text-fg-3">Next on the list.</p>
+          </div>
+          <span>
+            <Planned />
+          </span>
+        </div>
+      </div>
+      {healthQuery.data ? (
+        <p className="m-0 text-xs text-fg-3">
+          Last read <DateTime relative value={healthQuery.data.last_read_at} />
+        </p>
+      ) : null}
+      {allowed.length > 0 ? (
+        <Group title="Only these projects">
+          {allowed.map((repository) => {
+            const { id, path } = repository;
+            const name = fullName(known?.find((project) => project.id === id) ?? repository);
+            return (
+              <Row
+                key={id}
+                title={`Only the project ${name}`}
+                help={
+                  <>
+                    You allowed this in a check-up. When you take it back, your agents get no
+                    answers about this project. What Continua has read stays until you delete it.
+                    {path ? <span className="block break-all font-mono">{path}</span> : null}
+                  </>
+                }
               >
-                Read all sessions
-              </Action>
-            )}
-          </Row>
-        );
-      })}
-      {allowed.map((repository) => {
-        const { id, path } = repository;
-        const name = fullName(known?.find((project) => project.id === id) ?? repository);
-        return (
-          <Row
-            key={id}
-            title={`Only the project ${name}`}
-            help={
-              <>
-                You allowed this in a check-up. When you take it back, your agents get no answers
-                about this project. What Continua has read stays until you delete it.
-                {path ? <span className="block break-all font-mono">{path}</span> : null}
-              </>
-            }
-          >
-            <Action
-              aria-label={`Take back the permission for ${name}`}
-              busy={takeBack.isPending}
-              onClick={() => {
-                consent.reset();
-                takeBack.mutate(id);
-              }}
-            >
-              Take back
-            </Action>
-          </Row>
-        );
-      })}
-      <Row title="Gemini in Antigravity, and Cursor" help="Next on the list.">
-        <Planned />
-      </Row>
+                <Action
+                  aria-label={`Take back the permission for ${name}`}
+                  busy={takeBack.isPending}
+                  onClick={() => {
+                    consent.reset();
+                    takeBack.mutate(id);
+                  }}
+                >
+                  Take back
+                </Action>
+              </Row>
+            );
+          })}
+        </Group>
+      ) : null}
       {healthQuery.isError && !healthQuery.data ? (
         <Problem>Could not load how much Continua understands: {healthQuery.error.message}</Problem>
       ) : null}
       {error ? <Problem>{error.message}</Problem> : null}
-    </Group>
+    </section>
   );
 }

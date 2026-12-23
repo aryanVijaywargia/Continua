@@ -47,6 +47,7 @@ import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
 import { sampleEffects } from './effects';
+import { moreServers, moreSkills } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -89,6 +90,8 @@ export interface SampleApiOptions {
   onlyProjects?: readonly string[];
   /** One of the projects has an older copy in another folder. */
   withCopy?: boolean;
+  /** As on a computer with more than forty skills. */
+  manySkills?: boolean;
   /** How long each answer of the import takes. */
   importTickMs?: number;
 }
@@ -101,6 +104,7 @@ class SampleApi implements CodingApi {
   private readonly now: number;
   private readonly importTickMs: number;
   private readonly withCopy: boolean;
+  private readonly manySkills: boolean;
   /** Built at the first question, so a page that needs only the status stays quick. */
   private sessions?: BuiltSession[];
   private status: CodingStatus;
@@ -119,10 +123,12 @@ class SampleApi implements CodingApi {
     onlyProjects,
     importTickMs = 90,
     withCopy = false,
+    manySkills = false,
   }: SampleApiOptions) {
     this.now = now;
     this.importTickMs = importTickMs;
     this.withCopy = withCopy;
+    this.manySkills = manySkills;
     for (const change of APPLIED_CHANGES) {
       const repository = REPOSITORIES[change.repository];
       this.decisions.set(findingId(repository.id, change.agent, repository.check), {
@@ -664,6 +670,8 @@ class SampleApi implements CodingApi {
     const extensions = keys
       .map((key) => extensionRow(key, sessions))
       .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
+    if (this.manySkills) extensions.push(...moreSkills(query.from), ...moreServers(query.from));
+    extensions.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     return { extensions, session_count: sessions.length };
   }
 
@@ -928,6 +936,7 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
   return {
     ...extension,
     listed_sessions: listed.length,
+    uses_over_time: uses.map(({ step }) => ({ at: step.started_at, uses: 1 })),
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
     ...(uses.length > 0

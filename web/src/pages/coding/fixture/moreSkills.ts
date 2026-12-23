@@ -1,0 +1,150 @@
+import type { CodingExtension } from '../../../api/coding';
+
+const DAY = 86_400_000;
+/** Made-up skills with how often each was opened on the days before today, the last one is today. */
+type Sample = [string, number[], Array<[string, number]>];
+const USED: Sample[] = [
+  [
+    'commit-message',
+    [1, 0, 2, 1, 1, 0, 0, 2, 1, 3, 1, 2, 0, 0, 2, 3, 1, 2, 2, 1, 0, 3, 2, 4, 2, 3, 1, 4, 5, 3],
+    [
+      ['claude-opus-5-6', 0.55],
+      ['claude-sonnet-5-6', 0.3],
+      ['gpt-6.2-sol', 0.15],
+    ],
+  ],
+  [
+    'go-tests',
+    [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 1, 2, 1, 1, 2, 0, 1, 2, 3, 2, 1, 2, 1, 3, 4, 2],
+    [
+      ['claude-opus-5-6', 0.8],
+      ['claude-sonnet-5-6', 0.2],
+    ],
+  ],
+  [
+    'review-diff',
+    [2, 2, 1, 3, 1, 0, 0, 2, 1, 1, 2, 1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+    [
+      ['claude-opus-4-8', 0.7],
+      ['claude-opus-5-6', 0.3],
+    ],
+  ],
+  [
+    'changelog',
+    [0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 1, 1],
+    [
+      ['gpt-6.2-sol', 0.75],
+      ['claude-opus-5-6', 0.25],
+    ],
+  ],
+  [
+    'database-change',
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 2, 0, 1, 0, 0, 0, 1, 0, 1],
+    [['claude-opus-5-6', 1]],
+  ],
+];
+const UNUSED =
+  'api-docs brand-voice bundle-size chart-maker code-of-conduct csv-tools dark-mode-check deploy-notes design-tokens docker-tips email-draft error-pages form-builder git-bisect i18n-check image-optimizer incident-report invoice-text landing-page load-test logo-pack meeting-notes onboarding-guide poster-maker pricing-table regex-helper screen-reader-check seo-audit slide-deck style-guide weekly-report'.split(
+    ' '
+  );
+
+/** Made-up servers with the calls of each day, their tools, and in how many sessions each was there. */
+const SERVERS: Array<{ of: Sample; loaded: number; tools: Array<[string, number]> }> = [
+  {
+    of: [
+      'issue-board',
+      [3, 0, 4, 2, 5, 0, 0, 6, 3, 4, 7, 2, 0, 0, 5, 8, 4, 6, 3, 1, 0, 7, 9, 6, 8, 5, 2, 9, 12, 6],
+      [
+        ['claude-opus-5-6', 0.6],
+        ['claude-sonnet-5-6', 0.25],
+        ['gpt-6.2-sol', 0.15],
+      ],
+    ],
+    loaded: 41,
+    tools: [
+      ['get_issue', 0.52],
+      ['search_issues', 0.27],
+      ['add_comment', 0.14],
+      ['close_issue', 0.07],
+    ],
+  },
+  {
+    of: [
+      'web-search',
+      [0, 1, 2, 0, 1, 0, 0, 3, 0, 2, 1, 4, 0, 1, 2, 3, 0, 5, 2, 0, 0, 1, 4, 2, 3, 0, 1, 2, 5, 1],
+      [
+        ['claude-opus-5-6', 0.7],
+        ['gemini-3-pro', 0.3],
+      ],
+    ],
+    loaded: 44,
+    tools: [
+      ['search', 0.8],
+      ['open_page', 0.2],
+    ],
+  },
+];
+const IDLE_SERVERS = ['design-files', 'mail', 'cloud-costs'];
+
+const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
+
+export function moreServers(from?: string): CodingExtension[] {
+  return [
+    ...SERVERS.map(({ loaded, of, tools }): CodingExtension => {
+      const server = usedOnes([of], 'mcp_server', from)[0];
+      return {
+        ...server,
+        listed_sessions: loaded,
+        used_sessions: Math.min(loaded, Math.ceil(server.uses * 0.18)),
+        tools: tools.map(([value, share]) => ({ value, count: Math.round(server.uses * share) })),
+      };
+    }),
+    ...IDLE_SERVERS.map((name) => unusedOne('mcp_server', name)),
+  ];
+}
+
+export const moreSkills = (from?: string): CodingExtension[] => [
+  ...usedOnes(USED, 'skill', from),
+  ...UNUSED.map((name) => unusedOne('skill', name)),
+];
+
+const unusedOne = (kind: CodingExtension['kind'], name: string): CodingExtension => ({
+  kind,
+  name,
+  listed_sessions: 28,
+  used_sessions: 0,
+  uses: 0,
+  used_by: [],
+});
+
+function usedOnes(
+  samples: readonly Sample[],
+  kind: CodingExtension['kind'],
+  from?: string
+): CodingExtension[] {
+  const now = Date.now();
+  const start = from ? Date.parse(from) : 0;
+  return samples.map(([name, days, models]): CodingExtension => {
+    const all = days.flatMap((uses, index) => {
+      const at = new Date(now - (days.length - 1 - index) * DAY);
+      at.setHours(index === days.length - 1 ? 0 : 9 + (index % 9), 15, 0, 0);
+      return uses > 0 && at.getTime() >= start ? [{ at: at.toISOString(), uses }] : [];
+    });
+    const uses = sum(all.map((day) => day.uses));
+    return {
+      kind,
+      name,
+      listed_sessions: 44,
+      used_sessions: Math.min(40, Math.ceil(uses * 0.7)),
+      uses,
+      last_used_at: all.at(-1)?.at,
+      uses_over_time: all,
+      used_by: models.flatMap(([model, share]) => {
+        const own = Math.round(uses * share);
+        return own > 0
+          ? [{ agent: model.startsWith('gpt') ? 'codex' : 'claude_code', model, uses: own }]
+          : [];
+      }),
+    };
+  });
+}

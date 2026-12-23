@@ -249,6 +249,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getTextStmt, err = db.PrepareContext(ctx, getText); err != nil {
 		return nil, fmt.Errorf("error preparing query GetText: %w", err)
 	}
+	if q.hasHiddenPromptStmt, err = db.PrepareContext(ctx, hasHiddenPrompt); err != nil {
+		return nil, fmt.Errorf("error preparing query HasHiddenPrompt: %w", err)
+	}
 	if q.hasListedStmt, err = db.PrepareContext(ctx, hasListed); err != nil {
 		return nil, fmt.Errorf("error preparing query HasListed: %w", err)
 	}
@@ -402,6 +405,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listPromptsForTestsStmt, err = db.PrepareContext(ctx, listPromptsForTests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPromptsForTests: %w", err)
 	}
+	if q.listReadServersStmt, err = db.PrepareContext(ctx, listReadServers); err != nil {
+		return nil, fmt.Errorf("error preparing query ListReadServers: %w", err)
+	}
 	if q.listRefusedCommandsStmt, err = db.PrepareContext(ctx, listRefusedCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRefusedCommands: %w", err)
 	}
@@ -473,6 +479,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSubagentStartsStmt, err = db.PrepareContext(ctx, listSubagentStarts); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentStarts: %w", err)
+	}
+	if q.listTypedCommandsStmt, err = db.PrepareContext(ctx, listTypedCommands); err != nil {
+		return nil, fmt.Errorf("error preparing query ListTypedCommands: %w", err)
 	}
 	if q.listTypedRequestsStmt, err = db.PrepareContext(ctx, listTypedRequests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTypedRequests: %w", err)
@@ -1052,6 +1061,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getTextStmt: %w", cerr)
 		}
 	}
+	if q.hasHiddenPromptStmt != nil {
+		if cerr := q.hasHiddenPromptStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hasHiddenPromptStmt: %w", cerr)
+		}
+	}
 	if q.hasListedStmt != nil {
 		if cerr := q.hasListedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hasListedStmt: %w", cerr)
@@ -1307,6 +1321,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listPromptsForTestsStmt: %w", cerr)
 		}
 	}
+	if q.listReadServersStmt != nil {
+		if cerr := q.listReadServersStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listReadServersStmt: %w", cerr)
+		}
+	}
 	if q.listRefusedCommandsStmt != nil {
 		if cerr := q.listRefusedCommandsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRefusedCommandsStmt: %w", cerr)
@@ -1425,6 +1444,11 @@ func (q *Queries) Close() error {
 	if q.listSubagentStartsStmt != nil {
 		if cerr := q.listSubagentStartsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSubagentStartsStmt: %w", cerr)
+		}
+	}
+	if q.listTypedCommandsStmt != nil {
+		if cerr := q.listTypedCommandsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listTypedCommandsStmt: %w", cerr)
 		}
 	}
 	if q.listTypedRequestsStmt != nil {
@@ -1871,6 +1895,7 @@ type Queries struct {
 	getSourceIDStmt               *sql.Stmt
 	getStepStmt                   *sql.Stmt
 	getTextStmt                   *sql.Stmt
+	hasHiddenPromptStmt           *sql.Stmt
 	hasListedStmt                 *sql.Stmt
 	hasOldTextStmt                *sql.Stmt
 	hasRequestStmt                *sql.Stmt
@@ -1922,6 +1947,7 @@ type Queries struct {
 	listProjectsWithUseStmt       *sql.Stmt
 	listProjectsWithoutPathStmt   *sql.Stmt
 	listPromptsForTestsStmt       *sql.Stmt
+	listReadServersStmt           *sql.Stmt
 	listRefusedCommandsStmt       *sql.Stmt
 	listRequestSpansStmt          *sql.Stmt
 	listRequestStartsStmt         *sql.Stmt
@@ -1946,6 +1972,7 @@ type Queries struct {
 	listStepsStmt                 *sql.Stmt
 	listSubagentRowsStmt          *sql.Stmt
 	listSubagentStartsStmt        *sql.Stmt
+	listTypedCommandsStmt         *sql.Stmt
 	listTypedRequestsStmt         *sql.Stmt
 	listUsedExtensionsStmt        *sql.Stmt
 	listVersionsStmt              *sql.Stmt
@@ -2093,6 +2120,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getSourceIDStmt:               q.getSourceIDStmt,
 		getStepStmt:                   q.getStepStmt,
 		getTextStmt:                   q.getTextStmt,
+		hasHiddenPromptStmt:           q.hasHiddenPromptStmt,
 		hasListedStmt:                 q.hasListedStmt,
 		hasOldTextStmt:                q.hasOldTextStmt,
 		hasRequestStmt:                q.hasRequestStmt,
@@ -2144,6 +2172,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listProjectsWithUseStmt:       q.listProjectsWithUseStmt,
 		listProjectsWithoutPathStmt:   q.listProjectsWithoutPathStmt,
 		listPromptsForTestsStmt:       q.listPromptsForTestsStmt,
+		listReadServersStmt:           q.listReadServersStmt,
 		listRefusedCommandsStmt:       q.listRefusedCommandsStmt,
 		listRequestSpansStmt:          q.listRequestSpansStmt,
 		listRequestStartsStmt:         q.listRequestStartsStmt,
@@ -2168,6 +2197,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listStepsStmt:                 q.listStepsStmt,
 		listSubagentRowsStmt:          q.listSubagentRowsStmt,
 		listSubagentStartsStmt:        q.listSubagentStartsStmt,
+		listTypedCommandsStmt:         q.listTypedCommandsStmt,
 		listTypedRequestsStmt:         q.listTypedRequestsStmt,
 		listUsedExtensionsStmt:        q.listUsedExtensionsStmt,
 		listVersionsStmt:              q.listVersionsStmt,

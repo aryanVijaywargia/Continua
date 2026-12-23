@@ -1,6 +1,6 @@
 import type { CodingExtension } from '../../../api/coding';
 import type { Period } from '../view';
-import { plural, whenText } from '../words';
+import { whenText } from '../words';
 
 /** Under so many sessions, the counts do not say much about a skill or a server. */
 const ENOUGH_SESSIONS = 20;
@@ -33,20 +33,7 @@ export function verdictOf(
   return verdictOfUnused(listed_sessions, period);
 }
 
-/** When it was last used, or what it says that nobody used it. */
-export const lastUseOrVerdict = (
-  extension: CodingExtension,
-  period: Period,
-  ever?: CodingExtension
-) => (extension.uses > 0 ? lastUseText(extension) : verdictOf(extension, period, ever).text);
-
 const verdictOfUnused = (sessions: number, period: Period) =>
   sessions < ENOUGH_SESSIONS
     ? ({ text: 'No use yet, too few sessions to tell', tone: 'plain' } as const)
     : ({ text: NOT_USED[period], tone: 'look' } as const);
-
-export function usedInText({ listed_sessions, used_sessions }: CodingExtension): string {
-  // A tool can be used without a record that listed it.
-  if (listed_sessions < used_sessions) return plural(used_sessions, 'session');
-  return `${used_sessions} of ${plural(listed_sessions, 'session')}`;
-}

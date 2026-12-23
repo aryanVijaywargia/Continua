@@ -296,6 +296,8 @@ func broughtBack(item *answers.SetupItem) string {
 	switch item.Kind {
 	case string(agentlog.Skill):
 		what = "The skill `" + item.Name + "`"
+	case answers.KindPlugin:
+		what = "The plugin `" + item.Name + "`"
 	case string(agentlog.MCPServer):
 		what = "The MCP server `" + item.Name + "`"
 	}

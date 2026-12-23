@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronRight, ListFilter, Pin, X } from 'lucide-react';
+import { ChevronRight, ListFilter, Pin } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CodingLatestSessions } from '../../../api/coding';
 import { useLatestSessions } from '../activity';
@@ -14,8 +14,9 @@ import { useKept } from './useKept';
 const FEW = 3;
 /** The most that the server gives. */
 const MANY = 10;
-const SLIM =
-  'flex min-h-[28px] items-center gap-[7px] !pl-8 text-[12.5px] text-fg-2 hover:text-fg max-[919px]:min-h-[40px]';
+const LINE =
+  'flex min-h-[28px] items-center gap-[7px] text-[12.5px] text-fg-2 hover:text-fg max-[919px]:min-h-[40px]';
+const SLIM = `${LINE} !pl-8`;
 const MORE =
   'min-h-[28px] rounded-[6px] px-2 text-left text-xs text-fg-3 hover:bg-hover hover:text-fg max-[919px]:min-h-[40px]';
 /** Gives its place to the button of the line while the mouse is there. */
@@ -29,28 +30,63 @@ const isFolds = (value: unknown): value is Folds =>
   Object.values(value).every((isOpen) => typeof isOpen === 'boolean');
 const NO_FOLDS: Folds = {};
 
+/** For all projects, so that another choice of them shows at once. */
+function useAnyProject() {
+  const { agent, from } = useCodingView().query;
+  return useMemo(() => ({ ...(agent ? { agent } : {}), ...(from ? { from } : {}) }), [agent, from]);
+}
+
+/** The last sessions of the only chosen project. The button above them has its name. */
+export function ProjectSessions({ project }: { project: Project }) {
+  const latest = useLatestSessions(useAnyProject(), MANY);
+  const now = new Date(latest.dataUpdatedAt || Date.now());
+  if (!latest.data) {
+    return latest.isError ? (
+      <NotLoaded
+        what="sessions"
+        onRetry={() => void latest.refetch()}
+        retrying={latest.isFetching}
+      />
+    ) : null;
+  }
+  const own = latest.data.projects.find(({ repository }) => repository.id === project.id);
+  if (!own) return <p className="m-0 px-2 py-1 text-xs text-fg-3">No sessions in this time</p>;
+  return (
+    <>
+      <ul aria-label={`Sessions of ${fullName(project)}`} className="m-0 list-none p-0">
+        {own.sessions.map((session) => (
+          <li key={session.id}>
+            <SessionLink session={session} now={now} className={LINE} />
+          </li>
+        ))}
+      </ul>
+      {own.total > own.sessions.length ? (
+        <Link to={PATHS.sessions} className={`flex items-center ${MORE}`}>
+          All {plural(own.total, 'session')}
+        </Link>
+      ) : null}
+    </>
+  );
+}
+
 /** Each project with its last sessions in the chosen time. */
 export function ProjectFolders({
+  onOnly,
   pins,
   projects,
 }: {
+  onOnly: (id: string) => void;
   pins: readonly string[];
   /** In the order of the list. */
   projects: readonly Project[];
 }) {
-  const { projects: chosen, query } = useCodingView();
+  const { projects: chosen } = useCodingView();
   const [folds, setFolds] = useKept('sessionStorage', 'continua_coding_folds', isFolds, NO_FOLDS);
   const [wide, setWide] = useState<readonly string[]>([]);
   const [showsUnused, setShowsUnused] = useState(false);
   // Only the project that was the first one starts open. The next one does not open by itself.
   const [start] = useState(projects[0].id);
-  // For all projects, so that another choice of them shows at once.
-  const { agent, from } = query;
-  const filter = useMemo(
-    () => ({ ...(agent ? { agent } : {}), ...(from ? { from } : {}) }),
-    [agent, from]
-  );
-  const latest = useLatestSessions(filter, wide.length > 0 ? MANY : FEW);
+  const latest = useLatestSessions(useAnyProject(), wide.length > 0 ? MANY : FEW);
   const now = new Date(latest.dataUpdatedAt || Date.now());
 
   const listed = projects.filter(({ id }) => chosen.length === 0 || chosen.includes(id));
@@ -76,6 +112,7 @@ export function ProjectFolders({
         waiting={latest.isPending}
         isOpen={isOpen}
         onOpen={() => setFolds({ ...folds, [id]: !isOpen })}
+        onOnly={() => onOnly(id)}
         isWide={isWide}
         onWide={() => setWide(isWide ? wide.filter((other) => other !== id) : [...wide, id])}
       />
@@ -126,6 +163,7 @@ function Folder({
   isWide,
   latest,
   now,
+  onOnly,
   onOpen,
   onWide,
   pinned,
@@ -136,20 +174,18 @@ function Folder({
   isWide: boolean;
   latest: CodingLatestSessions['projects'][number] | null | undefined;
   now: Date;
+  onOnly: () => void;
   onOpen: () => void;
   onWide: () => void;
   pinned: boolean;
   project: Project;
   waiting: boolean;
 }) {
-  const { projects: chosen, setProjects } = useCodingView();
   const { tint } = useProjectLook()(project.id);
-  const { hint, id, lastUsed, name, path } = project;
+  const { hint, lastUsed, name, path } = project;
   const sessions = latest?.sessions ?? [];
   const total = latest?.total ?? 0;
-  const isOnly = chosen.length === 1 && chosen[0] === id;
-  const onlyLabel = isOnly ? 'Show all projects' : `Show only ${fullName(project)}`;
-  const showOnly = () => setProjects([id]);
+  const onlyLabel = `Show only ${fullName(project)}`;
 
   return (
     <li>
@@ -187,14 +223,10 @@ function Folder({
           data-only=""
           aria-label={onlyLabel}
           title={onlyLabel}
-          onClick={isOnly ? () => setProjects([]) : showOnly}
+          onClick={onOnly}
           className="inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-sel hover:text-fg max-[919px]:h-10 max-[919px]:w-10 [@media(hover:hover)]:absolute [@media(hover:hover)]:right-6 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-hover/line:opacity-100"
         >
-          {isOnly ? (
-            <X aria-hidden="true" className="h-3.5 w-3.5" />
-          ) : (
-            <ListFilter aria-hidden="true" className="h-3.5 w-3.5" />
-          )}
+          <ListFilter aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       </div>
       {isOpen && waiting ? (
@@ -217,7 +249,7 @@ function Folder({
               {isWide && total > MANY ? (
                 <Link
                   to={PATHS.sessions}
-                  onClick={showOnly}
+                  onClick={onOnly}
                   className={`inline-flex items-center ${MORE}`}
                 >
                   All {plural(total, 'session')}
