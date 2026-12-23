@@ -22,7 +22,7 @@ import { PATHS, plural, skillPath } from '../words';
 import { SkillCharts } from './SkillCharts';
 import { SkillPage } from './SkillPage';
 import { countOf, sessionsOf, stateOf, tasksOf, usedText, type SkillTask } from './skillWords';
-import { useSkillTests } from './testWords';
+import { answerOf, isOutdated, useSkillTests } from './testWords';
 
 const TWO_COLUMNS = '(min-width: 1800px)';
 const NAME =
@@ -67,7 +67,7 @@ function AllSkills({ picked }: { picked?: string }) {
   const canGo = tasks.filter(({ part }) => part === 'can_go');
   const others = skills.length - countOf(tasks);
   const toTest = skills
-    .filter(({ group }) => group === 'worth_a_test')
+    .filter(({ can_test, group }) => can_test && group === 'worth_a_test')
     .sort((a, b) => sessionsOf(b).opened - sessionsOf(a).opened);
   const page = (
     <div className={STACK}>
@@ -76,12 +76,19 @@ function AllSkills({ picked }: { picked?: string }) {
       ) : (
         <Answer
           more={
-            tasks.length > 0
-              ? `Continua found no fault in the other ${others} of your ${skills.length} skills so far.`
-              : `Continua found no fault in your ${skills.length} skills so far.`
+            <>
+              {tasks.length === 0
+                ? `Continua found no fault in your ${plural(skills.length, 'skill')} so far.`
+                : others > 0
+                  ? `Continua found no fault in the other ${others} of your ${skills.length} skills so far.`
+                  : null}
+              {advanced
+                ? ' This is about all time, and the charts below about the chosen period.'
+                : null}
+            </>
           }
         >
-          {answerOf(countOf(repairs), countOf(canGo))}
+          {headlineOf(countOf(repairs), countOf(canGo), notes.length)}
         </Answer>
       )}
       {reading ? (
@@ -89,11 +96,15 @@ function AllSkills({ picked }: { picked?: string }) {
           Continua is still reading your sessions, so this list can grow.
         </p>
       ) : null}
-      {repairs.length + notes.length > 0 ? (
+      {repairs.length > 0 ? (
         <Block title="Repair" note="Copy a prompt and paste it to your agent. It does the rest.">
           {repairs.map((task) => (
             <Task key={task.kind} task={task} />
           ))}
+        </Block>
+      ) : null}
+      {notes.length > 0 ? (
+        <Block title="Your list of skills">
           {notes.map(({ do: help, says }) => (
             <Item
               key={says}
@@ -126,27 +137,33 @@ function AllSkills({ picked }: { picked?: string }) {
   return (
     <div className={PAGE}>
       <PageTitle>Skills</PageTitle>
-      {picked ? (
-        <div className="grid items-start gap-5 min-[1800px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          {page}
+      {/* The same box with and without a picked skill, so that the open list stays open. */}
+      <div
+        className={
+          picked
+            ? 'grid items-start gap-5 min-[1800px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]'
+            : undefined
+        }
+      >
+        {page}
+        {picked ? (
           <div className={PICKED_CARD}>
             <SkillPage key={picked} isBeside name={picked} />
           </div>
-        </div>
-      ) : (
-        page
-      )}
+        ) : null}
+      </div>
     </div>
   );
 }
 
 /** "15 skills need a repair, and you could remove 2" */
-function answerOf(repairs: number, canGo: number): string {
-  if (repairs === 0) {
-    return canGo > 0
-      ? `You could remove ${plural(canGo, 'skill')}`
+function headlineOf(repairs: number, canGo: number, notes: number): string {
+  if (repairs === 0 && canGo === 0) {
+    return notes > 0
+      ? 'Your agent does not see all that your skills say'
       : 'Your skills need nothing right now';
   }
+  if (repairs === 0) return `You could remove ${plural(canGo, 'skill')}`;
   const needs = `${plural(repairs, 'skill')} ${repairs === 1 ? 'needs' : 'need'} a repair`;
   return canGo > 0 ? `${needs}, and you could remove ${canGo}` : needs;
 }
@@ -180,6 +197,7 @@ function Task({ task: { cleanUp, mark, part, request, skills, title, why } }: { 
                 className="whitespace-nowrap font-medium text-fg underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg max-md:min-h-[28px]"
               >
                 {isOpen ? 'Hide them' : 'Show them'}
+                <span className="sr-only">: {title}</span>
               </button>
             </>
           )}
@@ -227,7 +245,8 @@ function ToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
       {skills.slice(0, all ? undefined : FIRST).map((skill) => {
         const { results, tests } = of(skill.name);
         const started = tests.find(({ state }) => state === 'started');
-        const isOld = results.length > 0;
+        const isOld = isOutdated(results);
+        const isUnclear = answerOf(results) !== undefined;
         return (
           <Item
             key={skill.name}
@@ -242,12 +261,21 @@ function ToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
                 ? `The test is not finished: ${plural(started.runs_done ?? 0, 'run')} done, ${started.most_runs} at most.`
                 : isOld
                   ? 'It was tested, but changed after that.'
-                  : usedText(skill)
+                  : isUnclear
+                    ? 'Its test gave no clear answer.'
+                    : usedText(skill)
             }
             action={
               isReady ? (
                 <Link to={skillPath(skill.name)} className={SECOND_ACTION}>
-                  {started ? 'Go on with the test' : isOld ? 'Test it again' : 'How to test it'}
+                  {started
+                    ? 'Go on with the test'
+                    : isOld
+                      ? 'Test it again'
+                      : isUnclear
+                        ? 'See the test'
+                        : 'How to test it'}
+                  <span className="sr-only">: {skill.name}</span>
                 </Link>
               ) : null
             }
@@ -299,7 +327,7 @@ function SkillList({
                 {skill.name}
               </span>
               <span className="w-[150px] text-xs text-fg-2">
-                {stateOf(skill, of(skill.name).results.length > 0)}
+                {stateOf(skill, of(skill.name).results)}
               </span>
               <span className="w-[150px] text-right text-xs tabular-nums text-fg-3 max-md:text-left">
                 {usedText(skill)}

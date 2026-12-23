@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingSkillTest, CodingSkillTestResult } from '../../../api/coding';
 import { sampleSkillTests } from '../fixture/skillTests';
-import { chipOfAll, chipOfNow, partsOf, resultsOf } from './testWords';
+import { answerOf, isOutdated, partsOf, resultsOf } from './testWords';
 
 const [helps, , hurts] = sampleSkillTests();
 const at = (day: number) => new Date(Date.UTC(2026, 0, day)).toISOString();
@@ -51,7 +51,7 @@ describe('the results of a skill', () => {
     ]);
     expect(more).toEqual([]);
     expect(result.verdict?.word).toBe('helps');
-    expect(chipOfAll([result])?.text).toBe('Helps');
+    expect(answerOf([result])?.is).toBe('helps');
   });
 
   it('keeps the verdict when a later check looked only if the agent opens the skill', () => {
@@ -109,7 +109,7 @@ describe('the results of a skill', () => {
       testOf([hurts.results[0]], { skill_in_project: true, project: '~/code/b' }),
     ]);
     expect(results.map(({ label }) => label).sort()).toEqual(['Opus 5.6, a', 'Opus 5.6, b']);
-    expect(chipOfAll(results)?.text).toBe('Differs');
+    expect(answerOf(results)?.is).toBe('differs');
   });
 
   it('tells them apart also when their folders have the same last name', () => {
@@ -134,7 +134,26 @@ describe('the results of a skill', () => {
 
   it('does not count an old result as one of today', () => {
     const old = resultsOf([testOf([{ skill_changed: true }])]);
-    expect(chipOfNow(old)).toBeUndefined();
-    expect(chipOfAll(old)?.text).toBe('Old result');
+    expect(answerOf(old)).toBeUndefined();
+    expect(isOutdated(old)).toBe(true);
+  });
+
+  it('has one answer for models that ask for the same, the worst first', () => {
+    const not = { ...hurts.results[0].verdict!, word: 'not_needed' } as const;
+    const results = resultsOf([
+      testOf([
+        { ...hurts.results[0], model: 'claude-sonnet-5-6', verdict: not },
+        { ...hurts.results[0], model: 'claude-opus-5-6' },
+      ]),
+    ]);
+    const answer = answerOf(results);
+    expect(answer?.is).toBe('hurts');
+    expect(answer?.from.label).toBe('Opus 5.6');
+  });
+
+  it('does not take a check of the opening for an old result', () => {
+    const results = resultsOf([testOf([{ verdict: undefined }])]);
+    expect(answerOf(results)).toBeUndefined();
+    expect(isOutdated(results)).toBe(false);
   });
 });

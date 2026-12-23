@@ -134,21 +134,23 @@ export function Fold({
   const [isOpen, setIsOpen] = useState(startsOpen);
   return (
     <section className="min-w-0 rounded-[10px] border border-line bg-panel px-3 md:px-4">
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        onClick={() => setIsOpen(!isOpen)}
-        className="-mx-2 flex min-h-[42px] w-[calc(100%+16px)] items-center gap-2 rounded-[6px] px-2 text-left hover:text-fg"
-      >
-        <ChevronRight
-          aria-hidden="true"
-          className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-        />
-        <span className="min-w-0 py-1.5 leading-[1.4]">
-          <span className="mr-2.5 font-medium">{title}</span>
-          {note ? <span className="text-xs text-fg-3">{note}</span> : null}
-        </span>
-      </button>
+      <h2 className="m-0 text-[length:inherit] font-normal">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={() => setIsOpen(!isOpen)}
+          className="-mx-2 flex min-h-[42px] w-[calc(100%+16px)] items-center gap-2 rounded-[6px] px-2 text-left hover:text-fg"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+          />
+          <span className="min-w-0 py-1.5 leading-[1.4]">
+            <span className="mr-2.5 font-medium">{title}</span>
+            {note ? <span className="text-xs text-fg-3">{note}</span> : null}
+          </span>
+        </button>
+      </h2>
       {isOpen ? <div className="pb-4 pt-1">{children}</div> : null}
     </section>
   );

@@ -6,6 +6,7 @@ import {
   Card,
   InBar,
   Label,
+  LoadError,
   MAIN_ACTION,
   PAGE,
   Sentence,
@@ -22,8 +23,17 @@ import { AGENT_NAMES, modelName, PATHS, plural, proofPath } from '../words';
 import { MissedRequests } from './MissedRequests';
 import { OnEachModel } from './SkillModelsOf';
 import { Command, PRICE, ResultPicture, SkillResults, WithTest } from './SkillTests';
-import { askForTest, requestFor, usedText } from './skillWords';
-import { ADVICE, chipOfNow, useSkillTests, type SkillResult, type TestsOfSkill } from './testWords';
+import { askForTest, faultsOf, requestFor, usedText } from './skillWords';
+import {
+  ADVICE,
+  answerOf,
+  isOutdated,
+  useSkillTests,
+  waitingOf,
+  type SkillResult,
+  type TestAnswer,
+  type TestsOfSkill,
+} from './testWords';
 import { slotsOf, usesIn } from './uses';
 import { useEver } from './useEver';
 import { Spark } from './UseList';
@@ -33,7 +43,7 @@ export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name
   const list = useCodingSkills(useAllTime());
   const { everOf, isPending } = useEver();
   const { period } = useCodingView();
-  const { isReady, of } = useSkillTests();
+  const { failed, isReady, of } = useSkillTests();
   const advice = list.data?.skills.find((skill) => skill.name === name);
   const ever = everOf({ kind: 'skill', name });
   const found = of(name);
@@ -47,7 +57,13 @@ export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name
     );
   }
   const Title = isBeside ? 'h2' : 'h1';
-  const page = isWaiting ? (
+  const page = failed ? (
+    <LoadError
+      title="Could not load what is known about this skill."
+      error={failed.error}
+      onRetry={failed.retry}
+    />
+  ) : isWaiting ? (
     <Waiting className="h-[380px]" />
   ) : (
     <>
@@ -109,9 +125,9 @@ function UseOverTime({ ever }: { ever: CodingExtension }) {
 function Says({ children, title, why }: { children?: ReactNode; title: string; why?: ReactNode }) {
   return (
     <>
-      <p className="m-0 mt-1.5 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em]">
+      <h2 className="m-0 mt-1.5 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em]">
         {title}
-      </p>
+      </h2>
       {why ? (
         <div className="mt-1.5 max-w-[70ch] text-[15px] leading-[1.5] text-fg-2 [overflow-wrap:anywhere]">
           {why}
@@ -149,31 +165,48 @@ function Verdict({
   name: string;
 }) {
   const fact = advice?.facts[0];
+  const answer = answerOf(results);
+  const started = tests.find(({ state }) => state === 'started');
   if (advice && fact && advice.group === 'fix') {
     const several = new Set(advice.facts.map(({ agent }) => agent)).size > 1;
+    const removal = removalOf(answer);
+    const waitsFor = waitingOf({ results, tests });
     return (
-      <Says
-        title="This skill needs a repair."
-        why={
-          <>
-            {several ? `${AGENT_NAMES[fact.agent]}: ` : ''}
-            <Sentence>{fact.says}</Sentence>
-          </>
-        }
-      >
-        {fact.proof?.[0] ? (
-          <Link to={proofPath(fact.proof[0])} className={`mt-1 inline-block ${TEXT_LINK}`}>
-            See it in a session
-          </Link>
+      <>
+        <Says
+          title="This skill needs a repair."
+          why={faultsOf(advice).map(({ agent, proof, says }) => (
+            <p key={agent + says} className="m-0 mt-1 first:mt-0">
+              {several ? `${AGENT_NAMES[agent]}: ` : ''}
+              <Sentence>{says}</Sentence>{' '}
+              {proof?.[0] ? (
+                <Link to={proofPath(proof[0])} className={`whitespace-nowrap text-sm ${TEXT_LINK}`}>
+                  See it in a session
+                </Link>
+              ) : null}
+            </p>
+          ))}
+        >
+          <Prompt text={requestFor(fact.kind, [advice])} />
+        </Says>
+        {removal ? (
+          <div className="mt-6 border-t border-line pt-4">
+            <p className="m-0 max-w-[70ch] leading-[1.5]">
+              Or remove it. {WHYS[answer!.from.verdict.word]}
+            </p>
+            <Prompt text={requestFor(removal, [advice])} />
+          </div>
         ) : null}
-        <Prompt text={requestFor(fact.kind, [advice])} />
-      </Says>
+        {waitsFor ? (
+          <div className="mt-6 max-w-[70ch] border-t border-line pt-4 leading-[1.5] text-fg-2">
+            <WithTest test={waitsFor} />
+          </div>
+        ) : null}
+      </>
     );
   }
-  const current = results.filter(({ skill_changed, verdict }) => verdict && !skill_changed);
-  if (current.length > 0) return <Tested advice={advice} results={current} />;
+  if (answer) return <Tested advice={advice} answer={answer} results={results} />;
 
-  const started = tests.find(({ state }) => state === 'started');
   const waiting = started ?? tests.find(({ state }) => state === 'over' || state === 'ready');
   if (waiting) {
     return (
@@ -194,7 +227,7 @@ function Verdict({
       </Says>
     );
   }
-  if (results.length > 0) {
+  if (isOutdated(results)) {
     return (
       <Says
         title="Nobody knows if it still helps."
@@ -216,8 +249,8 @@ function Verdict({
         title="Nothing to do."
         why={
           uses > 0
-            ? `It was opened ${plural(uses, 'time')}. It comes with your agent, or it is gone.`
-            : 'It comes with your agent, or it is gone.'
+            ? `It was opened ${plural(uses, 'time')}. It comes with your agent, is switched off, or is gone.`
+            : 'It comes with your agent, is switched off, or is gone.'
         }
       />
     );
@@ -245,7 +278,7 @@ function Verdict({
           <HowToTest name={name} />
         ) : (
           <p className="m-0 mt-3 max-w-[70ch] text-fg-3">
-            Continua can’t test it yet, because it belongs to a plugin or to Codex.
+            Continua can’t test it yet, because it is a command, or belongs to a plugin or to Codex.
           </p>
         )}
       </Says>
@@ -279,38 +312,44 @@ const WHYS: typeof TITLES = {
   not_tested: '',
 };
 
+/** The words for the agent when the skill can go. */
+const removalOf = (answer?: TestAnswer) =>
+  answer?.is === 'hurts' ? 'test_hurts' : answer?.is === 'not_needed' ? 'test_not_needed' : null;
+
 function Tested({
   advice,
+  answer,
   results,
 }: {
   advice?: CodingSkillAdvice;
+  answer: TestAnswer;
   results: readonly SkillResult[];
 }) {
-  const [best] = results;
-  const verdict = best.verdict!;
-  const { word } = verdict;
-  const differs = chipOfNow(results)?.text === 'Differs';
-  const kind = word === 'hurts' ? 'test_hurts' : word === 'not_needed' ? 'test_not_needed' : null;
+  const { label, verdict } = answer.from;
+  const removal = removalOf(answer);
   return (
     <Says
-      title={differs ? 'It depends on the model.' : TITLES[word]}
+      title={answer.is === 'differs' ? 'It depends on the model.' : TITLES[answer.is]}
       why={
-        differs
-          ? results.map((result) => (
-              <div key={result.label}>
-                {result.label}: {ADVICE[result.verdict!.advice]}
-              </div>
-            ))
-          : WHYS[word] || verdict.says[0]
+        answer.is === 'differs'
+          ? results.map((result) =>
+              result.verdict && !result.skill_changed ? (
+                <div key={result.label}>
+                  {result.label}: {ADVICE[result.verdict.advice]}
+                </div>
+              ) : null
+            )
+          : WHYS[answer.is] || verdict.says[0]
       }
     >
       <div className="mt-4 max-w-[560px]">
         <Label as="h3" className="mb-1.5">
           {verdict.small ? 'Tasks of the test' : 'Runs with a right result'}
+          {results.length > 1 ? `, ${label}` : ''}
         </Label>
         <ResultPicture verdict={verdict} />
       </div>
-      {kind && advice && !differs ? <Prompt text={requestFor(kind, [advice])} /> : null}
+      {removal && advice ? <Prompt text={requestFor(removal, [advice])} /> : null}
     </Says>
   );
 }

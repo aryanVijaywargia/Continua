@@ -3,7 +3,15 @@ import { CopyButton } from '../../../components/CopyButton';
 import type { CodingSkillAdvice, CodingSkillTest } from '../../../api/coding';
 import { Bar, NUMBER, QUIET_ACTION, Segmented, Sentence, TD, TH } from '../kit';
 import { dayText, modelName, plural } from '../words';
-import { ADVICE, chipOf, isSmall, partsOf, type SkillResult, type TaskPart } from './testWords';
+import {
+  ADVICE,
+  answerOf,
+  chipOf,
+  isSmall,
+  partsOf,
+  type SkillResult,
+  type TaskPart,
+} from './testWords';
 
 /** How many tasks show before the person asks for more. */
 const FIRST = 4;
@@ -26,6 +34,7 @@ export function SkillResults({
   const best = results.find(({ label }) => label === picked) ?? results[0];
   if (!best) return null;
   const result = (isOther && best.other) || best;
+  const shownAbove = answerOf(results)?.from;
   const other = result === best ? best.other : best;
   const { broken, finished_at, long_test, notes, opening, runs, warning } = result;
   const { skill_changed, test, test_changed, verdict } = result;
@@ -54,8 +63,8 @@ export function SkillResults({
           value={best.label}
         />
       ) : null}
-      {/* The page has the picture of the first result above. */}
-      {verdict && (result !== results[0] || skill_changed) ? (
+      {/* The page has the picture of the answer above. */}
+      {verdict && (advice?.group === 'fix' || result !== shownAbove) ? (
         <div className="my-3 max-w-[560px]">
           <ResultPicture verdict={verdict} />
         </div>

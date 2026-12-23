@@ -17,7 +17,7 @@ import { fullName, useProjectLook } from '../projectLook';
 import { useCodingSkills } from '../queries';
 import { Answer, Block, Fold, Item, type Mark } from '../simple';
 import { ResultPicture } from '../skills/SkillTests';
-import { ADVICE, chipOfNow, useSkillTests, type TestsOfSkill } from '../skills/testWords';
+import { ADVICE, answerOf, useSkillTests, waitingOf, type TestsOfSkill } from '../skills/testWords';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useAllTime } from '../view';
 import { draftPath, findingTitle, PATHS, plural, skillPath } from '../words';
@@ -28,27 +28,33 @@ const FIRST = 6;
 /** What was measured, and what the person can do with the answer. */
 export function EvalsPage() {
   useDocumentTitle('Evals');
-  const { all, isReady } = useSkillTests();
+  const { all, failed, isReady } = useSkillTests();
   const advice = useCodingSkills(useAllTime());
   const { findingsQuery, openFindings } = useSuggestions();
   const drafts = openFindings.filter(
     ({ drafts: kinds, drafts_off }) => !drafts_off && kinds.includes('eval')
   );
-  const toTest = advice.data?.skills.filter(({ group }) => group === 'worth_a_test') ?? [];
-  const waiting = all.flatMap((one) => waitingOf(one) ?? []);
+  const toTest =
+    advice.data?.skills.filter(({ can_test, group }) => can_test && group === 'worth_a_test') ?? [];
+  const waiting = all.flatMap((one) => {
+    const test = waitingOf(one);
+    return test ? [{ name: one.name, test }] : [];
+  });
   const tested = all
     .filter(({ results }) => results.some(({ verdict }) => verdict))
     .sort((a, b) => ORDER.indexOf(nowOf(a).mark) - ORDER.indexOf(nowOf(b).mark));
-  const untested = toTest.filter(({ name }) => !all.some(({ tests }) => tests[0].skill === name));
+  const untested = toTest.filter(
+    ({ name }) => ![...waiting, ...tested].some((one) => one.name === name)
+  );
 
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Evals</PageTitle>
-      {advice.isError && !advice.data ? (
+      {failed ? (
         <LoadError
           title="Could not load the tests of your skills."
-          error={advice.error}
-          onRetry={() => void advice.refetch()}
+          error={failed.error}
+          onRetry={failed.retry}
         />
       ) : !isReady ? (
         <Waiting className="h-[320px]" />
@@ -61,8 +67,8 @@ export function EvalsPage() {
           </Answer>
           {waiting.length > 0 ? (
             <Block title="Not finished">
-              {waiting.map((test) => (
-                <Unfinished key={test.name} test={test} />
+              {waiting.map(({ name, test }) => (
+                <Unfinished key={name} name={name} test={test} />
               ))}
             </Block>
           ) : null}
@@ -72,7 +78,7 @@ export function EvalsPage() {
               note="How often the result was right, with the skill and without it."
             >
               {tested.map((one) => (
-                <Result key={one.tests[0].name} tested={one} />
+                <Result key={one.name} tested={one} />
               ))}
             </Block>
           ) : null}
@@ -107,18 +113,10 @@ export function EvalsPage() {
 }
 
 const nowOf = ({ results }: TestsOfSkill) => {
-  const now = results.filter(({ skill_changed, verdict }) => verdict && !skill_changed);
-  if (now.length === 0)
-    return {
-      mark: 'unknown',
-      text: 'Test it again',
-      group: 'to test again',
-    } as const;
-  if (chipOfNow(results)?.text === 'Differs') {
-    return DIFFERS;
-  }
-  const { advice, word } = now[0].verdict!;
-  return word === 'hurts' ? REMOVE : OF_ADVICE[advice];
+  const answer = answerOf(results);
+  if (!answer) return { mark: 'unknown', text: 'Test it again', group: 'to test again' } as const;
+  if (answer.is === 'differs') return DIFFERS;
+  return answer.is === 'hurts' ? REMOVE : OF_ADVICE[answer.from.verdict.advice];
 };
 const DIFFERS = {
   mark: 'decide',
@@ -147,10 +145,7 @@ function countsOf(tested: readonly TestsOfSkill[]): string {
     .join(', ');
 }
 
-const nameOf = ({ name, skill }: CodingSkillTest) => skill ?? name;
-
-function Name({ test }: { test: CodingSkillTest }) {
-  const name = nameOf(test);
+function Name({ name }: { name: string }) {
   return (
     <Link
       to={skillPath(name)}
@@ -161,14 +156,7 @@ function Name({ test }: { test: CodingSkillTest }) {
   );
 }
 
-/** The test of a skill that somebody has to go on with: one that runs, or the only one there is. */
-const waitingOf = ({ results, tests }: TestsOfSkill) =>
-  tests.find(({ state }) => state === 'started') ??
-  (results.length === 0
-    ? tests.find(({ state }) => state === 'invalid' || state === 'over' || state === 'ready')
-    : undefined);
-
-function Unfinished({ test }: { test: CodingSkillTest }) {
+function Unfinished({ name, test }: { name: string; test: CodingSkillTest }) {
   const { most_runs, runs_done = 0, state, why } = test;
   const [says, action] =
     state === 'started'
@@ -181,27 +169,28 @@ function Unfinished({ test }: { test: CodingSkillTest }) {
   return (
     <Item
       mark={state === 'invalid' ? 'repair' : 'unknown'}
-      title={<Name test={test} />}
+      title={<Name name={name} />}
       why={says}
       action={
-        <Link to={skillPath(nameOf(test))} className={SECOND_ACTION}>
+        <Link to={skillPath(name)} className={SECOND_ACTION}>
           {action}
+          <span className="sr-only">: {name}</span>
         </Link>
       }
     />
   );
 }
 
-function Result({ tested }: { tested: TestsOfSkill }) {
+function Result({ tested }: { tested: TestsOfSkill & { name: string } }) {
   const { mark, text } = nowOf(tested);
-  const { results, tests } = tested;
-  const best = results.find(({ skill_changed, verdict }) => verdict && !skill_changed);
+  const { name, results } = tested;
+  const best = answerOf(results)?.from;
   return (
     <Item
       mark={mark}
       title={
         <>
-          <Name test={tests[0]} />
+          <Name name={name} />
           <span className="ml-3">{text}</span>
         </>
       }
@@ -209,14 +198,18 @@ function Result({ tested }: { tested: TestsOfSkill }) {
         !best ? (
           'The skill was changed after this test.'
         ) : mark === 'repair' || mark === 'decide' ? (
-          <Link to={skillPath(nameOf(tests[0]))} className={TEXT_LINK}>
+          <Link to={skillPath(name)} className={TEXT_LINK}>
             {text === DIFFERS.text ? 'See each model' : 'How to remove it'}
+            <span className="sr-only">: {name}</span>
           </Link>
         ) : null
       }
       action={
-        best?.verdict ? (
+        best ? (
           <div className="w-[320px] max-w-full max-md:w-full">
+            {results.length > 1 ? (
+              <span className="mb-1 block text-xs text-fg-3">{best.label}</span>
+            ) : null}
             <ResultPicture verdict={best.verdict} />
           </div>
         ) : null

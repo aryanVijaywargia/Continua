@@ -46,6 +46,24 @@ describe('what to do with the skills', () => {
     expect(text).toContain('Show me the sentences before you save them.');
   });
 
+  it('asks for the repair of all faults of a skill', () => {
+    const one = skill('notes', 'gone', 'fix', 'It names `lint`.');
+    const text = requestFor('gone', [
+      {
+        ...one,
+        facts: [
+          ...one.facts,
+          { kind: 'gone', agent: 'claude_code', says: 'It names `b.sh`.' },
+          { kind: 'command_fails', agent: 'claude_code', says: 'It says to run `make x`.' },
+          { kind: 'test_hurts', agent: 'claude_code', says: 'Worse.' },
+        ],
+      },
+    ]);
+    expect(text).toContain('It names `lint`. It names `b.sh`. It says to run `make x`. Find out');
+    expect(text).toContain('run the command to check it');
+    expect(text).not.toContain('Worse');
+  });
+
   it('never deletes a skill', () => {
     for (const kind of ['test_hurts', 'test_not_needed'] as const) {
       expect(requestFor(kind, [skill('worse', kind)])).toContain('where I can get it back');

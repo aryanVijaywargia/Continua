@@ -110,5 +110,6 @@ export function problemsOf(suggestions: readonly Suggestion[]): Problem[] {
 /** "4 projects", or the name of the one that it is about. */
 export function placesOf({ suggestions }: Problem): string {
   const places = [...new Set(suggestions.map(({ claim }) => placeOf(claim)))];
-  return places.length === 1 ? places[0] : plural(places.length, 'project');
+  if (places.length > 1) return plural(places.length, 'project');
+  return suggestions.length > 1 ? `${places[0]}, ${plural(suggestions.length, 'case')}` : places[0];
 }

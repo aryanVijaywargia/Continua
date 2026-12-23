@@ -109,10 +109,15 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
   const linked = suggestions.find(({ id }) => `#${id}` === hash)?.id;
   // In the history, so that the way back from a proof finds it as it was.
   const picked = (state as { picked?: string } | null)?.picked ?? linked;
+  // After a decision about one project, the next one with the same problem comes.
+  const [lastKind, setLastKind] = useState<Problem['kind']>();
+  const next = problems.find(({ kind }) => kind === lastKind)?.suggestions[0];
   const shown =
     picked === NONE || (picked === undefined && !isWide)
       ? undefined
-      : (suggestions.find(({ id }) => id === picked) ?? suggestions[0]);
+      : (suggestions.find(({ id }) => id === picked) ??
+        next ??
+        (isWide ? suggestions[0] : undefined));
   const isOpen = (problem: Problem) => shown !== undefined && problem.suggestions.includes(shown);
   const openAt = problems.findIndex(isOpen);
   const hasClicked = useRef(false);
@@ -138,6 +143,7 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
   }, [linked]);
 
   const problem = problems[openAt];
+  if (problem && problem.kind !== lastKind) setLastKind(problem.kind);
   const detail =
     shown && problem ? (
       <article
@@ -231,12 +237,15 @@ function OneOf({
   shown: Suggestion;
 }) {
   const id = useId();
+  const arePlaces = new Set(suggestions.map(({ claim }) => placeOf(claim))).size > 1;
   return (
     <>
       {suggestions.length > 1 ? (
         <div className="mt-4">
           <label htmlFor={id} className="block text-xs font-medium text-fg-3">
-            Each project needs its own change. This is for
+            {arePlaces
+              ? 'Each project needs its own change. This is for'
+              : `There are ${suggestions.length} of them. This is about`}
           </label>
           <select
             id={id}
@@ -246,10 +255,12 @@ function OneOf({
           >
             {suggestions.map((one) => (
               <option key={one.id} value={one.id}>
-                {placeOf(one.claim)}
-                {suggestions.filter(({ claim }) => placeOf(claim) === placeOf(one.claim)).length > 1
-                  ? `: ${plainSentence(one.title)}`
-                  : ''}
+                {!arePlaces
+                  ? plainSentence(one.title)
+                  : suggestions.filter(({ claim }) => placeOf(claim) === placeOf(one.claim))
+                        .length > 1
+                    ? `${placeOf(one.claim)}: ${plainSentence(one.title)}`
+                    : placeOf(one.claim)}
               </option>
             ))}
           </select>

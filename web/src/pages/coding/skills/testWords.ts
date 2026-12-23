@@ -13,7 +13,8 @@ export interface SkillResult extends CodingSkillTestResult {
   other?: Omit<SkillResult, 'other'>;
 }
 
-type Word = NonNullable<CodingSkillTestResult['verdict']>['word'];
+type Verdict = NonNullable<CodingSkillTestResult['verdict']>;
+type Word = Verdict['word'];
 type ResultChip = { text: string; tone: ChipTone };
 
 const WORDS: Record<Word, ResultChip | undefined> = {
@@ -25,7 +26,7 @@ const WORDS: Record<Word, ResultChip | undefined> = {
 };
 
 /** What to do with the skill, before the sentence that says why. */
-export const ADVICE: Record<NonNullable<CodingSkillTestResult['verdict']>['advice'], string> = {
+export const ADVICE: Record<Verdict['advice'], string> = {
   keep: 'Keep it.',
   drop: 'Try to work without it.',
   not_sure: 'Not sure yet.',
@@ -39,17 +40,32 @@ export function chipOf({ skill_changed, verdict }: CodingSkillTestResult): Resul
   return chip && (skill_changed ? OLD : chip);
 }
 
-/** One word for the skill as it is now, with all models. */
-export function chipOfNow(results: readonly SkillResult[]): ResultChip | undefined {
-  const chips = results.flatMap((result) => (result.skill_changed ? [] : (chipOf(result) ?? [])));
-  return chips.some(({ text }) => text !== chips[0].text)
-    ? { text: 'Differs', tone: 'look' }
-    : chips[0];
+/** What the tests say about a skill as it is now, with all models. */
+export interface TestAnswer {
+  is: Word | 'differs';
+  /** The result that the answer is from, or the first one when they differ. */
+  from: SkillResult & { verdict: Verdict };
 }
 
-/** The same for a list, where a skill can have only a result from before it was changed. */
-export const chipOfAll = (results: readonly SkillResult[]): ResultChip | undefined =>
-  chipOfNow(results) ?? (results.some(chipOf) ? OLD : undefined);
+/** Undefined when no test says something about the skill as it is now. */
+export function answerOf(results: readonly SkillResult[]): TestAnswer | undefined {
+  const now = results.filter(
+    (result): result is TestAnswer['from'] => result.verdict !== undefined && !result.skill_changed
+  );
+  const clear = now.filter(({ verdict }) => verdict.word !== 'not_tested');
+  const from =
+    clear.find(({ verdict }) => verdict.word === 'hurts') ??
+    clear.find(({ verdict }) => verdict.word === 'not_needed') ??
+    clear[0] ??
+    now[0];
+  if (!from) return undefined;
+  const differs = clear.some(({ verdict }) => verdict.advice !== from.verdict.advice);
+  return { from, is: differs ? 'differs' : from.verdict.word };
+}
+
+/** Is the only answer from before a change of the skill? */
+export const isOutdated = (results: readonly SkillResult[]) =>
+  !answerOf(results) && results.some(({ skill_changed, verdict }) => skill_changed && verdict);
 
 export interface TestsOfSkill {
   tests: CodingSkillTest[];
@@ -57,12 +73,21 @@ export interface TestsOfSkill {
   results: SkillResult[];
 }
 
+/** The test of a skill that somebody has to go on with: one that runs, or the only one there is. */
+export const waitingOf = ({ results, tests }: TestsOfSkill) =>
+  tests.find(({ state }) => state === 'started') ??
+  (results.length === 0
+    ? tests.find(({ state }) => state === 'invalid' || state === 'over' || state === 'ready')
+    : undefined);
+
 const NONE: TestsOfSkill = { tests: [], results: [] };
 
 /** The tests of each skill, by its name. `isReady` is false until the server answered. */
 export function useSkillTests() {
-  const { data } = useCodingSkillTests();
-  const { data: advice } = useCodingSkills(useAllTime());
+  const tests = useCodingSkillTests();
+  const skills = useCodingSkills(useAllTime());
+  const { data } = tests;
+  const { data: advice } = skills;
   const byName = new Map<string, TestsOfSkill>();
   const add = (skill: string, names: readonly string[]) => {
     const tests = data?.tests.filter(({ name }) => names.includes(name)) ?? [];
@@ -79,8 +104,15 @@ export function useSkillTests() {
       );
     }
   }
+  const failed = [tests, skills].filter(({ data: found, isError }) => isError && !found);
   return {
-    all: [...byName.values()],
+    /** The name is that of the skill, and not of its folder, which a test has. */
+    all: [...byName].map(([name, found]) => ({ name, ...found })),
+    /** Why there is no answer, and how to ask again. */
+    failed: failed[0]?.error && {
+      error: failed[0].error,
+      retry: () => failed.forEach(({ refetch }) => void refetch()),
+    },
     isReady: data !== undefined && advice !== undefined,
     of: (name: string) => byName.get(name) ?? NONE,
   };
@@ -134,7 +166,6 @@ export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {
     .sort(byAge);
 }
 
-type Verdict = NonNullable<CodingSkillTestResult['verdict']>;
 export interface TaskPart {
   /** Without a color, it is an empty cell with a line around it. */
   color?: string;

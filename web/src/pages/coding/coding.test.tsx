@@ -2052,6 +2052,22 @@ describe('the suggestions', () => {
     }
   });
 
+  it('goes on with the next project of the same problem after a decision', async () => {
+    const { user } = open(PATHS.suggestions);
+    const name = 'A check fails, but your agent sees no error';
+    await user.click(await screen.findByRole('button', { name: new RegExp(name) }));
+    await user.click(
+      within(screen.getByRole('article', { name })).getByRole('button', { name: 'I did this' })
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: new RegExp(name) })).not.toHaveTextContent(
+        '2 projects'
+      )
+    );
+    const item = within(screen.getByRole('article', { name }));
+    expect(item.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
   it('keeps what was decided behind a closed line', async () => {
     const { user } = open(PATHS.suggestions);
     await toDecide();
@@ -2141,11 +2157,13 @@ describe('the suggestions', () => {
     const done = screen.getByRole('region', { name: 'You made the change' });
     const title = 'Switch off 2 skills and 1 MCP server that no session used';
     expect(await within(done).findByText(title)).toBeInTheDocument();
-    expect(screen.queryByRole('article', { name: NEVER_USED })).not.toBeInTheDocument();
+    // What another agent never used is a case of its own.
+    const row = screen.getByRole('button', { name: new RegExp(NEVER_USED) });
+    expect(row).toHaveTextContent(/Your whole setup$/);
     expect(decide.mock.calls[0][0].ids).toHaveLength(3);
 
     await user.click(within(done).getByRole('button', { name: `Take this back: ${title}` }));
-    expect(await screen.findByText('6 things to improve')).toBeInTheDocument();
+    await waitFor(() => expect(row).toHaveTextContent('Your whole setup, 2 cases'));
   });
 
   it('offers to undo a decision, and says where it went', async () => {
@@ -2522,7 +2540,7 @@ describe('the other pages', () => {
       await screen.findByText('1 skill needs a repair, and you could remove 5')
     ).toBeInTheDocument();
     expect(
-      screen.getByText('Continua found no fault in the other 1 of your 7 skills so far.')
+      screen.getByText(/^Continua found no fault in the other 1 of your 7 skills so far\./)
     ).toBeInTheDocument();
     const repair = screen.getByRole('region', { name: 'Repair' });
     expect(repair).toHaveTextContent('It says to run npm run changelog, which failed.');
@@ -2537,7 +2555,7 @@ describe('the other pages', () => {
     const remove = within(screen.getByRole('region', { name: 'Consider removing' }));
     expect(remove.getByText('5 skills were never used')).toBeInTheDocument();
     expect(remove.queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
-    await user.click(remove.getByRole('button', { name: 'Show them' }));
+    await user.click(remove.getByRole('button', { name: /^Show them/ }));
     expect(remove.getByRole('link', { name: 'pdf-forms' })).toBeInTheDocument();
     expect(remove.getByRole('link', { name: 'Choose in Clean up' })).toHaveAttribute(
       'href',
@@ -2554,6 +2572,8 @@ describe('the other pages', () => {
     await waitFor(() => expect(all.getAllByRole('listitem')).toHaveLength(1));
     await user.click(all.getByRole('link', { name: /^sql-review/ }));
     expect(router.state.location.pathname).toBe('/agents/skills/sql-review');
+    // The list stays as it is beside the skill, with the focus.
+    expect(all.getByRole('link', { name: /^sql-review/ })).toHaveFocus();
   });
 
   it('shows the picked skill beside the page when there is room', async () => {
@@ -2665,7 +2685,7 @@ describe('the other pages', () => {
     const toTest = within(await screen.findByRole('region', { name: /^Used often/ }));
     expect(toTest.getAllByRole('listitem')).toHaveLength(1);
     expect(toTest.getByText('Used in 11 of 20 sessions')).toBeInTheDocument();
-    expect(await toTest.findByRole('link', { name: 'How to test it' })).toHaveAttribute(
+    expect(await toTest.findByRole('link', { name: /^How to test it/ })).toHaveAttribute(
       'href',
       `/agents/skills/${skill.name}`
     );
@@ -2783,10 +2803,86 @@ describe('the other pages', () => {
     open(PATHS.evals, api);
     const waiting = await screen.findByRole('region', { name: 'Not finished' });
     expect(waiting).toHaveTextContent('The test can’t start: it has no task.');
-    expect(within(waiting).getByRole('link', { name: 'Start the test' })).toHaveAttribute(
+    expect(within(waiting).getByRole('link', { name: /^Start the test/ })).toHaveAttribute(
       'href',
       '/agents/skills/sql-review'
     );
+  });
+
+  it('says the same about a test on all pages, also for a skill with a fault', async () => {
+    setMatchMediaMatches(false);
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const [notes] = list.skills;
+    const [helps, , hurts] = sampleSkillTests();
+    const is = (kind: 'command_fails' | 'gone' | 'unused' | 'test_helps' | 'test_hurts') => ({
+      kind,
+      agent: 'claude_code' as const,
+      says: `It says ${kind}.`,
+    });
+    api.listSkills = async () => ({
+      ...list,
+      skills: [
+        {
+          ...notes,
+          facts: [is('command_fails'), is('gone'), is('test_hurts')],
+          tests: ['bad', 'more'],
+        },
+        {
+          ...notes,
+          name: 'Has a name',
+          group: 'try_without',
+          facts: [is('unused'), is('test_helps')],
+          tests: ['good'],
+        },
+      ],
+    });
+    api.listSkillTests = async () => ({
+      tests: [
+        { ...hurts, name: 'bad', skill: 'release-notes' },
+        {
+          ...helps,
+          name: 'more',
+          skill: 'release-notes',
+          state: 'started',
+          results: [],
+          runs_done: 2,
+        },
+        // The folder of a skill can have another name.
+        { ...helps, name: 'good', skill: 'folder' },
+      ],
+    });
+    const { router, user } = open(PATHS.skills, api);
+    expect(await screen.findByText('1 skill needs a repair')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Repair' })).toHaveTextContent('It has 1 more fault');
+    expect(screen.queryByRole('region', { name: 'Consider removing' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'release-notes' }));
+    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
+    expect(card).toHaveTextContent(/needs a repair.*command_fails.*It says gone.*Or remove it/);
+    expect(card).toHaveTextContent('A test has started: 2 of');
+
+    await act(() => router.navigate(PATHS.evals));
+    expect(await screen.findByText('2 skills tested: 1 to remove, 1 to keep')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Has a name' })).toHaveAttribute(
+      'href',
+      '/agents/skills/Has%20a%20name'
+    );
+    expect(screen.queryByText(/used often and not tested/)).not.toBeInTheDocument();
+  });
+
+  it('offers to try again when the tests of the skills do not come', async () => {
+    setMatchMediaMatches(false);
+    const api = createSampleApi();
+    const listSkillTests = api.listSkillTests.bind(api);
+    api.listSkillTests = () => Promise.reject(new Error('Busy.'));
+    const { router, user } = open('/agents/skills/release-notes', api);
+    expect(await screen.findByText('Could not load what is known about this skill.')).toBeVisible();
+    await act(() => router.navigate(PATHS.evals));
+    expect(await screen.findByText('Could not load the tests of your skills.')).toBeVisible();
+    api.listSkillTests = listSkillTests;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/^No skill is tested yet/)).toBeVisible();
   });
 
   it('says how to get a test for a skill, also when its test has a fault', async () => {

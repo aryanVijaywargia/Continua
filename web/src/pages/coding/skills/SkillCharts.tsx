@@ -39,7 +39,7 @@ export function SkillCharts() {
           write={(value) => value.toLocaleString('en-US')}
         />
       </Card>
-      <SkillModels skills={used} replace={false} />
+      <SkillModels skills={used} />
     </>
   );
 }

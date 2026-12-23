@@ -3,6 +3,7 @@
 import type { CodingSkillAdvice, CodingSkillFact } from '../../../api/coding';
 import type { Mark } from '../simple';
 import { plural, sentenceParts } from '../words';
+import { answerOf, isOutdated, type SkillResult } from './testWords';
 
 type Kind = CodingSkillFact['kind'];
 
@@ -51,10 +52,10 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'repair',
       part: 'repair',
-      title: (count) => `${count} skills point to a missing file`,
-      why: 'It points to a missing file.',
-      whyAll: 'Your agent looks for the file and does not find it.',
-      ask: 'Find out what took the place of the missing file, and correct the skill.',
+      title: (count) => `${count} skills point to something that is not there`,
+      why: 'It points to something that is not there.',
+      whyAll: 'Your agent looks for a file or a command and does not find it.',
+      ask: 'Find out what took the place of what is missing, and correct the skill.',
     },
   ],
   [
@@ -127,28 +128,60 @@ export function whyOf({ kind, says }: CodingSkillFact): string {
   return WORDS.get(kind)?.why ?? says;
 }
 
+/** All that has to be repaired in a skill. */
+export const faultsOf = ({ facts }: CodingSkillAdvice) =>
+  facts.filter(({ kind }) => WORDS.get(kind)?.part === 'repair');
+
+/** The text for the agent. A repair is about all faults of the skills, and not only the first. */
 export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): string {
-  const ask = WORDS.get(kind)?.ask ?? '';
-  const names = skills.map(({ facts, files, name }) => {
-    const where = files.length > 0 ? ` (${files.join(', ')})` : '';
-    const fact = facts.find((one) => one.kind === kind);
-    const isAbout = kind === 'command_fails' || kind === 'gone' ? ` ${fact?.says ?? ''}` : '';
-    return { isAbout, text: `${name}${where}` };
+  const isRepair = WORDS.get(kind)?.part === 'repair';
+  const asks = new Set([WORDS.get(kind)?.ask]);
+  const about = skills.map((skill) => {
+    const { files, name } = skill;
+    const faults = isRepair ? faultsOf(skill) : [];
+    for (const fault of faults) asks.add(WORDS.get(fault.kind)?.ask);
+    const says = faults
+      // The task says it already for all of them.
+      .filter((fault) => fault.kind !== kind || kind === 'command_fails' || kind === 'gone')
+      .map((fault) => fault.says);
+    return {
+      name: `${name}${files.length > 0 ? ` (${files.join(', ')})` : ''}`,
+      says: [...new Set(says)].join(' '),
+    };
   });
-  return names.length === 1
-    ? `This is about my skill ${names[0].text}.${names[0].isAbout} ${ask}`
-    : `This is about ${names.length} of my skills:\n${names
-        .map(({ isAbout, text }) => `- ${text}${isAbout && `:${isAbout}`}`)
-        .join('\n')}\nDo this for each of them. ${ask}`;
+  const ask = [...asks].join(' ');
+  if (about.length === 1) {
+    return [`This is about my skill ${about[0].name}.`, about[0].says, ask]
+      .filter(Boolean)
+      .join(' ');
+  }
+  const lines = about.map(({ name, says }) => `- ${name}${says ? `: ${says}` : ''}`);
+  return `This is about ${about.length} of my skills:\n${lines.join('\n')}\nDo this for each of them. ${ask}`;
+}
+
+/** What decides about a skill, or nothing when there is nothing to do. The worst of several tests counts. */
+function kindOf({ facts, group }: CodingSkillAdvice): Kind | undefined {
+  if (group !== 'fix' && group !== 'try_without') return undefined;
+  const [{ kind }] = facts;
+  const has = (other: Kind) => facts.some((fact) => fact.kind === other);
+  // A test says more than how often a skill was opened.
+  if (kind === 'unused' && has('test_helps')) return undefined;
+  return kind === 'test_not_needed' && has('test_hurts') ? 'test_hurts' : kind;
+}
+
+/** Why one skill is on the list, and if there is more. */
+function whyOne(kind: Kind, skill: CodingSkillAdvice): string {
+  const more = faultsOf(skill).length - 1;
+  const why = whyOf(skill.facts.find((fact) => fact.kind === kind) ?? skill.facts[0]);
+  return more > 0 ? `${why} It has ${plural(more, 'more fault')}.` : why;
 }
 
 const byPart = ({ part }: SkillTask) => (part === 'repair' ? 0 : 1);
 
 /** What the person can do with their skills. One prompt can repair many, so those come first. */
 export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
-  const waiting = skills.filter(({ group }) => group === 'fix' || group === 'try_without');
   return TO_DO.flatMap(([kind, words]) => {
-    const own = waiting.filter(({ facts }) => facts[0].kind === kind);
+    const own = skills.filter((skill) => kindOf(skill) === kind);
     if (own.length === 0) return [];
     return [
       {
@@ -157,7 +190,7 @@ export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
         part: words.part,
         skills: own,
         ...(own.length > 1 ? { title: words.title(own.length) } : {}),
-        why: own.length > 1 ? words.whyAll : whyOf(own[0].facts[0]),
+        why: own.length > 1 ? words.whyAll : whyOne(kind, own[0]),
         request: requestFor(kind, own),
         cleanUp: own.some(({ clean_up }) => clean_up),
       },
@@ -189,8 +222,16 @@ const STATES: Record<Kind, string> = {
 };
 
 /** One word or two for a skill in a list. */
-export const stateOf = ({ facts }: CodingSkillAdvice, isOld: boolean) =>
-  isOld && facts[0].kind === 'not_tested' ? 'Changed since its test' : STATES[facts[0].kind];
+export function stateOf(skill: CodingSkillAdvice, results: readonly SkillResult[]): string {
+  const [{ kind }] = skill.facts;
+  if (kind === 'not_tested' && isOutdated(results)) return 'Changed since its test';
+  if (skill.group !== 'fix') {
+    const answer = answerOf(results);
+    if (answer?.is === 'differs') return 'Depends on the model';
+    if (answer?.is === 'helps') return STATES.test_helps;
+  }
+  return STATES[kindOf(skill) ?? kind];
+}
 
 /** In how many sessions it was, and in how many an agent opened it. */
 export const sessionsOf = ({ seen }: CodingSkillAdvice) => ({
