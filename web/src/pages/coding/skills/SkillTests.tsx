@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { CopyButton } from '../../../components/CopyButton';
 import type { CodingSkillAdvice, CodingSkillTest } from '../../../api/coding';
 import { Bar, Chip, NUMBER, QUIET_ACTION, Segmented, Sentence, TD, TH } from '../kit';
 import { dayText, modelName, plural } from '../words';
-import { ADVICE, chipOf, type SkillResult } from './testWords';
+import { ADVICE, chipOf, isSmall, partsOf, type SkillResult, type TaskPart } from './testWords';
 
 /** How many tasks show before the person asks for more. */
 const FIRST = 4;
@@ -24,9 +24,12 @@ export function SkillAnswer({
 }) {
   const [picked, setPicked] = useState<string>();
   const [isOpen, setIsOpen] = useState(false);
-  const result = results.find(({ label }) => label === picked) ?? results[0];
-  if (!result) return null;
-  const { broken, finished_at, long_test, notes, opening, refused, runs } = result;
+  const [isOther, setIsOther] = useState(false);
+  const best = results.find(({ label }) => label === picked) ?? results[0];
+  if (!best) return null;
+  const result = (isOther && best.other) || best;
+  const other = result === best ? best.other : best;
+  const { broken, finished_at, long_test, notes, opening, runs, warning } = result;
   const { skill_changed, test, test_changed, verdict } = result;
   const chip = chipOf(result);
   const [answer, ...reasons] = verdict?.says ?? opening?.says ?? [];
@@ -50,9 +53,12 @@ export function SkillAnswer({
           <span className="ml-auto">
             <Segmented
               label="Model of the test"
-              onChange={setPicked}
+              onChange={(label) => {
+                setPicked(label);
+                setIsOther(false);
+              }}
               options={results.map(({ label }) => ({ value: label, label }))}
-              value={result.label}
+              value={best.label}
             />
           </span>
         ) : null}
@@ -71,6 +77,9 @@ export function SkillAnswer({
                   ? 'The skill was changed after this test, so this can be wrong now.'
                   : 'The test was changed after this result.'}
             </p>
+          ) : null}
+          {warning ? (
+            <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn">{warning}</p>
           ) : null}
           {[...reasons, ...(verdict?.cost_says ? [verdict.cost_says] : []), ...others].map(
             (says) => (
@@ -92,25 +101,29 @@ export function SkillAnswer({
           {long_test && !skill_changed && verdict?.advice !== 'keep' ? (
             <Command text={long_test} />
           ) : null}
+          {other ? (
+            <p className="m-0 mt-2 flex flex-wrap items-center gap-x-3 text-xs text-fg-2">
+              {otherText(other)}
+              <button
+                type="button"
+                className={`-ml-2 ${QUIET_ACTION}`}
+                onClick={() => {
+                  setIsOther(!isOther);
+                  setIsOpen(false);
+                }}
+              >
+                Show the {kindOf(other)}
+              </button>
+            </p>
+          ) : null}
         </div>
         {verdict && tasks.length > 0 ? (
           <div>
-            {verdict.word === 'not_tested' && small ? null : (
+            {verdict.word === 'not_tested' && small ? null : small ? (
+              <TaskParts of={tasks.length} parts={partsOf(verdict)} />
+            ) : (
               <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
-                <Share
-                  name="Right without it"
-                  share={verdict.passed_without}
-                  color="var(--bar)"
-                  text={small ? `${small.right} of ${tasks.length}` : undefined}
-                />
-                {small && small.right < tasks.length ? (
-                  <Share
-                    name="Of the others, right each time with it"
-                    share={small.held / (tasks.length - small.right)}
-                    color="var(--series-1)"
-                    text={`${small.held} of ${tasks.length - small.right}`}
-                  />
-                ) : null}
+                <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
                 {verdict.passed_with === undefined ? null : (
                   <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
                 )}
@@ -121,46 +134,7 @@ export function SkillAnswer({
                 )}
               </dl>
             )}
-            <table
-              aria-label="Tasks of the test"
-              className="mt-2.5 w-full table-fixed border-separate border-spacing-0"
-            >
-              <thead>
-                <tr>
-                  <th scope="col" className={TH}>
-                    Task
-                  </th>
-                  <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
-                    Without it
-                  </th>
-                  <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
-                    With it
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {tasks.slice(0, isOpen ? undefined : FIRST).map((task) => (
-                  <tr key={task.name}>
-                    <th
-                      scope="row"
-                      className={`${TD} truncate text-left font-mono text-xs font-normal`}
-                    >
-                      {task.name}
-                    </th>
-                    <td className={`${TD} ${NUMBER} text-fg-2`}>
-                      {task.passed_without} of {task.runs_without}
-                    </td>
-                    <td className={`${TD} ${NUMBER} font-medium`}>
-                      {task.runs_with > 0 ? (
-                        `${task.passed_with} of ${task.runs_with}`
-                      ) : (
-                        <span className="font-normal text-fg-3">not tried</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Tasks tasks={tasks.slice(0, isOpen ? undefined : FIRST)} />
           </div>
         ) : null}
       </div>
@@ -214,9 +188,6 @@ export function SkillAnswer({
           {test.project ? ` in ${test.project}` : ''}
         </span>
         {broken > 0 ? <span>{plural(broken, 'run')} broke</span> : null}
-        {refused > 0 ? (
-          <span className="text-warn">{plural(refused, 'call')} refused by the lock</span>
-        ) : null}
       </div>
       {tests
         .filter(({ state }) => state === 'started' || state === 'over' || state === 'invalid')
@@ -246,25 +217,127 @@ const differenceOf = ({ passed_with, passed_without, runs_with, runs_without }: 
 
 const points = (part: number) => `${part > 0 ? '+' : ''}${Math.round(100 * part)}`;
 
-function Share({
-  color,
-  name,
-  share,
-  text = `${Math.round(100 * share)}%`,
-}: {
-  color: string;
-  name: string;
-  share: number;
-  text?: string;
-}) {
+function Share({ color, name, share }: { color: string; name: string; share: number }) {
   return (
     <>
       <dt className="text-fg-2">{name}</dt>
       <span aria-hidden="true">
         <Bar color={color} share={share} />
       </span>
-      <dd className={`m-0 font-medium ${NUMBER}`}>{text}</dd>
+      <dd className={`m-0 font-medium ${NUMBER}`}>{Math.round(100 * share)}%</dd>
     </>
+  );
+}
+
+const kindOf = (result: SkillResult) => (isSmall(result) ? 'small test' : 'long test');
+
+function otherText(result: SkillResult) {
+  const { finished_at, runs } = result;
+  const about = `${dayText(new Date(finished_at))}, ${plural(runs, 'run')}`;
+  return `There is also a ${kindOf(result)} (${about}): ${chipOf(result)?.text ?? 'no answer'}.`;
+}
+
+const EMPTY = 'border border-fg-3';
+
+/** All tasks of a small test in one bar, a cell for each. */
+function TaskParts({ of, parts }: { of: number; parts: readonly TaskPart[] }) {
+  return (
+    <div className="mt-3 text-xs">
+      <span aria-hidden="true" className="flex h-2 gap-0.5">
+        {parts.flatMap(({ color, count, text }) =>
+          Array.from({ length: count }, (_, index) => (
+            <span
+              key={`${text} ${index}`}
+              className={`flex-1 rounded-[2px] ${color ? '' : EMPTY}`}
+              style={{ background: color }}
+            />
+          ))
+        )}
+      </span>
+      <p className="m-0 mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-fg-2">
+        <span>Of {plural(of, 'task')}:</span>
+        {parts.map(({ color, count, text }) => (
+          <span key={text} className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              className={`size-2 rounded-[2px] ${color ? '' : EMPTY}`}
+              style={{ background: color }}
+            />
+            <span>
+              <span className="font-medium text-fg">{count}</span> {text}
+            </span>
+          </span>
+        ))}
+      </p>
+    </div>
+  );
+}
+
+/** Each task with its runs. A click on the name shows what the agent was asked. */
+function Tasks({ tasks }: { tasks: readonly TaskCount[] }) {
+  const [open, setOpen] = useState<string>();
+  return (
+    <table
+      aria-label="Tasks of the test"
+      className="mt-2.5 w-full table-fixed border-separate border-spacing-0"
+    >
+      <thead>
+        <tr>
+          <th scope="col" className={TH}>
+            Task
+          </th>
+          <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
+            Without it
+          </th>
+          <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
+            With it
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {tasks.map((task) => (
+          <Fragment key={task.name}>
+            <tr>
+              <th scope="row" className={`${TD} truncate text-left font-mono text-xs font-normal`}>
+                {task.ask ? (
+                  <button
+                    type="button"
+                    aria-expanded={open === task.name}
+                    title="Show what the agent was asked"
+                    onClick={() => setOpen(open === task.name ? undefined : task.name)}
+                    className="max-w-full truncate text-left underline decoration-fg-3 decoration-dotted underline-offset-[3px] hover:decoration-fg max-md:min-h-[28px]"
+                  >
+                    {task.name}
+                  </button>
+                ) : (
+                  task.name
+                )}
+              </th>
+              <td className={`${TD} ${NUMBER} text-fg-2`}>
+                {task.passed_without} of {task.runs_without}
+              </td>
+              <td className={`${TD} ${NUMBER} font-medium`}>
+                {task.runs_with > 0 ? (
+                  `${task.passed_with} of ${task.runs_with}`
+                ) : (
+                  <span className="font-normal text-fg-3">not tried</span>
+                )}
+              </td>
+            </tr>
+            {task.ask && open === task.name ? (
+              <tr>
+                <td
+                  colSpan={3}
+                  className="whitespace-pre-wrap border-b border-line pb-2.5 pt-2 text-xs leading-[1.5] text-fg-2 [overflow-wrap:anywhere]"
+                >
+                  {task.ask}
+                </td>
+              </tr>
+            ) : null}
+          </Fragment>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

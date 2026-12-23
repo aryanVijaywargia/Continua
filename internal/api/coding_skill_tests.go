@@ -34,6 +34,19 @@ func codingSkillTest(test *skillsuite.Known) CodingSkillTest {
 		mapped.SkillInProject = &inProject
 	}
 	if s := test.Suite; s != nil {
+		asks := make(map[string]string, len(s.Tasks))
+		for i := range s.Tasks {
+			asks[s.Tasks[i].Name] = s.Tasks[i].Ask
+		}
+		for i := range mapped.Results {
+			result := &mapped.Results[i]
+			if result.Verdict == nil || result.TestChanged { // A task of this name can have asked for something else.
+				continue
+			}
+			for j := range result.Verdict.Tasks {
+				result.Verdict.Tasks[j].Ask = present(asks[result.Verdict.Tasks[j].Name])
+			}
+		}
 		tasks := len(s.Tasks)
 		runs := test.Runs()
 		mapped.Promise, mapped.Tasks = present(s.Promise), &tasks
@@ -46,6 +59,7 @@ func codingSkillTestResult(result *skillsuite.Result) CodingSkillTestResult {
 	mapped := CodingSkillTestResult{
 		Model: result.Model, FinishedAt: result.FinishedAt, SkillChanged: result.SkillChanged, TestChanged: result.TestChanged,
 		Runs: result.Runs, Broken: result.Broken, Refused: result.Refused, Notes: result.Notes(),
+		Warning: present(result.Warning()),
 	}
 	if v := result.Verdict; v != nil {
 		mapped.Verdict = &CodingSkillVerdict{
@@ -56,7 +70,7 @@ func codingSkillTestResult(result *skillsuite.Result) CodingSkillTestResult {
 			}),
 		}
 		if c := v.Small; c != nil {
-			mapped.Verdict.Small = &CodingSkillSmallCount{Right: c.Right, Rescued: c.Rescued, Held: c.Held, Broke: c.Broke}
+			mapped.Verdict.Small = &CodingSkillSmallCount{Right: c.Right, Rescued: c.Rescued, Held: c.Held, Unopened: c.Unopened, Broke: c.Broke}
 		} else {
 			mapped.Verdict.PassedWith, mapped.Verdict.Low, mapped.Verdict.High = &v.PassedWith, &v.Low, &v.High
 		}

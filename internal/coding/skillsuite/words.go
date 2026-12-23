@@ -127,6 +127,9 @@ func (r *Report) Text() string {
 		v.text(say)
 	}
 	say("")
+	if warning := r.Warning(); warning != "" {
+		say("%s", warning)
+	}
 	for _, line := range r.Notes() {
 		say("%s", line)
 	}
@@ -140,12 +143,28 @@ func (r *Report) Notes() []string {
 		notes = append(notes, "Claude Code changed its version during the test. That alone can make a difference, so do the test again if the answer matters.")
 	}
 	if r.Refused > 0 {
-		notes = append(notes, fmt.Sprintf("The lock refused %d calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.", r.Refused))
+		note := fmt.Sprintf("The lock refused %d %s of the agent.", r.Refused, pick(r.Refused, "call", "calls"))
+		switch {
+		case r.InDoubt == nil:
+			note += " If the skill needs the internet or files outside of the project, this test is not fair to it."
+		case *r.InDoubt == 0:
+			note += " The answer does not depend on that."
+		}
+		notes = append(notes, note)
 	}
 	if r.Dollars < 0.01 { // Claude Code does not say it for a run that is stopped early, or for a new model.
 		return append(notes, "How much these runs cost is not known. With a paid API key they cost money, and on a plan they use a part of its limit.")
 	}
 	return append(notes, fmt.Sprintf("With a paid API key these runs would cost about $%.2f. On a plan they use a part of its limit.", r.Dollars))
+}
+
+// Warning says why the answer can be wrong though the test went well, or "".
+func (r *Report) Warning() string {
+	if r.InDoubt == nil || *r.InDoubt == 0 {
+		return ""
+	}
+	return fmt.Sprintf("In %s, each run that went wrong had a call that the lock refused. If these tasks need the internet or files outside of the project, this answer can be wrong.",
+		tasksOf(*r.InDoubt, len(r.Verdict.Tasks)))
 }
 
 // Says is what the opening check showed, the answer first.

@@ -9,6 +9,8 @@ export interface SkillResult extends CodingSkillTestResult {
   test: CodingSkillTest;
   /** Tells the results of a skill apart: the model, and the project when two of them have a skill of this name. */
   label: string;
+  /** The long test when this is a small one, and the other way round. */
+  other?: Omit<SkillResult, 'other'>;
 }
 
 type Word = NonNullable<CodingSkillTestResult['verdict']>['word'];
@@ -90,7 +92,7 @@ const byWorth = (a: SkillResult, b: SkillResult) =>
   Number(a.test_changed) - Number(b.test_changed) ||
   Number(isSmall(a)) - Number(isSmall(b)) ||
   byAge(a, b);
-const isSmall = ({ verdict }: SkillResult) => verdict?.small !== undefined;
+export const isSmall = ({ verdict }: CodingSkillTestResult) => verdict?.small !== undefined;
 const byAge = (a: SkillResult, b: SkillResult) => b.finished_at.localeCompare(a.finished_at);
 
 export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {
@@ -111,18 +113,59 @@ export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {
     .map((label) => {
       const own = all.filter((result) => result.label === label);
       // A check of the opening is a part of the answer, and does not take the place of a verdict.
+      const withOpening = (result: SkillResult) => ({
+        ...result,
+        opening:
+          result.opening ??
+          own.find(
+            (one) =>
+              one.opening &&
+              one.skill_changed === result.skill_changed &&
+              one.test_changed === result.test_changed
+          )?.opening,
+      });
       const best = own.find(chipOf) ?? own[0];
-      const opening =
-        best.opening ??
-        own.find(
-          (one) =>
-            one.opening &&
-            one.skill_changed === best.skill_changed &&
-            one.test_changed === best.test_changed
-        )?.opening;
-      return { ...best, opening };
+      const other = own.find(
+        (one) => best.verdict && one.verdict && isSmall(one) !== isSmall(best)
+      );
+      return { ...withOpening(best), other: other && withOpening(other) };
     })
     .sort(byAge);
+}
+
+type Verdict = NonNullable<CodingSkillTestResult['verdict']>;
+export interface TaskPart {
+  /** Without a color, it is an empty cell with a line around it. */
+  color?: string;
+  count: number;
+  /** After the count, such as in "4 right without it". */
+  text: string;
+}
+
+/** What became of all tasks of a small test. Each task is in one part. */
+export function partsOf({ small, tasks }: Verdict): TaskPart[] {
+  if (!small) return [];
+  const { broke, held, rescued, right, unopened } = small;
+  const parts = [
+    { color: 'var(--bar)', count: right - broke, text: 'right without it' },
+    { color: 'var(--series-1)', count: held, text: 'more with it' },
+    {
+      color: 'color-mix(in srgb, var(--series-1) 50%, var(--heat-0))',
+      count: rescued - held,
+      text: 'right with it only sometimes',
+    },
+    {
+      color: 'color-mix(in srgb, var(--bar) 50%, var(--heat-0))',
+      count: unopened,
+      text: 'right, but it was not opened',
+    },
+    {
+      count: tasks.length - right - rescued - unopened,
+      text: 'still wrong',
+    },
+    { color: 'var(--err)', count: broke, text: 'wrong only with it' },
+  ];
+  return parts.filter(({ count }) => count > 0);
 }
 
 /** The project of a skill, or nothing for one that the person has in all projects. */

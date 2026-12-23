@@ -3564,6 +3564,10 @@ class CodingSkillSmallCount(BaseModel):
         ...,
         description="Those of `rescued` in which the skill made the difference each time that it was tried",
     )
+    unopened: int = Field(
+        ...,
+        description="Went wrong without the skill and came right with it, while the agent did not open it. They say nothing for\nthe skill and are not in `rescued`.\n",
+    )
     broke: int = Field(
         ..., description="Those of `right` that went wrong with the skill"
     )
@@ -3571,6 +3575,10 @@ class CodingSkillSmallCount(BaseModel):
 
 class CodingSkillTaskCount(BaseModel):
     name: str
+    ask: str | None = Field(
+        None,
+        description="What the agent was asked to do. Absent when the test is another one now, or its file is gone.",
+    )
     runs_without: int = Field(..., description="How many runs it had without the skill")
     runs_with: int = Field(
         ...,
@@ -5598,6 +5606,10 @@ class CodingSkillTestResult(BaseModel):
     broken: int = Field(..., description="How many of them broke and don't count")
     refused: int = Field(
         ..., description="How many calls of the agent the lock around the runs refused"
+    )
+    warning: str | None = Field(
+        None,
+        description="Why the answer can be wrong, though the test went well. Absent when nothing speaks against it.",
     )
     notes: list[str] = Field(..., description="Sentences about the runs")
     verdict: CodingSkillVerdict | None = None

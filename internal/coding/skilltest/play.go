@@ -86,6 +86,9 @@ type Plan struct {
 	// Note, when it is there, hears after each run that counts how many are done, and how many it takes at least to an
 	// answer. That number grows when the answer is not clear. Only one call at a time.
 	Note func(done, of int)
+	// Step, when it is there, hears before each step of a small test what the rule has counted so far, and which runs
+	// come now.
+	Step func(is *verdict.SmallCount, next []verdict.Next)
 }
 
 // next is the number of runs of a task on each side at the next look, when this one is about to run.
@@ -155,6 +158,9 @@ func (p *Plan) PlaySmall(ctx context.Context, do func(context.Context, Spec) (*R
 		specs := make([]Spec, 0, len(next))
 		for _, n := range next {
 			specs = append(specs, Spec{Task: p.Tasks[n.Task], With: n.With, Number: n.Number})
+		}
+		if p.Step != nil {
+			p.Step(v.Small, next)
 		}
 		g.of = done + len(specs)
 		if err := g.round(ctx, step, specs); err != nil {

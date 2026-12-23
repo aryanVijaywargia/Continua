@@ -3518,11 +3518,17 @@ type CodingSkillSmallCount struct {
 
 	// Right Done right without the skill, at the first try
 	Right int `json:"right"`
+
+	// Unopened Went wrong without the skill and came right with it, while the agent did not open it. They say nothing for
+	// the skill and are not in `rescued`.
+	Unopened int `json:"unopened"`
 }
 
 // CodingSkillTaskCount defines model for CodingSkillTaskCount.
 type CodingSkillTaskCount struct {
-	Name string `json:"name"`
+	// Ask What the agent was asked to do. Absent when the test is another one now, or its file is gone.
+	Ask  *string `json:"ask,omitempty"`
+	Name string  `json:"name"`
 
 	// Opened In how many runs with the skill the agent opened it
 	Opened        int `json:"opened"`
@@ -3634,6 +3640,9 @@ type CodingSkillTestResult struct {
 
 	// Verdict What the tasks showed
 	Verdict *CodingSkillVerdict `json:"verdict,omitempty"`
+
+	// Warning Why the answer can be wrong, though the test went well. Absent when nothing speaks against it.
+	Warning *string `json:"warning,omitempty"`
 }
 
 // CodingSkillVerdict What the tasks showed
