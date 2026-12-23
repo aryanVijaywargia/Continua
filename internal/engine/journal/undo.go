@@ -103,6 +103,7 @@ func undoItemFromRow(row *enginesqlite.EngineUndoItem) UndoItem {
 
 // PutUndoItem stores the item, or replaces that of the same step.
 func (t *Tx) PutUndoItem(ctx context.Context, item *UndoItem) error {
+	t.changedUndo = true
 	err := t.q.PutUndoItem(ctx, enginesqlite.PutUndoItemParams{
 		RunID: item.RunID, Seq: item.Seq, Plan: item.Plan, Outcome: optionalText(item.Outcome), Note: item.Note,
 		RequestedAt: item.RequestedAt.UnixMicro(), EndedAt: microsPtr(item.EndedAt),
@@ -111,6 +112,102 @@ func (t *Tx) PutUndoItem(ctx context.Context, item *UndoItem) error {
 		return fmt.Errorf("store the undo of %s: %w", stepName(item.RunID, item.Seq), err)
 	}
 	return nil
+}
+
+// ChangedUndo reports whether this Tx changed the undo of a run, or a step that an undo waits for: a
+// compensation can be ready to run after it commits.
+func (t *Tx) ChangedUndo() bool {
+	return t.changedUndo
+}
+
+// UndoChanged says that the Tx changed a step that an undo waits for.
+func (t *Tx) UndoChanged() {
+	t.changedUndo = true
+}
+
+const (
+	// maxUndoAttempts is how often a compensation that is safe to send again runs before the user
+	// has to look at it.
+	maxUndoAttempts = 3
+	// undoGateTimeout is how long the gate of a compensation in doubt waits for a decision. The
+	// user can still settle the item after it.
+	undoGateTimeout = 24 * time.Hour
+)
+
+// LoseCompensation handles a compensation that ran, or may have run, and whose outcome is lost. It
+// waits for an executor again when its policy says that the call is safe to send again, up to
+// maxUndoAttempts times. Otherwise it is in doubt, with a gate for the user. In both cases it keeps
+// the call id of the attempt, whose result can still come.
+func (t *Tx) LoseCompensation(ctx context.Context, st *Step) error {
+	original, err := t.Step(ctx, st.RunID, *st.CompensatesSeq)
+	if err != nil {
+		return err
+	}
+	if original.UndoSpec.Idempotent && st.Attempt < maxUndoAttempts {
+		st.Status, st.ExecutorID, st.Error = StepStatusPending, nil, nil
+		_, err = t.UpdateStep(ctx, st)
+		return err
+	}
+	run, err := t.Run(ctx, st.RunID)
+	if err != nil {
+		return err
+	}
+	gate, err := t.InsertGate(ctx, &Gate{
+		ProjectID: run.ProjectID, Kind: GateKindInDoubt, Status: GateStatusPending, RunID: st.RunID, Seq: st.Seq,
+		OriginRunID: st.RunID, Server: st.Server, Tool: st.Tool, Input: st.Input,
+		PolicyVersion: st.PolicyVersion, PolicyRule: st.PolicyRule,
+		OnTimeout: GateTimeoutDeny, ExpiresAt: t.Now().Add(undoGateTimeout),
+	})
+	if err != nil {
+		return err
+	}
+	st.Status, st.GateID = StepStatusInDoubt, &gate.ID
+	_, err = t.UpdateStep(ctx, st)
+	return err
+}
+
+// LoseCompensations is LoseCompensation for each one of an executor that is gone, after
+// MarkInDoubt.
+func (t *Tx) LoseCompensations(ctx context.Context, executorID string) error {
+	rows, err := t.q.ListLostCompensations(ctx, &executorID)
+	if err != nil {
+		return fmt.Errorf("list the lost compensations of executor %q: %w", executorID, err)
+	}
+	steps, err := stepsFromRows(rows)
+	if err != nil {
+		return err
+	}
+	for i := range steps {
+		if err := t.LoseCompensation(ctx, &steps[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RunningCompensation returns the compensation that the executor runs.
+func (r reader) RunningCompensation(ctx context.Context, executorID string) (Step, error) {
+	row, err := r.q.GetRunningCompensation(ctx, &executorID)
+	if err != nil {
+		return Step{}, rowErr(err, fmt.Sprintf("running compensation of executor %q", executorID))
+	}
+	return stepFromRow(&row)
+}
+
+// CompensationRuns returns the runs with a compensation that waits for an executor, or that the
+// executor runs already, the oldest first.
+func (r reader) CompensationRuns(ctx context.Context, executorID string) ([]uuid.UUID, error) {
+	ids, err := r.q.ListCompensationRuns(ctx, &executorID)
+	if err != nil {
+		return nil, fmt.Errorf("list the runs with a waiting compensation: %w", err)
+	}
+	return ids, nil
+}
+
+// CompensationRuns returns the runs with a compensation that waits for an executor, or that the
+// executor runs already, the oldest first.
+func (s *Store) CompensationRuns(ctx context.Context, executorID string) ([]uuid.UUID, error) {
+	return read(ctx, s, nil, func(r reader) ([]uuid.UUID, error) { return r.CompensationRuns(ctx, executorID) })
 }
 
 // Executors returns the executors with these ids, in no order. An unknown id has none.
@@ -129,14 +226,18 @@ func (s *Store) Executors(ctx context.Context, ids []string) ([]Executor, error)
 
 // RunExecutors returns the executors that the run is bound to or that ran a step of it, the
 // first registered first.
+func (r reader) RunExecutors(ctx context.Context, runID uuid.UUID) ([]Executor, error) {
+	rows, err := r.q.ListRunExecutors(ctx, &runID)
+	if err != nil {
+		return nil, fmt.Errorf("list the executors of run %s: %w", runID, err)
+	}
+	return executorsFromRows(rows)
+}
+
+// RunExecutors returns the executors that the run is bound to or that ran a step of it, the
+// first registered first.
 func (s *Store) RunExecutors(ctx context.Context, runID uuid.UUID) ([]Executor, error) {
-	return read(ctx, s, nil, func(r reader) ([]Executor, error) {
-		rows, err := r.q.ListRunExecutors(ctx, &runID)
-		if err != nil {
-			return nil, fmt.Errorf("list the executors of run %s: %w", runID, err)
-		}
-		return executorsFromRows(rows)
-	})
+	return read(ctx, s, nil, func(r reader) ([]Executor, error) { return r.RunExecutors(ctx, runID) })
 }
 
 func executorsFromRows(rows []enginesqlite.EngineExecutor) ([]Executor, error) {

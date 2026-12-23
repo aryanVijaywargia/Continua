@@ -339,7 +339,7 @@ func (s *Server) AbandonCall(w http.ResponseWriter, r *http.Request, id RunId, s
 	if !decodeJSONRequest(w, r, &req) {
 		return
 	}
-	step, err := calls.Abandon(r.Context(), engine, projectID, id, seq, req.ClientCallId)
+	step, err := calls.Abandon(r.Context(), engine, projectID, id, seq, req.ClientCallId, req.Reason)
 	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return

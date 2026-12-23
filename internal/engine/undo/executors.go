@@ -36,14 +36,14 @@ func withDetails(ctx context.Context, engine *supervisor.Supervisor, projectID u
 	if err != nil {
 		return Plan{}, err
 	}
-	live, err := reads.Executors(ctx, engine.LiveExecutors())
+	live, err := reads.Executors(ctx, engine.Compensators())
 	if err != nil {
 		return Plan{}, err
 	}
 	for _, item := range waiting {
 		want := target(ofRun, &item.Step)
 		fits := want != nil && slices.ContainsFunc(live, func(e journal.Executor) bool { return want.fits(&e) })
-		item.Live = &fits
+		item.Live, item.Upstream = &fits, (*journal.Executor)(want)
 	}
 	return p, nil
 }

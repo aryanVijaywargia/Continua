@@ -484,11 +484,20 @@ func (s *Store) Lock(ctx context.Context, key int64) (unlock func(), err error) 
 // keyPath returns the path of the lock file of key. It fails when it cannot resolve the
 // links to the SQLite file, which exists since Open: two holders could result otherwise.
 func (s *Store) keyPath(key int64) (string, error) {
-	path, err := filepath.EvalSymlinks(s.path)
+	path, err := s.Path()
 	if err != nil {
-		return "", fmt.Errorf("resolve the path of lock %d: %w", key, err)
+		return "", fmt.Errorf("find the file of lock %d: %w", key, err)
 	}
 	return path + ".lock-" + strconv.FormatInt(key, 10), nil
+}
+
+// Path returns the path of the SQLite file without the links to it.
+func (s *Store) Path() (string, error) {
+	path, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return "", fmt.Errorf("resolve the path of the SQLite file: %w", err)
+	}
+	return path, nil
 }
 
 // conflictOrErr returns err as a *store.ConflictError when SQLite gave up waiting for

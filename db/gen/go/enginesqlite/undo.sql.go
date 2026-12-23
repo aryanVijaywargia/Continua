@@ -11,6 +11,60 @@ import (
 	"github.com/google/uuid"
 )
 
+const getRunningCompensation = `-- name: GetRunningCompensation :one
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at, ran_executor_id, ran_at, ran_before_executor_id, ran_before_at FROM engine_steps
+WHERE status = 'running' AND executor_id = ?1 AND kind = 'undo'
+ORDER BY run_id, seq
+LIMIT 1
+`
+
+func (q *Queries) GetRunningCompensation(ctx context.Context, executorID *string) (EngineStep, error) {
+	row := q.queryRow(ctx, q.getRunningCompensationStmt, getRunningCompensation, executorID)
+	var i EngineStep
+	err := row.Scan(
+		&i.RunID,
+		&i.Seq,
+		&i.StepKey,
+		&i.PassID,
+		&i.Occurrence,
+		&i.Kind,
+		&i.Server,
+		&i.Tool,
+		&i.StepName,
+		&i.ArgsHash,
+		&i.Effect,
+		&i.Status,
+		&i.InputRef,
+		&i.EffectiveInputRef,
+		&i.OutputRef,
+		&i.IsError,
+		&i.Error,
+		&i.Attempt,
+		&i.ClientCallID,
+		&i.JsonrpcID,
+		&i.ExecutorID,
+		&i.SourceRunID,
+		&i.SourceSeq,
+		&i.Resumed,
+		&i.Diverged,
+		&i.GateID,
+		&i.CompensatesSeq,
+		&i.CompletionOrder,
+		&i.UndoState,
+		&i.UndoSpec,
+		&i.PolicyVersion,
+		&i.PolicyRule,
+		&i.SpanID,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.RanExecutorID,
+		&i.RanAt,
+		&i.RanBeforeExecutorID,
+		&i.RanBeforeAt,
+	)
+	return i, err
+}
+
 const getUndoItem = `-- name: GetUndoItem :one
 SELECT run_id, seq, "plan", outcome, note, requested_at, ended_at FROM engine_undo_items WHERE run_id = ? AND seq = ?
 `
@@ -33,6 +87,109 @@ func (q *Queries) GetUndoItem(ctx context.Context, arg GetUndoItemParams) (Engin
 		&i.EndedAt,
 	)
 	return i, err
+}
+
+const listCompensationRuns = `-- name: ListCompensationRuns :many
+SELECT engine_steps.run_id FROM engine_steps WHERE engine_steps.status = 'pending' AND engine_steps.kind = 'undo'
+UNION
+SELECT engine_steps.run_id FROM engine_steps
+WHERE engine_steps.status = 'running' AND engine_steps.executor_id = ?1 AND engine_steps.kind = 'undo'
+ORDER BY 1
+`
+
+// The runs with a compensation that waits for an executor, or that this one runs already: it
+// did not get the answer that gave it the compensation. The oldest run comes first.
+func (q *Queries) ListCompensationRuns(ctx context.Context, executorID *string) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listCompensationRunsStmt, listCompensationRuns, executorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var run_id uuid.UUID
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLostCompensations = `-- name: ListLostCompensations :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at, ran_executor_id, ran_at, ran_before_executor_id, ran_before_at FROM engine_steps
+WHERE status = 'in_doubt' AND executor_id = ?1 AND kind = 'undo' AND gate_id IS NULL
+ORDER BY run_id, seq
+`
+
+// The compensations of an executor that are in doubt and have no gate yet.
+func (q *Queries) ListLostCompensations(ctx context.Context, executorID *string) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listLostCompensationsStmt, listLostCompensations, executorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.RanExecutorID,
+			&i.RanAt,
+			&i.RanBeforeExecutorID,
+			&i.RanBeforeAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listUndoItems = `-- name: ListUndoItems :many

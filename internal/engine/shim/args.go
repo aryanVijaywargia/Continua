@@ -38,6 +38,17 @@ var (
 	secretParts = []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "credential"}
 )
 
+// plainWord is a text that a shell takes as it is.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=][A-Za-z0-9_./:@%+=-]*$|^-[A-Za-z0-9_./:@%+=-]+$`)
+
+// ShellWord returns text as one word of a command line for people to copy.
+func ShellWord(text string) string {
+	if plainWord.MatchString(text) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
 // shownArgs returns the command of an upstream for people to read. It shows the program,
 // the names of the flags, and plain words: names, paths, versions and small numbers. It
 // hides everything else, and each value whose name says that it is a secret, also when it

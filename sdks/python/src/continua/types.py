@@ -2281,6 +2281,10 @@ class CallCompleteRequest(BaseModel):
 
 class CallAbandonRequest(BaseModel):
     client_call_id: str = Field(..., min_length=1)
+    reason: str | None = Field(
+        None,
+        description="Why a compensation did not go upstream, for the person who undoes the run",
+    )
 
 
 class CallWithdrawRequest(BaseModel):
@@ -2475,7 +2479,7 @@ class ExecutorRegisterRequest(BaseModel):
     )
     upstream_sha256: str | None = Field(
         None,
-        description="The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its\ncommand with a NUL byte between them, or of its URL. Two executors with the same\nhash and `cwd` run the same upstream.\n",
+        description="The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its\ncommand with a NUL byte between them, or of its URL. Two executors with the same\nhash and `cwd` run the same upstream. The server stores only an HMAC of it, with a\nkey that is not in the SQLite file: a command can have a weak secret in it.\n",
         pattern="^[0-9a-f]{64}$",
     )
     cwd: str
@@ -2500,7 +2504,10 @@ class Executor(BaseModel):
     server: str | None = None
     upstream_argv: list[str] | None = None
     upstream_url: str | None = None
-    upstream_sha256: str | None = None
+    upstream_sha256: str | None = Field(
+        None,
+        description="`hmac:` and the HMAC-SHA-256 of the `upstream_sha256` that the executor sent, with\na key of this server. It is the same for the same upstream.\n",
+    )
     cwd: str
     pid_chain: list[ProcessIdentity]
     client_info: ClientInfo | None = None
@@ -2529,11 +2536,13 @@ class ExecutorPollRequest(BaseModel):
 class ExecutorWork(BaseModel):
     """
     One compensation to run upstream. The executor reports its result with
-    completeCall on `run_id` and `seq`, with this `client_call_id`.
+    completeCall, or that it did not go upstream with abandonCall, on `run_id` and `seq`,
+    with this `client_call_id`, and with `project_id` as the project of that request.
 
     """
 
     run_id: UUID
+    project_id: UUID = Field(..., description="The project of the run")
     seq: int = Field(..., description="The compensation step")
     client_call_id: str
     server: str
@@ -2543,7 +2552,10 @@ class ExecutorWork(BaseModel):
         ...,
         description="`undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`.",
     )
-    attempt: int
+    attempt: int = Field(
+        ...,
+        description="How many times the compensation began, since it was queued or retried",
+    )
 
 
 class PolicyDocument(BaseModel):
@@ -2569,8 +2581,8 @@ class PolicyDocument(BaseModel):
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
-      write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
-      runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+      write completes, its `undo` is filled and stored as the `undo_spec` of the step.
+      undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
 
     A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
     that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in
@@ -2748,7 +2760,11 @@ class UndoPlanItem(BaseModel):
     )
     executor_live: bool | None = Field(
         None,
-        description="For a compensation that did not complete. True when a live executor has the\n`upstream_sha256` and the `cwd` that the run used for the server of the\ncompensator, or for `sdk` is the program of the run. When false, `cli_command`\nruns the compensation, but not one of `sdk`.\n",
+        description="For a compensation that did not complete. True when a live executor that asks for\ncompensations (pollExecutor) has the\n`upstream_sha256` and the `cwd` that the run used for the server of the\ncompensator, or for `sdk` is the program of the run. When false, `cli_command`\nruns the compensation, but not one of `sdk`.\n",
+    )
+    upstream_executor_id: str | None = Field(
+        None,
+        description="With `executor_live`: the executor of the run whose upstream and `cwd` the\ncompensation needs. Absent when the server does not know the exact upstream, or\nwhen the run used several for the server of the compensator.\n",
     )
     instruction: str | None = Field(
         None, description="For a `manual` item, what the user must do"

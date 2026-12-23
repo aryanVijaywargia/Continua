@@ -2,7 +2,7 @@
 -- Opens the span of a step in the platform's spans table, also again when a read runs
 -- again. engine_owned keeps it from ingest (../sqlite/spans.sql, UpsertSpan). The parent
 -- is the caller's own span, which the run's trace has only when the caller works in that
--- trace.
+-- trace. Without a parent_trace_id it is a span of the run's trace.
 INSERT INTO spans (
     id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message,
     level, start_time, input, input_truncated, input_original_size_bytes,
@@ -11,7 +11,8 @@ INSERT INTO spans (
 ) VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(trace_id), sqlc.arg(span_id),
     (SELECT CAST(sqlc.narg(parent_span_id) AS TEXT) FROM traces
-     WHERE traces.id = sqlc.arg(trace_id) AND traces.trace_id = CAST(sqlc.narg(parent_trace_id) AS TEXT)),
+     WHERE traces.id = sqlc.arg(trace_id)
+       AND traces.trace_id = coalesce(CAST(sqlc.narg(parent_trace_id) AS TEXT), traces.trace_id)),
     sqlc.arg(name), sqlc.arg(type), sqlc.arg(status), sqlc.narg(status_message),
     'default', sqlc.arg(start_time), sqlc.narg(input), sqlc.arg(input_truncated),
     sqlc.narg(input_original_size_bytes), sqlc.narg(input_truncation_reason),

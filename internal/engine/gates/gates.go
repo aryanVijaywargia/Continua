@@ -11,6 +11,9 @@
 //
 // A decision reads the gate in the transaction that writes it, so it never writes back a
 // copy of the gate that a retried call adopted in the meantime.
+//
+// No call waits on the gate of a compensation in doubt, so the decision takes effect at once
+// (undo.Decided).
 package gates
 
 import (
@@ -25,6 +28,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/continua-ai/continua/internal/engine/undo"
 )
 
 // ErrInvalidDecision reports a decision whose fields do not fit its verdict or its gate.
@@ -200,7 +204,11 @@ func Decide(
 				g.Status = journal.GateStatusRejected
 			}
 		})
+		if err != nil {
+			return err
+		}
 		decided = true
+		gate, err = undo.Decided(ctx, tx, &gate)
 		return err
 	})
 	switch {

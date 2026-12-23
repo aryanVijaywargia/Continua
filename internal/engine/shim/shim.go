@@ -221,6 +221,7 @@ type shim struct {
 	lateAt time.Time
 
 	passes *passes
+	undos  *undos
 }
 
 // Run is the shim, from the start of the upstream to the end of the agent or of the
@@ -240,7 +241,7 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	s := newShim(cfg, log, executor, passID)
 	if cfg.URL != "" {
 		s.upstream = newRemote(s, cfg.URL, cfg.Header)
-	} else if s.upstream, err = startChild(cfg.Argv, cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
+	} else if s.upstream, err = startChild(cfg.Argv, "", cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
 		s.stop()
 		return 0, fmt.Errorf("start the MCP server %s: %w", cfg.Server, err)
 	}
@@ -310,13 +311,14 @@ func newShim(cfg *Config, log *logger, executor *contract.ExecutorRegisterReques
 		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor),
 		attached: attached, detach: detach, stop: stop, beginWait: beginWait,
 		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
-		inFlight: map[string]*call{}, ending: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(),
+		inFlight: map[string]*call{}, ending: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(), undos: newUndos(),
 	}
 }
 
-// startLink keeps the shim attached until the agent is gone.
+// startLink keeps the shim attached until the agent is gone, and runs compensations while it is.
 func (s *shim) startLink() {
 	s.linked.Go(func() { s.link.run(s.attached) })
+	s.linked.Go(s.runUndos)
 }
 
 // newExecutor is what continua learns about the shim: what its upstream is, for a user and
@@ -405,6 +407,7 @@ func (s *shim) fromAgent(line []byte) {
 		s.refuseBatch(m.batch)
 		return
 	}
+	defer s.undos.sees(&m)
 	switch m.method {
 	case methodToolsCall:
 		s.callTool(&m)
@@ -486,6 +489,9 @@ func (s *shim) fromUpstreamFor(line []byte, related string) {
 	}
 	m := parseMessage(line)
 	if m.isResponse() {
+		if s.undos.answered(&m) {
+			return
+		}
 		if c := s.take(idKey(m.id)); c != nil {
 			s.answered(c, &m)
 			return
@@ -500,6 +506,7 @@ func (s *shim) fromUpstreamFor(line []byte, related string) {
 
 // upstreamEnded fails the calls that went to a stdio upstream that has ended.
 func (s *shim) upstreamEnded() {
+	s.undos.upstreamEnded()
 	s.mu.Lock()
 	calls := make([]*call, 0, len(s.inFlight))
 	for _, c := range s.inFlight {
