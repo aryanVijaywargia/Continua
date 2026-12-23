@@ -535,6 +535,44 @@ func (q *Queries) ListNextGateExpiry(ctx context.Context) ([]int64, error) {
 	return items, nil
 }
 
+const listOpenProgramGates = `-- name: ListOpenProgramGates :many
+SELECT engine_gates.id FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = ?1 AND engine_gates.status = 'pending'
+  AND engine_gates.expires_at > ?2 AND engine_steps.kind NOT IN ('undo', 'mcp')
+ORDER BY engine_gates.requested_at, engine_gates.id
+`
+
+type ListOpenProgramGatesParams struct {
+	RunID uuid.UUID
+	Now   int64
+}
+
+// The gates of ListOpenRunGates that only this run can use: those of the calls of an SDK program. A
+// later run can take the gate of an equal MCP call over (ListAdoptableGates).
+func (q *Queries) ListOpenProgramGates(ctx context.Context, arg ListOpenProgramGatesParams) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listOpenProgramGatesStmt, listOpenProgramGates, arg.RunID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenRunGates = `-- name: ListOpenRunGates :many
 SELECT engine_gates.id FROM engine_gates
 JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq

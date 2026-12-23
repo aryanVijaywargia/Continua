@@ -2105,6 +2105,76 @@ func (q *Queries) ListUnsettledCalls(ctx context.Context, arg ListUnsettledCalls
 	return items, nil
 }
 
+const listWaitingProgramSteps = `-- name: ListWaitingProgramSteps :many
+SELECT run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at, ran_executor_id, ran_at, ran_before_executor_id, ran_before_at FROM engine_steps
+WHERE run_id = ?1 AND status = 'awaiting_gate' AND kind NOT IN ('undo', 'mcp')
+ORDER BY seq
+`
+
+// The calls of an SDK program that wait for a decision, or did not take theirs yet.
+func (q *Queries) ListWaitingProgramSteps(ctx context.Context, runID uuid.UUID) ([]EngineStep, error) {
+	rows, err := q.query(ctx, q.listWaitingProgramStepsStmt, listWaitingProgramSteps, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EngineStep{}
+	for rows.Next() {
+		var i EngineStep
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.StepKey,
+			&i.PassID,
+			&i.Occurrence,
+			&i.Kind,
+			&i.Server,
+			&i.Tool,
+			&i.StepName,
+			&i.ArgsHash,
+			&i.Effect,
+			&i.Status,
+			&i.InputRef,
+			&i.EffectiveInputRef,
+			&i.OutputRef,
+			&i.IsError,
+			&i.Error,
+			&i.Attempt,
+			&i.ClientCallID,
+			&i.JsonrpcID,
+			&i.ExecutorID,
+			&i.SourceRunID,
+			&i.SourceSeq,
+			&i.Resumed,
+			&i.Diverged,
+			&i.GateID,
+			&i.CompensatesSeq,
+			&i.CompletionOrder,
+			&i.UndoState,
+			&i.UndoSpec,
+			&i.PolicyVersion,
+			&i.PolicyRule,
+			&i.SpanID,
+			&i.StartedAt,
+			&i.EndedAt,
+			&i.RanExecutorID,
+			&i.RanAt,
+			&i.RanBeforeExecutorID,
+			&i.RanBeforeAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markStepsInDoubt = `-- name: MarkStepsInDoubt :execrows
 UPDATE engine_steps
 SET status = 'in_doubt'

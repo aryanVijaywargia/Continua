@@ -207,6 +207,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listNextGateExpiryStmt, err = db.PrepareContext(ctx, listNextGateExpiry); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNextGateExpiry: %w", err)
 	}
+	if q.listOpenProgramGatesStmt, err = db.PrepareContext(ctx, listOpenProgramGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenProgramGates: %w", err)
+	}
 	if q.listOpenRunGatesStmt, err = db.PrepareContext(ctx, listOpenRunGates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenRunGates: %w", err)
 	}
@@ -275,6 +278,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listUnsettledCallsStmt, err = db.PrepareContext(ctx, listUnsettledCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUnsettledCalls: %w", err)
+	}
+	if q.listWaitingProgramStepsStmt, err = db.PrepareContext(ctx, listWaitingProgramSteps); err != nil {
+		return nil, fmt.Errorf("error preparing query ListWaitingProgramSteps: %w", err)
 	}
 	if q.listWaitingRunsStmt, err = db.PrepareContext(ctx, listWaitingRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWaitingRuns: %w", err)
@@ -649,6 +655,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listNextGateExpiryStmt: %w", cerr)
 		}
 	}
+	if q.listOpenProgramGatesStmt != nil {
+		if cerr := q.listOpenProgramGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenProgramGatesStmt: %w", cerr)
+		}
+	}
 	if q.listOpenRunGatesStmt != nil {
 		if cerr := q.listOpenRunGatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOpenRunGatesStmt: %w", cerr)
@@ -762,6 +773,11 @@ func (q *Queries) Close() error {
 	if q.listUnsettledCallsStmt != nil {
 		if cerr := q.listUnsettledCallsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listUnsettledCallsStmt: %w", cerr)
+		}
+	}
+	if q.listWaitingProgramStepsStmt != nil {
+		if cerr := q.listWaitingProgramStepsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listWaitingProgramStepsStmt: %w", cerr)
 		}
 	}
 	if q.listWaitingRunsStmt != nil {
@@ -969,6 +985,7 @@ type Queries struct {
 	listLastOutcomesStmt           *sql.Stmt
 	listLostCompensationsStmt      *sql.Stmt
 	listNextGateExpiryStmt         *sql.Stmt
+	listOpenProgramGatesStmt       *sql.Stmt
 	listOpenRunGatesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
 	listOtherKeyingsOfPassStmt     *sql.Stmt
@@ -992,6 +1009,7 @@ type Queries struct {
 	listUnreadStepsStmt            *sql.Stmt
 	listUnreadStepsOfOtherRunsStmt *sql.Stmt
 	listUnsettledCallsStmt         *sql.Stmt
+	listWaitingProgramStepsStmt    *sql.Stmt
 	listWaitingRunsStmt            *sql.Stmt
 	markStepsInDoubtStmt           *sql.Stmt
 	narrowGateScopesStmt           *sql.Stmt
@@ -1080,6 +1098,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
 		listLostCompensationsStmt:      q.listLostCompensationsStmt,
 		listNextGateExpiryStmt:         q.listNextGateExpiryStmt,
+		listOpenProgramGatesStmt:       q.listOpenProgramGatesStmt,
 		listOpenRunGatesStmt:           q.listOpenRunGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
 		listOtherKeyingsOfPassStmt:     q.listOtherKeyingsOfPassStmt,
@@ -1103,6 +1122,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listUnreadStepsStmt:            q.listUnreadStepsStmt,
 		listUnreadStepsOfOtherRunsStmt: q.listUnreadStepsOfOtherRunsStmt,
 		listUnsettledCallsStmt:         q.listUnsettledCallsStmt,
+		listWaitingProgramStepsStmt:    q.listWaitingProgramStepsStmt,
 		listWaitingRunsStmt:            q.listWaitingRunsStmt,
 		markStepsInDoubtStmt:           q.markStepsInDoubtStmt,
 		narrowGateScopesStmt:           q.narrowGateScopesStmt,

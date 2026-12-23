@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
 ### Fixed
+- **Undo the steps after N first** in the fork dialog, and `undo_after` of `POST /v1/runs/{id}/fork`, no longer arm the fork while a later write waits for a decision and its agent is there, or is in doubt with an open gate: an approval ran that write beside the fork. The answer is `409 undo_not_ended`, which names the step to decide on. A call of an agent that stopped does not hold up the fork, and does not run any more when the agent comes back. The dialog also lists only writes that ran under "already happened"
+- When a run of a Python program ends, the requests of its tools that still wait for a decision leave **Approvals**. Before, they stayed there, and an approval did nothing
 - A run with a request that waits for a decision shows **Waiting** and not **Running**, and `GET /v1/runs?status=waiting_gate` finds it. Before, no run ever had this status (#589)
 - `continua mcp wrap` that is killed after Continua has the result of a write, and before the agent has the answer, no longer makes the write run twice: the shim says when the agent has the answer (`answer_follows` of `:complete`), and until then an equal write of the next MCP session of the agent gets the recorded result (#903)
 - The same for a call that waited for a decision: when a user supplied the result of a write in doubt, and the MCP session of the call ended before the agent had it, the next equal write of the agent gets that result and does not run (#903)
