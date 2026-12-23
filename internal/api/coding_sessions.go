@@ -206,7 +206,21 @@ func (s *Server) ListCodingExtensions(w http.ResponseWriter, r *http.Request, pa
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		extensions, sessions, err := db.Extensions(r.Context(), &filter)
-		return CodingExtensionList{Extensions: mapAll(extensions, codingExtension), SessionCount: sessions}, err
+		if err != nil {
+			return nil, err
+		}
+		// A server of another project than the chosen ones is still no server of a provider.
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return nil, err
+		}
+		mapped, originOf := mapAll(extensions, codingExtension), answers.ServerOrigins(scope)
+		for i := range extensions {
+			if extensions[i].Kind == agentlog.MCPServer {
+				mapped[i].Origin = present(CodingExtensionOrigin(originOf(extensions[i].Name)))
+			}
+		}
+		return CodingExtensionList{Extensions: mapped, SessionCount: sessions}, nil
 	})
 }
 

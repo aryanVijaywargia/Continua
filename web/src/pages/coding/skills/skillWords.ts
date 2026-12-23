@@ -5,7 +5,11 @@ import type { Mark } from '../simple';
 import { plural, sentenceParts } from '../words';
 import { answerOf, isOutdated, type SkillResult } from './testWords';
 
-type Kind = CodingSkillFact['kind'];
+/** A description behind a comment is there, so it is no missing one. The server says it in words. */
+type Kind = CodingSkillFact['kind'] | 'behind_comment';
+
+const kindOfFact = ({ kind, says }: CodingSkillFact): Kind =>
+  kind === 'no_description' && says.startsWith('It has a description') ? 'behind_comment' : kind;
 
 type Part = 'repair' | 'can_go';
 
@@ -22,6 +26,9 @@ interface Words {
   /** What the agent is asked to do. */
   ask: string;
 }
+
+const DESCRIBE =
+  'Read the file and write a `description` at its very start, before any comment: one sentence that says when to use it. If it has one further down, move that up. Show me the sentences before you save them.';
 
 /** What needs the person, the worst first. */
 const TO_DO: ReadonlyArray<[Kind, Words]> = [
@@ -66,7 +73,18 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
       title: (what) => `${what} have no description`,
       why: 'It has no description, so your agent can’t tell when to use it.',
       whyAll: 'Your agent can’t tell when to use them.',
-      ask: 'Read the file and write a `description` at its very start, before any comment: one sentence that says when to use it. If it has one further down, move that up. Show me the sentences before you save them.',
+      ask: DESCRIBE,
+    },
+  ],
+  [
+    'behind_comment',
+    {
+      mark: 'repair',
+      part: 'repair',
+      title: (what) => `Your agent can’t see the description of ${what}`,
+      why: 'A comment stands before its description, so your agent does not see it.',
+      whyAll: 'A comment stands before it.',
+      ask: DESCRIBE,
     },
   ],
   [
@@ -134,19 +152,18 @@ export interface SkillTask {
 }
 
 /** The fault of one skill in a short sentence, with the command or the file. */
-export function whyOf({ kind, says }: CodingSkillFact): string {
+export function whyOf(fact: CodingSkillFact): string {
+  const { says } = fact;
+  const kind = kindOfFact(fact);
   const name = sentenceParts(says).find(({ isCommand }) => isCommand)?.text;
   if (kind === 'command_fails' && name) return `It says to run \`${name}\`, which failed.`;
   if (kind === 'gone' && name) return `It points to \`${name}\`, which is not there.`;
-  if (kind === 'no_description' && says.startsWith('It has a description')) {
-    return 'A comment stands before its description, so your agent does not see it.';
-  }
   return WORDS.get(kind)?.why ?? says;
 }
 
 /** All that has to be repaired in a skill. */
 export const faultsOf = ({ facts }: CodingSkillAdvice) =>
-  facts.filter(({ kind }) => WORDS.get(kind)?.part === 'repair');
+  facts.filter((fact) => WORDS.get(kindOfFact(fact))?.part === 'repair');
 
 /** The text for the agent. A repair is about all faults of the skills, and not only the first. */
 export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): string {
@@ -155,10 +172,10 @@ export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): st
   const about = skills.map((skill) => {
     const { files, name } = skill;
     const faults = isRepair ? faultsOf(skill) : [];
-    for (const fault of faults) asks.add(WORDS.get(fault.kind)?.ask);
+    for (const fault of faults) asks.add(WORDS.get(kindOfFact(fault))?.ask);
     const says = faults
       // The task says it already for all of them.
-      .filter((fault) => fault.kind !== kind || kind === 'command_fails' || kind === 'gone')
+      .filter((fault) => kindOfFact(fault) !== kind || kind === 'command_fails' || kind === 'gone')
       .map((fault) => fault.says);
     return {
       name: `${name}${files.length > 0 ? ` (${files.join(', ')})` : ''}`,
@@ -182,7 +199,7 @@ export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): st
 /** What decides about a skill, or nothing when there is nothing to do. The worst of several tests counts. */
 function kindOf({ facts, group }: CodingSkillAdvice): Kind | undefined {
   if (group !== 'fix' && group !== 'try_without') return undefined;
-  const [{ kind }] = facts;
+  const kind = kindOfFact(facts[0]);
   const has = (other: Kind) => facts.some((fact) => fact.kind === other);
   // A test says more than how often a skill was opened.
   if (kind === 'unused' && has('test_helps')) return undefined;
@@ -192,7 +209,7 @@ function kindOf({ facts, group }: CodingSkillAdvice): Kind | undefined {
 /** Why one skill is on the list, and if there is more. */
 function whyOne(kind: Kind, skill: CodingSkillAdvice): string {
   const more = faultsOf(skill).length - 1;
-  const why = whyOf(skill.facts.find((fact) => fact.kind === kind) ?? skill.facts[0]);
+  const why = whyOf(skill.facts.find((fact) => kindOfFact(fact) === kind) ?? skill.facts[0]);
   return more > 0 ? `${why} It has ${plural(more, 'more fault')}.` : why;
 }
 
@@ -227,6 +244,7 @@ const STATES: Record<Kind, string> = {
   command_fails: 'Needs a repair',
   only_name: 'Needs a repair',
   no_description: 'Needs a repair',
+  behind_comment: 'Needs a repair',
   unused: 'Never used',
   not_tested: 'Not tested',
   user_starts: 'You start it',

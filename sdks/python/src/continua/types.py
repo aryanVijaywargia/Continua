@@ -4165,6 +4165,24 @@ class CodingUsesAt(BaseModel):
     uses: int
 
 
+class Origin(Enum):
+    """
+    Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as
+    for a server that the user removed.
+
+    - `user`: it is in the user's own setup, for all projects
+    - `project`: it is in the setup of a project
+    - `plugin`: it came with a plugin
+    - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+
+    """
+
+    user = "user"
+    project = "project"
+    plugin = "plugin"
+    provider = "provider"
+
+
 class CodingExtensionUse(BaseModel):
     agent: CodingAgentId
     model: str | None = None
@@ -5388,6 +5406,10 @@ class CodingExtension(BaseModel):
     tools: list[CodingFacetValue] | None = Field(
         None,
         description="For an MCP server, the tools that were called, the most used first",
+    )
+    origin: Origin | None = Field(
+        None,
+        description="Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as\nfor a server that the user removed.\n\n- `user`: it is in the user's own setup, for all projects\n- `project`: it is in the setup of a project\n- `plugin`: it came with a plugin\n- `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings\n",
     )
 
 

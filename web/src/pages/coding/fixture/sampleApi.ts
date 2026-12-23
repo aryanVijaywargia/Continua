@@ -58,7 +58,7 @@ import { SampleSetup } from './cleanUp';
 import { SampleRepairs } from './repairs';
 import { sampleEffects } from './effects';
 import { fullClaims, fullExtensions, fullSkills } from './fullSetup';
-import { moreServers, moreSkills } from './moreSkills';
+import { moreServers, moreSkills, SERVER_ORIGINS } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
 import { sampleMissed, sampleSkills } from './skills';
@@ -821,6 +821,9 @@ class SampleApi implements CodingApi {
     if (this.manySkills) extensions.push(...moreSkills(query.from), ...moreServers(query.from));
     if (this.fullSetup) extensions.push(...fullExtensions());
     extensions.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
+    for (const one of extensions) {
+      if (one.kind === 'mcp_server') one.origin = SERVER_ORIGINS[one.name];
+    }
     return { extensions, session_count: sessions.length };
   }
 

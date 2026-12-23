@@ -316,9 +316,23 @@ export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(i
 
 const CONNECTOR = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/;
 
-/** The histories have only the id of a connector of claude.ai, which nobody can read. */
-export const serverName = (name: string) =>
-  CONNECTOR.test(name) ? `claude.ai connector ${name.slice(0, 8)}…` : name;
+/** What the agent puts before a name, and the word for it: "Gmail (claude.ai)". */
+const PREFIXES: ReadonlyArray<[prefix: string, from: string]> = [
+  ['claude_ai_', 'claude.ai'],
+  ['codex_apps__', 'ChatGPT'],
+  ['plugin_', 'plugin'],
+];
+
+/** The histories have only the id of some connectors of claude.ai, which nobody can read. */
+export function serverName(name: string): string {
+  if (CONNECTOR.test(name)) return `claude.ai connector ${name.slice(0, 8)}…`;
+  for (const [prefix, from] of PREFIXES) {
+    if (name.startsWith(prefix)) {
+      return `${name.slice(prefix.length).replace(/_/g, ' ')} (${from})`;
+    }
+  }
+  return name;
+}
 
 /** "list_events of tracker" for mcp__tracker__list_events. Other names stay as they are. */
 export function toolName(name: string): string {

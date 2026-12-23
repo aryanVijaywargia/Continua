@@ -426,8 +426,18 @@ describe('Home', () => {
     api.getOverview = never;
     open('/agents', api);
     const next = await screen.findByRole('region', { name: 'Do next' });
-    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(5);
+    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
     expect(screen.queryByText(/sessions had a problem/)).not.toBeInTheDocument();
+  });
+
+  it('has the line of the weeks, the hours and the last problems behind one click', async () => {
+    keepView({ advanced: false });
+    const { user } = open('/agents');
+    await screen.findByRole('group', { name: 'Sessions over time' });
+    expect(screen.queryByText('When your agents worked')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Show more/ }));
+    expect(await screen.findByText('When your agents worked')).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Sessions that need a look' })).toBeVisible();
   });
 
   it('shows the frame before anything is known', () => {
@@ -522,7 +532,7 @@ describe('Home', () => {
     expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
     expect(screen.getByText('Updating')).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(5);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
     expect(screen.queryByText('Updating')).not.toBeInTheDocument();
     const asked = listClaims.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -540,7 +550,7 @@ describe('Home', () => {
     const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(5);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
     await later(1000);
     const asked = getOverview.mock.calls.length;
     const askedClaims = listClaims.mock.calls.length;
@@ -1072,6 +1082,14 @@ describe('the projects in the side menu', () => {
     expect(screen.getByRole('main')).toHaveFocus();
     expect(await trigger()).toHaveAccessibleName('Projects: 2 projects');
     expect(await screen.findByText('15 sessions')).toBeInTheDocument();
+    // One press goes back.
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
+    picker = await openPicker(user);
+    await user.click(picker.getByRole('button', { name: 'quill-parser' }));
+    expect(router.state.location.pathname).toBe(PATHS.sessions);
+    await act(() => router.navigate(-1));
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
   });
 
   it('keeps the order while the page is open, and puts a new project last', async () => {
@@ -1166,15 +1184,67 @@ describe('the projects in the side menu', () => {
     expect(line('ferry-maps')).not.toHaveAttribute('aria-description');
   });
 
-  it('says when a project was used that nobody used for 30 days', async () => {
+  it('has the projects that nobody used for 30 days behind one line', async () => {
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
     const api = changedApi(({ repository, sessions }) => {
-      if (repository.name === 'ferry-maps') sessions[0].last_activity_at = old;
+      if (['harbor-api', 'ferry-maps'].includes(repository.name)) {
+        sessions[0].last_activity_at = old;
+      }
     });
     const { user } = open('/agents', api);
     const picker = await openPicker(user);
-    expect(picker.getByRole('button', { name: 'ferry-maps' })).toHaveTextContent(/used .+ ago/);
-    expect(picker.getByRole('button', { name: 'harbor-api' })).not.toHaveTextContent('used');
+    const line = (name: string) => picker.queryByRole('button', { name });
+    expect(line('ferry-maps')).toBeNull();
+    await user.type(picker.getByRole('searchbox'), 'ferry');
+    expect(line('ferry-maps')).toHaveTextContent(/used .+ ago/);
+    await user.clear(picker.getByRole('searchbox'));
+    await user.click(picker.getByRole('button', { name: 'Show 2 not used for 30 days' }));
+    expect(line('harbor-api')).toBeInTheDocument();
+    // A chosen one stays in view, also when the list opens again.
+    await user.click(picker.getByRole('button', { name: 'Also show ferry-maps' }));
+    await user.click(picker.getByRole('button', { name: 'Hide 2 not used for 30 days' }));
+    expect(line('harbor-api')).toBeNull();
+    expect(line('ferry-maps')).toBeInTheDocument();
+    expect(picker.getByRole('button', { name: 'Show 1 not used for 30 days' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    const again = await openPicker(user);
+    expect(again.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+    expect(again.queryByRole('button', { name: 'harbor-api' })).toBeNull();
+    // The keys still work when nothing is left to fold.
+    await user.click(again.getByRole('button', { name: 'Show 1 not used for 30 days' }));
+    await user.click(again.getByRole('button', { name: 'Pin harbor-api' }));
+    await user.click(again.getByRole('button', { name: 'Hide 1 not used for 30 days' }));
+    expect(again.queryByRole('button', { name: /not used for/ })).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('keeps a folded project in its place when it is used while the list is open', async () => {
+    let last = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    const api = changedApi(({ repository, sessions }) => {
+      if (repository.name === 'ferry-maps') sessions[0].last_activity_at = last;
+    });
+    const { client, user } = open('/agents', api);
+    const picker = await openPicker(user);
+    await user.click(picker.getByRole('button', { name: 'Show 1 not used for 30 days' }));
+    const line = picker.getByRole('button', { name: 'ferry-maps' });
+    line.focus();
+    last = new Date().toISOString();
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    await waitFor(() => expect(line).not.toHaveTextContent('used'));
+    expect(line).toHaveFocus();
+  });
+
+  it('has no fold when nobody used any project for 30 days', async () => {
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    const api = changedApi(({ sessions }) => (sessions[0].last_activity_at = old));
+    const { user } = open('/agents', api);
+    const picker = await openPicker(user);
+    expect(picker.getAllByRole('button', { name: /^Pin / })).toHaveLength(5);
+    await user.click(picker.getByRole('button', { name: 'harbor-api' }));
+    const again = await openPicker(user);
+    expect(again.getAllByRole('button', { name: /^Pin / })).toHaveLength(5);
+    expect(again.queryByRole('button', { name: /not used for/ })).toBeNull();
   });
 
   it('adds a new project to the open list, below the others', async () => {
@@ -2819,13 +2889,15 @@ describe('the other pages', () => {
     const listTools = api.listTools.bind(api);
     const fail = vi.spyOn(api, 'listTools').mockRejectedValueOnce(new Error('Broken'));
     const { router, user } = open(PATHS.tools, api);
-    expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: /again/i }));
     expect(fail).toHaveBeenCalledTimes(2);
     const { built_in, commands } = await listTools({});
-    const tools = await screen.findByRole('table', { name: 'Built-in tools' });
+    await user.click(await screen.findByRole('button', { name: /^Built-in tools/ }));
+    const tools = screen.getByRole('table', { name: 'Built-in tools' });
     expect(within(tools).getAllByRole('rowheader')[0]).toHaveTextContent(built_in[0].name);
-    const list = within(screen.getByRole('region', { name: 'Commands that fail most' }));
+    await user.click(screen.getByRole('button', { name: /^Commands that fail most/ }));
+    const list = within(screen.getByRole('list', { name: 'Commands that fail most' }));
     const [first] = list.getAllByRole('link');
     expect(first).toHaveTextContent(`${commands[0].name}${commands[0].failed} of`);
     await user.click(first);
@@ -3233,13 +3305,85 @@ describe('the other pages', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('no-such-skill');
   });
 
-  it('counts the calls to each tool of a server', async () => {
+  it('groups the servers by who added them, and has the rest of each behind its name', async () => {
+    keepView({ advanced: false });
     const { user } = open(PATHS.tools);
-    const servers = await screen.findByRole('table', { name: 'MCP servers' });
-    await user.click(within(servers).getByRole('link', { name: 'tracker' }));
-    expect(screen.getByRole('region', { name: 'The server tracker' })).toHaveTextContent(
-      /Loaded in \d+ sessions/
+    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    expect(own.getByRole('link', { name: 'calendar' })).toBeInTheDocument();
+    const provider = within(screen.getByRole('region', { name: /^From your provider/ }));
+    expect(provider.getByRole('link', { name: 'browser' })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await user.click(own.getByRole('link', { name: 'tracker' }));
+    const server = await screen.findByRole('region', { name: 'The server tracker' });
+    expect(server).toHaveTextContent(/Used in \d+ of \d+ sessions/);
+    expect(server).toHaveTextContent('It is in the setup of a project.');
+  });
+
+  it('calls no server unused before all sessions are read', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { getCleanUp } = api;
+    const { client } = open(PATHS.tools, api);
+    expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Choose which to switch off' })).toBeInTheDocument();
+    api.getCleanUp = async (query) => ({
+      ...(await getCleanUp.call(api, query)),
+      items: [],
+      reading: true,
+    });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText(/can’t say yet which ones/)).toBeInTheDocument();
+    expect(screen.queryByText(/never used$/)).not.toBeInTheDocument();
+  });
+
+  it('names no server that is switched off already, and counts a plugin with its server', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { items } = await api.getCleanUp({});
+    const calendar = items.find(({ name }) => name === 'calendar')!;
+    const { listExtensions } = api;
+    api.listExtensions = async (query) => {
+      const list = await listExtensions.call(api, query);
+      const row = list.extensions.find(({ name }) => name === 'calendar')!;
+      const plugin = { ...row, name: 'plugin_my_kit_boards', origin: 'plugin' as const };
+      return { ...list, extensions: [...list.extensions, plugin] };
+    };
+    await api.changeSetup({ action: 'switch_off', ids: [calendar.id] });
+    const { getCleanUp } = api;
+    const { client } = open(PATHS.tools, api);
+    expect(await screen.findByText(/^No fault found/)).toBeInTheDocument();
+    api.getCleanUp = async (query) => ({
+      ...(await getCleanUp.call(api, query)),
+      items: [{ ...calendar, id: 'setup-kit', kind: 'plugin', name: 'my.kit@shop' }],
+    });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent(
+      'my kit boards (plugin)'
     );
+  });
+
+  it('says of no server that it has no fault when that is not known', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    api.listClaims = async () => Promise.reject(new Error('Broken'));
+    api.getCleanUp = async () => Promise.reject(new Error('Broken'));
+    open(`${PATHS.tools}?server=gone`, api);
+    expect(await screen.findByText('Could not look for servers that fail.')).toBeInTheDocument();
+    expect(screen.getByText('Could not look for servers that are never used.')).toBeInTheDocument();
+    expect(screen.getByText(/^\d MCP servers$/)).toBeInTheDocument();
+    expect(screen.getByText(/^gone is in no session/)).toBeInTheDocument();
+  });
+
+  it('shows one server on a page of its own without room beside the list', async () => {
+    setMatchMediaMatches(false);
+    const { user } = open(PATHS.tools);
+    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    await user.click(own.getByRole('link', { name: 'tracker' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'tracker' })).toHaveFocus();
+    await user.click(screen.getByRole('link', { name: 'All servers' }));
+    const again = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    expect(again.getByRole('link', { name: 'tracker' })).toHaveFocus();
   });
 
   it('marks a server that fails often, and links to the proof', async () => {
@@ -3262,12 +3406,13 @@ describe('the other pages', () => {
     open(`${PATHS.tools}?server=tracker`, api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
-    expect(server).toHaveTextContent(`Over all time in ${claim.repository!.name}`);
+    expect(server).toHaveTextContent(`In ${claim.repository!.name}: 4 of 9`);
     expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
       'href',
       sessionPath('one')
     );
-    expect(screen.getByRole('rowheader', { name: /^tracker Fails often/ })).toBeInTheDocument();
+    expect(screen.getByText(/^1 server fails often, and 1 was never used/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent('tracker');
   });
 
   it('has the command for each agent, and says that Continua does not ask again', async () => {

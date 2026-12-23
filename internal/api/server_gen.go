@@ -289,6 +289,14 @@ const (
 	CodingExtensionKindSkill     CodingExtensionKind = "skill"
 )
 
+// Defines values for CodingExtensionOrigin.
+const (
+	CodingExtensionOriginPlugin   CodingExtensionOrigin = "plugin"
+	CodingExtensionOriginProject  CodingExtensionOrigin = "project"
+	CodingExtensionOriginProvider CodingExtensionOrigin = "provider"
+	CodingExtensionOriginUser     CodingExtensionOrigin = "user"
+)
+
 // Defines values for CodingFactShown.
 const (
 	CodingFactShownFailed  CodingFactShown = "failed"
@@ -2498,6 +2506,15 @@ type CodingExtension struct {
 	ListedSessions int    `json:"listed_sessions"`
 	Name           string `json:"name"`
 
+	// Origin Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as
+	// for a server that the user removed.
+	//
+	// - `user`: it is in the user's own setup, for all projects
+	// - `project`: it is in the setup of a project
+	// - `plugin`: it came with a plugin
+	// - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+	Origin *CodingExtensionOrigin `json:"origin,omitempty"`
+
 	// Tools For an MCP server, the tools that were called, the most used first
 	Tools        *[]CodingFacetValue  `json:"tools,omitempty"`
 	UsedBy       []CodingExtensionUse `json:"used_by"`
@@ -2513,6 +2530,15 @@ type CodingExtension struct {
 
 // CodingExtensionKind defines model for CodingExtension.Kind.
 type CodingExtensionKind string
+
+// CodingExtensionOrigin Who added an MCP server. Absent for a skill, and when neither the name nor the setup says it, such as
+// for a server that the user removed.
+//
+// - `user`: it is in the user's own setup, for all projects
+// - `project`: it is in the setup of a project
+// - `plugin`: it came with a plugin
+// - `provider`: a connector of the user's Claude or ChatGPT account, or a server that the app brings
+type CodingExtensionOrigin string
 
 // CodingExtensionList defines model for CodingExtensionList.
 type CodingExtensionList struct {
