@@ -368,23 +368,24 @@ func (g *group) failingCommands(failures []Finding) (habits []Habit) {
 func mostlyAllowed(tried, refused []*run) bool {
 	newest := slices.Clone(refused)
 	slices.SortStableFunc(newest, func(a, b *run) int { return b.at.Compare(a.at) })
-	for i := range newest {
-		if cameBack(newest[:i+1]) {
-			newest = newest[:i+1]
-			break
-		}
+	count, days, sessions := 0, map[string]bool{}, map[*Session]bool{}
+	for count < len(newest) && (len(days) < findingDays || len(sessions) < findingSessions) {
+		r := newest[count]
+		days[r.at.Local().Format(time.DateOnly)], sessions[r.session] = true, true
+		count++
 	}
-	first, ran := newest[len(newest)-1].at, 0
+	first, ran := newest[count-1].at, 0
 	for _, r := range tried {
 		if (r.mark == agentlog.OK || r.mark == agentlog.Failed) && r.at.After(first) {
 			ran++
 		}
 	}
-	return ran > len(newest)
+	return ran > count
 }
 
 // refusedCommands finds the commands that the user, a rule or a hook refused again and again: what a
-// hook says, for the rest each program of which most is refused, and of the others the same line.
+// hook says, and for the rest each program. Of a program that mostly runs, it is about the one line
+// that was refused most often. That has the id of the program, so an answer of the user stays.
 func (g *group) refusedCommands() (habits []Habit) {
 	refused, tried := map[string]bool{}, map[string][]*run{}
 	for _, lane := range g.lanes {
@@ -393,67 +394,68 @@ func (g *group) refusedCommands() (habits []Habit) {
 				continue
 			}
 			tried[r.what()] = append(tried[r.what()], r)
-			if wasRefused(r) {
+			if r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked {
 				refused[r.what()] = true
 			}
 		}
 	}
 	habits, explained := g.hookRules(tried)
-	notExplained := func(r *run) bool { return wasRefused(r) && !explained[r] }
 	for _, what := range sortedKeys(refused) {
 		uses := tried[what]
-		cases := pick(uses, notExplained)
+		cases := slices.DeleteFunc(slices.Clone(uses), func(r *run) bool {
+			return explained[r] || r.mark != agentlog.Denied && r.mark != agentlog.HookBlocked
+		})
 		if !cameBack(cases) {
 			continue
 		}
+		h := g.habit(HabitRefused, what, cases)
+		h.measured = h.Decision.measure(cases, sessionsOf(uses))
+		h.Name = g.does(cases)
 		isHabit := !mostlyAllowed(uses, cases)
-		if h := g.refusedHabit(what, g.does(cases), cases, uses); h.keep(isHabit) {
-			habits = append(habits, h)
+		if !isHabit {
+			if line := lineRefused(uses, cases); line != "" {
+				other := func(r *run) bool { return lineOf(r) != line }
+				uses, isHabit = slices.DeleteFunc(slices.Clone(uses), other), true
+				h.setCases(slices.DeleteFunc(cases, other))
+				h.Name = oneLine(line)
+			}
 		}
-		if isHabit {
+		if !h.keep(isHabit) {
 			continue
 		}
-		lines := map[string][]*run{}
-		for _, r := range uses {
-			lines[lineOf(r)] = append(lines[lineOf(r)], r)
-		}
-		for _, line := range sortedKeys(lines) {
-			uses := lines[line]
-			cases := pick(uses, notExplained)
-			if line == "" || !cameBack(cases) {
-				continue
-			}
-			if h := g.refusedHabit("line\x00"+line, oneLine(line), cases, uses); h.keep(!mostlyAllowed(uses, cases)) {
-				habits = append(habits, h)
-			}
-		}
+		h.OfTimes, h.OfSessions = len(uses), len(sessionsOf(uses))
+		h.Last = g.lastRefused(&h)
+		h.StillTrue = g.truth(h.cases, uses)
+		g.setHook(&h)
+		habits = append(habits, h)
 	}
 	return habits
 }
 
-// refusedHabit is the one about the refused ones of these uses of a program or of a line.
-func (g *group) refusedHabit(key, name string, cases, uses []*run) Habit {
-	h := g.habit(HabitRefused, key, cases)
-	h.Name, h.OfTimes, h.OfSessions = name, len(uses), len(sessionsOf(uses))
-	h.Last = g.lastRefused(&h)
-	h.StillTrue = g.truth(cases, uses)
-	g.setHook(&h)
-	h.measured = h.Decision.measure(cases, sessionsOf(uses))
-	return h
-}
-
-func wasRefused(r *run) bool { return r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked }
-
-// lineOf is the line of a command without the folder in which it ran.
-func lineOf(r *run) string { return strings.TrimSpace(withoutFolder(r.text)) }
-
-func pick(runs []*run, want func(*run) bool) (picked []*run) {
-	for _, r := range runs {
-		if want(r) {
-			picked = append(picked, r)
+// lineRefused is the line that was refused again and again and does not mostly run, or "". Of several,
+// it is the one with the most refusals. A script of several lines has no name to show, so it is none.
+func lineRefused(uses, cases []*run) (found string) {
+	refused, tried := map[string][]*run{}, map[string][]*run{}
+	for _, r := range cases {
+		refused[lineOf(r)] = append(refused[lineOf(r)], r)
+	}
+	for _, r := range uses {
+		if line := lineOf(r); refused[line] != nil {
+			tried[line] = append(tried[line], r)
 		}
 	}
-	return picked
+	for _, line := range sortedKeys(refused) {
+		if line != "" && !strings.Contains(line, "\n") && len(refused[line]) > len(refused[found]) &&
+			cameBack(refused[line]) && !mostlyAllowed(tried[line], refused[line]) {
+			found = line
+		}
+	}
+	return found
+}
+
+// lineOf is the line of a command without the folder in which it ran.
+func lineOf(r *run) string {
+	return strings.TrimSpace(withoutFolder(strings.ReplaceAll(r.text, "\\\n", " ")))
 }
 
 // does is what() of these commands, with more words when all of them had the same ones.

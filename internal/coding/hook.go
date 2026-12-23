@@ -27,51 +27,12 @@ func (db *DB) readHooks(ctx context.Context, g *group) error {
 			if err != nil {
 				return err
 			}
-			if block := blockOf(output.Text, r.text); block.says != "" {
+			if block := blockOf(output.Text); block.says != "" {
 				g.hooks[r] = block
 			}
 		}
 	}
-	joinRules(g.hooks)
 	return nil
-}
-
-// joinRules gives all blocks of one rule the name that the oldest of them has. A hook can name a file
-// that stands in another form in one command than in the next one, add something at the end that
-// changes each time, or get another path, and it is still the same rule.
-func joinRules(hooks map[*run]hookBlock) {
-	runs := make([]*run, 0, len(hooks))
-	for r := range hooks {
-		runs = append(runs, r)
-	}
-	slices.SortFunc(runs, func(a, b *run) int {
-		return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.source, b.source), cmp.Compare(a.ref.Seq, b.ref.Seq))
-	})
-	// With each key, the block that is the oldest one known to be of the same rule.
-	rules, oldest := map[string]int{}, make([]int, len(runs))
-	root := func(i int) int {
-		for oldest[i] != i {
-			i = oldest[i]
-		}
-		return i
-	}
-	for i, r := range runs {
-		oldest[i] = i
-		for _, key := range hooks[r].sameAs {
-			at, ok := rules[key]
-			if !ok {
-				rules[key] = i
-				continue
-			}
-			a, b := root(at), root(i)
-			oldest[max(a, b)] = min(a, b)
-		}
-	}
-	for i, r := range runs {
-		block := hooks[r]
-		block.rule = hooks[runs[root(i)]].rule
-		hooks[r] = block
-	}
 }
 
 // hookRules finds what a hook says again and again, about whatever programs. The hook has one rule
@@ -169,10 +130,9 @@ func withoutFolder(line string) string {
 // hookBlock is what a hook said when it blocked a command.
 type hookBlock struct {
 	says string
-	// rule is the hook with what it said, and equal for two commands that it names in the same sentence.
+	// rule is equal for two messages that differ only in paths and numbers. No other block
+	// counts for it, so that the id of a habit stays when blocks come or go.
 	rule string
-	// sameAs has what two blocks of one rule can have in common: one of them is enough.
-	sameAs []string
 }
 
 const (
@@ -188,7 +148,7 @@ const (
 const saysNothing = "No stderr output"
 
 // blockOf takes what a hook said about a command out of the text that the agent makes of it.
-func blockOf(output, command string) hookBlock {
+func blockOf(output string) hookBlock {
 	hook, says := "", strings.TrimSpace(output)
 	if _, rest, ok := strings.Cut(says, "hook error: "); ok && strings.HasPrefix(says, "PreToolUse:") { // Claude Code.
 		says = rest
@@ -198,30 +158,20 @@ func blockOf(output, command string) hookBlock {
 	} else if _, rest, ok := strings.Cut(says, "blocked by PreToolUse hook: "); ok { // Codex adds the command.
 		says, _, _ = strings.Cut(rest, ". Command: ")
 	}
-	words := strings.Fields(says)
-	says = strings.Join(words, " ")
+	says = strings.Join(strings.Fields(says), " ")
 	if says == "" || says == saysNothing {
 		return hookBlock{}
 	}
-	const around = "\"'`.,:;()"
-	named := map[string]bool{}
-	if args := strings.Fields(command); len(args) > 1 {
-		for _, arg := range args[1:] {
-			named[strings.Trim(arg, around)] = true
-		}
+	words := strings.Fields(shorten(says, maxShown))
+	if len(words) >= ownWords {
+		hook = ""
 	}
 	for i, word := range words {
-		if word = strings.Trim(word, around); word != "" && named[word] {
-			words[i] = "<argument>"
+		if strings.Contains(word, "/") {
+			words[i] = "<path>"
 		}
 	}
-	masked := strings.Join(words, " ")
-	who := hook
-	if len(words) >= ownWords {
-		who = ""
-	}
-	return hookBlock{
-		says: shorten(says, maxTitle), rule: hook + "\x00" + masked,
-		sameAs: []string{who + "\x00" + shorten(masked, maxShown), who + "\x00" + shorten(says, maxShown)},
-	}
+	return hookBlock{says: shorten(says, maxTitle), rule: hook + "\x00" + digits.ReplaceAllString(strings.Join(words, " "), "0")}
 }
+
+var digits = regexp.MustCompile(`\d+`)
