@@ -164,11 +164,20 @@ func TestReadSkills_SaysNothingWhenItIsNotSure(t *testing.T) {
 	assert.Equal(t, len(tests), found)
 }
 
-// A text without any end of a sentence, such as a table of numbers, takes no longer than others.
+// A text without any end of a sentence, such as a table of numbers, takes no longer than others: eight times the
+// lines take about eight times as long, and not 64 times.
 func TestPartsOf_LongParagraph(t *testing.T) {
-	text := strings.Repeat("    x = call(a, b) `make it`\n", 1<<15)
-	start := time.Now()
-	codes, _ := partsOf(text)
-	assert.Len(t, codes, 1<<15)
-	assert.Less(t, time.Since(start), 20*time.Second)
+	fastest := func(lines int) time.Duration {
+		text, best := strings.Repeat("    x = call(a, b) `make it`\n", lines), time.Hour
+		for range 3 {
+			start := time.Now()
+			codes, _ := partsOf(text)
+			best = min(best, time.Since(start))
+			require.Len(t, codes, lines)
+		}
+		return best
+	}
+	short, long := fastest(1<<9), fastest(1<<12)
+	assert.Less(t, long, 30*short)
+	t.Logf("%s and %s", short, long)
 }
