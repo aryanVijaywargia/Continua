@@ -311,7 +311,9 @@ continua run --name nightly -- python agent.py
 ```
 
 - **The command does not change.** It keeps the terminal, its input and output, its signals,
-  job control (Ctrl-Z and `fg`) and its exit code.
+  job control (Ctrl-Z and `fg`) and its exit code. One case is different: a command that stops
+  in the first moment after `fg` can go on at once, because `continua run` passes the continue
+  signal of `fg` on to it. Stop it again then.
 - **The run ends with the command.** It is `completed` after the exit code 0, `cancelled` after
   a signal such as Ctrl-C, and `failed` after any other end. When Continua restarts at that
   moment, `continua run` waits up to 5 seconds for it. A run stays open when Continua is gone
