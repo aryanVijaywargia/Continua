@@ -20,8 +20,9 @@ import (
 const (
 	// comparedFor is how long before and after a change the sessions are compared.
 	comparedFor = 60 * 24 * time.Hour
-	// Changes that came close together are judged as one when they took no longer than togetherFor. In made-up
-	// histories without any effect, longer ones got a wrong answer up to three times as often as a single change.
+	// Changes that came close together are one for no longer than togetherFor, and so are edits of the
+	// instructions. In made-up histories without any effect, longer ones got a wrong answer up to three times as
+	// often as a single change, and nobody recognizes what changed in half a year.
 	togetherFor = 7 * 24 * time.Hour
 	// A list of extensions can show with so much delay what the user said about one, or before it.
 	saidWithin = 7 * 24 * time.Hour
@@ -115,8 +116,6 @@ type Change struct {
 	// Unseen is true for a crowded change when the reason is that the text of sessions close to it is hidden
 	// or deleted: nobody knows if one of them changed the instructions. It can be during the change too.
 	Unseen bool
-	// TooLong is true when Together took so long that other work is a reason too. Then nothing has a trend.
-	TooLong bool
 	// Problems is the part of the sessions with a problem, Cost what one request took in dollars, and
 	// Setup how many tokens the agent read before it began.
 	Problems, Cost, Setup Compared
@@ -416,8 +415,7 @@ func (c *Change) compare(sessions []*Session, changes []*Change, unseen map[agen
 		return float64(s.row.CostNanos) / 1e9 / float64(max(1, s.Requests)), s.row.CostNanos > 0 && s.row.UnpricedAnswers == 0 && s.Requests > 0
 	})
 	c.Setup = valuesIn(projects, func(s *Session) (float64, bool) { return float64(s.row.SetupTokens), s.row.SetupTokens > 0 })
-	c.TooLong = len(c.Together) > 0 && c.At.Sub(c.From) > togetherFor
-	if c.Crowded || c.TooLong {
+	if c.Crowded {
 		for _, number := range []*Compared{&c.Problems, &c.Cost, &c.Setup} {
 			number.Trend, number.Gradual = TrendUnknown, false
 		}
@@ -1103,7 +1101,7 @@ func (f *changeFinder) instructions(ctx context.Context) error {
 				continue // Nobody reads it there.
 			}
 			c := last[in]
-			if c == nil || at.Sub(c.At) > sameWork {
+			if c == nil || at.Sub(c.At) > sameWork || at.Sub(c.From) > togetherFor {
 				c = &Change{Kind: ChangeInstructions, Agent: agent, From: at}
 				if !everywhere {
 					projects[c] = []Repository{s.Repository}

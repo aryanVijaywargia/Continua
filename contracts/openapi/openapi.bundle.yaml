@@ -5274,7 +5274,8 @@ paths:
         change is on neither side.
 
         Changes with fewer than 10 sessions between them are one entry of the kind `several`, because
-        nobody can say what each one did. It gets no verdict when they took longer than 7 days.
+        nobody can say what each one did. An entry takes 7 days at most, and a change that would make it
+        longer is in another one.
 
         A difference counts only when it came with the change, and not when it can be one that grew
         little by little. For every number but `its_problem`, only the sessions between the change
