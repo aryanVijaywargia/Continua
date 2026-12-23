@@ -368,6 +368,12 @@ func (c *client) tellRead(ctx context.Context, st *step, clientCallID string) er
 	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Error: &text, Undelivered: &undelivered})
 }
 
+// delivered says that the agent has the end of a call, which continua has already.
+func (c *client) delivered(ctx context.Context, st *step, clientCallID string) error {
+	undelivered := false
+	return c.complete(ctx, st, &contract.CallCompleteRequest{ClientCallId: clientCallID, Undelivered: &undelivered})
+}
+
 // withdraw says that the agent did not get the answer to the begin of a call, which the shim
 // does not know, or waits no longer for the decision on its gate, and that the call did not go
 // upstream. Continua gives back or abandons what it answered, and gives no answer to a begin of

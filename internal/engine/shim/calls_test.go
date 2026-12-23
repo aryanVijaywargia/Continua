@@ -57,6 +57,43 @@ func TestACallIsJournaled(t *testing.T) {
 	assert.Equal(t, "/v1/runs/"+f.run.String()+"/calls/1:complete", f.sent("complete")[0].path)
 }
 
+// The shim can die between the record of a write and its answer. So the record says that the answer
+// follows, and the shim says it again once the agent has the answer (#903).
+func TestContinuaLearnsThatTheAgentHasAnAnswer(t *testing.T) {
+	t.Parallel()
+	for _, effect := range []contract.StepEffect{contract.StepEffectWrite, contract.StepEffectRead} {
+		t.Run(string(effect), func(t *testing.T) {
+			t.Parallel()
+			f, server := newFakeContinua(t), newDoneServer(t)
+			f.answer = func(op string, n int, w http.ResponseWriter) bool {
+				if op != "begin" {
+					return false
+				}
+				_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":%d,"action":"execute","effect":%q}`, f.run, n, effect)
+				return true
+			}
+			s := startShim(t, f, server.URL)
+			s.call(1)
+			assert.Equal(t, doneLine(1), s.next())
+			writes := effect == contract.StepEffectWrite
+			end := requireSent[completeRequest](t, f, "complete", 1)
+			assert.Equal(t, writes, *end.AnswerFollows)
+			assert.False(t, *end.Undelivered)
+			if writes {
+				// The fake calls an end without a result and an error "cancelled".
+				told := requireSent[completeRequest](t, f, "cancelled", 1)
+				assert.Equal(t, completeRequest{ClientCallId: end.ClientCallId, Undelivered: end.Undelivered}, told)
+				assert.Equal(t, f.sent("complete")[0].path, f.sent("cancelled")[0].path)
+			}
+			s.end()
+			assert.Len(t, f.sent("complete"), 1)
+			if !writes {
+				assert.Empty(t, f.sent("cancelled"))
+			}
+		})
+	}
+}
+
 // Each begin that continua answered counts, also a denied one, but not the begin of a call
 // that the shim abandoned.
 func TestOccurrences(t *testing.T) {

@@ -430,7 +430,7 @@ ON CONFLICT (run_id, seq) DO UPDATE SET client_call_id = excluded.client_call_id
 DELETE FROM engine_unread_answers WHERE run_id = ? AND seq = ? AND client_call_id = ?;
 
 -- name: ListUnreadSteps :many
--- The steps whose recorded result a call of the pass got, when its agent may not have it yet.
+-- The steps whose result a call of the pass got, when its agent may not have it yet.
 SELECT engine_steps.* FROM engine_unread_answers
 JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
@@ -438,7 +438,7 @@ WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id =
 ORDER BY engine_steps.seq;
 
 -- name: ListUnreadStepsOfOtherRuns :many
--- ListUnreadSteps in the other runs. The table has few rows: one for each recorded
+-- ListUnreadSteps in the other runs. The table has few rows: one for each
 -- result that is on its way to an agent. The CROSS JOIN makes SQLite start with it.
 SELECT engine_steps.* FROM engine_unread_answers
 CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq

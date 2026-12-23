@@ -405,6 +405,93 @@ func TestAnUnreadResultHoldsUpTheOtherSession(t *testing.T) {
 	}
 }
 
+// The shim of a write ends after continua has the end of the call, and before the agent has it. The
+// agent makes the write again in its next session, and gets that end once (#903).
+func TestAnEndThatTheAgentDidNotGet(t *testing.T) {
+	t.Parallel()
+	yes, no, failed := true, false, "the MCP server answered with an error"
+	result := json.RawMessage(`"ran"`)
+	recorded := calls.Completion{Result: result, Undelivered: &no, AnswerFollows: true}
+	delivered := calls.Completion{Undelivered: &no}
+	for _, tt := range []struct {
+		name string
+		ends []calls.Completion
+		want calls.Action
+	}{
+		{"the session ends without a word", []calls.Completion{recorded}, calls.ActionReplay},
+		{"the record comes twice", []calls.Completion{recorded, recorded}, calls.ActionReplay},
+		{"the write failed", []calls.Completion{{Error: &failed, Undelivered: &no, AnswerFollows: true}}, calls.ActionDeny},
+		{"the agent has it", []calls.Completion{recorded, delivered}, calls.ActionExecute},
+		{"the agent has it, and the record comes late", []calls.Completion{recorded, delivered, recorded}, calls.ActionExecute},
+		{"the agent does not get it", []calls.Completion{recorded, {Result: result, Undelivered: &yes}}, calls.ActionReplay},
+		{"a caller that does not know the field", []calls.Completion{{Result: result, Undelivered: &no}}, calls.ActionExecute},
+	} {
+		check := func(t *testing.T, traceOne, traceTwo *calls.TraceContext) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t, shortGrace)
+				time.Sleep(time.Second)
+				agent := f.agentLife("agent")
+				agent.unfixed = traceTwo != nil
+				one, two := agent.connect(t), agent.connect(t)
+				two.call(`{"other":1}`, traceTwo)
+				call, answer := one.call(`{}`, traceOne)
+				require.Equal(t, calls.ActionExecute, answer.Action)
+				for _, end := range tt.ends {
+					one.end(call, &answer, end)
+				}
+				one.die()
+				time.Sleep(time.Second)
+
+				_, again := two.call(`{}`, traceTwo)
+				require.Equal(t, tt.want, again.Action)
+				if tt.want != calls.ActionExecute {
+					assert.Equal(t, answer.Step.Seq, again.Step.Seq)
+					assert.Equal(t, answer.Step.RunID, again.Step.RunID)
+					_, next := two.call(`{}`, traceTwo)
+					assert.Equal(t, calls.ActionExecute, next.Action, "a write after the answer is new")
+				}
+				synctest.Wait()
+			})
+		}
+		t.Run(tt.name, func(t *testing.T) { check(t, nil, nil) })
+		t.Run(tt.name+", two runs", func(t *testing.T) { check(t, traced(1), traced(2)) })
+	}
+
+	t.Run("a read", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			f := newFixture(t, shortGrace)
+			agent := f.agentLife("agent")
+			one, two := agent.connect(t), agent.connect(t)
+			read := func(c *connection) (*calls.Call, calls.Answer) {
+				call := c.readCall(`{}`)
+				call.PassID = c.pass
+				answer, err := calls.Resolve(context.Background(), f.engine, f.project, call)
+				require.NoError(t, err)
+				return call, answer
+			}
+			call, answer := read(one)
+			one.end(call, &answer, recorded)
+			start := time.Now()
+			_, again := read(two)
+			assert.Equal(t, calls.ActionExecute, again.Action)
+			assert.Zero(t, time.Since(start), "a read waits for nobody")
+			synctest.Wait()
+		})
+	})
+	t.Run("a call that still runs", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, shortGrace)
+		one := f.agentLife("agent").connect(t)
+		call, answer := one.call(`{}`, nil)
+		end := delivered
+		end.ClientCallID = call.ClientCallID
+		_, err := calls.Complete(context.Background(), f.engine, f.project, answer.Step.RunID, answer.Step.Seq, &end)
+		require.ErrorIs(t, err, calls.ErrInvalidCall)
+	})
+}
+
 // The agent cancels a write that runs in one session, and makes it again in the other one. That
 // call waits for the end of the first one, also when the word of the cancel comes a little later
 // than the begin, or when the write just ended (#801).

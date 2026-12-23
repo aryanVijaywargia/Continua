@@ -1539,7 +1539,13 @@ type CallClaimRequest struct {
 
 // CallCompleteRequest defines model for CallCompleteRequest.
 type CallCompleteRequest struct {
-	ClientCallId string `json:"client_call_id"`
+	// AnswerFollows True when the caller gives this end to its agent after the server has it, and then says
+	// `undelivered: false` once more, without an end and without this field. Until then the server treats the end
+	// of a write as an outcome that the agent may not have (see `undelivered`): when the
+	// session of the call ends without that word, the next equal write of the agent gets the
+	// outcome and does not run. Send the end again with this field when its answer is lost.
+	AnswerFollows *bool  `json:"answer_follows,omitempty"`
+	ClientCallId  string `json:"client_call_id"`
 
 	// Error A transport or protocol error, when there is no result
 	Error *string `json:"error,omitempty"`
@@ -1565,7 +1571,8 @@ type CallCompleteRequest struct {
 	// ended.
 	//
 	// With neither `result` nor `error`, `true` says that the agent does not get the end
-	// of a call that still runs, or the outcome that the server has already.
+	// of a call that still runs, or the outcome that the server has already, and `false` that
+	// the agent has the outcome.
 	//
 	// A shim also sends `false` for a write that answered `replay`, or `deny` with
 	// `recorded`, once the agent has that outcome. Until the server knows whether the

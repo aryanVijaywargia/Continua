@@ -1906,7 +1906,7 @@ type ListUnreadStepsParams struct {
 	PassID *string
 }
 
-// The steps whose recorded result a call of the pass got, when its agent may not have it yet.
+// The steps whose result a call of the pass got, when its agent may not have it yet.
 func (q *Queries) ListUnreadSteps(ctx context.Context, arg ListUnreadStepsParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listUnreadStepsStmt, listUnreadSteps, arg.RunID, arg.PassID)
 	if err != nil {
@@ -1984,7 +1984,7 @@ type ListUnreadStepsOfOtherRunsParams struct {
 	PassID *string
 }
 
-// ListUnreadSteps in the other runs. The table has few rows: one for each recorded
+// ListUnreadSteps in the other runs. The table has few rows: one for each
 // result that is on its way to an agent. The CROSS JOIN makes SQLite start with it.
 func (q *Queries) ListUnreadStepsOfOtherRuns(ctx context.Context, arg ListUnreadStepsOfOtherRunsParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listUnreadStepsOfOtherRunsStmt, listUnreadStepsOfOtherRuns, arg.RunID, arg.PassID)

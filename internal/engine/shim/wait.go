@@ -123,7 +123,7 @@ func (a *beginAnswer) edited() bool { return a.ArgsEdited != nil && *a.ArgsEdite
 // of an equal call before this one, with other values of the arguments that the policy ignores. A call
 // with the same ones goes upstream as the bytes that came.
 func (c *call) takeEdits(answer *beginAnswer) {
-	c.edited = answer.edited()
+	c.edited, c.writes = answer.edited(), answer.Effect == contract.StepEffectWrite
 	args := answer.EffectiveArgs
 	if args == nil || sameJSON(args, c.request.Args.(json.RawMessage)) {
 		return

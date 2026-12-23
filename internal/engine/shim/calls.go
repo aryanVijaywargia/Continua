@@ -57,6 +57,9 @@ type call struct {
 	sent, cancelled bool
 	// edited is true when a person edited the arguments of the call (takeEdits).
 	edited bool
+	// writes is true when continua takes the call for a write. It needs to know then when the agent has
+	// the answer (settle).
+	writes bool
 	// held is true while the call waits for the decision on a gate (awaitGate).
 	held bool
 	// delivered is true once an outcome that continua has goes to the agent.
@@ -980,7 +983,8 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 	end.ClientCallId = c.request.ClientCallId
 	return func(ctx context.Context, undelivered bool) error {
 		end := *end // two attempts can be on their way
-		end.Undelivered = &undelivered
+		follows := c.writes && !undelivered
+		end.Undelivered, end.AnswerFollows = &undelivered, &follows
 		err := s.client.complete(ctx, st, &end)
 		var answered *apiError
 		if errors.As(err, &answered) && answered.status == http.StatusRequestEntityTooLarge {
@@ -998,11 +1002,17 @@ func (s *shim) completion(c *call, st *step, end *contract.CallCompleteRequest) 
 // answer or lost it, since a lost answer is recorded again. When the agent cancelled the call,
 // also while continua got its end, or after the denial of an equal call that came before this
 // end (awaitEqual), the next one gets this end from continua: it waits until continua has it.
+//
+// The shim can be killed between the record and the answer. So the record of a write says that the
+// answer follows, and another one that the agent has it (delivered). Without that, continua gives the end
+// to the next equal write of the agent, which has another session then (#903).
 func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool) error, answer []byte) {
 	release := s.passes.hold(c.key)
 	c.ends(answer, fromServer)
 	repeated := c.wasRepeated()
+	st, _ := c.state()
 	s.records.add()
+	answered := make(chan struct{})
 	go func() {
 		defer s.records.done()
 		ctx, cancel := context.WithTimeout(s.ctx, answerWait)
@@ -1021,8 +1031,12 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 			release()
 		} else {
 			s.agent.answer(answer, func(lost bool) {
-				if lost && !undelivered {
+				switch {
+				case undelivered:
+				case lost:
 					s.lost(c, record)
+				default:
+					close(answered)
 				}
 				release()
 			})
@@ -1036,6 +1050,15 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 		c.recorded = recorded
 		c.mu.Unlock()
 		close(c.settled)
+		if !recorded || undelivered || !c.writes {
+			return
+		}
+		select {
+		case <-answered:
+			told := func(ctx context.Context) error { return s.client.delivered(ctx, st, c.request.ClientCallId) }
+			_ = s.persist("that the agent got a result of "+s.cfg.Server, told, told(s.ctx))
+		case <-s.ctx.Done():
+		}
 	}()
 }
 

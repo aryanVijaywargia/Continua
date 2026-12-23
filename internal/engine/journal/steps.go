@@ -741,7 +741,7 @@ func (t *Tx) DenyCall(ctx context.Context, st *Step, clientCallID, passID string
 	return t.DropUnreadAnswer(ctx, st, clientCallID)
 }
 
-// KeepUnreadAnswer records that the call got the recorded outcome of the step, and that nobody
+// KeepUnreadAnswer records that the call got the outcome of the step, and that nobody
 // knows yet whether its agent did.
 func (t *Tx) KeepUnreadAnswer(ctx context.Context, st *Step, clientCallID string) error {
 	err := t.q.UpsertUnreadAnswer(ctx, enginesqlite.UpsertUnreadAnswerParams{

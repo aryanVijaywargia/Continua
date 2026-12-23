@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
 ### Fixed
+- `continua mcp wrap` that is killed after Continua has the result of a write, and before the agent has the answer, no longer makes the write run twice: the shim says when the agent has the answer (`answer_follows` of `:complete`), and until then an equal write of the next MCP session of the agent gets the recorded result (#903)
 - **Redact secrets and PII** also finds a secret in a YAML block, in a URL-encoded query, after a flag such as `--password` or `mysql -p`, in `curl -u user:password`, and in a header or variable that is stored as a name and a value or as a pair, in JSON, Python and YAML. Go and JavaScript code such as `APIKey: key` stays (#670)
 - With **Redact secrets and PII** on, the search in payload text makes its index again after an update that finds more secrets. Before, a search could still match a secret that the older version did not find.
 - `continua run` keeps the exit code of the command when a Ctrl+C comes just as the command ends. Before, a Ctrl+C in the last moment ended `continua run` by the signal.

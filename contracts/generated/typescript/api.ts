@@ -4968,7 +4968,8 @@ export interface components {
              *     ended.
              *
              *     With neither `result` nor `error`, `true` says that the agent does not get the end
-             *     of a call that still runs, or the outcome that the server has already.
+             *     of a call that still runs, or the outcome that the server has already, and `false` that
+             *     the agent has the outcome.
              *
              *     A shim also sends `false` for a write that answered `replay`, or `deny` with
              *     `recorded`, once the agent has that outcome. Until the server knows whether the
@@ -4978,6 +4979,16 @@ export interface components {
              *     write gets the outcome.
              *      */
             undelivered?: boolean;
+            /**
+             * @description True when the caller gives this end to its agent after the server has it, and then says
+             *     `undelivered: false` once more, without an end and without this field. Until then the server treats the end
+             *     of a write as an outcome that the agent may not have (see `undelivered`): when the
+             *     session of the call ends without that word, the next equal write of the agent gets the
+             *     outcome and does not run. Send the end again with this field when its answer is lost.
+             *
+             * @default false
+             */
+            answer_follows: boolean;
         };
         CallAbandonRequest: {
             client_call_id: string;
