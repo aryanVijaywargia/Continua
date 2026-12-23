@@ -565,6 +565,14 @@ func TestReader_SkillsByTheirFolder(t *testing.T) {
 			[]string{user(0, "go"), runs(1, readsTwo), runs(2, "for (const f of ['README.md']) text(await tools.exec_command({cmd: `cat ${f}`}))"), commandItem(3, "e1", "cat /s/skills/pdf/SKILL.md", 0)},
 			nil, []string{"notes", "also pdf"},
 		},
+		"read just before the program's own line": {
+			[]string{user(0, "go"), runs(2, readsTwo), startedItem(2, 2, "e1", "cat /s/skills/pdf/SKILL.md", 0, -5*time.Millisecond)},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read by a command that is known in part": {
+			[]string{user(0, "go"), runs(1, "const p = '/s/skills/notes/SKILL.md'; const q = await pick(); text(await tools.exec_command({cmd: `cat ${p} ${q}`}))"), commandItem(1, "e1", "cat /s/skills/notes/SKILL.md /s/skills/pdf/SKILL.md", 0)},
+			nil, []string{"notes", "also pdf"},
+		},
 		"read by a program with one call": {
 			[]string{user(0, "go"), runs(1, "const p = '/s/skills/pdf/SKILL.md'; text(await tools.exec_command({cmd: `cat ${p}`}))"), commandItem(1, "e1", "cat /s/skills/pdf/SKILL.md", 0), returns(2, 1, scriptOutput("completed", "x"))},
 			nil, []string{"pdf"},
@@ -643,9 +651,13 @@ func commandItem(n int, id, command string, code int) string {
 	return itemOf(n, fmt.Sprintf(`"type":"CommandExecution","id":%q,"command":["bash","-lc",%q],"exit_code":%d,"aggregated_output":"x"`, id, command, code))
 }
 
-// startedItem is a commandItem with the minute in which the command started.
-func startedItem(from, to int, id, command string, code int) string {
-	started := time.Date(2026, 3, 14, 9, from, 0, 0, time.UTC).UnixMilli()
+// startedItem is a commandItem with the minute in which the command started, and what is added.
+func startedItem(from, to int, id, command string, code int, added ...time.Duration) string {
+	start := time.Date(2026, 3, 14, 9, from, 0, 0, time.UTC)
+	for _, more := range added {
+		start = start.Add(more)
+	}
+	started := start.UnixMilli()
 	return strings.Replace(commandItem(to, id, command, code), `{"type":"item_completed"`, fmt.Sprintf(`{"type":"item_completed","started_at_ms":%d`, started), 1)
 }
 

@@ -82,10 +82,10 @@ type bound struct {
 	from int
 }
 
-// declaration is `const pattern = value`. Its names are known until the end of its block.
+// declaration is `const pattern = value`. Its names are known in its block.
 type declaration struct {
 	pattern, value span
-	until          int
+	since, until   int
 }
 
 // block is the body of a loop or a function, and the names that it gets.
@@ -236,7 +236,7 @@ func (e *evaluator) declare(at int) {
 			return
 		}
 		d := declaration{pattern: pattern, value: span{rest + 1, endOfStatement(e.code, rest+1)}}
-		d.until = closingAfter(e.code, d.value.end)
+		d.since, d.until = opening(e.code, pattern.start), closingAfter(e.code, d.value.end)
 		names := scope{}
 		e.bind(pattern, value{}, names, 0, 0)
 		for name := range names {
@@ -330,16 +330,16 @@ func closingAfter(code string, from int) int {
 	return len(code)
 }
 
-// opening returns the place of the bracket that the one at this place ends, or 0.
-func opening(code string, end int) int {
+// opening returns the place of the last bracket before this place that has no end there, or 0.
+func opening(code string, at int) int {
 	depth := 0
-	for i := end; i > 0; i-- {
+	for i := at - 1; i > 0; i-- {
 		switch code[i] {
 		case '}', ')', ']':
 			depth++
 		case '{', '(', '[':
 			depth--
-			if depth == 0 {
+			if depth < 0 {
 				return i
 			}
 		}
@@ -588,6 +588,14 @@ func (e *evaluator) value(s span, in scope, depth int) value {
 		s = e.trim(span{s.start + len("await"), s.end})
 		code = e.code[s.start:s.end]
 	}
+	for _, or := range []byte("|?") { // `a || b` and `a ?? b`
+		if parts := e.split(s, or); len(parts) > 2 && parts[1].start == parts[1].end {
+			if v := e.value(parts[0], in, depth+1); v.isKnown() {
+				return v
+			}
+			return e.value(span{parts[2].start, s.end}, in, depth+1)
+		}
+	}
 	if parts := e.split(s, '+'); len(parts) > 1 {
 		return e.sum(parts, in, depth)
 	}
@@ -633,13 +641,14 @@ func (e *evaluator) value(s span, in scope, depth int) value {
 }
 
 func (e *evaluator) sum(parts []span, in scope, depth int) value {
-	values, isNumber := make([]value, len(parts)), true
+	values, isNumber, total := make([]value, len(parts)), true, 0
 	for i, part := range parts {
 		values[i] = e.value(part, in, depth+1)
-		isNumber = isNumber && values[i].isNumber
+		n, _ := strconv.Atoi(values[i].text)
+		isNumber, total = isNumber && values[i].isNumber, total+n
 	}
 	if isNumber {
-		return value{}
+		return numberValue(total)
 	}
 	return e.join(values, "")
 }
@@ -682,12 +691,8 @@ func (e *evaluator) result(called, args span, in scope, depth int) value {
 	shift := called.end - len(endOf(code))
 	receiver, method := e.trim(span{called.start, shift + m[0]}), e.code[shift+m[2]:shift+m[3]]
 	switch object := e.code[receiver.start:receiver.end]; {
-	case object == "JSON" && method == "stringify", object == "path" && method == "normalize":
-		v := (value{list: e.values(args, in, depth)}).at(0)
-		if method == "normalize" {
-			return v
-		}
-		return e.quote(v)
+	case object == "JSON" && method == "stringify":
+		return e.quote((value{list: e.values(args, in, depth)}).at(0))
 	case object == "Object":
 		return entriesOf((value{list: e.values(args, in, depth)}).at(0), method)
 	}
@@ -698,9 +703,17 @@ func (e *evaluator) result(called, args span, in scope, depth int) value {
 	case "entries", "values", "keys":
 		return entriesOf(of, method)
 	case "filter":
-		if arg := e.trim(args); e.code[arg.start:arg.end] == "Boolean" {
-			return of
+		return of // As if all were taken: no skill that was read may count as unused.
+	case "slice":
+		part := value{list: e.values(args, in, depth)}
+		from, _ := strconv.Atoi(part.at(0).text)
+		to, err := strconv.Atoi(part.at(1).text)
+		if err != nil {
+			to = len(of.list)
 		}
+		from = min(from, len(of.list))
+		of.list = of.list[from:min(max(from, to), len(of.list))]
+		return of
 	case "join":
 		if separator := (value{list: e.values(args, in, depth)}).at(0); of.isList && separator.isText {
 			return e.join(of.list, separator.text)
@@ -804,18 +817,27 @@ func (e *evaluator) call(by span, args []value, in scope, depth int) value {
 // the last one around this place. A name that gets another value later is not known.
 func (e *evaluator) named(name string, at int, in scope, depth int) value {
 	given, isGiven := in[name]
-	for _, d := range slices.Backward(e.declared[name]) {
-		if d.value.end > at || d.until <= at || isGiven && d.pattern.start < given.from {
-			continue
+	// The last one before this place counts. A function can also use a name that comes after it.
+	var before, after []declaration
+	for _, d := range e.declared[name] {
+		switch {
+		case at < d.since || at >= d.until || isGiven && d.pattern.start < given.from:
+		case d.value.end <= at:
+			before = append([]declaration{d}, before...)
+		case d.pattern.start > at && !isGiven:
+			after = append(after, d)
 		}
-		if len(e.places(e.assigned, `(?:^|[;{})\n])\s*`, name, `\s*(?:[-+*/|&?]{0,2}=)[^=>]`)) > 0 {
-			return value{}
-		}
-		names := scope{}
-		e.bind(d.pattern, e.value(d.value, in, depth+1), names, d.value.end, depth+1)
-		return names[name].value
 	}
-	return given.value
+	found := append(before, after...)
+	if len(found) == 0 {
+		return given.value
+	}
+	if len(e.places(e.assigned, `(?:^|[;{})\n])\s*`, name, `\s*(?:[-+*/|&?]{0,2}=)[^=>]`)) > 0 {
+		return value{}
+	}
+	d, names := found[0], scope{}
+	e.bind(d.pattern, e.value(d.value, in, depth+1), names, d.value.end, depth+1)
+	return names[name].value
 }
 
 func (e *evaluator) objectOf(s span, in scope, depth int) value {

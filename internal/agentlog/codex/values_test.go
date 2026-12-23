@@ -57,6 +57,12 @@ func TestCommandsOf(t *testing.T) {
 		"other options":               {"const base = {max_output_tokens: 9}; text(await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md', ...base}))", []string{"a"}},
 		"a list that is not known":    {"for (const x of ALL_TOOLS) text(await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md'}))", []string{"a"}},
 		"a list of lists":             {"const s = [['a'], ['b']].flatMap(x => x); for (const n of s) text(await tools.exec_command({cmd: `cat /s/skills/${n}/SKILL.md`}))", []string{"a", "b"}},
+		"groups":                      {list + "for (let i = 0; i < files.length; i += 2) { await Promise.all(files.slice(i, i + 2).map(f => tools.exec_command({cmd: `cat ${f}`}))) }", []string{"a", "b", "b"}},
+		"the first of a list":         {list + "for (const f of files.slice(0, 1)) text(await tools.exec_command({cmd: `cat ${f}`}))", []string{"a"}},
+		"a filter with a function":    {list + "for (const f of files.filter(f => f.endsWith('SKILL.md'))) text(await tools.exec_command({cmd: `cat ${f}`}))", []string{"a", "b"}},
+		"a folder or another":         {"const run = (cmd, workdir) => tools.exec_command({cmd, workdir: workdir ?? '/w'}); await run('cat SKILL.md', '/s/skills/a'); await run('cat /s/skills/b/SKILL.md')", []string{"a", "b"}},
+		"a name after its function":   {"const read = n => tools.exec_command({cmd: `cat ${root}/${n}/SKILL.md`}); const root = '/s/skills'; text(await read('a'))", []string{"a"}},
+		"a comment in a template":     {"const names = ['a', 'b']; const cmd = `${names.map(n => {\n // the skill's file\n return `cat /s/skills/${n}/SKILL.md`;\n}).join(' && ')}`; text(await tools.exec_command({cmd}))", []string{"a", "b"}},
 		"a main function":             {"async function main() { text(await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md'})) }\nawait main()", []string{"a"}},
 		"no semicolons":               {"const files = [\n  '/s/skills/a/SKILL.md',\n  '/s/skills/b/SKILL.md',\n]\nconst out = await Promise.all(\n  files\n    .map(async (f) => {\n      const r = await tools.exec_command({ cmd: `cat ${f}` })\n      return r.output\n    })\n)\ntext(out)", []string{"a", "b"}},
 		"a name in another block":     {"const p = '/s/skills/a/SKILL.md'; function g() { const p = '/s/skills/b/SKILL.md'; return p }\ntext(await tools.exec_command({cmd: `cat ${p}`}))", []string{"a"}},
@@ -97,6 +103,7 @@ func TestCommandsOf_StopsInALargeProgram(t *testing.T) {
 		"const f = p => f(p) + tools.exec_command({cmd: p}); f('SKILL.md')",
 		"/* SKILL.md */" + strings.Repeat("for (const a of [1,2,3,4]) {", 1500) + "tools.exec_command({cmd: a})",
 		"/* SKILL.md */ tools.exec_command({cmd: " + strings.Repeat("`${", 9000) + "a",
+		"/* SKILL.md */" + strings.Repeat("`${", 15) + strings.Repeat("(/[", 21000) + strings.Repeat("}`", 15),
 		"/* SKILL.md */" + strings.Repeat("const a = (", 400) + strings.Repeat("\n", 58000),
 		"/* SKILL.md */ const f = p => tools.exec_command({cmd: p});" + strings.Repeat("f(\n", 70) + strings.Repeat("\n", 60000),
 		"/* SKILL.md */ const a=[" + strings.Repeat("1,", 30000) + "1];" + strings.Repeat("tools.exec_command({cmd: a[0]});", 64),
@@ -113,6 +120,21 @@ func TestCommandsOf_StopsInALargeProgram(t *testing.T) {
 		start := time.Now()
 		assert.LessOrEqual(t, len(commandsOf(source)), maxCommands)
 		assert.Less(t, time.Since(start), 5*time.Second, source[:60]) // It is well below 1 s without -race.
+	}
+}
+
+func TestParseProgram_StopsInALargeProgram(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{
+		"`${" + strings.Repeat("(/[", 300_000),
+		strings.Repeat("(/[", 300_000),
+		"text(`${" + strings.Repeat("a / b; ", 150_000) + "}`)",
+		"text(`${" + strings.Repeat("/*", 500_000) + "}`)",
+		strings.Repeat("`${a}`;", 150_000),
+	} {
+		start := time.Now()
+		parseProgram(source)
+		assert.Less(t, time.Since(start), 10*time.Second, source[:20]) // It is well below 2 s without -race.
 	}
 }
 

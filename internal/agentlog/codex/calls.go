@@ -132,13 +132,15 @@ func (r *reader) notCounted(skills []string, i *itemStep) []string {
 	message := ""
 	for _, program := range slices.Backward(r.state.Read) {
 		s := r.Step(program.ID)
-		if s == nil || i.start.Before(s.Start) {
+		if s == nil || i.start.Before(s.Start.Add(-time.Second)) {
 			continue
 		}
 		if message != "" && s.Message != message {
 			break
 		}
-		message = s.Message
+		if !i.start.Before(s.Start) { // Else an earlier one can have run it.
+			message = s.Message
+		}
 		skills = slices.DeleteFunc(skills, func(skill string) bool { return slices.Contains(program.Skills, skill) })
 	}
 	return skills
@@ -678,19 +680,23 @@ func (r *reader) done(i *itemStep) {
 		return
 	}
 	if s.Line == "" && i.line != "" {
+		ofProgram = true // The program computed it.
 		s.Line = i.line
 		r.Text(agentlog.StepTitle, s.Seq, s.Start, i.line)
 	}
 	if s.Line != "" {
 		s.Command = true
-		if skills := r.skillsOf(s.Line, i.folder); s.Skill == "" {
-			if ofProgram {
-				skills = r.notCounted(skills, i)
-			}
-			if len(skills) > 0 {
-				s.Skill = skills[0]
-				r.alsoUsed(skills, s.Start)
-			}
+		skills := r.skillsOf(s.Line, i.folder)
+		if ofProgram {
+			skills = r.notCounted(skills, i)
+		}
+		switch {
+		case len(skills) == 0:
+		case s.Skill == "":
+			s.Skill = skills[0]
+			r.alsoUsed(skills, s.Start)
+		case ofProgram:
+			r.alsoUsed(append([]string{s.Skill}, skills...), s.Start)
 		}
 	}
 	r.end(s, &i.ending)

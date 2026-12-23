@@ -191,7 +191,7 @@ func splitTexts(source string) (code string, texts []text) {
 			}
 			texts = append(texts, t)
 			i = t.end
-		case c == '/' && beforePattern.Match(out[max(0, i-200):i]):
+		case c == '/' && startsPattern(string(out[max(0, i-nearby):i])):
 			end := patternEnd(source, i)
 			blank(i, end)
 			i = end
@@ -202,14 +202,26 @@ func splitTexts(source string) (code string, texts []text) {
 	return string(out), texts
 }
 
-// beforePattern is what comes before a regular expression, and never before a division.
-var beforePattern = regexp.MustCompile(`(^|[(,=:\[!&|?{};+\n]|=>|\b(return|typeof|case|in|of))\s*$`)
+var wordBeforePattern = regexp.MustCompile(`\b(?:return|typeof|case|in|of)$`)
+
+// startsPattern reports whether a slash after this code starts a regular expression. It does
+// not after a value, where it divides.
+func startsPattern(before string) bool {
+	code := strings.TrimRight(before, " \t\r\n\f")
+	if code == "" || strings.Contains(before[len(code):], "\n") || strings.IndexByte("(,=:[!&|?{};+", code[len(code)-1]) >= 0 {
+		return true
+	}
+	return strings.HasSuffix(code, "=>") || wordBeforePattern.MatchString(code[max(0, len(code)-10):])
+}
+
+// maxPattern is how long a regular expression can be.
+const maxPattern = 500
 
 // patternEnd returns the end of the regular expression that starts at the offset, or the one
 // after the offset when its line does not end it.
 func patternEnd(source string, start int) int {
 	inClass := false
-	for i := start + 1; i < len(source) && source[i] != '\n'; i++ {
+	for i := start + 1; i < min(len(source), start+maxPattern) && source[i] != '\n'; i++ {
 		switch source[i] {
 		case '\\':
 			i++
@@ -269,9 +281,15 @@ func partEnd(source string, from, depth int) int {
 	braces := 0
 	for i := from; i < len(source); i++ {
 		switch c := source[i]; {
+		case strings.HasPrefix(source[i:], "//"):
+			line, _, _ := strings.Cut(source[i:], "\n")
+			i += len(line)
+		case strings.HasPrefix(source[i:], "/*"):
+			comment, _, _ := strings.Cut(source[i+2:], "*/")
+			i += len("/*") + len(comment) + 1
 		case c == '"' || c == '\'' || c == '`':
 			i = readNested(source, i, depth).end - 1
-		case c == '/' && beforePattern.MatchString(source[max(from, i-200):i]):
+		case c == '/' && startsPattern(source[max(from, i-nearby):i]):
 			i = patternEnd(source, i) - 1
 		case c == '{':
 			braces++
