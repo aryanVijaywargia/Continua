@@ -22,7 +22,7 @@ const ICONS = 3;
 const LINE = 36;
 const SESSIONS = 118;
 const LEAST = 180;
-const MOST = 340;
+const MOST = 300;
 const SMALL =
   'inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-[919px]:h-10 max-[919px]:w-10';
 
