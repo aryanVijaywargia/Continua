@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronRight, ListFilter, Pin } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CodingLatestSessions } from '../../../api/coding';
@@ -83,16 +83,20 @@ export function ProjectFolders({
   const { projects: chosen } = useCodingView();
   const [folds, setFolds] = useKept('sessionStorage', 'continua_coding_folds', isFolds, NO_FOLDS);
   const [wide, setWide] = useState<readonly string[]>([]);
-  const [showsUnused, setShowsUnused] = useState(false);
   // Only the project that was the first one starts open. The next one does not open by itself.
   const [start] = useState(projects[0].id);
   const latest = useLatestSessions(useAnyProject(), wide.length > 0 ? MANY : FEW);
   const now = new Date(latest.dataUpdatedAt || Date.now());
 
   const listed = projects.filter(({ id }) => chosen.length === 0 || chosen.includes(id));
-  const isAside = ({ id, lastUsed }: Project) =>
-    isUnused(lastUsed) && !pins.includes(id) && !chosen.includes(id);
-  const unused = listed.filter(isAside);
+  const isWanted = ({ id }: Project) => pins.includes(id) || chosen.includes(id);
+  const temporary = listed.filter((project) => project.temporary && !isWanted(project));
+  const unused = listed.filter(
+    (project) => !project.temporary && isUnused(project.lastUsed) && !isWanted(project)
+  );
+  const shown = listed.filter(
+    (project) => !temporary.includes(project) && !unused.includes(project)
+  );
 
   const folder = (project: Project) => {
     const { id } = project;
@@ -128,24 +132,14 @@ export function ProjectFolders({
           retrying={latest.isFetching}
         />
       ) : null}
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {listed.filter((project) => !isAside(project)).map(folder)}
-      </ul>
+      <ul className="m-0 flex list-none flex-col gap-1 p-0">{shown.map(folder)}</ul>
       {unused.length > 0 ? (
-        <>
-          <button
-            type="button"
-            aria-expanded={showsUnused}
-            onClick={() => setShowsUnused(!showsUnused)}
-            className={`mt-1 flex w-full items-center justify-between ${MORE}`}
-          >
-            {unused.length} not used for {UNUSED_DAYS} days
-            <Chevron isOpen={showsUnused} />
-          </button>
-          {showsUnused ? (
-            <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">{unused.map(folder)}</ul>
-          ) : null}
-        </>
+        <Aside label={`${unused.length} not used for ${UNUSED_DAYS} days`}>
+          {unused.map(folder)}
+        </Aside>
+      ) : null}
+      {temporary.length > 0 ? (
+        <Aside label={plural(temporary.length, 'temporary folder')}>{temporary.map(folder)}</Aside>
       ) : null}
     </>
   );
@@ -157,6 +151,25 @@ const Chevron = ({ isOpen }: { isOpen: boolean }) => (
     className={`h-3 w-3 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
   />
 );
+
+/** Projects that few people look for, behind one line. */
+function Aside({ children, label }: { children: ReactNode; label: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen(!isOpen)}
+        className={`mt-1 flex w-full items-center justify-between ${MORE}`}
+      >
+        {label}
+        <Chevron isOpen={isOpen} />
+      </button>
+      {isOpen ? <ul className="m-0 mt-1 flex list-none flex-col gap-1 p-0">{children}</ul> : null}
+    </>
+  );
+}
 
 function Folder({
   isOpen,

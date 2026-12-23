@@ -502,9 +502,10 @@ function Tokens({ session }: { session: CodingSession }) {
 }
 
 function Details({ session }: { session: CodingSession }) {
-  const { agent, branch, repository } = session;
+  const { agent, branch, folder, repository } = session;
+  const path = (folder ?? repository).path;
   const rows: Array<readonly [string, ReactNode]> = [
-    ...(repository.path ? [['Folder', <Path key="folder">{repository.path}</Path>] as const] : []),
+    ...(path ? [['Folder', <Path key="folder">{path}</Path>] as const] : []),
     ...(branch ? [['Branch', <Path key="branch">{branch}</Path>] as const] : []),
     ['Agent', AGENT_NAMES[agent]],
     ['Started', whenText(session.started_at)],

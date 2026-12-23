@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { Check, Folder, Pin, Plus, Search, X } from 'lucide-react';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, isUnused, useProjectLook, type Project } from '../projectLook';
-import { shortAge } from '../words';
+import { plural, shortAge } from '../words';
 
 /** The popover goes up over its button rather than have less room than this. */
 const ROOM = 360;
@@ -55,6 +55,7 @@ export function ProjectPopover({
   const [text, setText] = useState('');
   // A pin or a new session moves no line while the person looks at it.
   const [order] = useState(() => projects.map(({ id }) => id));
+  const [showsTemporary, setShowsTemporary] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const place = usePlaceBelow(anchor);
@@ -68,6 +69,13 @@ export function ProjectPopover({
       [name, hint, path].some((part) => part?.toLowerCase().includes(wanted))
     );
   const hasAll = wanted === '';
+  const isAside = ({ id, temporary }: Project) =>
+    hasAll && temporary && !pins.includes(id) && !chosen.includes(id);
+  const temporary = found.filter(isAside);
+  const shown = [
+    ...found.filter((project) => !isAside(project)),
+    ...(showsTemporary ? temporary : []),
+  ];
   const first = hasAll ? 'all projects' : found[0] && `only ${fullName(found[0])}`;
 
   const pick = (event: MouseEvent, id: string) => (event.shiftKey ? onToggle(id) : onOnly(id));
@@ -144,7 +152,7 @@ export function ProjectPopover({
               </button>
             </li>
           ) : null}
-          {found.map((project) => {
+          {shown.map((project) => {
             const { hint, id, lastUsed, name, path } = project;
             const isOn = chosen.includes(id);
             const addLabel = `${isOn ? 'Leave out' : 'Also show'} ${fullName(project)}`;
@@ -202,6 +210,19 @@ export function ProjectPopover({
               </li>
             );
           })}
+          {temporary.length > 0 ? (
+            <li className={`${ROW} ${FIRST}`}>
+              <button
+                type="button"
+                data-line=""
+                aria-expanded={showsTemporary}
+                onClick={() => setShowsTemporary(!showsTemporary)}
+                className={`${MAIN} !text-fg-3`}
+              >
+                {showsTemporary ? 'Hide' : 'Show'} {plural(temporary.length, 'temporary folder')}
+              </button>
+            </li>
+          ) : null}
           {found.length === 0 ? (
             <li className="px-2 py-1.5 text-xs text-fg-3">No matching projects.</li>
           ) : null}
