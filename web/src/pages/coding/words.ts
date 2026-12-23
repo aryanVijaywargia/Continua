@@ -431,6 +431,12 @@ export function shortAge(time: string, now: Date): string {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+/** The same in words: "just now" or "5d ago". */
+export function ageText(time: string, now: Date): string {
+  const age = shortAge(time, now);
+  return age === 'now' ? 'just now' : `${age} ago`;
+}
+
 /** "Opus 5.6" for claude-opus-5-6. Other names stay as the log has them. */
 export function modelName(model: string | undefined): string {
   if (!model || model === 'unknown') return 'Model not recorded';

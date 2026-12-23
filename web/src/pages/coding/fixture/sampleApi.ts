@@ -359,6 +359,9 @@ class SampleApi implements CodingApi {
     });
     const matching = (left?: keyof CodingSessionsQuery) =>
       all.filter((session) => matches(session, left ? { ...query, [left]: undefined } : query));
+    const ofAnyFact = all.filter((session) =>
+      matches(session, { ...query, fact: undefined, problem: undefined })
+    );
     const value = SORT_VALUES[query.sort ?? 'last_activity'];
     const sessions = matching().sort((a, b) => value(b) - value(a));
     const offset = query.offset ?? 0;
@@ -380,9 +383,10 @@ class SampleApi implements CodingApi {
           }))
         ),
         facts: FACT_KINDS.flatMap((kind): CodingFacetValue[] => {
-          const total = matching('fact').filter((session) => hasFact(session, kind)).length;
+          const total = ofAnyFact.filter((session) => hasFact(session, kind)).length;
           return total > 0 ? [{ value: kind, count: total }] : [];
         }),
+        problems: ofAnyFact.filter((session) => problemOf(session) !== undefined).length,
       },
     };
   }

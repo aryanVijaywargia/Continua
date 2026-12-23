@@ -58,7 +58,7 @@ export function CodingFrame() {
     wasImporting.current = importing;
   }, [importing, refresh]);
   useReloadAfterChanges(status);
-  useTopOfNewPage();
+  useTopOfNewPage(status?.state === 'consent_needed');
 
   if (status?.state === 'ready' || status?.state === 'importing') {
     return (
@@ -134,8 +134,11 @@ function WaitingFrame() {
 const pageKey = (pathname: string) =>
   pathname.startsWith(`${PATHS.skills}/`) ? PATHS.skills : pathname;
 
-/** A link opens a page at its top. Back and Forward keep the place that the browser restores. */
-function useTopOfNewPage() {
+/**
+ * A link opens a page at its top, and so does the answer to the first question. Back and Forward
+ * keep the place that the browser restores.
+ */
+function useTopOfNewPage(isAsking: boolean) {
   const { pathname } = useLocation();
   const type = useNavigationType();
   const shown = useRef(pathname);
@@ -144,6 +147,11 @@ function useTopOfNewPage() {
     shown.current = pathname;
     if (type === 'PUSH') window.scrollTo(0, 0);
   }, [pathname, type]);
+  const wasAsking = useRef(isAsking);
+  useLayoutEffect(() => {
+    if (wasAsking.current && !isAsking) window.scrollTo(0, 0);
+    wasAsking.current = isAsking;
+  }, [isAsking]);
 }
 
 /**

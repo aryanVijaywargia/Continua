@@ -8,6 +8,10 @@ const HEIGHT = 34;
 const AT_THE_SIDE =
   'absolute right-4 w-[42%] min-[1417px]:max-[1799px]:w-[34%] max-[616px]:static max-[616px]:mt-2 max-[616px]:w-full';
 
+// A long value, such as the name of a model, ends before the drawing at the side.
+const BESIDE =
+  'max-w-[calc(58%-20px)] min-[1417px]:max-[1799px]:max-w-[calc(66%-20px)] max-[616px]:max-w-none';
+
 /** A small line over the days of a number. The large chart has its values. */
 export function TrendLine({ color, values }: { color: string; values: readonly number[] }) {
   const { area, line } = linePaths(values, Math.max(...values, 1e-9), WIDTH, HEIGHT);
@@ -79,6 +83,7 @@ export function NumberCard({
   picked?: boolean;
   value: string;
 }) {
+  const besides = children ? BESIDE : '';
   const Tag = onPick ? 'button' : 'div';
   return (
     <Tag
@@ -86,7 +91,10 @@ export function NumberCard({
       className="relative flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel px-4 pb-3 pt-[13px] text-left tabular-nums [button&]:hover:border-line-strong aria-pressed:border-fg-3 aria-pressed:bg-hover max-[616px]:px-3"
     >
       <span className="text-xs font-medium text-fg-2">{name}</span>
-      <span className="mt-0.5 truncate text-[28px] font-semibold leading-9 tracking-[-0.025em] text-fg max-[616px]:text-2xl min-[1417px]:max-[1799px]:text-2xl">
+      <span
+        title={value}
+        className={`mt-0.5 truncate text-[28px] font-semibold leading-9 tracking-[-0.025em] text-fg max-[616px]:text-2xl min-[1417px]:max-[1799px]:text-2xl ${besides}`}
+      >
         {value}
       </span>
       {children}

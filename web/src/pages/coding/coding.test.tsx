@@ -127,10 +127,12 @@ describe('the first visit', () => {
 
     await user.click(screen.getByRole('checkbox', { name: /Codex/ }));
     await user.click(screen.getByRole('checkbox', { name: /Gemini CLI/ }));
+    vi.mocked(window.scrollTo).mockClear();
     await user.click(screen.getByRole('button', { name: 'Read my sessions' }));
 
     expect(await findNumber('Sessions', '28')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Codex/ })).not.toBeInTheDocument();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
   });
 
   it('needs at least one agent', async () => {
@@ -1410,6 +1412,22 @@ describe('the simple view', () => {
 });
 
 describe('the session list', () => {
+  it('counts each choice as if no other one was chosen', async () => {
+    const { user } = open(PATHS.sessions);
+    const choices = within(await screen.findByRole('group', { name: 'Show' }));
+    const named = () =>
+      choices
+        .getAllByRole('button')
+        .slice(1)
+        .map((button) => button.textContent);
+    const problems = await choices.findByRole('button', { name: /^With a problem \d+$/ });
+    const before = named();
+    await user.click(problems);
+    const count = /\d+$/.exec(problems.textContent!)![0];
+    expect(await screen.findByText(`${count} sessions found`)).toBeInTheDocument();
+    expect(named()).toEqual(before);
+  });
+
   it('finds the session with the longest wait', async () => {
     const { router, user } = open(PATHS.sessions);
     await screen.findByText('44 sessions');
@@ -3064,6 +3082,7 @@ describe('the other pages', () => {
     open(`${PATHS.tools}?server=tracker`, api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
+    expect(server).toHaveTextContent(`Over all time in ${claim.repository!.name}`);
     expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
       'href',
       sessionPath('one')

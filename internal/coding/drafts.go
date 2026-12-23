@@ -77,6 +77,17 @@ func (db *DB) Draft(ctx context.Context, id string, kind DraftKind) (*Draft, err
 	if err != nil {
 		return nil, err
 	}
+	// What the user asked for again and again is a task on its own. Another later request, such as "look
+	// again", is none.
+	if newest.request > 1 && (f.Repeated == nil || f.Repeated.Request == "") {
+		first := *newest
+		first.request = 1
+		begin, err := db.promptOf(ctx, &first)
+		if err != nil {
+			return nil, err
+		}
+		prompt = fmt.Sprintf("%s\n\n%s: what was done until here, in place of this line. Then the user asked:\n\n%s", begin, fillIn, prompt)
+	}
 	return &Draft{Kind: kind, Folder: "evals/" + lesson.name, Files: lesson.eval(newest.session, prompt)}, nil
 }
 

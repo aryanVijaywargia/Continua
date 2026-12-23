@@ -3239,11 +3239,15 @@ type CodingSessionLink struct {
 // CodingSessionList defines model for CodingSessionList.
 type CodingSessionList struct {
 	// Facets The values of each filter with their number of sessions. A filter's own values are
-	// counted without that filter, so the other choices stay visible.
+	// counted without that filter, so the other choices stay visible. `fact` and `problem` are
+	// one filter here.
 	Facets struct {
-		Agents       []CodingFacetValue `json:"agents"`
-		Facts        []CodingFacetValue `json:"facts"`
-		Machines     []CodingFacetValue `json:"machines"`
+		Agents   []CodingFacetValue `json:"agents"`
+		Facts    []CodingFacetValue `json:"facts"`
+		Machines []CodingFacetValue `json:"machines"`
+
+		// Problems How many sessions the `problem` filter picks
+		Problems     int                `json:"problems"`
 		Repositories []CodingFacetValue `json:"repositories"`
 	} `json:"facets"`
 	Sessions []CodingSession `json:"sessions"`

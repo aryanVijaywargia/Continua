@@ -320,7 +320,7 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int, not
 		Project: q.project.Name, State: "done", Unread: unread, NotRead: notRead, Sessions: len(activity.Sessions), Total: len(groups), RepeatedWork: repeated,
 		CanAsk: questions(groups), URL: q.agents, Trust: trust,
 		Next: "Tell the user in at most 5 short sentences what you found, with the numbers, and then what they can ask. " +
-			"Change nothing before they agree. Then call coding_checkup with your summary. Continua cannot test skills yet, so do not say that it did.",
+			"Change nothing before they agree. Then call coding_checkup with your summary. This check-up tested no skill, so do not say that it did: " + skillTestTool + " does that.",
 	}
 	isNew := func(group *answers.Claim) bool {
 		one := func(c answers.Claim) bool { return !slices.Contains(before.Claims, c.ID) }

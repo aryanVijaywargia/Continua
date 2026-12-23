@@ -444,10 +444,14 @@ func TestCleanUp_AtTheSameTime(t *testing.T) {
 	stored, err := db.SetupChanges(ctx)
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
-	results, err := ChangeSetup(ctx, db, scope, BringBack, []string{<-changes, "change_99"})
+	change := <-changes
+	results, err := ChangeSetup(ctx, db, scope, BringBack, []string{change, "change_99"})
 	require.NoError(t, err)
 	assert.Empty(t, results[0].Problem)
-	assert.Equal(t, "It is back already. Look again.", results[1].Problem)
+	assert.Equal(t, "Continua knows no such change. Look again.", results[1].Problem)
+	results, err = ChangeSetup(ctx, db, scope, BringBack, []string{change})
+	require.NoError(t, err)
+	assert.Equal(t, "It is back already. Look again.", results[0].Problem)
 	assert.Equal(t, before, s.read(t, ".claude/settings.json"))
 }
 

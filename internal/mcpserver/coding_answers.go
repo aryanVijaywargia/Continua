@@ -581,7 +581,7 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 	if in.Focus == "cost" {
 		result.SpentOn = spentOnOf(o)
 		if o.For.All().Nanos > 0 {
-			result.CostNote = "Estimates at list prices, not what the user paid."
+			result.CostNote = "Estimates at list prices from the tokens in the histories, not what the user paid. An agent can use more tokens than its history has."
 			if o.Total.Spent.Unpriced > 0 {
 				result.CostNote += " Some answers have no known price, so the real amounts are larger."
 			}

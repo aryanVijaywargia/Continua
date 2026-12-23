@@ -398,7 +398,11 @@ func (o *Overview) addLimits(limits *coding.Limits, activity *coding.Activity, n
 	}
 	say(o.Total.WithoutResults > 0, "%s: the agent keeps no results, so a problem in them is not known.", counted(o.Total.WithoutResults, "session"))
 	say(o.WithoutTokens > 0, "%s: the history has no token counts.", counted(o.WithoutTokens, "session"))
-	say(live > 0, "%s: still running, so its numbers can change.", counted(live, "session"))
+	whose := "its"
+	if live > 1 {
+		whose = "their"
+	}
+	say(live > 0, "%s: still running, so %s numbers can change.", counted(live, "session"), whose)
 	say(limits.HideText, "The text is hidden, so nothing is said about commands and requests.")
 	say(!limits.HideText && limits.KeepTextDays > 0 && now.Sub(limits.Oldest) > time.Duration(limits.KeepTextDays)*24*time.Hour,
 		"The text of steps older than %d days is deleted, so what is said about commands and requests is newer than that.", limits.KeepTextDays)

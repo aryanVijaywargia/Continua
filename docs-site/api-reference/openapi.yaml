@@ -11984,12 +11984,14 @@ components:
           type: object
           description: |
             The values of each filter with their number of sessions. A filter's own values are
-            counted without that filter, so the other choices stay visible.
+            counted without that filter, so the other choices stay visible. `fact` and `problem` are
+            one filter here.
           required:
             - agents
             - repositories
             - machines
             - facts
+            - problems
           properties:
             agents:
               type: array
@@ -12007,6 +12009,9 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/CodingFacetValue'
+            problems:
+              type: integer
+              description: How many sessions the `problem` filter picks
     CodingProblemKind:
       type: string
       enum:
