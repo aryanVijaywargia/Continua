@@ -577,6 +577,8 @@ WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
            = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
   AND (engine_steps.status IN ('completed', 'replayed', 'failed')
     OR engine_steps.effect = 'write' AND engine_steps.status IN ('running', 'in_doubt', 'awaiting_gate', 'pending'))
+  AND (engine_steps.status <> 'awaiting_gate' OR (SELECT count(*) FROM engine_gates
+       WHERE engine_gates.id = engine_steps.gate_id AND engine_gates.policy_version IS NOT NULL) = 0)
   AND (SELECT count(*) FROM engine_steps AS consumer
        WHERE consumer.run_id = ?3 AND consumer.source_seq = engine_steps.seq) = 0
   AND (NOT (engine_steps.effect = 'read' AND (engine_steps.is_error = 1 OR engine_steps.status = 'failed'))
@@ -595,8 +597,10 @@ type GetReplayStepLeftParams struct {
 // The first step of the replay set that no step of the replay run consumed (design 3.2). A
 // write of the source without an outcome is left for good: one that runs or is in doubt may
 // have run, and one that waits on a gate or is pending can run once somebody decides. None of
-// them has an outcome to consume. A step that did not run and will not (abandoned, superseded)
-// and a read without an outcome are not left. A compensation is not a call of the agent.
+// them has an outcome to consume. One that waits on a gate of the policy is not left: the replay run
+// has the same policy version, so it asks for that call itself. A step that did not run and will not
+// (abandoned, superseded) and a read without an outcome are not left. A compensation is not a call
+// of the agent.
 //
 // What an SDK tool calls, another tool, an MCP tool or a model, has the step name
 // "<step key of the outer call> > <name>".
