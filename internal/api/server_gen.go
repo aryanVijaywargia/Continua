@@ -2158,11 +2158,14 @@ type Executor struct {
 	// server found the run by the `pid_chain`. An agent does not always give
 	// `CONTINUA_PROJECT` to the MCP servers that it starts. A client that names no project
 	// then sends this one as `X-Continua-Project`, so its calls join the run.
-	RunProject     *string   `json:"run_project,omitempty"`
-	Server         *string   `json:"server,omitempty"`
-	UpstreamArgv   *[]string `json:"upstream_argv,omitempty"`
-	UpstreamSha256 *string   `json:"upstream_sha256,omitempty"`
-	UpstreamUrl    *string   `json:"upstream_url,omitempty"`
+	RunProject   *string   `json:"run_project,omitempty"`
+	Server       *string   `json:"server,omitempty"`
+	UpstreamArgv *[]string `json:"upstream_argv,omitempty"`
+
+	// UpstreamSha256 `hmac:` and the HMAC-SHA-256 of the `upstream_sha256` that the executor sent, with
+	// a key of this server. It is the same for the same upstream.
+	UpstreamSha256 *string `json:"upstream_sha256,omitempty"`
+	UpstreamUrl    *string `json:"upstream_url,omitempty"`
 }
 
 // ExecutorKind defines model for ExecutorKind.
@@ -2217,7 +2220,8 @@ type ExecutorRegisterRequest struct {
 
 	// UpstreamSha256 The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
 	// command with a NUL byte between them, or of its URL. Two executors with the same
-	// hash and `cwd` run the same upstream.
+	// hash and `cwd` run the same upstream. The server stores only an HMAC of it, with a
+	// key that is not in the SQLite file: a command can have a weak secret in it.
 	UpstreamSha256 *string `json:"upstream_sha256,omitempty"`
 
 	// UpstreamUrl The scheme and the host of an HTTP upstream (`continua mcp wrap --url`), for
@@ -2226,16 +2230,22 @@ type ExecutorRegisterRequest struct {
 }
 
 // ExecutorWork One compensation to run upstream. The executor reports its result with
-// completeCall on `run_id` and `seq`, with this `client_call_id`.
+// completeCall on `run_id` and `seq`, with this `client_call_id`, and with
+// `project_id` as the project of that request.
 type ExecutorWork struct {
 	// Args The compensator's arguments (any valid JSON)
-	Args         interface{} `json:"args"`
-	Attempt      int32       `json:"attempt"`
-	ClientCallId string      `json:"client_call_id"`
+	Args interface{} `json:"args"`
+
+	// Attempt How many times the compensation began, since it was queued or retried
+	Attempt      int32  `json:"attempt"`
+	ClientCallId string `json:"client_call_id"`
 
 	// IdempotencyKey `undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`.
-	IdempotencyKey string             `json:"idempotency_key"`
-	RunId          openapi_types.UUID `json:"run_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+
+	// ProjectId The project of the run
+	ProjectId openapi_types.UUID `json:"project_id"`
+	RunId     openapi_types.UUID `json:"run_id"`
 
 	// Seq The compensation step
 	Seq    int64  `json:"seq"`
@@ -4242,7 +4252,8 @@ type UndoPlanItem struct {
 	// ExecutorId The executor that ran the original step
 	ExecutorId *string `json:"executor_id,omitempty"`
 
-	// ExecutorLive For a compensation that did not complete. True when a live executor has the
+	// ExecutorLive For a compensation that did not complete. True when a live executor that asks for
+	// compensations (pollExecutor) has the
 	// `upstream_sha256` and the `cwd` that the run used for the server of the
 	// compensator, or for `sdk` is the program of the run. When false, `cli_command`
 	// runs the compensation, but not one of `sdk`.
@@ -4284,6 +4295,11 @@ type UndoPlanItem struct {
 	// step completes: a later policy does not change it. Present for each `undo_state` but
 	// `none`.
 	UndoSpec *UndoSpec `json:"undo_spec,omitempty"`
+
+	// UpstreamExecutorId With `executor_live`: the executor of the run whose upstream and `cwd` the
+	// compensation needs. Absent when the server does not know the exact upstream, or
+	// when the run used several for the server of the compensator.
+	UpstreamExecutorId *string `json:"upstream_executor_id,omitempty"`
 }
 
 // UndoRequest Give `from_seq` or `seqs`, not both.
@@ -5295,7 +5311,7 @@ type ServerInterface interface {
 	// Register an executor
 	// (POST /v1/executors)
 	RegisterExecutor(w http.ResponseWriter, r *http.Request)
-	// Wait for a compensation to run (not implemented yet)
+	// Wait for a compensation to run
 	// (POST /v1/executors/poll)
 	PollExecutor(w http.ResponseWriter, r *http.Request)
 	// Get an executor
@@ -5772,7 +5788,7 @@ func (_ Unimplemented) RegisterExecutor(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Wait for a compensation to run (not implemented yet)
+// Wait for a compensation to run
 // (POST /v1/executors/poll)
 func (_ Unimplemented) PollExecutor(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

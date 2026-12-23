@@ -83,6 +83,9 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 		case item.State == StateQueued:
 			return nil
 		case item.State == StateFailed, item.State == StateInDoubt && compensation != nil:
+			if err := cancelGate(ctx, tx, compensation); err != nil {
+				return err
+			}
 			return queue(ctx, tx, &item.Step, compensation)
 		}
 		return conflict
@@ -104,7 +107,7 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 		return err
 	}
 	if compensation != nil {
-		if err := endByHand(ctx, tx, compensation, outcome); err != nil {
+		if err := endByHand(ctx, tx, b.runID, compensation, outcome); err != nil {
 			return err
 		}
 	}
@@ -123,7 +126,7 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 
 // endByHand ends a compensation that the user settled. One that waited did not run. One in doubt
 // ran when the user says that the step is undone. One that failed stays failed.
-func endByHand(ctx context.Context, tx *journal.Tx, compensation *journal.Step, outcome Outcome) error {
+func endByHand(ctx context.Context, tx *journal.Tx, runID uuid.UUID, compensation *journal.Step, outcome Outcome) error {
 	now := tx.Now()
 	c := *compensation
 	switch {
@@ -138,6 +141,31 @@ func endByHand(ctx context.Context, tx *journal.Tx, compensation *journal.Step, 
 		return nil
 	}
 	c.EndedAt = &now
-	_, err := tx.UpdateStep(ctx, &c)
+	inDoubt := compensation.Status == journal.StepStatusInDoubt
+	if _, err := tx.UpdateStep(ctx, &c); err != nil || !inDoubt {
+		return err
+	}
+	if err := cancelGate(ctx, tx, &c); err != nil {
+		return err
+	}
+	run, err := tx.Run(ctx, runID)
+	if err != nil {
+		return err
+	}
+	return closeSpan(ctx, tx, &run, &c, journal.SpanPayload{})
+}
+
+// cancelGate cancels the gate of a compensation that is no longer in doubt, when nobody decided it.
+func cancelGate(ctx context.Context, tx *journal.Tx, compensation *journal.Step) error {
+	if compensation.GateID == nil {
+		return nil
+	}
+	gate, err := tx.Gate(ctx, *compensation.GateID)
+	if err != nil || gate.Status != journal.GateStatusPending || gate.Expired(tx.Now()) {
+		return err
+	}
+	_, err = tx.UpdateGate(ctx, gate.ID, journal.GateStatusPending, func(g *journal.Gate) {
+		g.Status = journal.GateStatusCancelled
+	})
 	return err
 }

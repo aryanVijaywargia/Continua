@@ -55,7 +55,8 @@ type Completion struct {
 // another session of the agent waits for the end (cancelled).
 //
 // A write that completes also stores how to undo it, as the policy version of its run says
-// (prepareUndo). What goes wrong there never fails the completion.
+// (prepareUndo). What goes wrong there never fails the completion. The end of a compensation
+// settles the undo of its step instead (plans.Finish).
 //
 // A caller that abandoned the step and then completes it contradicts itself. The step stays
 // abandoned, and Complete logs a warning: the call went upstream, and the journal says that
@@ -101,6 +102,12 @@ func Complete(
 			return err
 		}
 		st = held
+		if st.Kind == journal.StepKindUndo {
+			st, err = plans.Finish(ctx, tx, &run, &held, &plans.End{
+				Output: output, IsError: c.IsError, Error: c.Error, OutcomeUnknown: c.OutcomeUnknown,
+			})
+			return err
+		}
 		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
 		if !open && !hasOutcome(&st) {
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
@@ -147,7 +154,7 @@ func Complete(
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
 			return err
 		}
-		if err := plans.Completed(ctx, tx, &st); err != nil {
+		if err := plans.Ended(ctx, tx, &st); err != nil {
 			return err
 		}
 		if err := settleGate(ctx, tx, &st); err != nil {
@@ -182,6 +189,9 @@ func Abandon(
 			return err
 		}
 		st = held
+		if st.Kind == journal.StepKindUndo {
+			return fmt.Errorf("step %d of run %s is a compensation, which completeCall ends: %w", seq, runID, ErrNotHeld)
+		}
 		switch st.Status {
 		case journal.StepStatusRunning, journal.StepStatusInDoubt:
 		case journal.StepStatusAbandoned:
@@ -223,6 +233,9 @@ func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 		return journal.Step{}, err
 	}
 	if err := settleGate(ctx, tx, &updated); err != nil {
+		return journal.Step{}, err
+	}
+	if err := plans.Ended(ctx, tx, &updated); err != nil {
 		return journal.Step{}, err
 	}
 	message := NotUpstream
@@ -291,6 +304,8 @@ func withdraw(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, st *jour
 		return err
 	}
 	switch {
+	case st.Kind == journal.StepKindUndo:
+		return nil // no pass is owed its outcome
 	case hasOutcome(st):
 		return tx.DenyCall(ctx, st, clientCallID, *st.PassID)
 	case (st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt) && st.Error == nil:

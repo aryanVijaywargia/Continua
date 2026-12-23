@@ -30,6 +30,10 @@
 // the attachment ends while that transaction is open, the marking waits for it and finds
 // the step.
 //
+// Undo (#603). An executor that asks for compensations (Polls) can run the undo of a call. When it
+// is lost while it runs one, the compensation waits for the next executor, or opens a gate
+// (journal.Tx.LoseCompensation).
+//
 // Payload retention. A payload row stays when the runs that used it go, so the owner
 // deletes each one that no run, step or gate references: when the engine starts, and then
 // every 24 hours (#684). A server that never starts the engine deletes nothing.
@@ -122,8 +126,14 @@ type Supervisor struct {
 	groups map[string]string
 	// changed is closed, and replaced, when the liveness of an executor may have changed.
 	changed chan struct{}
-	// gates is closed, and replaced, when a transaction that changed a gate commits.
-	gates chan struct{}
+	// polling has the executors with an attachment that asked for a compensation.
+	polling map[string]bool
+	// gates is closed, and replaced, when a transaction that changed a gate commits, and undo
+	// when one changed the undo of a run.
+	gates, undo chan struct{}
+	// upstreamKey seals the hashes of the upstreams (SealUpstream). It is set once the engine
+	// started.
+	upstreamKey []byte
 }
 
 // New returns the supervisor of the journal in db. It starts nothing. grace is the start
@@ -138,7 +148,9 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 		marking:  make(map[string]int),
 		groups:   make(map[string]string),
 		changed:  make(chan struct{}),
+		polling:  make(map[string]bool),
 		gates:    make(chan struct{}),
+		undo:     make(chan struct{}),
 	}
 	s.stopping, s.stop = context.WithCancel(context.Background())
 	return s
@@ -198,12 +210,19 @@ func (s *Supervisor) start(ctx context.Context) (err error) {
 	return nil
 }
 
-// prepare migrates the engine tables and marks the steps without an executor in_doubt.
+// prepare migrates the engine tables, seals the upstream hashes that an older continua stored, and
+// marks the steps without an executor in_doubt.
 func (s *Supervisor) prepare(ctx context.Context) (marked int64, err error) {
 	if err := s.journal.Migrate(ctx); err != nil {
 		return 0, err
 	}
+	if s.upstreamKey, err = readUpstreamKey(s.db); err != nil {
+		return 0, err
+	}
 	err = s.journal.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) (err error) {
+		if err := tx.SealUpstreams(ctx, s.seal); err != nil {
+			return err
+		}
 		marked, err = tx.MarkInDoubt(ctx, nil)
 		return err
 	})
@@ -250,25 +269,37 @@ func (s *Supervisor) unlockStarting() {
 }
 
 // WithTx runs fn in a write transaction of the journal (journal.Store.WithTx). It starts
-// the engine first, so only the owner writes. When fn changed a gate, it closes the
-// channel of GateChanges once the change commits.
+// the engine first, so only the owner writes. When fn changed a gate or an undo, it closes the
+// channel of GateChanges or UndoChanges once the change commits.
 func (s *Supervisor) WithTx(ctx context.Context, fn func(context.Context, *journal.Tx) error) error {
 	if err := s.Start(ctx); err != nil {
 		return err
 	}
-	var changedGates bool
+	return s.commit(ctx, fn)
+}
+
+// commit is WithTx on an engine that started.
+func (s *Supervisor) commit(ctx context.Context, fn func(context.Context, *journal.Tx) error) error {
+	var changedGates, changedUndo bool
 	err := s.journal.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		err := fn(ctx, tx)
-		changedGates = tx.ChangedGates()
+		changedGates, changedUndo = tx.ChangedGates(), tx.ChangedUndo()
 		return err
 	})
-	if err == nil && changedGates {
-		s.mu.Lock()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if changedGates {
 		close(s.gates)
 		s.gates = make(chan struct{})
-		s.mu.Unlock()
 	}
-	return err
+	if changedUndo {
+		close(s.undo)
+		s.undo = make(chan struct{})
+	}
+	return nil
 }
 
 // GateChanges returns a channel that is closed when the next write transaction that
@@ -278,6 +309,15 @@ func (s *Supervisor) GateChanges() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.gates
+}
+
+// UndoChanges returns a channel that is closed when the next write transaction that changes the
+// undo of a run commits. A caller that waits for a compensation takes the channel before it looks
+// for one, so that it misses no change.
+func (s *Supervisor) UndoChanges() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.undo
 }
 
 // Journal returns the journal to read from; writes go through WithTx. It does not start
@@ -357,6 +397,7 @@ func (s *Supervisor) detach(executorID string) {
 	decrement(s.attached, executorID)
 	if s.attached[executorID] == 0 {
 		delete(s.groups, executorID)
+		delete(s.polling, executorID)
 	}
 	mark := s.attached[executorID] == 0 && s.graceOver
 	if mark {
@@ -416,7 +457,8 @@ func (s *Supervisor) deletePayloads() {
 
 // markInDoubt marks the running write steps of executorID, or with "" those of every
 // executor, in_doubt in one transaction, except while the executor holds an attachment. It also
-// ends its running reads in the runs that ended (EndLostReads).
+// ends its running reads in the runs that ended (EndLostReads), and gives its compensations back or
+// asks the user about them (LoseCompensations).
 // This is where a step loses its executor; the gate on such a step is #591.
 //
 // It tries until the transaction commits, so that no step of a gone executor stays
@@ -424,7 +466,7 @@ func (s *Supervisor) deletePayloads() {
 func (s *Supervisor) markInDoubt(executorID string) bool {
 	for {
 		marked := make(map[string]int64)
-		err := s.journal.WithTx(s.stopping, func(ctx context.Context, tx *journal.Tx) error {
+		err := s.commit(s.stopping, func(ctx context.Context, tx *journal.Tx) error {
 			executors := []string{executorID}
 			if executorID == "" {
 				var err error
@@ -443,6 +485,9 @@ func (s *Supervisor) markInDoubt(executorID string) bool {
 				}
 				marked[id] = steps
 				if err := tx.EndLostReads(ctx, id); err != nil {
+					return err
+				}
+				if err := tx.LoseCompensations(ctx, id); err != nil {
 					return err
 				}
 			}
@@ -508,11 +553,24 @@ func (s *Supervisor) LiveInGroup(group string) (executorIDs []string) {
 	return executorIDs
 }
 
-// LiveExecutors returns the executors that hold an attachment, in no order.
-func (s *Supervisor) LiveExecutors() []string {
+// Polls records that the executor asks for compensations, until its last attachment drops. It
+// returns false for one that holds no attachment.
+func (s *Supervisor) Polls(executorID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Collect(maps.Keys(s.attached))
+	if s.attached[executorID] == 0 {
+		return false
+	}
+	s.polling[executorID] = true
+	return true
+}
+
+// Compensators returns the executors that can run a compensation now, in no order: those that
+// hold an attachment and asked for one. A shim of an older continua never asks.
+func (s *Supervisor) Compensators() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.polling))
 }
 
 // AwaitLiveness starts the engine and waits until it knows whether the executor is live

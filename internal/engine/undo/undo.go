@@ -1,11 +1,16 @@
-// Package undo plans and settles the undo of a run (design 5, #602): the compensations of its
-// writes, in the reverse of the order in which they completed.
+// Package undo plans, runs and settles the undo of a run (design 5, #602, #603): the compensations
+// of its writes, in the reverse of the order in which they completed.
 //
 // The undo of a write is fixed when the write completes (calls.Complete): the call of a
 // compensator, a text for the user, or nothing. A plan is the list of the writes that a user chose
 // to undo. Each has one item, whatever number of times somebody undoes it, and at most one
 // compensation: a step of kind undo in the same run. The items of a plan run one at a time, and
 // the plan waits at the first one that needs the user.
+//
+// A compensation needs the connection and the secrets of its MCP server, which the server of
+// continua does not have. So an executor asks for it (Poll): a live shim, or `continua engine undo`.
+// It runs at least once. When its executor is lost, it runs again only if the policy says that this
+// is safe, and otherwise a gate asks the user (journal.Tx.LoseCompensation).
 //
 // The state of an item is not stored. It follows from the original step, its compensation and the
 // outcome of the item, so a late result of the original step changes the plan by itself.
@@ -29,6 +34,9 @@ var (
 	ErrInvalidRequest = errors.New("invalid undo request")
 	// ErrRunning reports a change of an item whose compensation, or whose step itself, runs.
 	ErrRunning = errors.New("the call runs")
+	// ErrNotAttached reports a request for a compensation by an executor that holds no attachment:
+	// nobody would see that it died with the compensation.
+	ErrNotAttached = errors.New("the executor holds no attachment")
 	// ErrConflict reports an outcome that the item cannot have now.
 	ErrConflict = errors.New("the undo item does not allow this")
 )
@@ -70,6 +78,9 @@ type Item struct {
 	// Live is whether a live executor can run the compensation. It is nil for an item without a
 	// compensation, and for one that completed.
 	Live *bool
+	// Upstream is the executor of the run whose upstream and working directory the compensation
+	// needs. It is nil when Live is, and when the journal does not know which one it is.
+	Upstream *journal.Executor
 }
 
 // open reports whether the plan waits for the item.

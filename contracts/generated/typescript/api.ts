@@ -1407,11 +1407,25 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Wait for a compensation to run (not implemented yet)
+         * Wait for a compensation to run
          * @description Long poll. It returns `200` with the next compensation for one of the
-         *     executor's servers, or `204` when `wait_ms` passes first. A compensation goes
-         *     only to an executor whose `upstream_sha256` and `cwd` equal those of the original
-         *     step's executor.
+         *     executor's servers, or `204` when `wait_ms` passes first. The compensation runs for the
+         *     executor from then on, and it can be of a run in another project than the executor.
+         *
+         *     A compensation goes only to an executor whose `upstream_sha256` and `cwd` equal those of
+         *     the executor that ran the original step. For a compensator on another server, they equal
+         *     those of the executor that the run used for that server. An executor of kind `sdk` gets
+         *     the compensations of its own run, with the server `sdk`.
+         *
+         *     The executor reports the end with completeCall, and asks again only then. While it has a
+         *     compensation that did not end, each poll returns the same one, with the same
+         *     `client_call_id`: the answer before can be lost.
+         *
+         *     An executor holds attachExecutor open while it polls: without that, it gets `409` with
+         *     code `executor_not_attached`. When the attachment ends while a compensation runs, or
+         *     completeCall says `outcome_unknown`, the compensation waits for the next executor if the
+         *     `undo` of the policy says `idempotent`, up to 3 attempts. Otherwise it is `in_doubt` and
+         *     opens a gate, and it does not run again by itself.
          *
          */
         post: operations["pollExecutor"];
@@ -4979,7 +4993,8 @@ export interface components {
             upstream_url?: string;
             /** @description The SHA-256, in lowercase hex, of the exact upstream: of the arguments of its
              *     command with a NUL byte between them, or of its URL. Two executors with the same
-             *     hash and `cwd` run the same upstream.
+             *     hash and `cwd` run the same upstream. The server stores only an HMAC of it, with a
+             *     key that is not in the SQLite file: a command can have a weak secret in it.
              *      */
             upstream_sha256?: string;
             cwd: string;
@@ -5014,6 +5029,9 @@ export interface components {
             server?: string;
             upstream_argv?: string[];
             upstream_url?: string;
+            /** @description `hmac:` and the HMAC-SHA-256 of the `upstream_sha256` that the executor sent, with
+             *     a key of this server. It is the same for the same upstream.
+             *      */
             upstream_sha256?: string;
             cwd: string;
             pid_chain: components["schemas"]["ProcessIdentity"][];
@@ -5044,11 +5062,17 @@ export interface components {
             wait_ms: number;
         };
         /** @description One compensation to run upstream. The executor reports its result with
-         *     completeCall on `run_id` and `seq`, with this `client_call_id`.
+         *     completeCall on `run_id` and `seq`, with this `client_call_id`, and with
+         *     `project_id` as the project of that request.
          *      */
         ExecutorWork: {
             /** Format: uuid */
             run_id: string;
+            /**
+             * Format: uuid
+             * @description The project of the run
+             */
+            project_id: string;
             /**
              * Format: int64
              * @description The compensation step
@@ -5061,7 +5085,10 @@ export interface components {
             args: unknown;
             /** @description `undo:{run_id}:{seq}`. The executor sends it upstream in `_meta`. */
             idempotency_key: string;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description How many times the compensation began, since it was queued or retried
+             */
             attempt: number;
         };
         /** @description The policy document. No field is required but `match`, and an unknown field is an error.
@@ -5268,12 +5295,18 @@ export interface components {
             gate_id?: string;
             /** @description The executor that ran the original step */
             executor_id?: string;
-            /** @description For a compensation that did not complete. True when a live executor has the
+            /** @description For a compensation that did not complete. True when a live executor that asks for
+             *     compensations (pollExecutor) has the
              *     `upstream_sha256` and the `cwd` that the run used for the server of the
              *     compensator, or for `sdk` is the program of the run. When false, `cli_command`
              *     runs the compensation, but not one of `sdk`.
              *      */
             executor_live?: boolean;
+            /** @description With `executor_live`: the executor of the run whose upstream and `cwd` the
+             *     compensation needs. Absent when the server does not know the exact upstream, or
+             *     when the run used several for the server of the compensator.
+             *      */
+            upstream_executor_id?: string;
             /** @description For a `manual` item, what the user must do */
             instruction?: string;
             /** @description Why the item is in this state, such as the error of a `failed` compensation */
@@ -7685,7 +7718,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     getPolicy: {

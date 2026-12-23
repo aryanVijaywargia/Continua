@@ -270,7 +270,7 @@ func (b *beginning) answered(
 	if err != nil {
 		return Answer{}, err
 	}
-	if err := plans.Completed(ctx, b.tx, &updated); err != nil {
+	if err := plans.Ended(ctx, b.tx, &updated); err != nil {
 		return Answer{}, err
 	}
 	if err := b.closeSpan(ctx, &updated); err != nil {
