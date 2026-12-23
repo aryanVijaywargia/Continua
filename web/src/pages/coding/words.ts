@@ -39,6 +39,7 @@ export const LIST = new Intl.ListFormat('en');
 export const AGENT_NOTES: Partial<Record<CodingAgentId, string>> = {
   antigravity:
     'Sessions that Antigravity stored in its older format cannot be read. Without its database, a session has no token counts.',
+  grok: 'Tried only with sessions of Grok Build that were made for the test. Grok counts tokens for each request and not for each step.',
   pi: 'Tried only with sessions of Pi 1.11 that were made for the test. If a number looks wrong, please report it.',
 };
 

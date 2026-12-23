@@ -7,6 +7,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog/antigravity"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
+	"github.com/continua-ai/continua/internal/agentlog/grok"
 	"github.com/continua-ai/continua/internal/agentlog/opencode"
 	"github.com/continua-ai/continua/internal/agentlog/pi"
 )
@@ -25,6 +26,7 @@ func LocalHistories() (histories []agentlog.History) {
 	add(historyIn(opencode.DefaultPlaces, opencode.NewHistory))
 	add(historyIn(antigravity.DefaultFolder, antigravity.NewHistory))
 	add(historyIn(pi.DefaultFolder, pi.NewHistory))
+	add(historyIn(grok.DefaultFolder, grok.NewHistory))
 	return histories
 }
 

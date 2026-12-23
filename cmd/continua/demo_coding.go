@@ -13,6 +13,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog/antigravity"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
+	"github.com/continua-ai/continua/internal/agentlog/grok"
 	"github.com/continua-ai/continua/internal/agentlog/opencode"
 	"github.com/continua-ai/continua/internal/agentlog/pi"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
@@ -46,7 +47,7 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 	if _, err := samplekit.WriteCodex(dir, options); err != nil {
 		return err
 	}
-	for _, write := range []func(string, samplekit.Options) error{samplekit.WriteOpenCode, samplekit.WriteAntigravity, samplekit.WritePi} {
+	for _, write := range []func(string, samplekit.Options) error{samplekit.WriteOpenCode, samplekit.WriteAntigravity, samplekit.WritePi, samplekit.WriteGrok} {
 		if err := write(dir, options); err != nil {
 			return err
 		}
@@ -64,6 +65,7 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 		opencode.NewHistory(opencode.Places{Data: filepath.Join(dir, "opencode"), Config: filepath.Join(dir, "opencode-config")}),
 		antigravity.NewHistory(filepath.Join(dir, "gemini")),
 		pi.NewHistory(filepath.Join(dir, "pi")),
+		grok.NewHistory(filepath.Join(dir, "grok", "sessions")),
 	)
 	if err != nil {
 		return err

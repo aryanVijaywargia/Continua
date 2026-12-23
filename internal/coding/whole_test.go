@@ -17,6 +17,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/antigravity"
+	"github.com/continua-ai/continua/internal/agentlog/grok"
 	"github.com/continua-ai/continua/internal/agentlog/opencode"
 	"github.com/continua-ai/continua/internal/agentlog/pi"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
@@ -40,6 +41,9 @@ var wholeSamples = map[agentlog.Agent]wholeSample{
 	agentlog.Pi: {samplekit.WritePi, func(dir string) agentlog.History {
 		return pi.NewHistory(filepath.Join(dir, "pi"))
 	}, 17_437},
+	agentlog.Grok: {samplekit.WriteGrok, func(dir string) agentlog.History {
+		return grok.NewHistory(filepath.Join(dir, "grok", "sessions"))
+	}, 19_417},
 }
 
 func TestImporter_WholeHistories(t *testing.T) {
