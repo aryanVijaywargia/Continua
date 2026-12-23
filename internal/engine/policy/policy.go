@@ -8,9 +8,9 @@
 // allow, write, 24h, deny. hold_for has no built-in default here: the server then chooses by the
 // client of the agent (internal/engine/calls).
 //
-// Four parts of a document work today: ignore_args of the rules of the server sdk, idempotent and
-// hold_for (internal/engine/calls), and undo, which is filled and stored when a write completes (Undo).
-// Nothing enforces a verdict, an effect or a timeout yet (#595), and nothing runs an undo (#602).
+// internal/engine/calls applies the document: a begin gets the verdict, the effect, the timeouts and
+// the hold_for of its call (#595, #589), and the rules of the server sdk have ignore_args. An undo is
+// filled and stored when a write completes (Undo), and nothing runs it yet (#602).
 //
 // # What cannot be evaluated
 //

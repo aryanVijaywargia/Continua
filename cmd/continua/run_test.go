@@ -625,3 +625,26 @@ func TestAnArmedForkHoldsAnUnboundShim(t *testing.T) {
 	assert.Equal(t, []string{"one", "three", "two"}, linesOf(path))
 	assert.Zero(t, unbound.exit())
 }
+
+// A policy decides before a call goes to the MCP server. The toy upstream appends no line for a
+// call that is denied, or that needs an approval (#595).
+func TestThePolicyDecidesBeforeTheCall(t *testing.T) {
+	t.Parallel()
+	_, server := startServerProcess(t, serverEnv(t)...)
+	var stored api.Policy
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPut, server+"/v1/policy", `{"base_version":0,"doc":{"servers":{"toy":{"tools":[
+		{"match":"append_line","verdict":"deny","when":{"path":"$.line","op":"==","value":"denied"}},
+		{"match":"append_line","verdict":"require_approval","hold_for":"1s","when":{"path":"$.line","op":"==","value":"held"}}]}}}}`, &stored))
+	run := createRun(t, server)
+	path := filepath.Join(t.TempDir(), "counter")
+	agent := startWrapped(t, server, run.Id.String(), wrapArgs(t)...)
+	agent.call(1, "append_line", appendArgs(path, "denied"))
+	assert.Contains(t, agent.nextResult(1, true), "the policy in Continua denies it (servers.toy.tools[0], version 1)")
+	agent.call(2, "append_line", appendArgs(path, "held"))
+	assert.Contains(t, agent.nextResult(2, true), "Paused for human approval in Continua. Nothing ran.")
+	agent.call(3, "append_line", appendArgs(path, "allowed"))
+	assert.Equal(t, "appended allowed", agent.nextResult(3, false))
+	assert.Equal(t, []string{"allowed"}, linesOf(path))
+	requireSteps(t, server, run.Id, "failed", "abandoned", "completed")
+	assert.Zero(t, agent.exit())
+}

@@ -2,11 +2,9 @@ package calls
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
 )
 
 // defaultHoldFor is how long a shim holds the call of an agent that nobody measured. The MCP
@@ -21,15 +19,10 @@ var holdByClient = map[string]time.Duration{}
 
 // holdFor returns how long the caller holds the call for a decision on its gate: as the policy of
 // the run says (hold_for), else as the client of the agent takes it (holdByClient), else
-// defaultHoldFor. A policy that cannot be read changes nothing here: the call waits, and does not
-// run.
-func holdFor(ctx context.Context, tx *journal.Tx, run *journal.Run, c *newCall) (time.Duration, error) {
-	says, err := policyHoldFor(ctx, tx, run, c)
-	if err != nil {
-		slog.WarnContext(ctx, "engine_hold_for_unknown", "run_id", run.ID, "error", err)
-	}
-	if says > 0 {
-		return says, nil
+// defaultHoldFor.
+func holdFor(ctx context.Context, tx *journal.Tx, c *newCall) (time.Duration, error) {
+	if c.ruling.HoldFor > 0 {
+		return c.ruling.HoldFor, nil
 	}
 	executor, err := tx.Executor(ctx, c.ExecutorID)
 	if err != nil {
@@ -41,18 +34,4 @@ func holdFor(ctx context.Context, tx *journal.Tx, run *journal.Run, c *newCall) 
 		}
 	}
 	return defaultHoldFor, nil
-}
-
-// policyHoldFor returns the hold_for of the run's policy for the call, or 0 without one.
-func policyHoldFor(ctx context.Context, tx *journal.Tx, run *journal.Run, c *newCall) (time.Duration, error) {
-	server, tool := policyNames(&journal.Step{Kind: c.Kind, Server: c.Server, Tool: c.Tool, StepName: c.StepName})
-	if run.PolicyVersion == nil || tool == "" {
-		return 0, nil
-	}
-	doc, err := loadPolicy(ctx, tx, *run.PolicyVersion)
-	if err != nil {
-		return 0, err
-	}
-	decision, err := doc.Evaluate(&policy.Call{Server: server, Tool: tool, Args: c.input.Value()})
-	return decision.HoldFor, err
 }

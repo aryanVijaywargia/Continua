@@ -2,17 +2,22 @@ package calls
 
 import (
 	"context"
+	"encoding/json"
+
+	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 )
 
-// adopted lets a call that nothing else holds take over a decision on an equal call whose caller is
-// gone. A gate without a decision is not for it: what opened the gate can be over, such as an armed
-// replay that the user released, and then the call runs. A call that needs a gate now takes an open
-// one over too (gated).
+// adopted lets the call take over a decision on an equal call whose caller is gone, of a gate of any
+// kind, also when the policy asks for an approval (ruled): the user decided about this call. A gate
+// without a decision is not for it: what opened the gate can be over, such as an armed replay that
+// the user released or a policy that the user changed, and then the call runs. A call that needs a
+// gate now takes an open one over too (gated).
 func (b *beginning) adopted(ctx context.Context) (Answer, bool, error) {
 	for _, kind := range []journal.GateKind{journal.GateKindDivergence, journal.GateKindApproval} {
-		if a, found, err := b.adoptedOf(ctx, kind, true); found || err != nil {
+		if a, found, err := b.adoptedOf(ctx, kind, true, b.run.ID); found || err != nil {
 			return a, found, err
 		}
 	}
@@ -23,7 +28,10 @@ func (b *beginning) adopted(ctx context.Context) (Answer, bool, error) {
 // D10): a gate of this kind, and with decided only one that has a decision. An agent that waits
 // longer than its own limit, or that died, makes its call again after the user decided. The approval
 // was for this server, tool and arguments, so it also covers the call of another run and another
-// project: an agent that starts again can have either.
+// project: an agent that starts again can have either. That run can have a later policy version. The
+// call comes here only when that version does not deny it, and an open gate gets its terms (renew).
+// The step has the effect of this call, and not that of the first one: the approval lets it run once
+// in either case, and only a read runs again after that.
 //
 // An approval counts for one call. So the call becomes the holder of the gate, in one transaction,
 // and the step that held it can no longer claim the decision. The gate moves to the inbox of the
@@ -38,7 +46,9 @@ func (b *beginning) adopted(ctx context.Context) (Answer, bool, error) {
 // the source of the run. An in_doubt gate is about a write that may have run there, and every equal
 // call of the run waits on it (inDoubt), so nothing adopts it. A step or tool of an SDK program has
 // a name that means nothing in another program.
-func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decided bool) (Answer, bool, error) {
+//
+// origin is the run that would open a new gate for the call.
+func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decided bool, origin uuid.UUID) (Answer, bool, error) {
 	inRun := kind == journal.GateKindDivergence || b.call.Kind != journal.StepKindMCP
 	found, err := b.tx.AdoptableGates(ctx, b.lookup, kind, inRun)
 	if err != nil {
@@ -47,6 +57,11 @@ func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decide
 	held := false
 	for i := range found {
 		if decided && found[i].Status == journal.GateStatusPending {
+			continue
+		}
+		if covers, err := b.covers(ctx, &found[i]); err != nil {
+			return Answer{}, false, err
+		} else if !covers {
 			continue
 		}
 		holder, err := b.tx.Step(ctx, found[i].RunID, found[i].Seq)
@@ -61,7 +76,7 @@ func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decide
 				continue
 			}
 		}
-		a, err := b.adopt(ctx, &found[i], &holder)
+		a, err := b.adopt(ctx, &found[i], &holder, origin)
 		return a, true, err
 	}
 	if held {
@@ -71,8 +86,28 @@ func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decide
 	return Answer{}, false, nil
 }
 
+// covers reports whether a decision on the gate is about this call. The arguments have the same hash.
+// When the policy asks for an approval and the hash leaves some out, those have to be the same too: a
+// user approves the arguments that the gate shows (as in coveredBy).
+func (b *beginning) covers(ctx context.Context, gate *journal.Gate) (bool, error) {
+	if b.call.ruling.Verdict == policy.VerdictAllow || !b.call.ruling.ignores {
+		return true, nil
+	}
+	shown, err := b.tx.Value(ctx, *gate.Input)
+	if err != nil {
+		return false, err
+	}
+	var hashes [2]string
+	for i, args := range []json.RawMessage{shown, b.call.input.Value()} {
+		if hashes[i], err = hashArgs(args, nil); err != nil {
+			return false, err
+		}
+	}
+	return hashes[0] == hashes[1], nil
+}
+
 // adopt makes a step for the call that holds the gate in place of the step holder.
-func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journal.Step) (Answer, error) {
+func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journal.Step, origin uuid.UUID) (Answer, error) {
 	st, err := b.newStep(ctx)
 	if err != nil {
 		return Answer{}, err
@@ -89,6 +124,7 @@ func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journ
 	}
 	if _, err := b.tx.UpdateGate(ctx, gate.ID, gate.Status, func(g *journal.Gate) {
 		g.ProjectID, g.RunID, g.Seq = b.run.ProjectID, inserted.RunID, inserted.Seq
+		b.renew(g, origin)
 	}); err != nil {
 		return Answer{}, err
 	}
@@ -96,6 +132,25 @@ func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journ
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, &inserted)
+}
+
+// renew gives an open gate the terms of the gate that the call would open, when these are of another
+// policy version, or end another way: a gate that allows its call on timeout must not do that for a
+// call that an armed replay holds, or that a later policy denies then. The time starts again, as for
+// a new gate. With the same terms it goes on, so an agent that repeats its call does not extend it.
+// A decision stays as it is.
+func (b *beginning) renew(g *journal.Gate, origin uuid.UUID) {
+	if g.Status != journal.GateStatusPending {
+		return
+	}
+	terms := b.newGate(g.Kind, b.run.ID, origin)
+	if terms.OnTimeout == g.OnTimeout && (terms.PolicyVersion == nil || equal(terms.PolicyVersion, g.PolicyVersion)) {
+		return
+	}
+	g.OnTimeout, g.ExpiresAt = terms.OnTimeout, terms.ExpiresAt
+	if terms.PolicyVersion != nil {
+		g.PolicyVersion, g.PolicyRule = terms.PolicyVersion, terms.PolicyRule
+	}
 }
 
 // takenOver denies the call of a superseded step.

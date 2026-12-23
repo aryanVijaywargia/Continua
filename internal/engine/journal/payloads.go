@@ -38,8 +38,9 @@ var ErrPayloadDamaged = errors.New("journal: payload damaged")
 
 // PayloadRef is a full, untruncated JSON value of the journal: an argument, a result or
 // a run output. It holds a value of up to InlineLimit bytes in Value; a larger one, or one
-// that nests deeper than maxInlineDepth, is stored by SHA256. Its JSON is the contract's PayloadRef, and a *_ref column holds it.
-// A span keeps only a truncated copy of the value (pkg/truncation).
+// that nests deeper than maxInlineDepth, is stored by SHA256. Its JSON is the contract's
+// PayloadRef, and a *_ref column holds it. A span keeps only a truncated copy of the value
+// (pkg/truncation).
 type PayloadRef struct {
 	// Value is the value when it is inline.
 	Value json.RawMessage `json:"value,omitempty"`
@@ -125,7 +126,7 @@ func compactJSON(value json.RawMessage) (json.RawMessage, error) {
 func prepared(body json.RawMessage) *PreparedPayload {
 	size := int64(len(body))
 	p := &PreparedPayload{ref: PayloadRef{Size: size}, body: body, original: size}
-	if size <= InlineLimit && !nestsDeeper(body, maxInlineDepth) {
+	if size <= InlineLimit && !NestsDeeper(body, maxInlineDepth) {
 		p.ref.Value = body
 		return p
 	}
@@ -139,8 +140,8 @@ func hashOf(body []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// nestsDeeper reports whether the lists and objects of the JSON nest deeper than limit.
-func nestsDeeper(body json.RawMessage, limit int) bool {
+// NestsDeeper reports whether the lists and objects of the JSON nest deeper than limit.
+func NestsDeeper(body json.RawMessage, limit int) bool {
 	depth, inString := 0, false
 	for i := 0; i < len(body); i++ {
 		switch c := body[i]; {
@@ -161,8 +162,9 @@ func nestsDeeper(body json.RawMessage, limit int) bool {
 	return false
 }
 
-// PutPayload stores p and returns its reference: inline, or by SHA-256 in engine_payloads. A value that is stored already is not stored again, so a
-// fork or a replay that serves a recorded value costs nothing.
+// PutPayload stores p and returns its reference: inline, or by SHA-256 in engine_payloads. A
+// value that is stored already is not stored again, so a fork or a replay that serves a recorded
+// value costs nothing.
 func (t *Tx) PutPayload(ctx context.Context, p *PreparedPayload) (PayloadRef, error) {
 	if p.ref.SHA256 == "" {
 		return p.ref, nil

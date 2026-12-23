@@ -508,11 +508,10 @@ func TestHoldFor(t *testing.T) {
 		policy string
 		want   time.Duration
 	}{
-		"no policy":        {want: 50 * time.Second},
-		"no hold_for":      {policy: `{"defaults": {"verdict": "allow"}}`, want: 50 * time.Second},
-		"the defaults":     {policy: `{"defaults": {"hold_for": "2m"}}`, want: 2 * time.Minute},
-		"a rule":           {policy: `{"defaults": {"hold_for": "2m"}, "servers": {"github": {"tools": [{"match": "merge", "hold_for": "4s"}]}}}`, want: 4 * time.Second},
-		"an unknown field": {policy: `{"servers": {"github": {"later": 1}}}`, want: 50 * time.Second},
+		"no policy":    {want: 50 * time.Second},
+		"no hold_for":  {policy: `{"defaults": {"verdict": "allow"}}`, want: 50 * time.Second},
+		"the defaults": {policy: `{"defaults": {"hold_for": "2m"}}`, want: 2 * time.Minute},
+		"a rule":       {policy: `{"defaults": {"hold_for": "2m"}, "servers": {"github": {"tools": [{"match": "merge", "hold_for": "4s"}]}}}`, want: 4 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

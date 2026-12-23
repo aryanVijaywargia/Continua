@@ -52,12 +52,16 @@ WHERE project_id = sqlc.arg(project_id)
 
 -- name: UpdateGate :one
 -- Writes the columns that change after a gate opens: its status, its holder with the
--- holder's project, its decision and the step that consumed it.
+-- holder's project and the terms of its policy, its decision and the step that consumed it.
 UPDATE engine_gates
 SET status = sqlc.arg(status),
     project_id = sqlc.arg(project_id),
     run_id = sqlc.arg(run_id),
     seq = sqlc.arg(seq),
+    policy_version = sqlc.narg(policy_version),
+    policy_rule = sqlc.narg(policy_rule),
+    on_timeout = sqlc.arg(on_timeout),
+    expires_at = sqlc.arg(expires_at),
     decision_id = sqlc.narg(decision_id),
     verdict = sqlc.narg(verdict),
     scope = sqlc.narg(scope),

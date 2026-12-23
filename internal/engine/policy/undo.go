@@ -83,10 +83,14 @@ func (d *Document) Undo(w *Write) Undo {
 		return ByHand(&journal.UndoSpec{PolicyRule: rule.Place}, fmt.Sprintf("Continua cannot read the undo of the policy rule: %v.", rule.undoErr))
 	case declared.manual == "" && declared.tool == "":
 		return Undo{State: journal.UndoStateIrreversible, Spec: spec}
-	case w.failed(result):
+	}
+	switch failed, err := w.failed(result); {
+	case failed:
 		return ByHand(spec, "The tool reported an error, so Continua does not know whether the call changed something.")
 	case declared.manual != "":
 		return Undo{State: journal.UndoStateManual, Spec: spec}
+	case err != nil:
+		return ByHand(spec, fmt.Sprintf("Continua does not know for sure what the result says, because %v.", err))
 	}
 	f := &filler{args: args, result: result}
 	if w.MCP {
@@ -208,14 +212,24 @@ func countColons(text json.RawMessage) (n int) {
 	return n
 }
 
-// failed reports whether the tool reported an error.
-func (w *Write) failed(result func() (any, error)) bool {
+// failed reports whether the tool reported an error. It fails for an MCP tool result that does
+// not say it for sure, such as one that has isError twice.
+func (w *Write) failed(result func() (any, error)) (bool, error) {
 	if w.IsError || !w.MCP {
-		return w.IsError
+		return w.IsError, nil
 	}
-	value, _ := result()
+	value, err := result()
+	if err != nil {
+		return false, err
+	}
 	fields, _ := value.(map[string]any)
-	return fields["isError"] == true
+	switch isError := fields["isError"].(type) {
+	case nil:
+		return false, nil
+	case bool:
+		return isError, nil
+	}
+	return false, errors.New("its isError is not true or false")
 }
 
 // toolValue returns the value that the references to the result of an MCP tool read.

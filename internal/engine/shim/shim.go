@@ -499,6 +499,9 @@ func (s *shim) fromUpstreamFor(line []byte, related string) {
 			s.catalogChanged()
 		}
 	}
+	if m.method == methodToolsChanged || m.isArray() { // a batch can have one in it
+		s.catalog.changed()
+	}
 	s.agent.relay(line, related)
 	s.agent.waitForRoom()
 }

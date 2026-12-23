@@ -499,18 +499,22 @@ SET status = ?1,
     project_id = ?2,
     run_id = ?3,
     seq = ?4,
-    decision_id = ?5,
-    verdict = ?6,
-    scope = ?7,
-    edited_input_ref = ?8,
-    supplied_output_ref = ?9,
-    candidate_seq = ?10,
-    comment = ?11,
-    decided_by = ?12,
-    decided_at = ?13,
-    consumed_run_id = ?14,
-    consumed_seq = ?15
-WHERE id = ?16
+    policy_version = ?5,
+    policy_rule = ?6,
+    on_timeout = ?7,
+    expires_at = ?8,
+    decision_id = ?9,
+    verdict = ?10,
+    scope = ?11,
+    edited_input_ref = ?12,
+    supplied_output_ref = ?13,
+    candidate_seq = ?14,
+    comment = ?15,
+    decided_by = ?16,
+    decided_at = ?17,
+    consumed_run_id = ?18,
+    consumed_seq = ?19
+WHERE id = ?20
 RETURNING id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq
 `
 
@@ -519,6 +523,10 @@ type UpdateGateParams struct {
 	ProjectID         uuid.UUID
 	RunID             uuid.UUID
 	Seq               int64
+	PolicyVersion     *int64
+	PolicyRule        *string
+	OnTimeout         string
+	ExpiresAt         int64
 	DecisionID        *string
 	Verdict           *string
 	Scope             *string
@@ -534,13 +542,17 @@ type UpdateGateParams struct {
 }
 
 // Writes the columns that change after a gate opens: its status, its holder with the
-// holder's project, its decision and the step that consumed it.
+// holder's project and the terms of its policy, its decision and the step that consumed it.
 func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (EngineGate, error) {
 	row := q.queryRow(ctx, q.updateGateStmt, updateGate,
 		arg.Status,
 		arg.ProjectID,
 		arg.RunID,
 		arg.Seq,
+		arg.PolicyVersion,
+		arg.PolicyRule,
+		arg.OnTimeout,
+		arg.ExpiresAt,
 		arg.DecisionID,
 		arg.Verdict,
 		arg.Scope,

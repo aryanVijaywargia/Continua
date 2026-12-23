@@ -1447,7 +1447,8 @@ type CallBeginResponse struct {
 
 	// Diverged For `replay`. True when the step has a `step_name` and ran with other arguments than
 	// this call has. A caller that sees it warns: the name can stand for two steps.
-	Diverged *bool `json:"diverged,omitempty"`
+	Diverged *bool      `json:"diverged,omitempty"`
+	Effect   StepEffect `json:"effect"`
 
 	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
@@ -2334,10 +2335,14 @@ type Gate struct {
 	// OriginRunId The run that opened the gate. Adoption does not change it. For an `approval` gate
 	// that an armed fork opened to hold the write of a shim without a run of its own, it is
 	// the fork: bind, release or cancel it to end the hold.
-	OriginRunId   openapi_types.UUID `json:"origin_run_id"`
-	PolicyRule    *string            `json:"policy_rule,omitempty"`
-	PolicyVersion *int64             `json:"policy_version,omitempty"`
-	RequestedAt   time.Time          `json:"requested_at"`
+	OriginRunId openapi_types.UUID `json:"origin_run_id"`
+
+	// PolicyRule The place of its rule. Absent when a default asks for it.
+	PolicyRule *string `json:"policy_rule,omitempty"`
+
+	// PolicyVersion The policy version that asks for an approval of the call, also on a `divergence` gate
+	PolicyVersion *int64    `json:"policy_version,omitempty"`
+	RequestedAt   time.Time `json:"requested_at"`
 
 	// RunId The run of the step that holds the gate. A retried call that adopts the gate becomes its holder.
 	RunId  openapi_types.UUID `json:"run_id"`
@@ -2674,8 +2679,8 @@ type Policy struct {
 	//   server. `hold_for` is how long the agent's call waits for a decision before the agent
 	//   gets an error that tells it to repeat the call. Make it shorter than the time that the
 	//   agent waits for a tool. It has no effect for the server `sdk`.
-	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-	//   write.
+	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2690,7 +2695,7 @@ type Policy struct {
 	// more becomes the value with its type. In a longer text, the value must be a text, a
 	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
 	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the arguments that a template reads or the result have a key twice in one object, or when
 	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
@@ -2717,9 +2722,8 @@ type Policy struct {
 	// Version The stored version. 0 means no policy is stored, and `doc` is the built-in default.
 	Version int64 `json:"version"`
 
-	// Warnings The linter's warnings on the document, such as a verdict that is not enforced yet,
-	// a write tool with no undo and no approval, or an irreversible tool that the policy
-	// allows
+	// Warnings The linter's warnings on the document, such as a write tool with no undo and no
+	// approval, or an irreversible tool that the policy allows
 	Warnings *[]PolicyWarning `json:"warnings,omitempty"`
 }
 
@@ -2742,8 +2746,8 @@ type Policy struct {
 //     server. `hold_for` is how long the agent's call waits for a decision before the agent
 //     gets an error that tells it to repeat the call. Make it shorter than the time that the
 //     agent waits for a tool. It has no effect for the server `sdk`.
-//   - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-//     write.
+//   - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+//     tool. Without either, a tool is a write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
 //   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
 //   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2758,7 +2762,7 @@ type Policy struct {
 // more becomes the value with its type. In a longer text, the value must be a text, a
 // number, true or false, and it goes in without escaping. The step gets the `undo_state`
 // `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-// the arguments or the result that a template reads have a key twice in one object, or when
+// the arguments that a template reads or the result have a key twice in one object, or when
 // the tool reported an error.
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
@@ -2810,7 +2814,7 @@ type PolicyTestRequest struct {
 	// Args The call's arguments (any valid JSON)
 	Args interface{} `json:"args"`
 
-	// ReadOnlyHint The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.
+	// ReadOnlyHint The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read.
 	ReadOnlyHint *bool  `json:"read_only_hint,omitempty"`
 	Server       string `json:"server"`
 	Tool         string `json:"tool"`
@@ -2842,7 +2846,7 @@ type PolicyVerdict string
 
 // PolicyWarning defines model for PolicyWarning.
 type PolicyWarning struct {
-	// Code `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+	// Code `no_effect`, `idempotent_pattern`, `write_without_undo`,
 	// `irreversible_allowed` or `invalid_policy`
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -2900,8 +2904,8 @@ type PutPolicyRequest struct {
 	//   server. `hold_for` is how long the agent's call waits for a decision before the agent
 	//   gets an error that tells it to repeat the call. Make it shorter than the time that the
 	//   agent waits for a tool. It has no effect for the server `sdk`.
-	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-	//   write.
+	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2916,7 +2920,7 @@ type PutPolicyRequest struct {
 	// more becomes the value with its type. In a longer text, the value must be a text, a
 	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
 	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-	// the arguments or the result that a template reads have a key twice in one object, or when
+	// the arguments that a template reads or the result have a key twice in one object, or when
 	// the tool reported an error.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
@@ -3430,10 +3434,14 @@ type RunStep struct {
 	// The server checks a value that is stored by hash when it reads it. An operation that
 	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
 	// request fails again, until a call records the same value again.
-	Output        *PayloadRef `json:"output,omitempty"`
-	PassId        *string     `json:"pass_id,omitempty"`
-	PolicyRule    *string     `json:"policy_rule,omitempty"`
-	PolicyVersion *int64      `json:"policy_version,omitempty"`
+	Output *PayloadRef `json:"output,omitempty"`
+	PassId *string     `json:"pass_id,omitempty"`
+
+	// PolicyRule The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did.
+	PolicyRule *string `json:"policy_rule,omitempty"`
+
+	// PolicyVersion The policy version that gave the call its verdict and effect. Absent when no policy was asked.
+	PolicyVersion *int64 `json:"policy_version,omitempty"`
 
 	// Resumed True when a new pass of the run got this step's recorded result or error
 	Resumed *bool              `json:"resumed,omitempty"`

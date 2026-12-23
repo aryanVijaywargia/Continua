@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -36,10 +35,6 @@ func engineCmd() *cobra.Command {
 const engineEnvironment = `Environment:
   CONTINUA_ENDPOINT    URL of the Continua server (default http://localhost:8080)
   CONTINUA_AUTH_TOKEN  Token of a Continua server that needs one`
-
-// notEnforcedHelp stays until calls:begin uses the verdicts (#595).
-const notEnforcedHelp = `Continua does not enforce the verdicts yet. It stores deny and require_approval, and these
-calls still run, without an approval.`
 
 // activePolicy is the contract's Policy.
 type activePolicy struct {
@@ -70,7 +65,7 @@ The file is the whole policy. It replaces the active one. Runs that started befo
 version. A file that equals the active policy changes nothing. An unknown field or value is an
 error that names its place, and nothing is stored.
 
-` + notEnforcedHelp + `
+A new version is for the runs that start after it. A run keeps the version that it started with.
 
 ` + engineEnvironment,
 		Args: cobra.NoArgs,
@@ -149,8 +144,6 @@ func policyShowCmd() *cobra.Command {
 cannot carry is printed as JSON, which apply takes too. The version and the warnings go to the
 standard error.
 
-` + notEnforcedHelp + `
-
 ` + engineEnvironment,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -198,8 +191,6 @@ func policyTestCmd() *cobra.Command {
 
   continua engine policy test github merge_pull_request '{"base": "main"}'
 
-` + notEnforcedHelp + `
-
 ` + engineEnvironment,
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -227,9 +218,6 @@ func policyTestCmd() *cobra.Command {
 				result.Verdict, result.Effect, rule, result.PolicyVersion)
 			if result.GateTimeout != nil && result.OnTimeout != nil {
 				fmt.Fprintf(cmd.OutOrStdout(), "gate timeout: %s, then %s\n", *result.GateTimeout, *result.OnTimeout)
-			}
-			if result.Verdict != contract.PolicyVerdictAllow {
-				fmt.Fprintln(cmd.OutOrStdout(), strings.ReplaceAll(notEnforcedHelp, "\n", " "))
 			}
 			return nil
 		},

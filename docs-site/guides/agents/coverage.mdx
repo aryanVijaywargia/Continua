@@ -77,11 +77,13 @@ What a recorded call gives you today:
   is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
   console and do not start holds each such write for an hour. After that it holds only the writes
   that would repeat a recorded one, until you release or cancel it.
+- **The policy decides before a call goes to the MCP server.** A call that your
+  [policy](/guides/agents/policy) denies does not go there, and the model gets the reason. A call
+  that needs an approval opens a gate and does not go there either. A tool counts as a write, unless
+  a rule says that it reads, or you trust the `readOnlyHint` of its server.
 - **Not yet built:** undo: its endpoint answers `501 not_implemented`. A completed write
   already stores [how to undo it](/guides/agents/policy#undo), also one in doubt whose result
-  you supply. You can store a [policy](/guides/agents/policy),
-  but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
-  trusts no read-only tool.
+  you supply. An SDK run waits for your decision and takes it.
 
 ## Test results with Claude Code
 

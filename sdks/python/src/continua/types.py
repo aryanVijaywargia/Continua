@@ -2174,8 +2174,14 @@ class RunStep(BaseModel):
     )
     undo_state: UndoState
     undo_spec: UndoSpec | None = None
-    policy_version: int | None = None
-    policy_rule: str | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that gave the call its verdict and effect. Absent when no policy was asked.",
+    )
+    policy_rule: str | None = Field(
+        None,
+        description="The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did.",
+    )
     span_id: str = Field(..., description="The external id of the step's span")
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
@@ -2223,7 +2229,7 @@ class CallBeginRequest(BaseModel):
     )
     effect_hint: StepEffect | None = Field(
         None,
-        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
+        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server the policy of the run does not trust for\n`readOnlyHint` (`trust_annotations`). Send `read` for an MCP tool only from a tool\nlist that is current: a write that counts as a read can run twice.\n",
     )
     trace_context: TraceContext | None = None
     confirms_errors: bool | None = Field(
@@ -2391,8 +2397,13 @@ class Gate(BaseModel):
         None,
         description="For a divergence gate, the unconsumed recorded steps of the source run that the call can use",
     )
-    policy_version: int | None = None
-    policy_rule: str | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that asks for an approval of the call, also on a `divergence` gate",
+    )
+    policy_rule: str | None = Field(
+        None, description="The place of its rule. Absent when a default asks for it."
+    )
     on_timeout: GateTimeoutAction
     requested_at: AwareDatetime
     expires_at: AwareDatetime
@@ -2566,8 +2577,8 @@ class PolicyDocument(BaseModel):
       server. `hold_for` is how long the agent's call waits for a decision before the agent
       gets an error that tells it to repeat the call. Make it shorter than the time that the
       agent waits for a tool. It has no effect for the server `sdk`.
-    - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-      write.
+    - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+      tool. Without either, a tool is a write.
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2582,7 +2593,7 @@ class PolicyDocument(BaseModel):
     more becomes the value with its type. In a longer text, the value must be a text, a
     number, true or false, and it goes in without escaping. The step gets the `undo_state`
     `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-    the arguments or the result that a template reads have a key twice in one object, or when
+    the arguments that a template reads or the result have a key twice in one object, or when
     the tool reported an error.
 
     The first rule of the server whose `match` names the tool and whose `when` holds wins.
@@ -2611,7 +2622,7 @@ class PolicyDocument(BaseModel):
 class PolicyWarning(BaseModel):
     code: str = Field(
         ...,
-        description="`verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
+        description="`no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
     )
     message: str
     rule: str | None = Field(
@@ -2649,7 +2660,7 @@ class PolicyTestRequest(BaseModel):
     args: Any = Field(..., description="The call's arguments (any valid JSON)")
     read_only_hint: bool | None = Field(
         None,
-        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.",
+        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read.",
     )
 
 
@@ -3332,6 +3343,10 @@ class CallBeginResponse(BaseModel):
     seq: int
     step_key: str
     action: CallAction
+    effect: StepEffect = Field(
+        ...,
+        description="The effect of the step. A policy rule can say another one than `effect_hint`. A caller\nof a `write` that broke off reports `outcome_unknown`, and does not abandon it.\n",
+    )
     span_id: str = Field(..., description="The external id of the step's span")
     idempotency_key: str | None = Field(
         None, description="For `execute`. The caller sends it upstream in `_meta`."
@@ -3386,7 +3401,7 @@ class Policy(BaseModel):
     created_at: AwareDatetime | None = None
     warnings: list[PolicyWarning] | None = Field(
         None,
-        description="The linter's warnings on the document, such as a verdict that is not enforced yet,\na write tool with no undo and no approval, or an irreversible tool that the policy\nallows\n",
+        description="The linter's warnings on the document, such as a write tool with no undo and no\napproval, or an irreversible tool that the policy allows\n",
     )
 
 

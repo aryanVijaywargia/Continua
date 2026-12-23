@@ -133,7 +133,7 @@ POST /v1/executors
 GET  /v1/executors/{id}
 GET  /v1/executors/{id}/attach
 GET  /v1/policy
-PUT  /v1/policy                        (store a version; its verdicts are not enforced yet)
+PUT  /v1/policy                        (store a version, for the runs that begin after it)
 POST /v1/policy:test                   (what the active policy says about a call)
 ```
 
@@ -163,6 +163,8 @@ Know these limits:
   when you start the agent again. For an SDK step, this
   is so for each write with the same step name. A read that may have run runs again, with no
   gate. So does a tool that the [policy](/guides/agents/policy) marks `idempotent: true`.
+- **The policy decides before a call runs.** A call that it denies does not run, and its step is
+  `failed` with the reason. A call that needs an approval waits on a gate of kind `approval`.
 - **One approval runs one call.** A call that waits for an approval did not run. When its agent
   stops waiting or ends, the approval stays in the inbox, and the next equal call takes it over,
   also in another run or project. Two equal calls that wait at the same time need two approvals.

@@ -198,8 +198,9 @@ func (t *Tx) InsertGate(ctx context.Context, g *Gate) (Gate, error) {
 }
 
 // UpdateGate reads the gate with this id in this Tx, lets change edit it, and writes the
-// fields that change after a gate opens: Status, its holder (ProjectID, RunID and Seq),
-// Decision, ConsumedRunID and ConsumedSeq. It writes only when the stored gate is in status from,
+// fields that change after a gate opens: Status, its holder (ProjectID, RunID and Seq) with the
+// terms that this one brings (PolicyVersion, PolicyRule, OnTimeout and ExpiresAt), Decision,
+// ConsumedRunID and ConsumedSeq. It writes only when the stored gate is in status from,
 // and fails with ErrGateConflict otherwise: of two decisions, or two claims, the first
 // wins. The read and the write are in one Tx, so an update never writes back a copy of
 // the gate that is older than an adoption or another decision.
@@ -223,6 +224,10 @@ func (t *Tx) UpdateGate(ctx context.Context, id uuid.UUID, from GateStatus, chan
 		ProjectID:         g.ProjectID,
 		RunID:             g.RunID,
 		Seq:               g.Seq,
+		PolicyVersion:     g.PolicyVersion,
+		PolicyRule:        g.PolicyRule,
+		OnTimeout:         string(g.OnTimeout),
+		ExpiresAt:         g.ExpiresAt.UnixMicro(),
 		DecisionID:        d.id,
 		Verdict:           d.verdict,
 		Scope:             d.scope,

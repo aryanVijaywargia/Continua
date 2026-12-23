@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 )
@@ -20,6 +21,14 @@ import (
 // MaxDocumentBytes bounds a document that a user stores. The engine reads the policy of a run
 // for its calls, and a policy that people write is far smaller.
 const MaxDocumentBytes = 1 << 20
+
+// maxDocumentDepth is how deep the lists and objects of a document can nest. The json_valid check
+// of its column in SQLite refuses more than 1000 levels.
+const maxDocumentDepth = 1000
+
+// notUnicode is the problem of a text that encoding/json reads with U+FFFD in place of a lone
+// surrogate or of bytes that are not UTF-8: the undo would then send another value.
+const notUnicode = "has a character that is not valid Unicode, or U+FFFD in its place"
 
 // The bounds of a gate_timeout and of a hold_for.
 const (
@@ -33,6 +42,9 @@ const (
 func Parse(raw json.RawMessage) (*Document, error) {
 	if len(raw) > MaxDocumentBytes {
 		return nil, &InvalidError{Problems: []Problem{{Message: fmt.Sprintf("is %d bytes, over the limit of 1 MiB", len(raw))}}}
+	}
+	if json.Valid(raw) && journal.NestsDeeper(raw, maxDocumentDepth) {
+		return nil, &InvalidError{Problems: []Problem{{Message: "has lists and objects that nest deeper than 1000 levels"}}}
 	}
 	d, p := parse(raw, false)
 	if len(*p.all) > 0 {
@@ -370,6 +382,10 @@ func (p *parser) comparison(place string, raw json.RawMessage) comparison {
 	if present == nil {
 		return c
 	}
+	// A stored document keeps its meaning: else each call that needs the rule would fail.
+	if v, err := decode(raw); !p.stored && (c.path.hasReplacement() || err == nil && hasReplacement(v)) {
+		p.fail(place, notUnicode)
+	}
 	for _, name := range []string{"path", "op"} {
 		if !present[name] {
 			p.fail(place, "needs %s", name)
@@ -458,6 +474,8 @@ func (p *parser) undo(place string, raw json.RawMessage) *undoDeclaration {
 				p.fail(place, "must not be empty")
 			case strings.Contains(*into, templateStart):
 				p.fail(place, "must not have {{: only the values in args can have templates")
+			case into != &u.manual && strings.ContainsRune(*into, utf8.RuneError):
+				p.fail(place, notUnicode)
 			}
 		}
 	}
@@ -513,11 +531,17 @@ func (p *parser) undoArgs(place string, decoder *json.Decoder) any {
 			if strings.Contains(key, templateStart) {
 				p.fail(keyPlace, "must not have {{: a key cannot have a template")
 			}
+			if strings.ContainsRune(key, utf8.RuneError) {
+				p.fail(keyPlace, notUnicode)
+			}
 			object[key] = p.undoArgs(keyPlace, decoder)
 		}
 		read = object
 	default:
 		text, ok := token.(string)
+		if strings.ContainsRune(text, utf8.RuneError) {
+			p.fail(place, notUnicode)
+		}
 		if !ok || !strings.Contains(text, templateStart) {
 			return token
 		}
