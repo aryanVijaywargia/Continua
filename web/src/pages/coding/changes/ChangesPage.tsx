@@ -120,7 +120,7 @@ function Numbers({ changes }: { changes: readonly CodingEffect[] }) {
       <NumberCard
         name="Worse, or worse in part"
         value={`${worse}`}
-        note={worse > 0 ? 'have a look at these first' : 'nothing got worse that shows'}
+        note={worse > 0 ? 'have a look at these first' : 'no change looks worse'}
       />
       <NumberCard
         name="No difference, or not clear"
@@ -147,7 +147,8 @@ function Changes({
   title: string;
 }) {
   const [shown, setShown] = useState(STEP);
-  const [isOpen, setIsOpen] = useState(false);
+  // A list that the person reads stays open when the first clear answer comes.
+  const [isOpen, setIsOpen] = useState(!folds);
   const list = useRef<HTMLUListElement>(null);
   // The button can be gone after its click, so the first new one takes the focus.
   useEffect(() => {

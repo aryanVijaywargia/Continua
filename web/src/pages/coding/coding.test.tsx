@@ -188,16 +188,28 @@ describe('Did it help?', () => {
   it('does not fold what nobody knows yet when there is nothing else', async () => {
     const api = createSampleApi();
     const { changes, ...rest } = await createSampleApi().listEffects({});
-    const early = changes.find(({ verdict }) => verdict === 'unknown')!;
-    api.listEffects = async () => ({
-      ...rest,
-      changes: Array.from({ length: 12 }, (_, index) => ({ ...early, id: `early-${index}` })),
-    });
-    open(PATHS.changes, api);
-    const shown = within(await screen.findByRole('region', { name: 'Too early or not clear' }));
-    expect(shown.getAllByRole('heading', { level: 3 })).toHaveLength(10);
-    expect(shown.getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument();
-    expect(screen.getByText('nothing got worse that shows')).toBeInTheDocument();
+    const known = changes.find(({ verdict }) => verdict === 'better')!;
+    const early = Array.from({ length: 12 }, (_, index) => ({
+      ...known,
+      id: `early-${index}`,
+      verdict: 'unknown' as const,
+    }));
+    const listEffects = vi.spyOn(api, 'listEffects');
+    listEffects.mockResolvedValue({ ...rest, changes: early });
+    const { client } = open(PATHS.changes, api);
+    const list = await screen.findByRole('region', { name: 'Too early or not clear' });
+    expect(within(list).getAllByRole('heading', { level: 3 })).toHaveLength(10);
+    expect(within(list).getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument();
+    expect(screen.getByText('no change looks worse')).toBeInTheDocument();
+    // Green or red would look like an answer.
+    expect(list.querySelector('[style*="--ok"], [style*="--alarm"]')).toBeNull();
+
+    // The first clear answer does not close what the person reads.
+    listEffects.mockResolvedValue({ ...rest, changes: [known, ...early] });
+    await act(() => client.invalidateQueries());
+    const shown = await screen.findByRole('region', { name: 'What your sessions show' });
+    expect(shown.querySelector('[style*="--ok"]')).not.toBeNull();
+    expect(within(list).getAllByRole('heading', { level: 3 })).toHaveLength(10);
   });
 
   it('shows ten changes at a time, and folds many that nobody knows yet', async () => {
