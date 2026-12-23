@@ -183,6 +183,10 @@ func (e *Effect) judge() {
 		e.Verdict, e.Says = VerdictBetter, "It is better since then: "+listed(less)+"."
 	case len(more) > 0:
 		e.Verdict, e.Says = VerdictWorse, "It is worse since then: "+listed(more)+"."
+	case e.Unseen && len(e.Answered) == 0:
+		e.Says = "Nobody can say, because the text of sessions close to it is hidden or deleted. So Continua can't see if the instructions changed too."
+	case e.Crowded && len(e.Answered) == 0:
+		e.Says = "Nobody can say, because other changes came so close to it that too few sessions show this one alone."
 	case e.Moved:
 		e.Says = "Nobody can say, because no project has sessions from before it and from after it."
 	case before == 0:
@@ -195,8 +199,6 @@ func (e *Effect) judge() {
 		e.Says = fmt.Sprintf("Nobody can say, because no session%s came after it in the time that counts.", showing)
 	case after < fewSessions:
 		e.Says = fmt.Sprintf("Nobody can say, because only %s%s came after it in the time that counts.", sessions(after), showing)
-	case e.Crowded && len(e.Answered) == 0:
-		e.Says = "Nobody can say, because other changes came so close to it that too few sessions show this one alone."
 	case gradual:
 		e.Says = "Nobody can say. There is a difference, but it did not clearly come with this change: it can be one that grew over time."
 	case gone > 0 && gone == same && unknown == 0:

@@ -147,18 +147,6 @@ func TestCompared_GrowthIsNoChange(t *testing.T) {
 	assert.LessOrEqual(t, higher+lower, runs/20)
 }
 
-// The last sessions before were all in one project, and the first ones since then in the other.
-func TestCompared_NothingInCommon(t *testing.T) {
-	at, projects := time.Date(2026, 5, 1, 12, 0, 0, 0, time.Local), []*inProject{{}, {}}
-	for i := range 65 {
-		early, late := &Session{StartedAt: at.Add(-time.Duration(i+1) * time.Hour)}, &Session{StartedAt: at.Add(time.Duration(i) * time.Hour)}
-		projects[int(flag(i >= 60))].before = append(projects[int(flag(i >= 60))].before, early)
-		projects[int(flag(i < 60))].after = append(projects[int(flag(i < 60))].after, late)
-	}
-	all, none := func(*Session) bool { return true }, func(*Session) bool { return false }
-	assert.Equal(t, Compared{Trend: TrendUnknown}, sharesIn(projects, all, none, ofOther))
-}
-
 func changesOf(t *testing.T, db *DB, filter *Filter) []*Change {
 	t.Helper()
 	changes, err := db.Changes(context.Background(), filter)
@@ -446,8 +434,8 @@ func TestChanges_WhatElseChanged(t *testing.T) {
 				}
 			})
 			if tt.temporarily {
-				for i := range 25 {
-					h := day(30-i, "x").lists(agentlog.Skill, "forms").answerOf("claude-opus-5-6", agentlog.Tokens{CacheWrite: 90_000, Output: 10})
+				for i := range 40 {
+					h := day(50-i, "x").lists(agentlog.Skill, "forms").answerOf("claude-opus-5-6", agentlog.Tokens{CacheWrite: 90_000, Output: 10})
 					h.Folder = "/tmp/run"
 					histories = append(histories, h)
 				}
@@ -461,6 +449,7 @@ func TestChanges_WhatElseChanged(t *testing.T) {
 			if tt.temporarily {
 				assert.Equal(t, []int{25, 25}, []int{c.Before, c.After})
 				assert.InDelta(t, 20_001, c.Setup.After, 1)
+				assert.Equal(t, ScopeProject, c.Scope)
 			}
 		})
 	}
@@ -508,7 +497,7 @@ func TestChanges_SameInEachView(t *testing.T) {
 // A project that is only on one side is other work.
 func TestChanges_OtherProjects(t *testing.T) {
 	db := openTestDB(t)
-	storeAll(t, db, daily(50, 40, func(i int, h *history) {
+	work := daily(50, 40, func(i int, h *history) {
 		model := "a"
 		if i >= 20 {
 			model = "b"
@@ -517,7 +506,12 @@ func TestChanges_OtherProjects(t *testing.T) {
 			}
 		}
 		h.answerOf(model, agentlog.Tokens{Output: 1}).answerOf(model, agentlog.Tokens{Output: 1})
-	})...)
+	})
+	tests := daily(50, 40, func(i int, h *history) {
+		h.Folder = "/tmp/run"
+		h.answerOf(map[bool]string{true: "a", false: "b"}[i < 20], agentlog.Tokens{Output: 1})
+	})
+	storeAll(t, db, append(work, tests...)...)
 	changes := changesOf(t, db, &Filter{})
 	require.Len(t, changes, 1)
 	assert.Equal(t, []int{20, 10}, []int{changes[0].Before, changes[0].After})

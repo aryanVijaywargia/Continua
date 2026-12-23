@@ -123,3 +123,44 @@ func (q *Queries) ListSessionsWithoutText(ctx context.Context) ([]int64, error) 
 	}
 	return items, nil
 }
+
+const listUnseenEdits = `-- name: ListUnseenEdits :many
+SELECT sources.session, CAST(MIN(steps.started_at) AS INTEGER) AS first_at, CAST(MAX(steps.started_at) AS INTEGER) AS last_at
+FROM steps
+CROSS JOIN texts ON texts.source = steps.source AND texts.role = 'step_title' AND texts.n = steps.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = steps.source
+WHERE messages.counted_in IS NULL AND steps.name IN ('Edit', 'MultiEdit', 'Write', 'apply_patch') AND steps.mark = 'ok'
+  AND texts.text IS NULL
+GROUP BY sources.session
+`
+
+type ListUnseenEditsRow struct {
+	Session int64
+	FirstAt int64
+	LastAt  int64
+}
+
+// The sessions that changed a file whose name is hidden or deleted, with the first and the last time.
+func (q *Queries) ListUnseenEdits(ctx context.Context) ([]ListUnseenEditsRow, error) {
+	rows, err := q.query(ctx, q.listUnseenEditsStmt, listUnseenEdits)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUnseenEditsRow{}
+	for rows.Next() {
+		var i ListUnseenEditsRow
+		if err := rows.Scan(&i.Session, &i.FirstAt, &i.LastAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

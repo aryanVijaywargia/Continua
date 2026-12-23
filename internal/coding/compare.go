@@ -17,8 +17,9 @@ const (
 	// Two shares are the same when their difference is, with a certainty of 95 % on each side, less
 	// than widestSame. A few sessions can hide a large one.
 	widestSame, certain = 0.2, 1.645
-	// nearestSessions is how many sessions of each side count at most.
-	nearestSessions = 60
+	// nearestSessions is how many sessions of each side count at most, or all of nearestDays when they are
+	// more: the sessions of a day are often the same work.
+	nearestSessions, nearestDays = 60, 10
 )
 
 // strictness is how seldom chance alone may make such a difference, and such a jump at the change when a
@@ -58,6 +59,8 @@ type Compared struct {
 
 	// first and last are when the first and the last of these sessions began.
 	first, last time.Time
+	// isFull is true when no later session can count.
+	isFull bool
 }
 
 // sample is the value of one session. project is a number for its project.
@@ -147,7 +150,11 @@ func (c *Compared) leaveOutGradual(samples []sample, chance float64) {
 }
 
 func (c *Compared) setEnds(samples []sample) {
+	days := map[string]bool{}
 	for _, s := range samples {
+		if s.after {
+			days[s.at.Local().Format(time.DateOnly)] = true
+		}
 		if c.first.IsZero() || s.at.Before(c.first) {
 			c.first = s.at
 		}
@@ -155,6 +162,7 @@ func (c *Compared) setEnds(samples []sample) {
 			c.last = s.at
 		}
 	}
+	c.isFull = c.SessionsAfter >= nearestSessions && len(days) >= nearestDays
 }
 
 // jumpIn returns how much higher the values are from one session to the next at the change, when a steady
@@ -246,14 +254,18 @@ func product(a, b []float64) (sum float64) {
 // ranked puts the rank within its project in the place of each value, so that one huge session decides
 // nothing.
 func ranked(samples []sample) []sample {
-	ranks := slices.Clone(samples)
+	ranks, inOrder := slices.Clone(samples), map[int][]float64{}
+	for _, s := range samples {
+		inOrder[s.project] = append(inOrder[s.project], s.value)
+	}
+	for _, values := range inOrder {
+		slices.Sort(values)
+	}
 	for i, s := range samples {
-		ranks[i].value = 0
-		for _, other := range samples {
-			if other.project == s.project {
-				ranks[i].value += float64(cmp.Compare(s.value, other.value))
-			}
-		}
+		values := inOrder[s.project]
+		less, _ := slices.BinarySearch(values, s.value)
+		upTo, _ := slices.BinarySearch(values, math.Nextafter(s.value, math.Inf(1)))
+		ranks[i].value = float64(less - (len(values) - upTo)) // How many are lower, less how many are higher.
 	}
 	return ranks
 }

@@ -22,6 +22,17 @@ WHERE messages.counted_in IS NULL AND steps.name IN ('Edit', 'MultiEdit', 'Write
   AND (texts.text LIKE '%CLAUDE.md' OR texts.text LIKE '%AGENTS.md' OR texts.text LIKE '%SKILL.md')
 ORDER BY steps.started_at;
 
+-- name: ListUnseenEdits :many
+-- The sessions that changed a file whose name is hidden or deleted, with the first and the last time.
+SELECT sources.session, CAST(MIN(steps.started_at) AS INTEGER) AS first_at, CAST(MAX(steps.started_at) AS INTEGER) AS last_at
+FROM steps
+CROSS JOIN texts ON texts.source = steps.source AND texts.role = 'step_title' AND texts.n = steps.seq
+JOIN messages ON messages.id = steps.message
+JOIN sources ON sources.id = steps.source
+WHERE messages.counted_in IS NULL AND steps.name IN ('Edit', 'MultiEdit', 'Write', 'apply_patch') AND steps.mark = 'ok'
+  AND texts.text IS NULL
+GROUP BY sources.session;
+
 -- name: ListSessionsWithoutText :many
 -- The sessions with a command whose text is hidden or deleted.
 SELECT DISTINCT sources.session

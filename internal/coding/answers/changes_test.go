@@ -46,6 +46,14 @@ func TestEffect_Verdict(t *testing.T) {
 			coding.Change{Problems: unknown, Crowded: true}, VerdictUnknown,
 			"Nobody can say, because other changes came so close to it that too few sessions show this one alone.",
 		},
+		"nobody sees what else changed": {
+			coding.Change{Problems: unknown, Crowded: true, Unseen: true}, VerdictUnknown,
+			"Nobody can say, because the text of sessions close to it is hidden or deleted. So Continua can't see if the instructions changed too.",
+		},
+		"few, and other changes too": {
+			coding.Change{Problems: compared(0.5, 0, 8, coding.TrendUnknown), Crowded: true}, VerdictUnknown,
+			"Nobody can say, because other changes came so close to it that too few sessions show this one alone.",
+		},
 		"it grew anyway": {
 			coding.Change{Problems: coding.Compared{Before: 0.1, After: 0.5, SessionsBefore: 40, SessionsAfter: 40, Trend: coding.TrendUnknown, Gradual: true}}, VerdictUnknown,
 			"Nobody can say. There is a difference, but it did not clearly come with this change: it can be one that grew over time.",
