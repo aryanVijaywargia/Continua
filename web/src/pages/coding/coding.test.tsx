@@ -431,6 +431,36 @@ describe('Home', () => {
     expect(listClaims.mock.calls.length).toBe(asked);
   });
 
+  it('loads its numbers again only after a change, and at most once a minute', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const api = createSampleApi();
+    const getStatus = api.getStatus.bind(api);
+    let revision = 'a';
+    api.getStatus = async () => ({ ...(await getStatus()), revision });
+    const getOverview = vi.spyOn(api, 'getOverview');
+    const listClaims = vi.spyOn(api, 'listClaims');
+    const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    keepView({ advanced: false, period: 'all' });
+    open('/agents', api);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(6);
+    await later(1000);
+    const asked = getOverview.mock.calls.length;
+    const askedClaims = listClaims.mock.calls.length;
+    await later(120_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked);
+    revision = 'b';
+    await later(16_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked + 1);
+    expect(listClaims.mock.calls.length).toBeGreaterThan(askedClaims);
+    revision = 'c';
+    await later(16_000);
+    revision = 'd';
+    await later(16_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked + 1);
+    await later(40_000);
+    expect(getOverview).toHaveBeenCalledTimes(asked + 2);
+  });
+
   it('says when Continua can read another agent that the person has', async () => {
     const api = createSampleApi();
     const getStatus = api.getStatus.bind(api);

@@ -4479,6 +4479,10 @@ class CodingStatus(BaseModel):
         None,
         description="The size of the section's file on disk. Absent before the consent.",
     )
+    revision: str | None = Field(
+        None,
+        description="Another text after each change of what the section stores or finds. A page that has the\nanswers of a revision needs to ask for them again only when it changes. Absent before\nthe consent.\n",
+    )
 
 
 class CodingFact(BaseModel):

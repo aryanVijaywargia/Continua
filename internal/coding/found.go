@@ -14,7 +14,7 @@ import (
 const (
 	// maxFoundAge bounds how old the findings can be: time changes them too, and so can another
 	// process that has the file open.
-	maxFoundAge = time.Minute
+	maxFoundAge = 3 * time.Minute
 	// searchPause is the least time between the starts of two searches that nobody waits for. After
 	// one that took long it is searchShare times as long, so that an open page next to a busy agent
 	// does not keep the computer busy.
@@ -22,7 +22,7 @@ const (
 	searchShare = 10
 	// longestPause is what the pause grows to, twice as long each time, while the searches find the
 	// same: an agent at work writes all the time, and seldom something that a page would show.
-	longestPause = 2 * time.Minute
+	longestPause = 5 * time.Minute
 )
 
 // foundCache keeps the findings, because a page asks for them again and again and finding them
@@ -42,7 +42,10 @@ type foundCache struct {
 	foundAt int
 	took    time.Duration
 	// same counts the searches in a row that found the same as the one before.
-	same  int
+	same int
+	// news counts the searches that a page wants to hear of: they found something else, or looked at
+	// what an agent did since the one before.
+	news  int
 	text  textState
 	found foundAll
 	// known has what an answer needs of each finding and habit of the last search. A write does
@@ -98,6 +101,13 @@ func (c *foundCache) written() int {
 	return c.writes
 }
 
+// revision changes with each write and with each search that a page wants to hear of.
+func (c *foundCache) revision() (writes, news int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writes, c.news
+}
+
 // drop forgets what was found, also for those who take what is older.
 func (c *foundCache) drop() {
 	c.mu.Lock()
@@ -146,6 +156,9 @@ func (c *foundCache) put(found foundAll, began searchStart) {
 		c.same++
 	} else {
 		c.same = 0
+	}
+	if c.same == 0 || c.foundAt < began.writes {
+		c.news++
 	}
 	c.at, c.foundAt, c.took = began.at, began.writes, time.Since(began.at)
 	c.text, c.found = began.text, found

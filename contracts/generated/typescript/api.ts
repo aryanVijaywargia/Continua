@@ -5729,6 +5729,11 @@ export interface components {
              * @description The size of the section's file on disk. Absent before the consent.
              */
             stored_bytes?: number;
+            /** @description Another text after each change of what the section stores or finds. A page that has the
+             *     answers of a revision needs to ask for them again only when it changes. Absent before
+             *     the consent.
+             *      */
+            revision?: string;
         };
         CodingAgentSource: {
             agent: components["schemas"]["CodingAgentId"];

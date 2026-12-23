@@ -3271,6 +3271,11 @@ type CodingStatus struct {
 	// place for that agent. Absent without one.
 	Projects *[]CodingRepository `json:"projects,omitempty"`
 
+	// Revision Another text after each change of what the section stores or finds. A page that has the
+	// answers of a revision needs to ask for them again only when it changes. Absent before
+	// the consent.
+	Revision *string `json:"revision,omitempty"`
+
 	// Settings Private text is every prompt, answer, command, path and result, and what is made of
 	// them: titles, tasks of subagents, evidence lines and branch names. Each field that
 	// holds private text is optional. It is absent when `hide_text` is on, and again when the

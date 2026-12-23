@@ -414,6 +414,87 @@ func TestService_ChecksACommandAfterAChange(t *testing.T) {
 	require.NoError(t, s.Close())
 }
 
+// A session at work rests after an import, because each one counts all of it again. Another session
+// and a new file do not wait for it, and in the end nothing is missing.
+func TestImporter_ASessionRests(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	db := openTestDB(t)
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	im.rests = map[string]time.Time{}
+	once := func() {
+		t.Helper()
+		_, err := im.once(context.Background(), true, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+	}
+	once()
+	require.Len(t, im.rests, 1)
+	for key := range im.rests {
+		im.rests[key] = time.Now().Add(time.Hour)
+	}
+	appendTo(t, path, promptLine("p2", 1)+"\n")
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "b.jsonl"), []byte(promptLine("p3", 2)+"\n"), 0o600))
+	once()
+	assert.Equal(t, 2, countRequests(t, db), "the other session")
+	for key := range im.rests {
+		im.rests[key] = time.Now()
+	}
+	once()
+	assert.Equal(t, 3, countRequests(t, db))
+}
+
+// The main file of a session at work is always the first one. A file of a subagent that a round had no
+// time for comes in the next round all the same.
+func TestImporter_NoFileWaitsForever(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	path := historyFile(t, folder, promptLine("p1", 0), "")
+	subagent := filepath.Join(filepath.Dir(path), "a", "subagents", "agent-1.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(subagent), 0o700))
+	require.NoError(t, os.WriteFile(subagent, []byte(promptLine("s1", 0)+"\n"), 0o600))
+	db := openTestDB(t)
+	im := newImporter(db, []agentlog.History{claudecode.NewHistory(folder)})
+	importOnce(t, im)
+	read := func() (n int) {
+		require.NoError(t, db.file.ReadDB().QueryRow("SELECT max(read_offset) FROM sources WHERE subagent_id <> ''").Scan(&n))
+		return n
+	}
+	before := read()
+	appendTo(t, path, promptLine("p2", 1)+"\n")
+	appendTo(t, subagent, promptLine("s2", 1)+"\n")
+	im.rests = map[string]time.Time{}
+	more, err := im.once(context.Background(), true, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, more)
+	require.Equal(t, before, read(), "the round had no time for it")
+	for key := range im.rests {
+		im.rests[key] = time.Now().Add(time.Hour)
+	}
+	appendTo(t, path, promptLine("p3", 2)+"\n")
+	more, err = im.once(context.Background(), true, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.False(t, more)
+	assert.Greater(t, read(), before)
+}
+
+func TestImporter_HowLongASessionRests(t *testing.T) {
+	t.Parallel()
+	im := newImporter(nil, nil)
+	main := &agentlog.File{Source: agentlog.Source{Key: "a", MainKey: "a"}}
+	im.restAfter(main, time.Second)
+	assert.Empty(t, im.rests, "a look that nobody repeats needs no rest")
+
+	im.rests = map[string]time.Time{}
+	rest := func() time.Duration { return time.Until(im.rests["a"]).Round(time.Second) }
+	im.restAfter(main, 100*time.Millisecond)
+	assert.Equal(t, 5*time.Second, rest())
+	im.restAfter(&agentlog.File{Source: agentlog.Source{Key: "a/1", MainKey: "a"}}, 200*time.Millisecond)
+	assert.Equal(t, 15*time.Second, rest(), "the files of one session add up")
+	im.restAfter(main, time.Hour)
+	assert.Equal(t, longestRest, rest())
+}
+
 // A look that takes longer than its round still reads a file. A title without a time gets
 // that of its file.
 func TestImporter_SlowLook(t *testing.T) {
