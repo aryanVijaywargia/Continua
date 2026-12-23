@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -162,11 +163,30 @@ func gateArgs(g *shownGate) string {
 	case g.Input.Sha256 != nil:
 		return fmt.Sprintf("%d bytes, at /v1/payloads/%s", g.Input.SizeBytes, *g.Input.Sha256)
 	}
-	text := []rune(string(g.Input.Value))
+	text := []rune(plainJSON(g.Input.Value))
 	if len(text) <= maxShownArgs {
 		return printable(string(text))
 	}
 	return fmt.Sprintf("%s… (%d more characters: see --json)", printable(string(text[:maxShownArgs])), len(text)-maxShownArgs)
+}
+
+// htmlEscapes finds the escapes of JSON text, so that an escaped backslash before "u0026" is none.
+var htmlEscapes = regexp.MustCompile(`\\(?:u003c|u003e|u0026|.)`)
+
+// plainJSON returns the JSON text with the characters <, > and &, which the server escapes: a
+// person must read "make && make install", and not the codes.
+func plainJSON(value json.RawMessage) string {
+	return htmlEscapes.ReplaceAllStringFunc(string(value), func(escape string) string {
+		switch escape {
+		case `\u003c`:
+			return "<"
+		case `\u003e`:
+			return ">"
+		case `\u0026`:
+			return "&"
+		}
+		return escape
+	})
 }
 
 // printable returns text with an escape for each character that does not show, so that the

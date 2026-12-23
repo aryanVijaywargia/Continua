@@ -277,6 +277,9 @@ func TestGateArgsSayWhatTheyLeaveOut(t *testing.T) {
 	}
 	assert.Equal(t, "not recorded", read("null"))
 	assert.Equal(t, "20000 bytes, at /v1/payloads/ab", read(`{"size_bytes":20000,"sha256":"ab"}`))
+	// The server escapes these characters. The text \u0026 in the arguments stays.
+	assert.Equal(t, `{"cmd":"make && make install > log <\\u0026>"}`,
+		read(`{"size_bytes":1,"value":{"cmd":"make \u0026\u0026 make install \u003e log \u003c\\u0026\u003e"}}`))
 	assert.Equal(t, `"`+strings.Repeat("é", maxShownArgs-1)+"… (4 more characters: see --json)",
 		read(`{"size_bytes":1,"value":"`+strings.Repeat("é", maxShownArgs+2)+`"}`))
 }
