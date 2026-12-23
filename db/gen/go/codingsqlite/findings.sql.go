@@ -257,20 +257,22 @@ func (q *Queries) ListRequestStarts(ctx context.Context, sessions []int64) ([]Li
 }
 
 const listSkillUses = `-- name: ListSkillUses :many
-SELECT sources.session, steps.skill, steps.started_at FROM steps
+SELECT sources.session, steps.skill, steps.started_at,
+  CAST(COALESCE(steps.mark IN ('denied', 'hook_blocked') OR steps.mark = 'error' AND steps.name = 'Skill', FALSE) AS BOOLEAN) AS failed
+FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL
-  AND (steps.mark IS NULL OR steps.mark NOT IN ('denied', 'hook_blocked', 'error')) AND sources.session IN (/*SLICE:sessions*/?)
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (/*SLICE:sessions*/?)
 `
 
 type ListSkillUsesRow struct {
 	Session   int64
 	Skill     *string
 	StartedAt int64
+	Failed    bool
 }
 
-// A skill that did not load was not used.
+// A command can fail and print the skill all the same.
 func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSkillUsesRow, error) {
 	query := listSkillUses
 	var queryParams []interface{}
@@ -290,7 +292,12 @@ func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSk
 	items := []ListSkillUsesRow{}
 	for rows.Next() {
 		var i ListSkillUsesRow
-		if err := rows.Scan(&i.Session, &i.Skill, &i.StartedAt); err != nil {
+		if err := rows.Scan(
+			&i.Session,
+			&i.Skill,
+			&i.StartedAt,
+			&i.Failed,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

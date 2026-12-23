@@ -20,6 +20,9 @@ var (
 // lineRange is what sed prints, in a Normalized line.
 var lineRange = regexp.MustCompile(`^N(,N)?p$`)
 
+// cutLine is the end that shorten gives a line.
+var cutLine = regexp.MustCompile(` …[0-9a-f]{12}$`)
+
 // minHash is the length of a short commit hash.
 const minHash = 7
 
@@ -46,6 +49,20 @@ func (l *Line) Normalized() string {
 	}
 	return shorten(text.String())
 }
+
+// Parts are the commands of a Normalized line, each in full.
+func (l *Line) Parts() []string {
+	var parts []string
+	for i := range l.Commands {
+		if command := &l.Commands[i]; !command.prepares() && !command.shortens() {
+			parts = append(parts, command.normalized())
+		}
+	}
+	return parts
+}
+
+// IsCut reports whether a Normalized line was too long, so that its last commands are not in it.
+func IsCut(normalized string) bool { return cutLine.MatchString(normalized) }
 
 func (c *Command) normalized() string {
 	words := []string{c.Program}

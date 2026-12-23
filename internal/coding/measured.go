@@ -17,6 +17,8 @@ type measured struct {
 	// otherwise has those in which the command failed for another reason, or is nil when the problem
 	// is no failed command.
 	otherwise map[string]bool
+	// unsure has those that could have it, but nobody knows if what they had is still the problem.
+	unsure map[string]bool
 }
 
 // failedOtherwise leaves out a check that found something, because that is its work.
@@ -69,7 +71,7 @@ func (g *group) readable() map[*Session]bool {
 
 // byHand measures work that came back: a request, or a row of commands. What an agent did with the skill
 // that the user made for it is what the user wanted. When the user did not say which skill that is,
-// nobody knows it of a session with a skill that is new since then.
+// nobody is sure of a session with a skill that is new since then.
 func (g *group) byHand(f *Finding, runs []*run, commands ...string) *measured {
 	if f.Decision.State != DecisionApplied {
 		return nil
@@ -78,62 +80,71 @@ func (g *group) byHand(f *Finding, runs []*run, commands ...string) *measured {
 		runs = append(slices.Clone(runs), g.rowsOf(commands)...)
 	}
 	m := f.Decision.measure(runs, g.readable())
+	m.unsure = map[string]bool{}
 	isOld := map[string]bool{}
 	for _, use := range g.skills {
 		isOld[use.skill] = isOld[use.skill] || f.counts(use.at)
 	}
 	for _, use := range g.skills {
 		switch {
-		case f.counts(use.at):
+		case f.counts(use.at), use.failed:
 		case use.skill == f.Decision.Skill:
 			delete(m.had, use.session.ID)
 		case f.Decision.Skill == "" && !isOld[use.skill]:
-			delete(m.could, use.session.ID)
+			m.unsure[use.session.ID] = true
 		}
 	}
 	return m
 }
 
 // rowsOf returns where these commands ran one after the other, with anything between them, after a refusal
-// too, and also in one line. The cases of a finding leave most of that out, because no suggestion may come
-// from it, but the agent did the work, also where a command failed.
+// too, and also in one line or in more than before. The cases of a finding leave most of that out, because
+// no suggestion may come from it, but the agent did the work, also where a command failed.
 func (g *group) rowsOf(commands []string) (rows []*run) {
+	wanted := make([]string, 0, len(commands))
+	for _, command := range commands {
+		wanted = append(wanted, g.partsOf(command)...)
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
 	for _, lane := range g.lanes {
 		next := 0
 		for _, r := range lane {
 			if r.mark == agentlog.Denied || r.mark == agentlog.HookBlocked {
 				continue // It never ran.
 			}
-			for line := r.normalized; line != ""; next++ {
-				if next == len(commands) {
+			for _, part := range r.parts() {
+				if part != wanted[next] {
+					continue
+				}
+				next++
+				if next == len(wanted) {
 					rows, next = append(rows, r), 0
 				}
-				var ok bool
-				if line, ok = after(line, commands[next]); !ok {
-					break
-				}
-			}
-			if next == len(commands) {
-				rows, next = append(rows, r), 0
 			}
 		}
 	}
 	return rows
 }
 
-// after returns what follows a command in a line, and false when the line does not have it.
-func after(line, command string) (rest string, ok bool) {
-	const ends = " \t\n;&|()"
-	for from := 0; ; {
-		at := strings.Index(line[from:], command)
-		if at < 0 {
-			return "", false
+// partsOf returns the single commands of a normalized line. What was cut off is in the text of a run.
+func (g *group) partsOf(normalized string) []string {
+	if shell.IsCut(normalized) {
+		for _, lane := range g.lanes {
+			for _, r := range lane {
+				if r.normalized == normalized && r.text != "" {
+					return r.parts()
+				}
+			}
 		}
-		start := from + at
-		end := start + len(command)
-		if (start == 0 || strings.IndexByte(ends, line[start-1]) >= 0) && (end == len(line) || strings.IndexByte(ends, line[end]) >= 0) {
-			return line[end:], true
-		}
-		from = start + 1
 	}
+	return (&run{normalized: normalized}).parts()
+}
+
+func (r *run) parts() []string {
+	if shell.IsCut(r.normalized) && r.text != "" {
+		return shell.Parse(r.text).Parts()
+	}
+	return strings.Split(strings.ReplaceAll(r.normalized, " | ", "; "), "; ")
 }

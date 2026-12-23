@@ -242,6 +242,8 @@ type skillUse struct {
 	session *Session
 	skill   string
 	at      time.Time
+	// failed is true when the skill did not load.
+	failed bool
 }
 
 // group is what one agent did in one repository.
@@ -586,7 +588,7 @@ func (db *DB) groups(ctx context.Context, all []Session, said *answers) ([]*grou
 	}
 	for _, row := range rows.skills {
 		if g := bySession[row.Session]; g != nil {
-			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt)})
+			g.skills = append(g.skills, skillUse{session: sessions[row.Session], skill: deref(row.Skill), at: timeOf(row.StartedAt), failed: row.Failed})
 		}
 	}
 	for _, row := range rows.invoked {
@@ -740,7 +742,7 @@ func (g *group) sinceChange(f *Finding, chances map[*Session]bool, again []*run)
 	}
 	with := map[*Session]bool{}
 	for _, use := range g.skills {
-		if use.skill == f.Decision.Skill && !f.counts(use.at) && chances[use.session] {
+		if use.skill == f.Decision.Skill && !use.failed && !f.counts(use.at) && chances[use.session] {
 			with[use.session] = true
 		}
 	}

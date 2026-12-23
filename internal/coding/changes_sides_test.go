@@ -2,6 +2,8 @@ package coding
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -271,41 +273,60 @@ func TestChanges_StillByHand(t *testing.T) {
 		}
 	}
 	asBefore := func(h *history) { row(h, release...) }
+	long := []string{
+		"docker build --tag registry.example.com/shop --file deploy/Dockerfile --build-arg CHANNEL=stable .",
+		"docker push registry.example.com/shop --all-tags --disable-content-trust",
+		"kubectl rollout restart deployment/shop --namespace production --context cluster-main",
+	}
+	use := func(name string, mark agentlog.Mark) func(h *history) {
+		return func(h *history) {
+			h.step(agentlog.Tool, "Skill", time.Second, func(step *agentlog.Step) { step.Skill, step.Mark = name, mark })
+			row(h, release...)
+		}
+	}
 	for name, tt := range map[string]struct {
 		before, after func(h *history)
 		want          Trend
+		unnamed       bool
 	}{
 		"after a refusal": {asBefore, func(h *history) {
 			h.sh("terraform apply", "", agentlog.Denied)
 			row(h, release...)
-		}, TrendUnknown},
+		}, TrendUnknown, false},
 		"the skill is refused": {asBefore, func(h *history) {
 			skill(h, agentlog.Denied)
 			row(h, release...)
-		}, TrendUnknown},
+		}, TrendUnknown, false},
 		"the skill does not load": {asBefore, func(h *history) {
 			skill(h, agentlog.Failed)
 			row(h, release...)
-		}, TrendUnknown},
+		}, TrendUnknown, false},
 		"the last command fails": {asBefore, func(h *history) {
 			row(h, "make build", "make sign")
 			h.sh("make upload", "make: *** [Makefile:9: upload] Error 1", agentlog.Failed)
-		}, TrendUnknown},
+		}, TrendUnknown, false},
 		"in one line": {asBefore, func(h *history) {
 			row(h, "make build && make sign && make upload")
-		}, TrendUnknown},
+		}, TrendUnknown, false},
 		"with another command that is allowed now": {func(h *history) {
 			asBefore(h)
 			between(agentlog.Denied)(h)
-		}, between(agentlog.OK), TrendUnknown},
+		}, between(agentlog.OK), TrendUnknown, false},
 		"with the skill": {asBefore, func(h *history) {
 			skill(h, agentlog.OK)
 			row(h, release...)
-		}, TrendLower},
+		}, TrendLower, false},
+		"another skill is new":         {asBefore, use("lint", agentlog.OK), TrendUnknown, true},
+		"another skill loads now":      {use("lint", agentlog.Failed), use("lint", agentlog.OK), TrendUnknown, true},
+		"in more lines than before":    {func(h *history) { row(h, strings.Join(long, " && ")) }, func(h *history) { row(h, long...) }, TrendUnknown, false},
+		"in one line that is too long": {func(h *history) { row(h, long...) }, func(h *history) { row(h, strings.Join(long, " && ")) }, TrendUnknown, false},
+		"no more, and another skill is new": {asBefore, func(h *history) {
+			h.step(agentlog.Tool, "Skill", time.Second, func(step *agentlog.Step) { step.Skill = "lint" })
+		}, TrendLower, true},
 		"other work after a refusal": {asBefore, func(h *history) {
 			h.sh("terraform apply", "", agentlog.Denied)
 			row(h, "make build-docs", "make sign", "make upload")
-		}, TrendLower},
+		}, TrendLower, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := openTestDB(t)
@@ -318,11 +339,18 @@ func TestChanges_StillByHand(t *testing.T) {
 					tt.after(h)
 				}
 			})...)
-			a := applied(t, db, findingsOf(t, db, FindingRepeated)[0].ID, 35, "release").Answered[0]
+			name := "release"
+			if tt.unnamed {
+				name = ""
+			}
+			first := slices.MinFunc(findingsOf(t, db, FindingRepeated), func(a, b Finding) int { return a.FirstSeen.Compare(b.FirstSeen) })
+			a := applied(t, db, first.ID, 35, name).Answered[0]
 			assert.InDelta(t, 0.5, a.Before, 0.03)
-			assert.InDelta(t, 30, a.SessionsAfter, 1)
 			assert.Equal(t, tt.want, a.Trend)
-			if tt.want == TrendUnknown {
+			if !tt.unnamed {
+				assert.InDelta(t, 30, a.SessionsAfter, 1)
+			}
+			if tt.want == TrendUnknown && !tt.unnamed {
 				assert.InDelta(t, 0.5, a.After, 0.03)
 			}
 		})

@@ -357,7 +357,12 @@ func (a *Answered) compare(projects []*inProject) {
 		return
 	}
 	in := func(ids map[string]bool) func(s *Session) bool { return func(s *Session) bool { return ids[s.ID] } }
-	a.Compared = sharesIn(projects, in(m.could), in(m.had), chanceOfOwn)
+	isSure := func(s *Session) bool { return m.could[s.ID] && !m.unsure[s.ID] }
+	a.Compared = sharesIn(projects, isSure, in(m.had), chanceOfOwn)
+	// Those that nobody is sure of can be the very ones with the problem.
+	if len(m.unsure) > 0 && sharesIn(projects, in(m.could), in(m.had), chanceOfOwn).Trend != a.Trend {
+		a.Trend = TrendUnknown
+	}
 	a.Again = int(math.Round(a.After * float64(a.SessionsAfter)))
 	if m.otherwise != nil && a.Trend == TrendLower {
 		others := sharesIn(projects, in(m.could), in(m.otherwise), chanceOfOwn)
