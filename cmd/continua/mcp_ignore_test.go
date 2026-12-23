@@ -97,7 +97,10 @@ func TestWrapTheLostAnswerRaceWithARequestID(t *testing.T) {
 				one.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
 				if recordFirst {
 					release()
-					require.Eventually(t, func() bool { return proxy.answeredCount("/calls/1:complete") == 2 }, 30*time.Second, time.Millisecond)
+					require.Eventually(t, func() bool {
+						steps := runDetail(t, server, uuid.MustParse(run)).Steps
+						return len(steps) == 1 && steps[0].Status == api.StepStatusCompleted
+					}, 30*time.Second, 5*time.Millisecond)
 				}
 				next.call(2, "append_line", withRequestID(args))
 				if !recordFirst {
