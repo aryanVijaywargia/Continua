@@ -14,7 +14,8 @@ var (
 	webAddress = regexp.MustCompile(`^(?:https?|ssh|git|git\+ssh)://(?:[^/@]*@)?([^/:]+)(?::\d*)?/(.+)$`)
 	// shortAddress is git@host:owner/name.git.
 	shortAddress = regexp.MustCompile(`^(?:[^/@:]+@)?([^/:]+\.[^/:]+):(.+)$`)
-	remoteHeader = regexp.MustCompile(`^\[\s*remote\s+"(.*)"\s*\]`)
+	originHeader = regexp.MustCompile(`^\[\s*remote\s+"origin"\s*\]`)
+	coreHeader   = regexp.MustCompile(`^\[\s*core\s*\]`)
 )
 
 // remoteID returns a hash of the address of a repository on a server, the same for each way to write
@@ -56,17 +57,19 @@ func remoteOf(git string) string {
 	return remoteID(originIn(text))
 }
 
-func originIn(config string) string {
-	inOrigin := false
+func originIn(config string) string { return valueIn(config, originHeader, "url") }
+
+// valueIn returns the first value with this name under a header in a config of Git.
+func valueIn(config string, header *regexp.Regexp, name string) string {
+	inside := false
 	lines := bufio.NewScanner(strings.NewReader(config))
 	for lines.Scan() {
 		line := strings.TrimSpace(lines.Text())
 		if strings.HasPrefix(line, "[") {
-			header := remoteHeader.FindStringSubmatch(line)
-			inOrigin = len(header) == 2 && header[1] == "origin"
+			inside = header.MatchString(line)
 			continue
 		}
-		if key, value, ok := strings.Cut(line, "="); ok && inOrigin && strings.EqualFold(strings.TrimSpace(key), "url") {
+		if key, value, ok := strings.Cut(line, "="); ok && inside && strings.EqualFold(strings.TrimSpace(key), name) {
 			return strings.Trim(strings.TrimSpace(value), `"`)
 		}
 	}

@@ -129,18 +129,25 @@ func (f *folders) remoteOf(folder string) string {
 }
 
 // addressOf returns the remoteID of the project that a folder is in. The one that a history says counts
-// for a folder that is not there any more, or that is in a repository. In another folder it can come from
-// files that only look like a repository, and those came with a download. Without an answer of the file
-// system there is none.
+// only when the folder is gone: Git also takes files for a repository that came with a download, and then
+// the agent writes down the address in them.
 func (f *folders) addressOf(folder, said string) string {
 	l := f.lookedAt(folder)
 	switch {
-	case l == nil, l.there && l.git == "":
+	case l == nil:
 		return ""
-	case !l.there:
+	case l.gone:
 		return said
 	}
-	return cmp.Or(l.remote, said)
+	return l.remote
+}
+
+// lostAddress reports whether a stored address of a project is not the one of its folder. In a folder
+// without a repository it can be right when the project has other folders: they can have been the worktrees
+// of a bare repository.
+func (f *folders) lostAddress(project string, hasOthers bool) bool {
+	l := f.lookedAt(project)
+	return l != nil && l.there && l.project == project && l.remote == "" && (l.git != "" || !hasOthers)
 }
 
 // worktreesOf returns the folders of the worktrees that the repository in a project folder knows.
@@ -320,7 +327,11 @@ func mainCopy(folder string) (project, git string, there bool) {
 	}
 	common, err := readShort(filepath.Join(part, "commondir"))
 	if os.IsNotExist(err) {
-		return folder, inside(folder, part), true // Such as .bare, with the worktrees beside it.
+		git = inside(folder, part) // Such as .bare, with the worktrees beside it.
+		if git == "" && isSubmodule(part, folder) {
+			git = part
+		}
+		return folder, git, true
 	}
 	if err != nil {
 		return folder, "", false
@@ -332,14 +343,17 @@ func mainCopy(folder string) (project, git string, there bool) {
 	if !sameFolder(filepath.Dir(part), filepath.Join(whole, "worktrees")) || !sameFolder(worktreeIn(part), folder) {
 		return folder, "", true
 	}
-	main := whole
-	if strings.HasPrefix(filepath.Base(whole), ".") { // .git, or a bare one that is hidden, such as .bare.
+	main, git := whole, whole
+	if name := filepath.Base(whole); strings.HasPrefix(name, ".") { // .git, or a bare one that is hidden, such as .bare.
 		main = filepath.Dir(whole)
+		if name != ".git" && name != ".bare" { // There can be more of them in one folder.
+			git = ""
+		}
 	}
 	if isHome(main) {
-		return folder, whole, true
+		return folder, git, true
 	}
-	return main, whole, true
+	return main, git, true
 }
 
 // inside returns the real path of a repository in a folder, or "" when it is somewhere else: then it is not
@@ -352,8 +366,18 @@ func inside(folder, git string) string {
 	return git
 }
 
+// isSubmodule reports whether the config of this part of a repository leads back to the folder.
+func isSubmodule(part, folder string) bool {
+	config, err := readShort(filepath.Join(part, "config"))
+	if err != nil {
+		return false
+	}
+	worktree := valueIn(config, coreHeader, "worktree")
+	return worktree != "" && sameFolder(within(part, worktree), folder)
+}
+
 // worktreeIn returns the folder of the worktree that this part of a repository is about, or "". Git writes
-// it there when it makes the worktree, and again when the folder has moved.
+// it there when it makes, moves or repairs the worktree, but not when somebody moves the folder without Git.
 func worktreeIn(part string) string {
 	text, err := readShort(filepath.Join(part, "gitdir"))
 	if err != nil || text == "" {

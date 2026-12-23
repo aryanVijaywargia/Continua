@@ -569,12 +569,17 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 		}
 	}
 	db.folders.learnNames(projects, sameFolder)
-	addresses := map[string]string{} // Of a bare repository only its worktrees say it.
+	addresses, hasOthers := map[string]string{}, map[string]bool{}
 	for _, row := range rows {
+		if id := deref(row.Project); id != row.ID {
+			hasOthers[id] = true
+		}
 		folder := deref(row.Path)
-		if remote := db.folders.remoteOf(folder); remote != "" {
-			project, _ := db.folders.projectOf(folder)
-			addresses[repositoryID(project)] = remote
+		project, there := db.folders.projectOf(folder)
+		id := repositoryID(project)
+		// Of a bare repository only its worktrees say the address.
+		if remote := db.folders.remoteOf(folder); there && remote != "" && (addresses[id] == "" || project == folder) {
+			addresses[id] = remote
 		}
 	}
 	found, remotes, temporary := map[string]string{}, map[string]string{}, map[string]int64{}
@@ -591,7 +596,8 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 		if there && changed && db.folders.left(folder, deref(row.Project)) {
 			found[row.ID] = project
 		}
-		if remote := addresses[row.ID]; remote != "" && remote != deref(row.Remote) {
+		if remote := addresses[row.ID]; remote != "" && remote != deref(row.Remote) ||
+			remote == "" && hasAddress(&row) && db.folders.lostAddress(folder, hasOthers[row.ID]) {
 			remotes[row.ID] = remote
 		}
 	}
@@ -612,7 +618,7 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 	if len(remotes)+len(temporary) > 0 {
 		err := db.add(ctx, func(q *codingsqlite.Queries) error {
 			for id, remote := range remotes {
-				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: &remote, ID: id}); err != nil {
+				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: orNull(remote), ID: id}); err != nil {
 					return err
 				}
 			}

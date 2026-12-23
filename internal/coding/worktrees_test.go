@@ -270,7 +270,7 @@ func TestFindProjects_RealRepositories(t *testing.T) {
 		said, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
 		require.NoError(t, err, "%s", said)
 	}
-	writeTree(t, root, map[string]string{"home/": "", "shop/": "", "hidden/": "", "other/": ""})
+	writeTree(t, root, map[string]string{"home/": "", "shop/": "", "hidden/": "", "other/": "", "mono/": ""})
 	git("shop", "init", "-q")
 	git("shop", "commit", "-q", "--allow-empty", "-m", "first")
 	git("", "clone", "-q", "shop", "copy")
@@ -289,9 +289,12 @@ func TestFindProjects_RealRepositories(t *testing.T) {
 	git("bare.git", "worktree", "add", "-q", "../bare-fix")
 	git("hidden", "worktree", "add", "-q", "fix")
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "shop-old")))
+	git("mono", "init", "-q")
+	git("mono", "-c", "protocol.file.allow=always", "submodule", "add", "-q", "../shop", "lib")
+	git("mono/lib", "remote", "set-url", "origin", address)
 	git("other", "init", "-q")
 
-	all := []string{"shop", "shop-fix", "shop-old", "shop-moved", "copy", "copy-fix", "bare-fix", "hidden", "hidden/fix"}
+	all := []string{"shop", "shop-fix", "shop-old", "shop-moved", "copy", "copy-fix", "bare-fix", "hidden", "hidden/fix", "mono/lib"}
 	for i, folder := range append(all, "other") {
 		inFolder(t, db, filepath.Join(root, folder), 20-i, folder)
 	}
@@ -325,4 +328,38 @@ func TestFindProjects_AddressOfABareRepository(t *testing.T) {
 	db.folders = &folders{}
 	require.NoError(t, db.FindProjects(ctx, nil))
 	assert.Equal(t, remoteID("https://example.com/sample/docs.git"), address())
+}
+
+// Git doesn't note that somebody moved a worktree without it, and then nothing tells the worktree from a
+// folder that only says that it is one.
+func TestProjectFolder_WorktreeMovedWithoutGit(t *testing.T) {
+	root := realTempDir(t)
+	writeTree(t, root, map[string]string{
+		"shop/.git/worktrees/fix/commondir": "../..", "shop/.git/worktrees/fix/gitdir": root + "/fix/.git\n", "fix/.git": "gitdir: " + root + "/shop/.git/worktrees/fix",
+	})
+	assert.Equal(t, root+"/shop", ProjectFolder(root+"/fix"))
+	require.NoError(t, os.Rename(root+"/fix", root+"/moved"))
+	assert.Equal(t, root+"/moved", ProjectFolder(root+"/moved"))
+	writeTree(t, root, map[string]string{"shop/.git/worktrees/fix/gitdir": root + "/moved/.git\n"}) // As git worktree repair does.
+	assert.Equal(t, root+"/shop", ProjectFolder(root+"/moved"))
+}
+
+// Several bare repositories can be hidden in one folder, and it has the address of none.
+func TestFindProjects_TwoHiddenRepositories(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	files := map[string]string{}
+	for _, name := range []string{"a", "b"} {
+		git := "all/." + name + ".git/"
+		files[git+"config"] = "[remote \"origin\"]\n\turl = https://example.com/sample/" + name + ".git\n"
+		files[git+"worktrees/fix/commondir"], files[git+"worktrees/fix/gitdir"] = "../..", root+"/all/"+name+"/.git"
+		files["all/"+name+"/.git"] = "gitdir: ../." + name + ".git/worktrees/fix"
+	}
+	writeTree(t, root, files)
+	inFolder(t, db, root+"/all/a", 4, "a")
+	inFolder(t, db, root+"/all/b", 3, "b")
+	inFolder(t, db, writeRepository(t, root+"/b", "https://example.com/sample/b.git"), 2, "copy")
+	require.NoError(t, db.FindProjects(ctx, nil))
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Len(t, projects, 2)
 }

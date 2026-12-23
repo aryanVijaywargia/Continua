@@ -571,6 +571,8 @@ func TestCoding_ADownloadIsNoOtherProject(t *testing.T) {
 		"a part of its own":                     {files: map[string]string{".git": "gitdir: ./fake", "fake/commondir": "../../private/.git", "fake/gitdir": "../.git"}},
 		"a part of its own with the right name": {files: map[string]string{".git": "gitdir: ./worktrees/own", "worktrees/own/commondir": "../../../private/.git", "worktrees/own/gitdir": "../../.git"}},
 		"the worktree of another folder":        {files: map[string]string{".git": "gitdir: ../private/.git/worktrees/fix"}, said: address},
+		"a link to itself":                      {files: map[string]string{"config": config, "HEAD": "ref: refs/heads/main"}, link: ".git", said: address},
+		"a link to nothing":                     {files: map[string]string{".git": "gitdir: ./nowhere", "config": config}, said: address},
 		"a link to the repository":              {files: map[string]string{"a.txt": ""}, link: "../private/.git", said: address},
 		"the whole repository":                  {files: map[string]string{".git": "gitdir: ../private/.git"}, said: address},
 	} {

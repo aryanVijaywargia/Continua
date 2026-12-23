@@ -194,7 +194,7 @@ func TestProjects_NameOfTheJoined(t *testing.T) {
 	const there = "/home/dev/shop"
 	for name, other := range map[string]string{"gone": "/home/dev/old/shop", "temporary": writeRepository(t, filepath.Join(realTempDir(t), "shop"), address)} {
 		db := openTestDB(t)
-		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, git: there + "/.git", there: true}
+		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, git: there + "/.git", remote: remoteID(address), there: true}
 		close(looked.done)
 		db.folders.looks = map[string]*look{there: looked} // The folder of t.TempDir is a temporary one.
 		h := day(1, "go")
@@ -683,4 +683,73 @@ func TestProjects_ChatsWithoutAProject(t *testing.T) {
 	assert.False(t, projects[0].Repository.Temporary)
 	assert.Equal(t, 2, projects[0].Sessions)
 	assert.True(t, projects[1].Repository.Temporary)
+}
+
+// The address in a history can come from files that only look like a repository, so it counts for no folder
+// that is there.
+func TestProjects_AddressThatTheFolderDoesNotHave(t *testing.T) {
+	const address = "https://example.com/sample/private.git"
+	for name, tt := range map[string]struct {
+		files map[string]string
+		// in is where the agent ran.
+		in string
+		// away is set when the folder is not there while its history is read.
+		away bool
+	}{
+		"in a repository without an address":   {files: map[string]string{"work/.git/HEAD": "", "work/vendor/part/config": ""}, in: "work/vendor/part"},
+		"in a folder whose repository is gone": {files: map[string]string{"work/.git": "gitdir: ../gone", "work/part/config": ""}, in: "work/part"},
+		"in a folder that comes back":          {files: map[string]string{"work/config": ""}, in: "work", away: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+			private := writeRepository(t, filepath.Join(root, "private"), address)
+			inFolder(t, db, private, 9, "private")
+			if !tt.away {
+				writeTree(t, root, tt.files)
+			}
+			h := day(2, "go")
+			h.Folder, h.Remote = filepath.Join(root, tt.in), address
+			store(t, db, codexFile("here"), &h.Batch)
+			writeTree(t, root, tt.files)
+			db.folders = &folders{}
+			require.NoError(t, db.FindProjects(ctx, nil))
+			assert.Equal(t, 1, projectNamed(t, db, private).Sessions)
+		})
+	}
+}
+
+// An address that was stored for a folder goes when the folder does not have it. A bare repository keeps it
+// when its worktrees are gone.
+func TestFindProjects_TakesAWrongAddressAway(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	const address = "https://example.com/sample/private.git"
+	writeTree(t, root, map[string]string{
+		"download/config": "", "work/.git/HEAD": "", "bare.git/config": "[remote \"origin\"]\n\turl = " + address + "\n",
+		"bare.git/worktrees/fix/commondir": "../..", "bare.git/worktrees/fix/gitdir": root + "/fix/.git", "fix/.git": "gitdir: ../bare.git/worktrees/fix",
+	})
+	for i, folder := range []string{"download", "work", "fix"} {
+		inFolder(t, db, filepath.Join(root, folder), 9-i, folder)
+	}
+	remote := remoteID(address)
+	require.NoError(t, db.add(ctx, func(q *codingsqlite.Queries) error {
+		for _, folder := range []string{"download", "work"} {
+			if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{Remote: &remote, ID: repositoryID(filepath.Join(root, folder))}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "fix")))
+	db.folders = &folders{}
+	require.NoError(t, db.FindProjects(ctx, nil))
+	addresses := map[string]string{}
+	for _, folder := range []string{"download", "work", "bare.git"} {
+		row, err := db.q.GetFolder(ctx, repositoryID(filepath.Join(root, folder)))
+		require.NoError(t, err)
+		addresses[folder] = deref(row.Remote)
+	}
+	assert.Equal(t, map[string]string{"download": "", "work": "", "bare.git": remote}, addresses)
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Len(t, projects, 3)
 }
