@@ -9,7 +9,7 @@ import type {
   CodingStatus,
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
-import { CODING_KEY, GROWS } from './queries';
+import { CODING_KEY, GROWS, hasReadAll } from './queries';
 
 /** The days and hours of a chart are those of the person. */
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -47,14 +47,17 @@ export function useCodingHours(filter: CodingFilter) {
 const LATEST_KEY = [...CODING_KEY, 'latest'];
 
 interface LatestSessions extends CodingLatestSessions {
-  /** Whether it came after the first import, so that the order stays from here on. */
+  /** The ids of the projects as the page shows them, also of one that is gone for a moment. */
+  order: string[];
+  /** Whether the order came after Continua had read all sessions. Then it stays. */
   isSettled: boolean;
 }
 
 /**
  * Every project of any time, each with its last session. The one that was used last is the first
  * when the page loads. Then the order stays, so that no line moves under the mouse while several
- * agents work, and a new project comes last. Only the end of the first import sorts them again.
+ * agents work, and a new project comes last. Only for a page that opened before Continua had read
+ * all sessions, the end of that sorts them once more.
  */
 export function useLatestSessions() {
   const api = useCodingApi();
@@ -62,28 +65,19 @@ export function useLatestSessions() {
   return useQuery({
     queryKey: LATEST_KEY,
     queryFn: async ({ signal }): Promise<LatestSessions> => {
-      const latest = await api.listLatestSessions({ per_project: 1 }, signal);
-      const status = client.getQueryData<CodingStatus>([...CODING_KEY, 'status']);
-      const isImporting = status?.state === 'importing';
+      // Before the question, because an answer from the time of the reading is not complete.
+      const hasRead = hasReadAll(client.getQueryData<CodingStatus>([...CODING_KEY, 'status']));
+      const { projects } = await api.listLatestSessions({ per_project: 1 }, signal);
       const before = client.getQueryData<LatestSessions>(LATEST_KEY);
+      const kept = before && (before.isSettled || !hasRead) ? before.order : [];
+      const order = [...new Set([...kept, ...projects.map(({ repository }) => repository.id)])];
+      const placeOf = ({ repository }: (typeof projects)[number]) => order.indexOf(repository.id);
       return {
-        ...latest,
-        projects:
-          before && (before.isSettled || isImporting)
-            ? inOrderOf(before.projects, latest.projects)
-            : latest.projects,
-        isSettled: !isImporting,
+        projects: [...projects].sort((a, b) => placeOf(a) - placeOf(b)),
+        order,
+        isSettled: before?.isSettled || hasRead,
       };
     },
     ...GROWS,
   });
-}
-
-type LatestOfProject = CodingLatestSessions['projects'][number];
-
-/** The projects of `next`: first the ones of `before` in their order, then the others. */
-function inOrderOf(before: readonly LatestOfProject[], next: readonly LatestOfProject[]) {
-  const places = new Map(before.map(({ repository }, place) => [repository.id, place]));
-  const placeOf = ({ repository }: LatestOfProject) => places.get(repository.id) ?? places.size;
-  return [...next].sort((a, b) => placeOf(a) - placeOf(b));
 }

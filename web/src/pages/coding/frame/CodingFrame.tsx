@@ -23,6 +23,7 @@ import {
 } from '../kit';
 import {
   CHANGE_POLL_MS,
+  hasReadAll,
   useCodingFacets,
   useCodingProjects,
   useCodingStatus,
@@ -51,12 +52,13 @@ export function CodingFrame() {
   const statusQuery = useCodingStatus(CHANGE_POLL_MS);
   const status = statusQuery.data;
   const refresh = useRefreshCoding();
-  const importing = status?.state === 'importing';
-  const wasImporting = useRef(importing);
+  // Not the state: just after its start Continua is ready, but has not looked for new sessions.
+  const reading = status !== undefined && !hasReadAll(status);
+  const wasReading = useRef(reading);
   useEffect(() => {
-    if (wasImporting.current && !importing) refresh();
-    wasImporting.current = importing;
-  }, [importing, refresh]);
+    if (wasReading.current && !reading) refresh();
+    wasReading.current = reading;
+  }, [reading, refresh]);
   useReloadAfterChanges(status);
   useTopOfNewPage();
 

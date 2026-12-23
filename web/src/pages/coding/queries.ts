@@ -67,6 +67,10 @@ export function useCodingStatus(pollMs: number | false = false) {
   });
 }
 
+/** Whether Continua has read every session since it started, or knows that there is nothing new. */
+export const hasReadAll = (status: CodingStatus | undefined) =>
+  status?.import?.finished_at !== undefined;
+
 /** Returns the title of a session, or what to show in its place. */
 export function useTitleOf() {
   const { data } = useCodingStatus();
