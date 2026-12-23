@@ -162,6 +162,11 @@ func TestPathsAndArguments(t *testing.T) {
 		{"$.a", `null`, unknown},
 		{"$.a", `[1]`, unknown},
 		{"$.a", `"a"`, unknown},
+		// Programs do not agree on which value of a repeated key counts.
+		{"$.a", `{"a": 1, "a": 2}`, unknown},
+		{"$.a", `{"a": 2, "a": 1}`, unknown},
+		{"$.a", `{"a": 1, "b": {"c": 1, "c": 2}}`, unknown},
+		{"$.a", `{"a": 1, "b": "x: {y: 1}"}`, holds},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, valueOf(t, fmt.Sprintf(`{"path": %q, "op": "==", "value": 1}`, tt.path), tt.args), "%s of %s", tt.path, tt.args)

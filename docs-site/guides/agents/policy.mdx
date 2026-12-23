@@ -103,9 +103,9 @@ Decide it with `POST /v1/gates/{id}/decision`, or on the
 - `gate_timeout` is how long the gate waits, 24 hours by default. After that, `on_timeout: deny`
   (the default) denies the call and the step is `failed`. `on_timeout: allow` runs the call.
 - When an agent starts again in its run and makes a call that has a recorded result or a recorded
-  denial, it gets that, without a new gate. To decide again about a call that you rejected or that
-  waited too long, fork the run before it. For a call that the policy denies, change the policy and
-  start a new run.
+  denial, it gets that, without a new gate. Only a read that you rejected, or that waited too long,
+  asks again. To decide again about a write that you rejected or that waited too long, fork the run
+  before it. For a call that the policy denies, change the policy and start a new run.
 - A call that may have run waits on its `in_doubt` gate, and not on a second one. The same is so for
   a call that a fork holds: one gate decides for both.
 - Each step and each gate has the version and the rule that decided, as `policy_version` and
@@ -235,7 +235,8 @@ invisible character there as its JSON escape.
 
 When the call does not have the argument, or has it with another type (`"100"` for `100`),
 the comparison cannot be evaluated, also with `!=` and `not_in`. Then the call gets the
-strictest of the results with and without the rule. So a missing `base` needs an approval in the
+strictest of the results with and without the rule. The same is so for each `when` when the
+arguments have a key twice in one object. So a missing `base` needs an approval in the
 example above. When several results wait for an approval, those with `on_timeout: deny` win, and
 the shortest `gate_timeout` of these counts. When all have `on_timeout: allow`, the longest one counts.
 
