@@ -121,7 +121,7 @@ func (s *openCode) part(message string, n int, data record, at time.Time) {
 func (s *openCode) answer(asked string, a *taleAnswer) {
 	from := s.clock
 	streamed := s.wait(2 * time.Second)
-	parts := []record{{"type": "reasoning", "text": NeverStored}, {"type": "text", "text": a.text}}
+	parts := append(make([]record, 0, 2+len(a.calls)), record{"type": "reasoning", "text": NeverStored}, record{"type": "text", "text": a.text})
 	for i := range a.calls {
 		parts = append(parts, s.call(&a.calls[i], openCodeID("call", a.text+string(rune('a'+i)))))
 	}

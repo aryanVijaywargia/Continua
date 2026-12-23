@@ -98,7 +98,8 @@ func (h *History) Count() (files int, bytes int64) {
 	look := &folder.Look{Root: h.folder, Last: h.counted}
 	found := find(look)
 	h.counted = look.Now
-	for _, c := range found {
+	for id := range found {
+		c := found[id]
 		bytes += c.transcript.Size + c.database.Size
 	}
 	return len(found), bytes
@@ -113,7 +114,8 @@ func (h *History) Files(all bool) ([]agentlog.File, error) {
 	h.last = look.Now
 	h.readLists(look)
 	files := make([]agentlog.File, 0, len(found))
-	for id, c := range found {
+	for id := range found {
+		c := found[id]
 		c.about = h.about[id]
 		found[id] = c
 		file := agentlog.File{Path: id, Size: c.size(), ModTime: c.changed()}
@@ -154,9 +156,10 @@ func find(look *folder.Look) map[string]conversation {
 			look.In([]string{app, "brain", id, ".system_generated", "logs"}, func(name string) (agentlog.Source, bool) {
 				return agentlog.Source{}, name == fullTranscript || name == shortTranscript
 			})
-			for _, file := range look.Found[before:] {
-				if c := found[id]; c.transcript.Path == "" || isBetter(&file, &c.transcript) {
-					c.transcript = file
+			for i := range look.Found[before:] {
+				file := &look.Found[before+i]
+				if c := found[id]; c.transcript.Path == "" || isBetter(file, &c.transcript) {
+					c.transcript = *file
 					found[id] = c
 				}
 			}
@@ -170,23 +173,25 @@ func find(look *folder.Look) map[string]conversation {
 		})
 		// The journal counts as a part of its database.
 		parts := map[string]agentlog.File{}
-		for _, file := range look.Found[before:] {
+		for i := range look.Found[before:] {
+			file := &look.Found[before+i]
 			name := strings.TrimSuffix(file.Path, "-wal")
-			whole := parts[name]
-			whole.Path, whole.Size = name, whole.Size+file.Size
-			if file.ModTime.After(whole.ModTime) {
-				whole.ModTime = file.ModTime
+			sum := parts[name]
+			sum.Path, sum.Size = name, sum.Size+file.Size
+			if file.ModTime.After(sum.ModTime) {
+				sum.ModTime = file.ModTime
 			}
-			parts[name] = whole
+			parts[name] = sum
 		}
-		for name, file := range parts {
-			id := strings.TrimSuffix(filepath.Base(name), ".db")
+		for name := range parts {
+			id, file := strings.TrimSuffix(filepath.Base(name), ".db"), parts[name]
 			if best := databases[id]; best.Path == "" || isBetter(&file, &best) {
 				databases[id] = file
 			}
 		}
 	}
-	for id, c := range found {
+	for id := range found {
+		c := found[id]
 		c.database = databases[id]
 		found[id] = c
 	}

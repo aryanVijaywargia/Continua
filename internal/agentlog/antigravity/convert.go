@@ -1,13 +1,11 @@
 package antigravity
 
 import (
-	"bufio"
 	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -61,9 +59,6 @@ var (
 	}
 )
 
-// maxLine is the longest line that is read. A longer one counts as skipped.
-const maxLine = 64 << 20
-
 // read reads a conversation from its files.
 func (c *conversation) read() (*whole.Session, error) {
 	out := &whole.Session{Title: c.about.title}
@@ -82,33 +77,16 @@ func (c *conversation) read() (*whole.Session, error) {
 
 // readTranscript returns the steps in their order. A step that is there more than once counts as its last line.
 func readTranscript(name string, out *whole.Session) ([]step, error) {
-	file, err := os.Open(name)
+	byIndex := map[int]step{}
+	err := whole.ReadLines(out, name, func(s *step) (unknown string) {
+		if !results[s.Type] && !others[s.Type] {
+			return s.Type
+		}
+		byIndex[s.Index] = *s
+		return ""
+	})
 	if err != nil {
 		return nil, err
-	}
-	defer file.Close()
-	byIndex := map[int]step{}
-	lines := bufio.NewReaderSize(file, 64<<10)
-	for {
-		line, err := lines.ReadBytes('\n')
-		if errors.Is(err, io.EOF) { // The agent has not written the rest of the last line yet.
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read a transcript of Antigravity: %w", err)
-		}
-		var s step
-		if len(line) > maxLine || !decode(line, &s, out) {
-			out.Skipped++
-			continue
-		}
-		out.Records++
-		if !results[s.Type] && !others[s.Type] {
-			out.Unknown(agentlog.RecordType, s.Type)
-			continue
-		}
-		out.Known++
-		byIndex[s.Index] = s
 	}
 	steps := make([]step, 0, len(byIndex))
 	for index := range byIndex {
@@ -116,17 +94,6 @@ func readTranscript(name string, out *whole.Session) ([]step, error) {
 	}
 	slices.SortFunc(steps, func(a, b step) int { return a.Index - b.Index })
 	return steps, nil
-}
-
-// decode reads a line. A field of another type stays empty.
-func decode(line []byte, s *step, out *whole.Session) bool {
-	err := json.Unmarshal(line, s)
-	var wrongType *json.UnmarshalTypeError
-	if errors.As(err, &wrongType) && wrongType.Field != "" {
-		out.Unknown(agentlog.MissingField, wrongType.Field)
-		return true
-	}
-	return err == nil
 }
 
 // usage has the answers of the model as the database counts them.
@@ -444,7 +411,8 @@ func (c *conversation) folder(steps []step) string {
 			if to == "" || len(c.about.folders) > 0 && !slices.Contains(c.about.folders, to) {
 				continue
 			}
-			if ran[to]++; best == "" || ran[to] > ran[best] {
+			ran[to]++
+			if best == "" || ran[to] > ran[best] {
 				best = to
 			}
 		}

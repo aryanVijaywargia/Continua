@@ -65,7 +65,8 @@ func (d *database) session(id string) (session, error) {
 	if !ok {
 		return s, os.ErrNotExist
 	}
-	return s, d.measure(&s)
+	err = d.measure(&s)
+	return s, err
 }
 
 // all returns the rows of all sessions, or that of the one with this id. A session can be in both tables.
