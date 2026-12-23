@@ -2712,9 +2712,10 @@ export interface paths {
          *     both. One that does not work stops no other one, and its result says why.
          *
          *     `switch_off_skills` is `switch_off` for skills by their names, also for those that sessions
-         *     use, such as after a test. `add_advice` writes the `change` of a claim or of a finding at
-         *     the end of the instruction file of its project, and records it as applied. `bring_back`
-         *     undoes these two as well.
+         *     use, such as after a test. `switch_off_servers` is it for the MCP servers of claims that say
+         *     they fail often. `add_advice` writes the `change` of a claim or of a finding at the end of
+         *     the instruction file of its project, and records it as applied. `bring_back` undoes these
+         *     three as well.
          *
          *     The ids come from `GET /api/coding/clean-up` and the lists of skills, claims and findings.
          *     The server looks for them again, so a request can't name a file or a text.
@@ -7321,10 +7322,10 @@ export interface components {
         };
         CodingSetupRequest: {
             /** @enum {string} */
-            action: "switch_off" | "keep" | "bring_back" | "switch_off_skills" | "add_advice";
+            action: "switch_off" | "keep" | "bring_back" | "switch_off_skills" | "switch_off_servers" | "add_advice";
             /** @description Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The
-             *     names of skills for `switch_off_skills`, and the ids of claims or findings for
-             *     `add_advice`.
+             *     names of skills for `switch_off_skills`, the ids of claims with `switch_off` for
+             *     `switch_off_servers`, and the ids of claims or findings for `add_advice`.
              *      */
             ids: string[];
         };
@@ -7532,6 +7533,16 @@ export interface components {
          * @enum {string}
          */
         CodingClaimKind: "worked_instead" | "unmarked_failures" | "repeated" | "not_seen_again" | "failing_command" | "said_passed" | "refused_command" | "large_output" | "repeated_compactions" | "long_sessions" | "lost_cache" | "large_setup" | "unused_extension" | "failing_extension";
+        /** @description How `switch_off_servers` switches off the MCP server that a claim is about. Only in the list
+         *     of claims, and absent when Continua can't do it, such as for a server of a plugin or of a
+         *     claude.ai account, or when it is not sure which server it was.
+         *      */
+        CodingServerOff: {
+            /** @description What Continua changes, in one or two sentences */
+            change: string;
+            /** @description True when the server goes from all projects, and false when only from that of the claim */
+            all_projects: boolean;
+        };
         CodingClaim: {
             /** @description Stays the same while the claim is about the same thing */
             id: string;
@@ -7582,6 +7593,7 @@ export interface components {
              *     another place, and when it has the line already.
              *      */
             can_add: boolean;
+            switch_off?: components["schemas"]["CodingServerOff"];
             /** @description The finding to draft from. Absent when there is none. */
             finding_id?: string;
             /** @description What the user did about it. Absent while it is open, or when it came back. */

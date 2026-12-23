@@ -163,7 +163,7 @@ func read(places *Places, projects, others []string, more func(*reader)) *Setup 
 	defer cancel()
 	r := reader{places: places, ctx: ctx, Setup: Setup{offSomewhere: map[string]bool{}}}
 	if places.ClaudeFolder != "" {
-		r.claude(projects)
+		r.claude(projects, others)
 		all := slices.Concat(projects, others)
 		slices.Sort(all)
 		r.readLoaders(slices.Compact(all))
@@ -280,7 +280,7 @@ func missing(command string) string {
 	return ""
 }
 
-func (r *reader) claude(projects []string) {
+func (r *reader) claude(projects, others []string) {
 	userFile := filepath.Join(r.places.ClaudeFolder, "settings.json")
 	user := settingsAt(userFile)
 	var state struct {
@@ -301,6 +301,16 @@ func (r *reader) claude(projects []string) {
 		if json.Unmarshal(textAt(filepath.Join(project, ".mcp.json")), &file) == nil {
 			inProjects[i] = file.McpServers
 		}
+		for name := range file.McpServers {
+			names[name]++
+		}
+	}
+	for _, other := range others {
+		if slices.Contains(projects, other) {
+			continue
+		}
+		var file struct{ McpServers map[string]json.RawMessage }
+		_ = json.Unmarshal(textAt(filepath.Join(other, ".mcp.json")), &file)
 		for name := range file.McpServers {
 			names[name]++
 		}

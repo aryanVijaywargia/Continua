@@ -171,3 +171,55 @@ func TestSwitchOffSkills(t *testing.T) {
 	assert.Equal(t, settings, s.read(t, ".claude/settings.json"))
 	assert.NoFileExists(t, filepath.Join(s.project, ".claude", "settings.local.json"))
 }
+
+func TestSwitchOffServers(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openAllowed(t, true)
+	s := newMadeUpSetup(t)
+	s.write(t, ".claude.json", `{"mcpServers": {"calendar": {"command": "npx"}, "my.db": {"command": "a"}, "my_db": {"command": "b"}}}`)
+	s.write(t, "harbor/.mcp.json", `{"mcpServers": {"tides": {"command": "npx", "args": ["tides"]}}}`)
+	projects := append(harborIn(s.project, facts.Folder), coding.Repository{ID: "shop", Name: "shop", Path: filepath.Join(s.root, "shop")})
+	scope := &SetupScope{Places: &s.places, Projects: projects}
+	failing := func(id, server string, project int) Claim {
+		return Claim{
+			ID: id, Kind: string(coding.HabitFailingExtension), Agent: "claude_code", Repository: projects[project],
+			Extension: &Extension{Kind: "mcp_server", Name: server},
+		}
+	}
+	skill := failing("claim_skill", "pdf-forms", 0)
+	skill.Extension.Kind = "skill"
+	claims := []Claim{
+		failing("claim_a", "calendar", 0), failing("claim_b", "calendar", 1), failing("claim_c", "tides", 0), failing("claim_d", "tides", 1),
+		failing("claim_e", "plugin_kit_board", 0), skill, failing("claim_f", "my_db", 0), failing("claim_gone", "calendar", 0),
+	}
+	claims[len(claims)-1].Repository.ID = "gone"
+	items, err := serversOff(ctx, db, scope, claims)
+	require.NoError(t, err)
+	require.Len(t, items, 3)
+	assert.Equal(t, "a b", items["claim_a"].change.Subject, "it goes from all projects")
+	assert.Same(t, items["claim_a"], items["claim_b"])
+	assert.Equal(t, filepath.Join(s.project, ".claude", "settings.local.json"), items["claim_c"].change.Edit.File)
+	assert.Nil(t, items["claim_gone"])
+	says, err := ServersOff(ctx, db, scope, claims)
+	require.NoError(t, err)
+	assert.Contains(t, says["claim_c"].Change, "Continua switches it off in .claude/settings.local.json.")
+	assert.True(t, says["claim_a"].AllProjects)
+	assert.False(t, says["claim_c"].AllProjects)
+
+	change, err := items["claim_a"].do(ctx, db, SwitchOff)
+	require.NoError(t, err)
+	assert.Contains(t, s.read(t, ".claude/settings.json"), `"serverName": "calendar"`)
+	items, err = serversOff(ctx, db, scope, claims)
+	require.NoError(t, err)
+	assert.Len(t, items, 1, "the other one is off")
+	assert.Empty(t, do(t, db, scope, BringBack, change)[0].Problem)
+
+	assert.NotEmpty(t, do(t, db, scope, SwitchOffServers, "claim_none")[0].Problem)
+
+	// Continua may not read the sessions of the other projects, so only what belongs to this one can go.
+	db, _ = openAllowed(t, false)
+	items, err = serversOff(ctx, db, scope, claims)
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
+	assert.NotNil(t, items["claim_c"])
+}

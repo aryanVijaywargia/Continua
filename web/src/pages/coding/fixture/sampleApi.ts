@@ -771,7 +771,7 @@ class SampleApi implements CodingApi {
     if (claims.length > 0) {
       await this.decide({
         ids: claims,
-        state: body.action === 'switch_off' ? 'applied' : 'open',
+        state: body.action === 'bring_back' ? 'open' : 'applied',
       });
     }
     return { results };

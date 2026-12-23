@@ -74,7 +74,17 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 		if err != nil {
 			return nil, err
 		}
-		return CodingClaimList{Claims: mapAll(claims[:min(limit, len(claims))], claimIn(scope)), Total: len(claims), Outdated: outdated}, nil
+		off, err := answers.ServersOff(r.Context(), db, scope, claims)
+		if err != nil {
+			return nil, err
+		}
+		mapped := mapAll(claims[:min(limit, len(claims))], claimIn(scope))
+		for i := range mapped {
+			if server, ok := off[mapped[i].Id]; ok {
+				mapped[i].SwitchOff = &CodingServerOff{Change: server.Change, AllProjects: server.AllProjects}
+			}
+		}
+		return CodingClaimList{Claims: mapped, Total: len(claims), Outdated: outdated}, nil
 	})
 }
 

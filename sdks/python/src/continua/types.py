@@ -3856,6 +3856,7 @@ class Action1(Enum):
     keep = "keep"
     bring_back = "bring_back"
     switch_off_skills = "switch_off_skills"
+    switch_off_servers = "switch_off_servers"
     add_advice = "add_advice"
 
 
@@ -3863,7 +3864,7 @@ class CodingSetupRequest(BaseModel):
     action: Action1
     ids: list[str] = Field(
         ...,
-        description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The\nnames of skills for `switch_off_skills`, and the ids of claims or findings for\n`add_advice`.\n",
+        description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The\nnames of skills for `switch_off_skills`, the ids of claims with `switch_off` for\n`switch_off_servers`, and the ids of claims or findings for `add_advice`.\n",
         max_length=1000,
         min_length=1,
     )
@@ -4088,6 +4089,23 @@ class CodingClaimKind(Enum):
     large_setup = "large_setup"
     unused_extension = "unused_extension"
     failing_extension = "failing_extension"
+
+
+class CodingServerOff(BaseModel):
+    """
+    How `switch_off_servers` switches off the MCP server that a claim is about. Only in the list
+    of claims, and absent when Continua can't do it, such as for a server of a plugin or of a
+    claude.ai account, or when it is not sure which server it was.
+
+    """
+
+    change: str = Field(
+        ..., description="What Continua changes, in one or two sentences"
+    )
+    all_projects: bool = Field(
+        ...,
+        description="True when the server goes from all projects, and false when only from that of the claim",
+    )
 
 
 class Scope1(Enum):
@@ -5385,6 +5403,7 @@ class CodingClaim(BaseModel):
         ...,
         description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` asks for a line that somebody has to write, when the file is a link to\nanother place, and when it has the line already.\n",
     )
+    switch_off: CodingServerOff | None = None
     finding_id: str | None = Field(
         None, description="The finding to draft from. Absent when there is none."
     )
