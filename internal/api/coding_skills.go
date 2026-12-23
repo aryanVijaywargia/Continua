@@ -26,7 +26,7 @@ func (s *Server) ListCodingSkills(w http.ResponseWriter, r *http.Request, params
 		}
 		return CodingSkillList{
 			Reading: scope.Reading, BuiltIn: len(list.BuiltIn), Notes: mapAll(list.Notes, codingSkillFact), Skills: mapAll(list.Skills, codingSkillAdvice),
-			OtherTests: slices.Concat([]string{}, list.OtherTests),
+			OtherTests: append([]string{}, list.OtherTests...),
 		}, nil
 	})
 }
@@ -44,7 +44,7 @@ func (s *Server) ListCodingMissedSkill(w http.ResponseWriter, r *http.Request, n
 			return nil, err
 		}
 		return CodingMissedList{Looked: looked, Requests: mapAll(missed, func(m *coding.Missed) CodingMissedRequest {
-			return CodingMissedRequest{SessionId: m.SessionID, At: m.At, Prompt: m.Prompt, Words: slices.Concat([]string{}, m.Words)}
+			return CodingMissedRequest{SessionId: m.SessionID, At: m.At, Prompt: m.Prompt, Words: append([]string{}, m.Words...)}
 		})}, nil
 	})
 }
@@ -63,8 +63,8 @@ func (s *Server) scopeOf(r *http.Request, db *coding.DB, wanted []string) (scope
 
 func codingSkillAdvice(skill *answers.SkillAdvice) CodingSkillAdvice {
 	return CodingSkillAdvice{
-		Name: skill.Name, Group: CodingSkillAdviceGroup(skill.Group), CleanUp: skill.CleanUp, Files: slices.Concat([]string{}, skill.Files),
-		Tests: slices.Concat([]string{}, skill.Tests), CanTest: skill.CanTest,
+		Name: skill.Name, Group: CodingSkillAdviceGroup(skill.Group), CleanUp: skill.CleanUp, Files: append([]string{}, skill.Files...),
+		Tests: append([]string{}, skill.Tests...), CanTest: skill.CanTest,
 		Facts: mapAll(skill.Facts, codingSkillFact), Seen: mapAll(skill.Seen, codingSkillSeen),
 	}
 }

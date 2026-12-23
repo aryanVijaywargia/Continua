@@ -69,4 +69,13 @@ func TestCodingSkillTests(t *testing.T) {
 	assert.Nil(t, result.Verdict.CostSays)
 	assert.Equal(t, []CodingSkillRequestCount{{About: "needs it, with its words", Runs: 6, Opened: 6}}, result.Opening.Requests)
 	assert.Contains(t, result.Notes[0], "40 runs")
+
+	// One skill has a test, and the other one has none.
+	put(filepath.Join(home, ".claude", "skills", "moon", "SKILL.md"), "---\nname: moon\n---\nText\n")
+	tests := map[string][]string{}
+	for _, skill := range getCoding[CodingSkillList](t, router, "/api/coding/skills").Skills {
+		tests[skill.Name] = skill.Tests
+	}
+	assert.Equal(t, []string{"sea"}, tests["tides"])
+	assert.Equal(t, []string{}, tests["moon"])
 }
