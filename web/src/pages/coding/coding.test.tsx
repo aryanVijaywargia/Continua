@@ -1089,6 +1089,56 @@ describe('the projects in the side menu', () => {
     }
   });
 
+  it('keeps the order while the page is open, and puts a new project last', async () => {
+    let turn = 0;
+    const api = createSampleApi();
+    const listLatestSessions = api.listLatestSessions.bind(api);
+    api.listLatestSessions = async (query, signal) => {
+      const { projects } = structuredClone(await listLatestSessions(query, signal));
+      const [first, second, ...others] = projects;
+      // Another project is used last each time, and one is new.
+      return { projects: turn === 0 ? [second, ...others] : [first, ...others, second] };
+    };
+    const { client } = open('/agents', api);
+    await waitFor(async () => expect(await names()).toHaveLength(4));
+    const before = await names();
+    turn = 1;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    await waitFor(async () => expect(await names()).toHaveLength(5));
+    expect((await names()).slice(0, 4)).toEqual(before);
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    expect((await names()).slice(0, 4)).toEqual(before);
+    // The page loads anew.
+    cleanup();
+    open('/agents', api);
+    await waitFor(async () => expect((await names()).at(-1)).toBe(before[0]));
+  });
+
+  it('sorts the projects once more when the first import is done', async () => {
+    const api = createSampleApi();
+    const listLatestSessions = api.listLatestSessions.bind(api);
+    let turned = false;
+    api.listLatestSessions = async (query, signal) => {
+      const { projects } = structuredClone(await listLatestSessions(query, signal));
+      return { projects: turned ? projects.reverse() : projects };
+    };
+    const getStatus = api.getStatus.bind(api);
+    let state: 'importing' | 'ready' = 'importing';
+    api.getStatus = async () => ({ ...(await getStatus()), state });
+    const { client } = open('/agents', api);
+    await waitFor(async () => expect(await names()).toHaveLength(5));
+    const before = await names();
+    turned = true;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    expect(await names()).toEqual(before);
+    state = 'ready';
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'status'] }));
+    await waitFor(async () => expect(await names()).toEqual([...before].reverse()));
+    turned = false;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    expect(await names()).toEqual([...before].reverse());
+  });
+
   it('marks a project whose last session had a problem', async () => {
     const api = changedApi(({ repository, sessions }) => {
       sessions[0].facts = repository.name === 'harbor-api' ? [{ kind: 'ended_failing' }] : [];
