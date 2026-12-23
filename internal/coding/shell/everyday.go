@@ -109,7 +109,7 @@ func (l *Line) jobs() []job {
 
 func (l *Line) readJobs() []job {
 	file := parseText(l.text)
-	if file == nil || hookWord.MatchString(l.text) {
+	if file == nil {
 		return nil
 	}
 	reader := jobReader{folder: folderOf(file)}
@@ -119,6 +119,9 @@ func (l *Line) readJobs() []job {
 		}
 	}
 	if len(reader.jobs) != len(l.Commands) || len(l.inner) > 0 && !reader.document {
+		return nil
+	}
+	if hookWord.MatchString(l.text) { // Last, because it is slow, and few lines come this far.
 		return nil
 	}
 	return reader.jobs

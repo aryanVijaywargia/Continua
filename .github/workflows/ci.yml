@@ -143,8 +143,11 @@ jobs:
         env:
           DATABASE_URL: postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
 
+      # The race detector watches all code except SQLite itself (RACE_FLAGS in the Makefile).
       - name: Run tests
-        run: go test -v -race -timeout 20m -coverprofile=coverage.out ./...
+        run: >-
+          go test -v -race -gcflags=modernc.org/sqlite/lib=-race=false -gcflags=modernc.org/libc=-race=false
+          -timeout 20m -coverprofile=coverage.out ./...
         env:
           DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
           TEST_DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
