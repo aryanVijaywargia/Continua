@@ -134,7 +134,7 @@ export function ConnectPage() {
           />
           <Row
             title="It suggests, and you decide"
-            help="Continua changes a file only for Clean up: it asks you first, and can bring back what it switched off. For all else it tells your agent to wait for your yes, and the approvals of your agent stay as they are."
+            help="Continua changes a file only when you switch something off in Suggestions, and can bring it back. For all else it tells your agent to wait for your yes, and the approvals of your agent stay as they are."
           />
           <Row
             title="Test skills on your model, and say yes to a change here"
@@ -223,7 +223,6 @@ function Permission({ name }: { name: string }) {
     </Group>
   );
 }
-
 
 function Text({ children }: { children: ReactNode }) {
   return <p className="m-0 text-fg-2">{children}</p>;

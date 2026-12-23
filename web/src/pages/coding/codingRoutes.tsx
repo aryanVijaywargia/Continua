@@ -1,7 +1,5 @@
-import { Route } from 'react-router-dom';
+import { Navigate, Route } from 'react-router-dom';
 import { CodingSessionsPage } from './CodingSessionsPage';
-import { ChangesPage } from './changes/ChangesPage';
-import { CleanUpPage } from './cleanup/CleanUpPage';
 import { ConnectPage } from './connect/ConnectPage';
 import { EvalsPage } from './evals/EvalsPage';
 import { DraftPage } from './findings/DraftPage';
@@ -26,11 +24,12 @@ export const codingRoutes = (
     <Route path="tools" element={<ToolsPage />} />
     <Route path="evals" element={<EvalsPage />} />
     <Route path="suggestions" element={<SuggestionsPage />} />
+    <Route path="suggestions/done" element={<SuggestionsPage />} />
     <Route path="suggestions/:id" element={<FindingPage />} />
     <Route path="suggestions/:id/skill" element={<DraftPage kind="skill" />} />
     <Route path="suggestions/:id/eval" element={<DraftPage kind="eval" />} />
-    <Route path="clean-up" element={<CleanUpPage />} />
-    <Route path="changes" element={<ChangesPage />} />
+    <Route path="clean-up" element={<Navigate replace to={PATHS.switchOff} />} />
+    <Route path="changes" element={<Navigate replace to={PATHS.done} />} />
     <Route path="connect" element={<ConnectPage />} />
     <Route path="settings" element={<CodingSettingsPage />} />
     <Route

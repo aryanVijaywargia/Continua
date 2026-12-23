@@ -1,7 +1,7 @@
 import type { CodingSetupRequest } from '../../../api/coding';
 import { Action } from '../kit';
 import { useChangeCodingSetup } from '../queries';
-import { useNotice } from './notice';
+import { useNotice } from './useNotice';
 
 /** Makes a change that needs no agent, at once. The notice has the way back. */
 export function SetupButton({

@@ -77,6 +77,9 @@ func codingSetupItem(item *answers.SetupItem) CodingSetupItem {
 		Name: item.Name, Says: homePaths(item.Says), Change: present(item.Change), ByHand: present(item.ByHand),
 		State: present(CodingSetupItemState(item.State)), At: present(item.At),
 	}
+	if len(item.Answers) > 0 {
+		mapped.Answers = &item.Answers
+	}
 	if item.Project.ID != "" {
 		repository := codingRepository(&item.Project)
 		mapped.Repository = &repository

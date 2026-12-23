@@ -3671,6 +3671,10 @@ class CodingSetupItem(BaseModel):
         None, description="What the user can do when Continua does not change it"
     )
     state: State5 | None = None
+    answers: list[str] | None = Field(
+        None,
+        description="The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the\nchange they are open again\n",
+    )
     at: AwareDatetime | None = Field(None, description="When the user decided")
 
 

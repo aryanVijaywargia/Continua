@@ -128,9 +128,9 @@ export function StoredText({ status }: { status: CodingStatus }) {
           reading. The results of your skill tests go too. Sessions that your agents have deleted
           themselves are then gone. This cannot be undone.
           {!cleanUp.data
-            ? ' What you switched off under Clean up stays off, and Continua cannot bring it back after this.'
+            ? ' What you switched off in Suggestions stays off, and Continua cannot bring it back after this.'
             : switchedOff.length > 0
-              ? ` You switched off ${plural(switchedOff.length, 'thing')} under Clean up. They stay off, and Continua cannot bring them back after this. Bring back first what you still want.`
+              ? ` You switched off ${plural(switchedOff.length, 'thing')} in Suggestions. They stay off, and Continua cannot bring them back after this. Bring back first what you still want.`
               : ''}
         </ConfirmDialog>
       ) : null}

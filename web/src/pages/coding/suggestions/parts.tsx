@@ -1,7 +1,5 @@
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
-import { Label, MAIN_ACTION } from '../kit';
-import { PATHS } from '../words';
+import { Label } from '../kit';
 
 /** Beside a title, where it moves nothing. It stays for as long as an agent works. */
 export function Updating() {
@@ -42,14 +40,5 @@ export function Change({ file, text }: { file: string; text: string }) {
         <span className="min-w-0">{text}</span>
       </div>
     </div>
-  );
-}
-
-/** To the page that switches off what no session used, with one yes. */
-export function ToCleanUp() {
-  return (
-    <Link to={PATHS.cleanUp} className={MAIN_ACTION}>
-      Choose what to switch off
-    </Link>
   );
 }

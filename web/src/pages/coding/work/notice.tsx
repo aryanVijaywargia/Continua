@@ -1,19 +1,8 @@
 /** Says what Continua changed and offers to undo it, after the place of the button is gone. */
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useChangeCodingSetup, useChangeRepair } from '../queries';
-
-interface Notice {
-  text: string;
-  /** The ids of changes to bring back. */
-  changes?: readonly string[];
-  /** Or the id of a saved repair to undo. */
-  repair?: string;
-}
-
-const NoticeContext = createContext<(notice: Notice) => void>(() => undefined);
-
-export const useNotice = () => useContext(NoticeContext);
+import { NoticeContext, type Notice } from './useNotice';
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice>();

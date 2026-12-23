@@ -37,7 +37,8 @@ import {
 } from './testWords';
 import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
-import { canRepair, RepairButton, RepairPanel, useRepairOf } from '../work/Repair';
+import { RepairButton, RepairPanel } from '../work/Repair';
+import { canRepair, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { slotsOf, usesIn } from './uses';
 import { useEver } from './useEver';
@@ -346,8 +347,8 @@ function Verdict({
       <Says title="No session used this skill." why={<Sentence>{fact.do ?? fact.says}</Sentence>}>
         {advice.clean_up ? (
           <Actions>
-            <Link to={PATHS.cleanUp} className={MAIN_ACTION}>
-              Switch it off in Clean up
+            <Link to={PATHS.switchOff} className={MAIN_ACTION}>
+              Switch it off
             </Link>
           </Actions>
         ) : null}

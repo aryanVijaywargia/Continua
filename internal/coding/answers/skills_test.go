@@ -88,6 +88,7 @@ func openSkills(t *testing.T) (*coding.DB, *SetupScope, *madeUpSetup) {
 	s.write(t, "harbor/.claude/skills/lost-too/SKILL.md", about("Checks"))
 	s.write(t, "harbor/.claude/skills/bare/SKILL.md", "Text.\n")
 	s.write(t, "harbor/.claude/commands/plan/apply.md", "<!-- made by a tool -->\nApply the plan.\n")
+	s.write(t, "harbor/.claude/skills/hidden/SKILL.md", "<!-- made by a tool -->\n<!-- twice -->\n---\ndescription: Hides the plan\n---\nHide it.\n")
 	s.write(t, ".claude/commands/plan/good.md", about("Says when"))
 	out, err := exec.Command("git", "-C", s.project, "add", ".").CombinedOutput()
 	require.NoError(t, err, string(out))
@@ -126,6 +127,7 @@ func TestSkills(t *testing.T) {
 	assert.Equal(t, []string{
 		"fix release: command_fails gone not_tested",
 		"fix lost: only_name in_use",
+		"fix hidden: no_description too_early",
 		"fix plan:apply: no_description not_opened",
 		"try_without bare: unused no_description",
 		"try_without lost-too: unused",
@@ -143,9 +145,9 @@ func TestSkills(t *testing.T) {
 	assert.Equal(t, "It says to run `make notes`. That failed in 10 sessions, the last time on "+day(time.Now())+": a command, script or target was not found.", release.Facts[0].Says)
 	assert.Len(t, release.Facts[0].Proof, 3)
 	assert.Equal(t, "It sends the agent to the file `references/rules.md` in line 4, and that file is not there.", release.Facts[1].Says)
-	assert.Equal(t, "Correct line 4 of `.claude/skills/release/SKILL.md`, or ask your agent to do it.", release.Facts[1].Do)
+	assert.Equal(t, "Correct line 4 of `~/harbor/.claude/skills/release/SKILL.md`, or ask your agent to do it.", release.Facts[1].Do)
 	assert.Equal(t, "The agent opened it itself in 10 of 30 sessions. That does not show whether it helps.", release.Facts[2].Says)
-	assert.Equal(t, []string{".claude/skills/release/SKILL.md"}, release.Files)
+	assert.Equal(t, []string{"~/harbor/.claude/skills/release/SKILL.md"}, release.Files)
 	assert.Contains(t, byName["lost"].Facts[0].Says, "in 8 sessions so far. Before that it saw the description, and opened the skill in 1 session.")
 	assert.Contains(t, byName["bare"].Facts[1].Says, "It has no description, so the agent saw only its name in the last 30 sessions")
 	assert.True(t, byName["pdf-forms"].CleanUp)
@@ -194,7 +196,11 @@ func TestSkills_Commands(t *testing.T) {
 	require.NotNil(t, apply)
 	assert.Equal(t, SkillFix, apply.Group)
 	assert.Equal(t, SkillNoDescription, apply.Facts[0].Kind)
-	assert.Contains(t, apply.Facts[0].Do, ".claude/commands/plan/apply.md")
+	assert.Contains(t, apply.Facts[0].Do, "Write a `description` at the start of `~/harbor/.claude/commands/plan/apply.md`")
+	hidden := skills["hidden"]
+	require.NotNil(t, hidden)
+	assert.Contains(t, hidden.Facts[0].Says, "It has a description, but a comment stands before it.")
+	assert.Equal(t, "Move the comment at the start of `~/harbor/.claude/skills/hidden/SKILL.md` below the part with the description.", hidden.Facts[0].Do)
 	assert.False(t, apply.CleanUp)
 	require.NotNil(t, skills["plan:good"])
 	assert.Equal(t, SkillFine, skills["plan:good"].Group)
@@ -234,9 +240,9 @@ func TestSkills_TwoProjects(t *testing.T) {
 	require.NoError(t, err)
 	byName := skillsNamed(list)
 	twin := byName["twin"]
-	assert.Equal(t, []string{"harbor/.claude/skills/twin/SKILL.md", "quay/.claude/skills/twin/SKILL.md"}, twin.Files)
+	assert.Equal(t, []string{"~/harbor/.claude/skills/twin/SKILL.md", "~/quay/.claude/skills/twin/SKILL.md"}, twin.Files)
 	assert.Equal(t, SkillGone, twin.Facts[0].Kind)
-	assert.Equal(t, "Correct line 4 of `quay/.claude/skills/twin/SKILL.md`, or ask your agent to do it.", twin.Facts[0].Do)
+	assert.Equal(t, "Correct line 4 of `~/quay/.claude/skills/twin/SKILL.md`, or ask your agent to do it.", twin.Facts[0].Do)
 	assert.NotEqual(t, SkillGone, twin.Facts[1].Kind)
 	assert.Equal(t, SkillCommandFails, byName["release"].Facts[0].Kind)
 	assert.NotEqual(t, SkillCommandFails, byName["release"].Facts[1].Kind, "it did not run in the other project")

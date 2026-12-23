@@ -61,6 +61,7 @@ func TestAddAdvice(t *testing.T) {
 	require.Len(t, cleaning.Done, 1)
 	assert.Equal(t, []string{KindAdvice, results[0].Change, "harbor"}, []string{cleaning.Done[0].Kind, cleaning.Done[0].ID, cleaning.Done[0].Project.Name})
 	assert.Contains(t, cleaning.Done[0].Says, "Continua added it to CLAUDE.md on ")
+	assert.Equal(t, []string{SubjectID(claim.ID)}, cleaning.Done[0].Answers)
 
 	assert.Empty(t, do(t, db, scope, BringBack, results[0].Change)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))

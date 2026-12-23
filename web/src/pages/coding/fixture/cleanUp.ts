@@ -130,14 +130,26 @@ export class SampleSetup {
         });
       }
     }
+    for (const [name, at] of this.named) {
+      const item: CodingSetupItem = {
+        id: BY_NAME + name,
+        kind: 'skill',
+        agent: 'claude_code',
+        name,
+        says: 'Continua switched it off in ~/.claude/settings.json.',
+        state: 'off',
+        at,
+      };
+      if (sees(item)) done.push(item);
+    }
     return { reading: false, items, done: done.reverse() };
   }
 
-  /** The skills that the person switched off by their names, such as after a test. */
-  private readonly named = new Set<string>();
+  /** The skills that the person switched off by their names, such as after a test, and when. */
+  private readonly named = new Map<string, string>();
 
   skillsOff(): ReadonlySet<string> {
-    return this.named;
+    return new Set(this.named.keys());
   }
 
   /** Returns what became of each, and the claims that the change answers or not any more. */
@@ -146,7 +158,7 @@ export class SampleSetup {
     const results = ids.map((id) => {
       const name = id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : id;
       if (action === 'switch_off_skills') {
-        this.named.add(id);
+        this.named.set(id, new Date().toISOString());
         return { id, name, done: true, change: BY_NAME + id };
       }
       if (id.startsWith(BY_NAME)) {

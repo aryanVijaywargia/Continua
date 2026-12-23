@@ -32,6 +32,7 @@ import {
   AGENT_NAMES,
   comparisonText,
   findingTitle,
+  isOpen,
   PATHS,
   plural,
   sinceChangeText,
@@ -79,7 +80,7 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
   return (
     <div className={PAGE}>
       <InBar>
-        <BackLink to={PATHS.suggestions}>All suggestions</BackLink>
+        <BackLink to={isOpen(finding) ? PATHS.suggestions : PATHS.done}>All suggestions</BackLink>
       </InBar>
       {/* The change comes right after what happens, and stands beside all of it on a wide screen. */}
       <div className={`${DUO} min-[1417px]:grid-rows-[auto_1fr]`}>

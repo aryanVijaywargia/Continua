@@ -13851,6 +13851,13 @@ components:
           enum:
             - 'off'
             - kept
+        answers:
+          type: array
+          description: |
+            The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the
+            change they are open again
+          items:
+            type: string
         at:
           type: string
           format: date-time

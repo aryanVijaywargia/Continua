@@ -86,7 +86,7 @@ export function ServerPeek({
         </p>
         <Bar color="var(--ok)" share={used_sessions / Math.max(1, loaded)} />
         {verdict.tone === 'look' && ever?.uses === 0 ? (
-          <Link to={PATHS.cleanUp} className={`mt-3 ${SECOND_ACTION}`}>
+          <Link to={PATHS.switchOff} className={`mt-3 ${SECOND_ACTION}`}>
             Switch it off
           </Link>
         ) : null}

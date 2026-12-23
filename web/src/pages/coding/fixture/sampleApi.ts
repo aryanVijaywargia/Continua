@@ -730,24 +730,42 @@ class SampleApi implements CodingApi {
     return {
       ...list,
       items: list.items.map(named),
-      done: list.done.map(named),
+      done: [...this.advice.values(), ...list.done.map(named)],
     };
   }
 
+  /** What Continua wrote into instruction files, by the id of the change. */
+  private readonly advice = new Map<string, CodingSetupItem>();
+
   async changeSetup(body: CodingSetupRequest) {
     if (body.action === 'add_advice') {
-      await this.decide({ ids: body.ids, state: 'applied' });
-      return {
-        results: body.ids.map((id) => ({ id, done: true, change: `${ADVICE_CHANGE}${id}` })),
-      };
-    }
-    const advice = body.ids.filter((id) => id.startsWith(ADVICE_CHANGE));
-    if (advice.length > 0) {
-      await this.decide({
-        ids: advice.map((id) => id.slice(ADVICE_CHANGE.length)),
-        state: 'open',
+      const [first] = body.ids;
+      const [{ claims }, { findings }] = await Promise.all([
+        this.listClaims({}),
+        this.listFindings({}),
+      ]);
+      const claim = claims.find(({ id }) => id === first);
+      const change = findings.find(({ id }) => id === first)?.change;
+      const change_id = ADVICE_CHANGE + first;
+      this.advice.set(change_id, {
+        id: change_id,
+        kind: 'advice',
+        agent: claim?.agent ?? 'claude_code',
+        name: claim?.change ?? change?.text ?? '',
+        says: `Continua added it to ${claim?.where ?? change?.put_in ?? 'CLAUDE.md'}.`,
+        answers: body.ids.map((id) => id.replace(/^claim_/, '')),
+        state: 'off',
+        at: new Date().toISOString(),
       });
-      return { results: advice.map((id) => ({ id, done: true })) };
+      await this.decide({ ids: body.ids, state: 'applied' });
+      return { results: body.ids.map((id) => ({ id, done: true, change: change_id })) };
+    }
+    const [id] = body.ids;
+    const advice = this.advice.get(id);
+    if (advice) {
+      this.advice.delete(id);
+      await this.decide({ ids: advice.answers ?? [], state: 'open' });
+      return { results: [{ id, done: true }] };
     }
     const { claims, results } = this.setup.change(body);
     if (claims.length > 0) {

@@ -21,6 +21,8 @@ type Skill struct {
 	// OnlyComment is true when it has no description and its text begins with a comment. Claude Code shows the agent the
 	// first line of a skill without a description, so that is the comment.
 	OnlyComment bool
+	// BehindComment is true when that comment stands before a description, which the agent then does not see.
+	BehindComment bool
 	// OnlyUser is true when the agent may not open it itself.
 	OnlyUser bool
 	// OnlyName is true when a setting of the user takes the description out of the list.

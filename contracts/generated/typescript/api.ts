@@ -7159,6 +7159,10 @@ export interface components {
             by_hand?: string;
             /** @enum {string} */
             state?: "off" | "kept";
+            /** @description The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the
+             *     change they are open again
+             *      */
+            answers?: string[];
             /**
              * Format: date-time
              * @description When the user decided

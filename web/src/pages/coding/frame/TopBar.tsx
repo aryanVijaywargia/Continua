@@ -13,7 +13,7 @@ import { AGENT_NAMES, PATHS } from '../words';
 
 const ALL_AGENTS = 'all';
 /** What comes back does so over weeks, so these pages look at all the time. */
-const ALL_TIME = [PATHS.suggestions, PATHS.evals, PATHS.cleanUp, PATHS.changes];
+const ALL_TIME = [PATHS.suggestions, PATHS.evals];
 /** No number on these pages is about the chosen projects, period or agent. */
 const NO_FILTERS = [PATHS.connect, PATHS.settings];
 /** With more projects than this, the bar says how many there are. */

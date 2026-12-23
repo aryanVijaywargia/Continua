@@ -3484,6 +3484,10 @@ type CodingSetupItem struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
 
+	// Answers The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the
+	// change they are open again
+	Answers *[]string `json:"answers,omitempty"`
+
 	// At When the user decided
 	At *time.Time `json:"at,omitempty"`
 

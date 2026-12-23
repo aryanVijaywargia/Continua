@@ -15,7 +15,7 @@ const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
 /** The first suggestions, which make the setup of the person better. */
 export function DoNext({ newest }: { newest?: CodingActivity['new_models'][number] }) {
-  const { claimsQuery, findingsQuery, open, outdated } = useSuggestions();
+  const { claimsQuery, findingsQuery, open, outdated, unused } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const isNew = newest && Date.parse(newest.first_seen_at) > Date.now() - NEW_MODEL_MS;
 
@@ -55,7 +55,14 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
             </Row>
           </li>
         ))}
-        {open.length === 0 ? (
+        {unused.length > 0 ? (
+          <li>
+            <Row to={PATHS.switchOff} title="Some skills or MCP servers are never used">
+              <span className="block text-xs text-fg-3">You could switch them off</span>
+            </Row>
+          </li>
+        ) : null}
+        {open.length + unused.length === 0 ? (
           <li className="px-2 py-2 text-fg-2">
             Nothing to change right now. A suggestion shows up here when something comes back in
             several sessions.

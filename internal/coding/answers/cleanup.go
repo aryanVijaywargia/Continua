@@ -50,6 +50,8 @@ type SetupItem struct {
 	Project coding.Repository
 	// Says is why, with the numbers.
 	Says string
+	// Answers are the ids of the findings and habits that a change of Continua answered.
+	Answers []string
 	// Change is what Continua does after a yes. Without it, ByHand says what the user can do.
 	Change, ByHand string
 	// State and At say what the user did with it, and are zero for a suggestion.
@@ -503,7 +505,7 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 			if change.Edit.IsUndone() {
 				continue // The user switched it on again in the file.
 			}
-			done.Says = wasOff(change)
+			done.Says, done.Answers = wasOff(change), strings.Fields(change.Subject)
 		case coding.SetupKept:
 			isIt := func(item SetupItem) bool { return item.same == change.Item }
 			at := slices.IndexFunc(c.Items, isIt)

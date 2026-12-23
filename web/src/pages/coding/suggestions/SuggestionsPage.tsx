@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import type { CodingDecisionRequest } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
@@ -9,12 +9,16 @@ import { ROOMY } from '../findings/look';
 import { Card, Dot, HERO, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, Waiting } from '../kit';
 import { useDecideCoding } from '../queries';
 import { Answer } from '../simple';
-import { plainSentence, plural } from '../words';
-import { Decided, Noted } from './Decided';
+import { PATHS, plainSentence, plural, shortText } from '../words';
+import { Noted } from './Decided';
+import { Done } from './Done';
 import { placesOf, problemsOf, type Problem } from './kinds';
 import { Updating } from './parts';
 import { SavedContext } from './saved';
+import { SetupResult } from './SetupResult';
 import { SuggestionDetail } from './SuggestionDetail';
+import { SwitchOff } from './SwitchOff';
+import { useSetupChange, type SetupChange } from './useSetupChange';
 import { placeOf, useSuggestions, type Suggestion } from './useSuggestions';
 
 /** From this width on, the open suggestion stands beside the list. */
@@ -24,56 +28,49 @@ const LIST_AND_ONE =
 /** For what is scrolled to, below the bar. */
 const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
 
-/** What the person can change or make, each with what Continua saw, and what they decided before. */
+/** What the person can change, and what came of what they changed. */
 export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
-  const { claimsQuery, findings, findingsQuery, noted, open, outdated } = useSuggestions();
-  const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
-  const note = outdated ? <Updating /> : null;
-  const problems = problemsOf(open);
+  const { hash, pathname } = useLocation();
+  const suggestions = useSuggestions();
+  const change = useSetupChange();
   const [saved, setSaved] = useState<CodingDecisionRequest>();
-  const isPending = findingsQuery.isPending || claimsQuery.isPending;
-  const before = (
-    <>
-      <Decided findings={findings} />
-      <Noted claims={noted} />
-    </>
-  );
+  /** Only one message at a time, because both stand at the bottom of the window. */
+  const setup: SetupChange = {
+    ...change,
+    save: (action, ids) => {
+      setSaved(undefined);
+      change.save(action, ids);
+    },
+  };
+  const isDone = pathname === PATHS.done;
+  const isSwitchOff = hash === SWITCH_OFF || suggestions.unused.some((id) => hash === `#${id}`);
 
   return (
-    <SavedContext.Provider value={setSaved}>
+    <SavedContext.Provider
+      value={(decision) => {
+        change.forget();
+        setSaved(decision);
+      }}
+    >
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Suggestions</PageTitle>
-        {failed?.error ? (
-          <LoadError
-            title="Could not load the suggestions."
-            error={failed.error}
-            onRetry={() => void failed.refetch()}
-          />
-        ) : isPending ? (
-          <>
-            <div className={LIST_AND_ONE}>
-              <Waiting className="h-[430px]" />
-              <Waiting className="h-[360px]" />
-            </div>
-          </>
-        ) : open.length === 0 ? (
-          <Answer more="A suggestion shows up here when a problem comes back in several sessions of a project.">
-            Nothing to change right now
-          </Answer>
+        <nav aria-label="Suggestions" className="flex gap-1">
+          <Tab to={PATHS.suggestions}>To do</Tab>
+          <Tab to={PATHS.done}>Done</Tab>
+        </nav>
+        {isDone ? (
+          <Done findingsQuery={suggestions.findingsQuery} setup={setup} />
         ) : (
           <>
-            <Answer
-              more={
-                <>Each of these happened in several sessions. Start with the first one. {note}</>
-              }
-            >
-              {plural(problems.length, 'thing')} to improve
-            </Answer>
-            <ToDecide problems={problems} />
+            <ToDo cleanUp={setup.cleanUp} suggestions={suggestions} />
+            <Linked isHere={isSwitchOff && !setup.cleanUp.isPending}>
+              <SwitchOff isLinked={isSwitchOff} setup={setup} />
+            </Linked>
+            <Noted claims={suggestions.noted} />
           </>
         )}
-        {before}
+        <SetupResult setup={setup} />
         {saved ? (
           <Saved
             key={saved.ids.join() + saved.state}
@@ -83,6 +80,100 @@ export function SuggestionsPage() {
         ) : null}
       </div>
     </SavedContext.Provider>
+  );
+}
+
+const SWITCH_OFF = new URL(PATHS.switchOff, 'http://continua').hash;
+
+const Tab = ({ children, to }: { children: string; to: string }) => (
+  <NavLink
+    end
+    to={to}
+    className="inline-flex min-h-[30px] items-center rounded-[7px] px-3 font-medium text-fg-3 hover:bg-hover hover:text-fg aria-[current=page]:bg-sel aria-[current=page]:text-fg max-md:min-h-[40px]"
+  >
+    {children}
+  </NavLink>
+);
+
+/** Comes into view, once it is there, when a link leads to it. */
+function Linked({ children, isHere }: { children: ReactNode; isHere: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isHere) return;
+    box.current?.scrollIntoView();
+    box.current?.focus({ preventScroll: true });
+  }, [isHere]);
+  return (
+    <div
+      ref={box}
+      tabIndex={-1}
+      className={`empty:hidden ${BELOW_BAR} focus-visible:!outline-none`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function ToDo({
+  cleanUp,
+  suggestions: { claimsQuery, findingsQuery, open, outdated },
+}: {
+  cleanUp: SetupChange['cleanUp'];
+  suggestions: ReturnType<typeof useSuggestions>;
+}) {
+  const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
+  const problems = problemsOf(open);
+  if (failed?.error) {
+    return (
+      <LoadError
+        title="Could not load the suggestions."
+        error={failed.error}
+        onRetry={() => void failed.refetch()}
+      />
+    );
+  }
+  if (findingsQuery.isPending || claimsQuery.isPending) {
+    return (
+      <div className={LIST_AND_ONE}>
+        <Waiting className="h-[430px]" />
+        <Waiting className="h-[360px]" />
+      </div>
+    );
+  }
+  if (problems.length === 0) {
+    if (cleanUp.isPending) return <Waiting className="h-[72px]" />;
+    const canSwitchOff = Boolean(cleanUp.data?.items.length);
+    const isNothing = cleanUp.data && !cleanUp.data.reading && !canSwitchOff;
+    return (
+      <Answer
+        more={
+          canSwitchOff
+            ? 'There is only something in your setup that you could switch off.'
+            : cleanUp.data?.reading
+              ? 'Continua is still reading your sessions. What no session used shows up here after that.'
+              : 'A suggestion shows up here when a problem happens in several sessions of a project.'
+        }
+      >
+        {isNothing ? 'Nothing to change right now' : 'No repeated problem so far'}
+      </Answer>
+    );
+  }
+  return (
+    <>
+      <Answer
+        more={
+          <>
+            {problems.length === 1
+              ? 'This happened in several sessions.'
+              : 'Each of these happened in several sessions. Start with the first one.'}{' '}
+            {outdated ? <Updating /> : null}
+          </>
+        }
+      >
+        {plural(problems.length, 'thing')} to improve
+      </Answer>
+      <ToDecide problems={problems} />
+    </>
   );
 }
 
@@ -227,6 +318,10 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
 }
 
 /** What to do about a problem. With several places, the person picks one of them. */
+/** How many letters of a suggestion a choice shows. The whole text is below it. */
+const LONG_OPTION = 70;
+const SHORT_OPTION = 40;
+
 function OneOf({
   onPick,
   problem: { suggestions },
@@ -237,6 +332,14 @@ function OneOf({
   shown: Suggestion;
 }) {
   const id = useId();
+  const optionOf = (one: Suggestion) => {
+    const place = placeOf(one.claim);
+    if (!arePlaces) return shortText(plainSentence(one.title), LONG_OPTION);
+    const own = suggestions.filter(({ claim }) => placeOf(claim) === place);
+    if (own.length === 1) return place;
+    const title = shortText(plainSentence(one.title), SHORT_OPTION);
+    return `${place}, ${own.indexOf(one) + 1} of ${own.length}: ${title}`;
+  };
   const arePlaces = new Set(suggestions.map(({ claim }) => placeOf(claim))).size > 1;
   return (
     <>
@@ -255,12 +358,7 @@ function OneOf({
           >
             {suggestions.map((one) => (
               <option key={one.id} value={one.id}>
-                {!arePlaces
-                  ? plainSentence(one.title)
-                  : suggestions.filter(({ claim }) => placeOf(claim) === placeOf(one.claim))
-                        .length > 1
-                    ? `${placeOf(one.claim)}: ${plainSentence(one.title)}`
-                    : placeOf(one.claim)}
+                {optionOf(one)}
               </option>
             ))}
           </select>
@@ -272,9 +370,9 @@ function OneOf({
 }
 
 const SAVED = {
-  applied: 'Saved. You find it below, in “What you decided before”.',
-  rejected: 'Saved. You find it below, in “What you decided before”.',
-  open: 'Taken back. It is in the list again.',
+  applied: 'Saved. You find it under “Done”.',
+  rejected: 'Saved. You find it under “Done”.',
+  open: 'Taken back. It is under “To do” again.',
 };
 
 /** Stays in view while the list changes, and takes the focus from the button that is gone. */

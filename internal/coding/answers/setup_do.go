@@ -114,7 +114,10 @@ func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []stri
 			}
 			order = append(order, key)
 		}
-		changes[key].Subject = strings.TrimSpace(changes[key].Subject + " " + SubjectID(claim.ID))
+		// The page of a finding and that of its claim have different ids for the same subject.
+		if subjects := strings.Fields(changes[key].Subject); !slices.Contains(subjects, SubjectID(claim.ID)) {
+			changes[key].Subject = strings.Join(append(subjects, SubjectID(claim.ID)), " ")
+		}
 	}
 	for _, key := range order {
 		change, err := db.SwitchOff(ctx, changes[key])

@@ -13,8 +13,8 @@ interface Words {
   mark: Mark;
   /** Is there a fault to repair, or can the skill go? */
   part: Part;
-  /** The title for several skills with the same fault. */
-  title: (count: number) => string;
+  /** The title for several with the same fault, such as "3 skills". */
+  title: (what: string) => string;
   /** Why it matters, for one of them. */
   why: string;
   /** The same for several of them. */
@@ -30,7 +30,7 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'repair',
       part: 'can_go',
-      title: (count) => `${count} skills made the work worse`,
+      title: (what) => `${what} made the work worse`,
       why: 'It does harm. In a test, the results were worse with it.',
       whyAll: 'In a test, the work was worse with each of them.',
       ask: 'In a test, the work was worse with it than without it. Move its folder out of the skills folder, to a place where I can get it back, and tell me where it is.',
@@ -41,7 +41,7 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'repair',
       part: 'repair',
-      title: (count) => `${count} skills use a command that failed`,
+      title: (what) => `${what} use a command that failed`,
       why: 'It uses a command that failed.',
       whyAll: 'Your agent followed them, and the command failed.',
       ask: 'Find out why the command fails, correct the skill, and run the command to check it.',
@@ -52,7 +52,7 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'repair',
       part: 'repair',
-      title: (count) => `${count} skills point to something that is not there`,
+      title: (what) => `${what} point to something that is not there`,
       why: 'It points to something that is not there.',
       whyAll: 'Your agent looks for a file or a command and does not find it.',
       ask: 'Find out what took the place of what is missing, and correct the skill.',
@@ -63,10 +63,10 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'repair',
       part: 'repair',
-      title: (count) => `${count} skills have no description`,
+      title: (what) => `${what} have no description`,
       why: 'It has no description, so your agent can’t tell when to use it.',
       whyAll: 'Your agent can’t tell when to use them.',
-      ask: 'Read the skill and write a `description` at its start: one sentence that says when to use it. Show me the sentences before you save them.',
+      ask: 'Read the file and write a `description` at its very start, before any comment: one sentence that says when to use it. If it has one further down, move that up. Show me the sentences before you save them.',
     },
   ],
   [
@@ -74,7 +74,7 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'repair',
       part: 'repair',
-      title: (count) => `Your agent sees only the names of ${count} skills`,
+      title: (what) => `Your agent sees only the names of ${what}`,
       why: 'Your agent sees only its name, because the list of skills is too long.',
       whyAll: 'The list of skills is too long, so their descriptions are left out.',
       ask: 'The list of my skills is too long, so the description of this one is left out. Say which long descriptions could be shorter, and which skills I could switch off. Change nothing before I agree.',
@@ -85,7 +85,7 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'decide',
       part: 'can_go',
-      title: (count) => `You may not need ${count} skills`,
+      title: (what) => `You may not need ${what}`,
       why: 'You may not need it. In a test, the results were as good without it.',
       whyAll: 'In a test, the work was as good without them.',
       ask: 'In a test, the work was as good without it. Move its folder out of the skills folder, to a place where I can get it back, and tell me where it is.',
@@ -96,7 +96,7 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
     {
       mark: 'decide',
       part: 'can_go',
-      title: (count) => `${count} skills were never used`,
+      title: (what) => `${what} were never used`,
       why: 'No session used it.',
       whyAll: 'No session used them.',
       ask: 'No session used it. Tell me what it is for, and if I can switch it off.',
@@ -104,6 +104,19 @@ const TO_DO: ReadonlyArray<[Kind, Words]> = [
   ],
 ];
 const WORDS = new Map(TO_DO);
+
+/** Claude Code lists the files of the user's slash commands as skills, but nobody calls them so. */
+export const isCommand = ({ files }: CodingSkillAdvice) =>
+  files.length > 0 &&
+  files.every((file) => /[\\/]commands[\\/]/.test(file) && !file.endsWith('SKILL.md'));
+
+/** "3 skills", "1 command" or "4 skills and commands" */
+export function countSkills(skills: readonly CodingSkillAdvice[]): string {
+  const commands = skills.filter(isCommand).length;
+  if (commands === 0) return plural(skills.length, 'skill');
+  if (commands === skills.length) return plural(commands, 'command');
+  return `${skills.length} skills and commands`;
+}
 
 /** One thing to do, for one skill or for all with the same fault. */
 export interface SkillTask {
@@ -116,7 +129,7 @@ export interface SkillTask {
   why: string;
   /** What the person says to their agent. */
   request: string;
-  /** The page Clean up can do it. */
+  /** Suggestions can switch it off. */
   cleanUp: boolean;
 }
 
@@ -125,6 +138,9 @@ export function whyOf({ kind, says }: CodingSkillFact): string {
   const name = sentenceParts(says).find(({ isCommand }) => isCommand)?.text;
   if (kind === 'command_fails' && name) return `It says to run \`${name}\`, which failed.`;
   if (kind === 'gone' && name) return `It points to \`${name}\`, which is not there.`;
+  if (kind === 'no_description' && says.startsWith('It has a description')) {
+    return 'A comment stands before its description, so your agent does not see it.';
+  }
   return WORDS.get(kind)?.why ?? says;
 }
 
@@ -151,12 +167,16 @@ export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): st
   });
   const ask = [...asks].join(' ');
   if (about.length === 1) {
-    return [`This is about my skill ${about[0].name}.`, about[0].says, ask]
+    return [
+      `This is about my ${isCommand(skills[0]) ? 'command' : 'skill'} ${about[0].name}.`,
+      about[0].says,
+      ask,
+    ]
       .filter(Boolean)
       .join(' ');
   }
   const lines = about.map(({ name, says }) => `- ${name}${says ? `: ${says}` : ''}`);
-  return `This is about ${about.length} of my skills:\n${lines.join('\n')}\nDo this for each of them. ${ask}`;
+  return `This is about ${countSkills(skills)} of mine:\n${lines.join('\n')}\nDo this for each of them. ${ask}`;
 }
 
 /** What decides about a skill, or nothing when there is nothing to do. The worst of several tests counts. */
@@ -189,7 +209,7 @@ export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
         mark: words.mark,
         part: words.part,
         skills: own,
-        ...(own.length > 1 ? { title: words.title(own.length) } : {}),
+        ...(own.length > 1 ? { title: words.title(countSkills(own)) } : {}),
         why: own.length > 1 ? words.whyAll : whyOne(kind, own[0]),
         request: requestFor(kind, own),
         cleanUp: own.some(({ clean_up }) => clean_up),
@@ -200,8 +220,7 @@ export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
   );
 }
 
-export const countOf = (tasks: readonly SkillTask[]) =>
-  tasks.reduce((sum, { skills }) => sum + skills.length, 0);
+export const skillsOf = (tasks: readonly SkillTask[]) => tasks.flatMap(({ skills }) => skills);
 
 const STATES: Record<Kind, string> = {
   gone: 'Needs a repair',
