@@ -97,7 +97,15 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 		c.projects[project.Path] = project
 		c.ids = append(c.ids, project.ID)
 	}
-	c.setup = agentsetup.Read(scope.Places, folders)
+	known, err := db.SetupProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	others := make([]string, len(known))
+	for i := range known {
+		others[i] = known[i].Path
+	}
+	c.setup = agentsetup.Read(scope.Places, folders, others...)
 	if !scope.Reading {
 		habits, err := db.ExtensionHabits(ctx, &coding.Filter{})
 		if err != nil {
@@ -207,7 +215,7 @@ func (c *cleaner) unused(habit *coding.Habit, projects []coding.Repository) {
 			continue
 		}
 		found = true
-		if item.IsOff || item.Project != "" && !c.may.Covers(item.Agent, c.projects[item.Project].ID) {
+		if item.IsOff || c.setup.LoadsUnseen(item) || item.Project != "" && !c.may.Covers(item.Agent, c.projects[item.Project].ID) {
 			continue
 		}
 		more := ""
