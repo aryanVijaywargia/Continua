@@ -410,7 +410,7 @@ func TestWrapRecordsEachCall(t *testing.T) {
 	}
 	require.Equal(t, http.StatusOK,
 		engineRequest(t, http.MethodGet, server+"/v1/runs/"+run.Id.String()+"/tool-catalogs/toy", "", &catalog))
-	assert.Len(t, catalog.Tools, 3)
+	assert.Len(t, catalog.Tools, 4)
 
 	var executor api.Executor
 	requireExecutor := func() {
