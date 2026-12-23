@@ -61,6 +61,16 @@ func TestSkillsSeen_Counts(t *testing.T) {
 	assert.Equal(t, []SkillOnModel{{Model: "model", Sessions: 4, Opened: 3}}, notes.Models)
 }
 
+// A session in which no model answered, only Claude Code itself, counts for the skill but for no model.
+func TestSkillsSeen_NoModel(t *testing.T) {
+	db := openTestDB(t)
+	h := newHistory("/home/dev/shop", day(9, "").at).prompt("x").answerOf(noModel, agentlog.Tokens{}).shows("notes", true)
+	store(t, db, mainFile("a"), &h.Batch)
+	notes := skillsSeen(t, db)["claude_code notes"]
+	assert.Equal(t, 1, notes.Listed)
+	assert.Empty(t, notes.Models)
+}
+
 // An agent that shows only the name in each of its last sessions does so for all models, or for one.
 func TestSkillsSeen_OnlyName(t *testing.T) {
 	db := openTestDB(t)

@@ -295,14 +295,25 @@ func State(ctx context.Context, project string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// Ignored says which of these names the ignore rules of a project leave out. It asks Git in the project, never in the copy of a run.
+// Ignored says which of these names the ignore rules of a project leave out. It asks Git in the project, never in the
+// copy of a run. A name that Git refuses is not ignored, such as one below a folder that is a link in the project.
 func Ignored(ctx context.Context, project string, names []string) (map[string]bool, error) {
 	ignored := map[string]bool{}
 	if len(names) == 0 {
 		return ignored, nil
 	}
+	root, err := os.OpenRoot(project)
+	if err != nil {
+		return nil, fmt.Errorf("open the project: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return isBelowLink(root, name) })
 	cmd := gitCommand(ctx, project, "check-ignore", "--no-index", "-z", "--stdin")
-	cmd.Stdin = strings.NewReader(strings.Join(names, "\x00") + "\x00")
+	var list strings.Builder
+	for _, name := range names { // A colon at the start of a name would have a meaning for Git.
+		list.WriteString("./" + name + "\x00")
+	}
+	cmd.Stdin = strings.NewReader(list.String())
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 { // None of them.
@@ -312,9 +323,27 @@ func Ignored(ctx context.Context, project string, names []string) (map[string]bo
 		return nil, fmt.Errorf("ask Git what the project ignores: %w", err)
 	}
 	for name := range strings.SplitSeq(string(out), "\x00") {
-		ignored[name] = name != ""
+		if name != "" {
+			ignored[strings.TrimPrefix(name, "./")] = true
+		}
 	}
 	return ignored, nil
+}
+
+func isBelowLink(root *os.Root, name string) bool {
+	for i, r := range name {
+		if r != '/' {
+			continue
+		}
+		info, err := root.Lstat(filepath.FromSlash(name[:i]))
+		if err != nil {
+			return false // Nothing is there, so nothing below it either.
+		}
+		if !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // git runs Git in a folder. It has no variables of the person, such as a GIT_DIR of a hook that started this.

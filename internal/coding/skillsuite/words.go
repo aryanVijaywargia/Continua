@@ -82,7 +82,11 @@ func (r *Report) Text() string {
 	if r.Refused > 0 {
 		say("The lock refused %d calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.", r.Refused)
 	}
-	say("With a paid API key these runs would cost about $%.2f. On a plan they use a part of its limit.", r.Dollars)
+	if r.Dollars < 0.01 { // Claude Code does not say it for a run that is stopped early, or for a new model.
+		say("How much these runs cost is not known. With a paid API key they cost money, and on a plan they use a part of its limit.")
+	} else {
+		say("With a paid API key these runs would cost about $%.2f. On a plan they use a part of its limit.", r.Dollars)
+	}
 	return text.String()
 }
 

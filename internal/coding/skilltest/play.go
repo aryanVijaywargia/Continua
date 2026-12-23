@@ -117,8 +117,21 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 	return nil, errors.New("the rule has no word after the last run")
 }
 
-// ErrBroke is for a test with a run that broke each time. It can't go on.
-var ErrBroke = errors.New("broke")
+// ErrOver is for a test that can't go on: a run broke each time, or the lock did not hold.
+var ErrOver = errors.New("this test can't go on")
+
+// Hold keeps other processes from what the file stands for until release is called. When another one has it, the error
+// is ErrBusy.
+func Hold(name string) (release func() error, err error) {
+	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: the caller's own file.
+	if err != nil {
+		return nil, fmt.Errorf("open the lock file: %w", err)
+	}
+	if err := lockFile(file); err != nil {
+		return nil, errors.Join(ErrBusy, file.Close())
+	}
+	return file.Close, nil
+}
 
 type game struct {
 	plan *Plan
@@ -217,7 +230,7 @@ func (g *game) write(line any) error {
 }
 
 func isOpenLock(r *Result) error {
-	return fmt.Errorf("%w: %s in task %s. This test is over", ErrLock, r.Broken, r.Task)
+	return fmt.Errorf("%w: %w: %s in task %s", ErrOver, ErrLock, r.Broken, r.Task)
 }
 
 // round does those of the runs with this number that are missing, in a random order. So a slow hour, or a change at
@@ -323,7 +336,7 @@ func (g *game) broke(spec Spec) error {
 			why = strings.TrimSpace(string(r.Broken) + " " + r.Why)
 		}
 	}
-	return fmt.Errorf("task %s %w %d times: %s", spec.Task, ErrBroke, mostTries, why)
+	return fmt.Errorf("%w: task %s broke %d times: %s", ErrOver, spec.Task, mostTries, why)
 }
 
 // noteFailed counts the runs in a row that Claude Code could not do.

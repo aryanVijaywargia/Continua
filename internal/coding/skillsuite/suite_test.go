@@ -104,7 +104,8 @@ func TestGuide(t *testing.T) {
 	s := &Suite{}
 	require.NoError(t, json.Unmarshal([]byte(example), s))
 	s.Project = t.TempDir()
-	assert.NoError(t, s.Prove(s.Project))
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", s.Project).Run())
+	assert.NoError(t, s.Prove(t.Context(), s.Project))
 }
 
 func TestGrade(t *testing.T) {
@@ -163,6 +164,11 @@ func TestOutcomeOf(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(run, "gone.txt")))
 	require.NoError(t, os.Symlink(filepath.Join(home, "secret"), filepath.Join(run, "door.txt")))
 	require.NoError(t, os.Symlink(home, filepath.Join(run, "house")))
+	require.NoError(t, os.Symlink("deep", filepath.Join(run, "way")))
+	require.NoError(t, os.RemoveAll(filepath.Join(project, "linked")))
+	require.NoError(t, os.Symlink(home, filepath.Join(project, "linked"))) // Git answers nothing about what is below it.
+	write(t, run, "linked/a.md", "x")
+	write(t, run, ":(top) [a]*.md", "x")
 
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
 	write(t, project, ".git/info/exclude", "dist/\n")
@@ -179,7 +185,8 @@ func TestOutcomeOf(t *testing.T) {
 
 	o, err := outcomeOf(t.Context(), project, run, before, []Check{{File: "dist/out.txt", Has: "made"}})
 	require.NoError(t, err)
-	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x"}
+	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x",
+		"way": "", "linked/a.md": "x", ":(top) [a]*.md": "x"}
 	for _, name := range pipe { // No link leads out, and nothing waits for a pipe.
 		want[name] = ""
 		assert.True(t, o.unread[name], name)
@@ -194,12 +201,16 @@ func TestOutcomeOf(t *testing.T) {
 	assert.Empty(t, (&Check{Has: "two"}).look(o))
 	assert.Equal(t, map[string]bool{"gone.txt": true}, o.gone)
 	assert.Empty(t, (&Check{File: "large.bin", Same: true}).look(o))
+	assert.NotEmpty(t, (&Check{File: "large.bin", Gone: true}).look(o))
+	assert.Empty(t, (&Check{File: "never.bin", Gone: true}).look(o))
 	assert.NotEmpty(t, (&Check{File: "house/secret", Has: "key"}).look(o))
 }
 
 func TestProve(t *testing.T) {
 	project := t.TempDir()
-	require.NoError(t, notes(project).Prove(project))
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	write(t, project, ".git/info/exclude", "*.log\n")
+	require.NoError(t, notes(project).Prove(t.Context(), project))
 	for want, change := range map[string]func(*Task){
 		"all checks hold before anybody": func(task *Task) { task.Checks = []Check{{Only: []string{"notes/"}}} },
 		"the right answer fails":         func(task *Task) { task.Right = map[string]*string{"notes/1.md": ptr("x")} },
@@ -207,8 +218,17 @@ func TestProve(t *testing.T) {
 	} {
 		s := notes(project)
 		change(&s.Tasks[1])
-		assert.ErrorContains(t, s.Prove(project), "note-1: "+want)
+		assert.ErrorContains(t, s.Prove(t.Context(), project), "note-1: "+want)
 	}
+
+	// What does not count after a run does not count here, but for a file that a check names.
+	s := notes(project)
+	task := &s.Tasks[1]
+	task.Checks = append(task.Checks, Check{Only: []string{"notes/"}})
+	task.Right["build.log"], task.Right["node_modules/x.js"] = ptr("x"), ptr("x")
+	require.NoError(t, s.Prove(t.Context(), project))
+	task.Checks = append(task.Checks, Check{File: "build.log", Lacks: "y"})
+	require.ErrorContains(t, s.Prove(t.Context(), project), "build.log was changed too")
 }
 
 func write(t *testing.T, folder, name, text string) {
@@ -218,12 +238,23 @@ func write(t *testing.T, folder, name, text string) {
 	require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 }
 
+func forgetAll(data string) error {
+	tests, err := HoldAll(data)
+	if err != nil {
+		return err
+	}
+	defer tests.Release()
+	return tests.Forget()
+}
+
 func TestForgetAll(t *testing.T) {
 	data, project := t.TempDir(), t.TempDir()
-	require.NoError(t, ForgetAll(data), "there are no tests")
+	require.NoError(t, forgetAll(data), "there are no tests")
 	write(t, data, "skill-tests/notes/test.json", "{}")
 	write(t, data, "skill-tests/notes/example/a.md", "of the person")
 	write(t, data, "skill-tests/notes/0123abcd/runs/a.json", "{}")
+	write(t, data, "skill-tests/notes/0123abcd/made-by-continua", "")
+	write(t, data, "skill-tests/notes/89abcdef/a.json", "of the person")
 	write(t, data, "0123abcd/a.json", "{}")
 	write(t, project, "0123abcd/a.json", "of the person")
 	require.NoError(t, os.Symlink(project, filepath.Join(data, "skill-tests", "linked")))
@@ -231,11 +262,12 @@ func TestForgetAll(t *testing.T) {
 	found, err := Results(data)
 	require.NoError(t, err)
 	assert.Equal(t, []string{filepath.Join(data, "skill-tests/notes/0123abcd")}, found)
-	require.NoError(t, ForgetAll(data))
+	require.NoError(t, forgetAll(data))
 	assert.NoDirExists(t, found[0])
 	assert.FileExists(t, filepath.Join(project, "0123abcd/a.json"))
 	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/example/a.md"))
 	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/test.json"))
+	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/89abcdef/a.json"))
 	assert.FileExists(t, filepath.Join(data, "0123abcd/a.json"))
 }
 

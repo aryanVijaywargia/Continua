@@ -562,12 +562,15 @@ func isModel(asked, answered string) bool {
 	return isSame && (rest == "" || len(rest) == len("-20260101") && strings.Trim(rest[1:], "0123456789") == "")
 }
 
+// hasLetter is not true for the line below the head of a table, which many texts have.
+var hasLetter = regexp.MustCompile(`\pL`)
+
 // LinesOf are lines by which a run without the skill shows that it saw it: long ones that no other file of the
 // copy has. The text of the others is what the caller read there.
 func LinesOf(skill string, others ...string) (lines []string) {
 	for line := range strings.Lines(skill) {
 		line = strings.TrimSpace(line)
-		if len(line) < 40 || slices.ContainsFunc(others, func(text string) bool { return strings.Contains(text, line) }) {
+		if len(line) < 40 || !hasLetter.MatchString(line) || slices.ContainsFunc(others, func(text string) bool { return strings.Contains(text, line) }) {
 			continue
 		}
 		if lines = append(lines, line); len(lines) == 20 {

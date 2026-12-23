@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	codingschema "github.com/continua-ai/continua/db/schema/coding"
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 	"github.com/continua-ai/continua/internal/filelock"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -772,6 +774,18 @@ func TestService_TheFileLivesAsLongAsTheConsent(t *testing.T) {
 	require.Error(t, s.DeleteAll(ctx))
 	require.NoError(t, s.ChangeSettings(ctx, SettingsChange{KeepTextDays: ptr(90)}))
 	require.NoError(t, other.Close())
+
+	// A skill test that runs keeps all, too.
+	test := filepath.Join(filepath.Dir(path), "skill-tests", "notes")
+	require.NoError(t, os.MkdirAll(test, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(test, "test.json"), []byte("{}"), 0o600))
+	if runtime.GOOS != "windows" { // It has no lock there, and no test runs there.
+		release, err := skilltest.Hold(filepath.Join(test, "lock"))
+		require.NoError(t, err)
+		require.ErrorIs(t, s.DeleteAll(ctx), skilltest.ErrBusy)
+		require.NoError(t, s.ChangeSettings(ctx, SettingsChange{KeepTextDays: ptr(30)}))
+		require.NoError(t, release())
+	}
 
 	require.NoError(t, s.DeleteAll(ctx))
 	for _, name := range []string{path, path + "-wal", path + "-shm"} {

@@ -68,8 +68,7 @@ func skillsCheckCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = t.Prepare(cmd.Context(), true)
-			if err := errors.Join(err, t.Forget()); err != nil {
+			if err := t.Check(cmd.Context()); err != nil {
 				return err
 			}
 			fewest, most := t.Suite.Runs()
@@ -96,8 +95,8 @@ the memory of Claude Code are off in the runs, so a skill that needs them can't 
 starts while your settings let commands out of the sandbox, such as with excludedCommands.
 
 The runs use a part of the limit of your plan, or cost money with an API key. A test that stops,
-by Ctrl-C or at the limit, goes on with the same command. So far, only macOS was tried with a real
-model.`,
+by Ctrl-C or at the limit, goes on with the same command. After a finished one, --again starts a
+new test. So far, only macOS was tried with a real model.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -113,15 +112,26 @@ model.`,
 	cmd.Flags().StringVar(&model, "model", skillModel, "the full name of the model")
 	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
-	cmd.Flags().BoolVar(&again, "again", false, "do a finished test once more, with new runs")
+	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on")
 	return cmd
 }
 
-func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) error {
+func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) (err error) {
+	defer func() { err = errors.Join(err, t.Close()) }()
+	command := "continua skills test " + name
+	if t.Model != skillModel {
+		command += " --model " + t.Model
+	}
 	out, in := cmd.OutOrStdout(), cmd.InOrStdin()
 	last, err := t.Prepare(ctx, again)
 	if err != nil {
-		return errors.Join(err, t.Forget())
+		if ctx.Err() != nil {
+			return errors.New("stopped before the first run")
+		}
+		if errors.Is(err, skilltest.ErrOver) {
+			return fmt.Errorf("%w\nTo start a new one: %s --again", err, command)
+		}
+		return err
 	}
 	if last != nil {
 		fmt.Fprintf(out, "This test was done on %s. --again does it once more.\n\n%s", last.FinishedAt.Local().Format("2 January 2006"), last.Text())
@@ -134,27 +144,30 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 		}
 		fmt.Fprint(out, "\nDo these tasks show what the skill promises, and shall the runs start? [y/N] ")
 		isYes, err := answered(ctx, in)
+		if ctx.Err() != nil {
+			fmt.Fprintln(out, "\nNothing started.")
+			return nil
+		}
 		if err != nil {
-			return errors.Join(err, t.Forget())
+			return err
 		}
 		if !isYes {
 			fmt.Fprintln(out, "Nothing started.")
-			return t.Forget()
+			return nil
 		}
 	}
 	report, err := t.Play(ctx)
-	command := "continua skills test " + name
-	if t.Model != skillModel {
-		command += " --model " + t.Model
-	}
 	switch {
 	case err == nil:
-	case errors.Is(err, skilltest.ErrPaused), ctx.Err() != nil:
+	case errors.Is(err, skilltest.ErrOver):
+		return fmt.Errorf("%w\nTo start a new one: %s --again", err, command)
+	case errors.Is(err, skillsuite.ErrChanged):
+		return err
+	default: // A full disk or a claude that is gone for a moment is no reason to do the runs again.
 		fmt.Fprintf(out, "What is done is kept. To go on later: %s\n", command)
-	case !errors.Is(err, skillsuite.ErrChanged):
-		fmt.Fprintf(out, "To start again from the beginning: %s --again\n", command)
-	}
-	if err != nil {
+		if ctx.Err() != nil {
+			return errors.New("stopped")
+		}
 		return err
 	}
 	fmt.Fprint(out, "\n", report.Text())

@@ -2340,7 +2340,7 @@ export interface paths {
          * @description Stops the reader, deletes the section's file with its side files, and withdraws the
          *     consent. The agents' own history files stay as they are. While another program has the
          *     file open, it answers `409` with the code `coding_file_in_use`: nothing is deleted, and
-         *     the consent is gone.
+         *     the consent is gone. While a skill test runs, it answers the same and changes nothing.
          *
          */
         delete: operations["deleteCodingData"];
@@ -7452,7 +7452,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Another program has the file of the section open. Code: `coding_file_in_use`.
+        /** @description Another program has the file of the section open, or a skill test runs. Code: `coding_file_in_use`.
          *      */
         CodingInUse: {
             headers: {

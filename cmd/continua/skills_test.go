@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,8 +21,11 @@ func TestSkills(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the lock of Claude Code does not run on Windows")
 	}
-	home, err := filepath.EvalSymlinks(t.TempDir())
+	here, err := filepath.Abs("../../internal/coding/skilltest/testdata") // The lock closes /tmp.
 	require.NoError(t, err)
+	home, err := os.MkdirTemp(here, "home")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	data, project := filepath.Join(home, ".continua"), filepath.Join(home, "shop")
 	for name, value := range map[string]string{
 		"HOME": home, "CONTINUA_HOME": data, "DATABASE_URL": "", "CLAUDE_CONFIG_DIR": "", "XDG_CACHE_HOME": "",
@@ -35,6 +40,8 @@ func TestSkills(t *testing.T) {
 	put(filepath.Join(home, "bin", "claude"), "#!/bin/sh\necho started >> \"$HOME/started\"\nexit 1\n", 0o700)
 	put(filepath.Join(project, ".claude/skills/house-notes/SKILL.md"), "---\nname: house-notes\ndescription: Notes.\n---\nEach line of the notes starts with the word Changed and a colon.\n", 0o600)
 	said, err := exec.CommandContext(t.Context(), "git", "init", "-q", project).CombinedOutput()
+	require.NoError(t, err, string(said))
+	said, err = exec.CommandContext(t.Context(), "git", "-C", project, "-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "-q", "--allow-empty", "-m", "Start").CombinedOutput()
 	require.NoError(t, err, string(said))
 
 	run := func(args ...string) (string, error) {
@@ -77,6 +84,14 @@ func TestSkills(t *testing.T) {
 	require.ErrorContains(t, err, "not a terminal")
 	assert.Contains(t, out, `n.md has "Changed: "`)
 	assert.NoFileExists(t, filepath.Join(home, "started"), "no run without a yes")
+	left, err = os.ReadDir(filepath.Join(data, "skill-tests", "notes"))
+	require.NoError(t, err)
+	assert.Len(t, left, 2, "the test and its lock file")
+	left, err = os.ReadDir(filepath.Join(home, ".cache"))
+	if !errors.Is(err, fs.ErrNotExist) {
+		require.NoError(t, err)
+	}
+	assert.Empty(t, left, "no copy of the project stays")
 
 	put(filepath.Join(home, ".claude", "settings.json"), `{"sandbox":{"excludedCommands":["docker"]}}`, 0o600)
 	_, err = run("test", "notes", "--yes")

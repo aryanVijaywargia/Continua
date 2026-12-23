@@ -26,11 +26,16 @@ type outcome struct {
 	gone   map[string]bool
 	// start is the text of a file before the run.
 	start func(name string) (text string, isThere bool)
+	// had says if a file was there, also one that is too large to read.
+	had func(name string) bool
 }
 
 // answer is an outcome that nobody has to run for.
 func answer(files map[string]*string, start func(string) (string, bool)) *outcome {
-	o := &outcome{changed: map[string]string{}, gone: map[string]bool{}, start: start}
+	o := &outcome{changed: map[string]string{}, gone: map[string]bool{}, start: start, had: func(name string) bool {
+		_, wasThere := start(name)
+		return wasThere
+	}}
 	for name, text := range files {
 		before, wasThere := start(name)
 		switch {
@@ -86,14 +91,15 @@ func (c *Check) look(o *outcome) (failed string) {
 	if where == "" {
 		where = "what the run added"
 	}
+	if c.Gone {
+		_, isChanged := o.changed[c.File]
+		return unless(o.gone[c.File] || !isChanged && !o.had(c.File), "%s is still there", where)
+	}
 	text, isThere := o.text(c.File)
 	if c.File == "" {
 		text, isThere = o.allAdded(), true
 	} else if c.MostAdded != nil {
 		text = strings.Join(o.added(c.File), "\n")
-	}
-	if c.Gone {
-		return unless(!isThere, "%s is still there", where)
 	}
 	if c.Same {
 		_, isChanged := o.changed[c.File]
@@ -283,21 +289,22 @@ func outcomeOf(ctx context.Context, project, folder string, before map[string]bo
 		return nil, err
 	}
 	defer func() { _ = is.Close() }()
-	o := &outcome{changed: map[string]string{}, unread: map[string]bool{}, gone: map[string]bool{}, start: startOf(project)}
+	o := &outcome{
+		changed: map[string]string{}, unread: map[string]bool{}, gone: map[string]bool{}, start: startOf(project),
+		had: func(name string) bool { return before[name] },
+	}
 	made := []string{}
 	for name := range after {
-		if !before[name] && !slices.ContainsFunc(checks, func(c Check) bool { return c.File == name }) {
+		if !before[name] {
 			made = append(made, name)
 		}
 	}
-	ignored, err := skilltest.Ignored(ctx, project, made)
+	out, err := leftOut(ctx, project, made, checks)
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range made {
-		if ignored[name] || leftovers.MatchString(name) {
-			delete(after, name)
-		}
+	for name := range out {
+		delete(after, name)
 	}
 	for name := range before {
 		if !after[name] {
@@ -310,11 +317,29 @@ func outcomeOf(ctx context.Context, project, folder string, before map[string]bo
 		}
 		text, err := readIn(is, name)
 		o.changed[name] = text
-		if err != nil {
+		if err != nil && !isFolder(is, name) {
 			o.unread[name] = true
 		}
 	}
 	return o, nil
+}
+
+// leftOut are those of the new files that do not count as changes: the project ignores them or a program left them
+// behind, and no check names them.
+func leftOut(ctx context.Context, project string, made []string, checks []Check) (map[string]bool, error) {
+	out, err := skilltest.Ignored(ctx, project, made)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range made {
+		if leftovers.MatchString(name) {
+			out[name] = true
+		}
+	}
+	for i := range checks {
+		delete(out, checks[i].File)
+	}
+	return out, nil
 }
 
 func isSame(was, is *os.Root, name string) bool {
@@ -355,6 +380,12 @@ func isSame(was, is *os.Root, name string) bool {
 			return isEnd(errA) && isEnd(errB)
 		}
 	}
+}
+
+// isFolder is true for a link to a folder in the copy, which has no text of its own.
+func isFolder(root *os.Root, name string) bool {
+	info, err := root.Stat(filepath.FromSlash(name))
+	return err == nil && info.IsDir()
 }
 
 func isEnd(err error) bool { return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) }

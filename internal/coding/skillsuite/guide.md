@@ -5,9 +5,8 @@ without it, in copies of the project, and compares how often the result is right
 
 Write the file to `%s/<name>/test.json`. The folder is outside of the project on purpose, so that no run finds the
 answers. Choose a short name of small letters, digits and dashes. Then run `continua skills check <name>`, which costs
-nothing, and repair what it says. At the end tell the person to run `continua skills test <name>` in their
-terminal. Don't start it yourself: it uses a part of the
-limit of their plan, or costs money with an API key.
+nothing, and repair what it says. At the end tell the person to run `continua skills test <name>` in their terminal.
+Don't start it yourself: it uses a part of the limit of their plan, or costs money with an API key.
 
 ## What makes a test good
 
@@ -18,7 +17,8 @@ limit of their plan, or costs money with an API key.
    an agent would not follow without it. But everything that a check wants must be in the request or belong to the
    promise. Otherwise the side without the skill fails for no good reason.
 4. Take 8 different tasks, not one task with 8 names. Real requests from earlier work are best.
-5. Files that the project ignores, and folders such as `node_modules`, do not count as changes.
+5. Files that the project ignores, and folders such as `node_modules`, do not count as changes. A check about a file
+   above 1 MB, or a link that leads out of the project, fails.
 6. Each task must be done with files in the project, in a few minutes, without the internet and without a question to
    the person.
 7. Check the result, not the way to it. A check that accepts only one wording fails good answers. `right` is
@@ -49,7 +49,8 @@ limit of their plan, or costs money with an API key.
 ```
 
 `skill` is the name of its folder in `.claude/skills` of the project or of the person. Skills of plugins can't be
-tested yet. A test needs 6 to 12 tasks.
+tested yet, and neither can one of the person whose folder is a link and has more files than SKILL.md. The project
+needs Git and at least one commit. A test needs 6 to 12 tasks.
 
 A task passes when all its checks hold. A check has one condition:
 

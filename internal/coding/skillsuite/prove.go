@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -102,17 +103,25 @@ func sorted(names map[string]bool) []string {
 
 // Prove looks if the checks of each task tell a good answer from a bad one. It runs nothing of the project and asks no
 // model. project is the folder that the copies are made from.
-func (s *Suite) Prove(project string) error {
+func (s *Suite) Prove(ctx context.Context, project string) error {
 	start, wrong := startOf(project), []string{}
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
+		right, err := t.counting(ctx, project, t.Right)
+		if err != nil {
+			return err
+		}
+		almost, err := t.counting(ctx, project, t.Wrong)
+		if err != nil {
+			return err
+		}
 		if t.grade(answer(nil, start)) == "" {
 			wrong = append(wrong, t.Name+": all checks hold before anybody did the task")
 		}
-		if why := t.grade(answer(t.Right, start)); why != "" {
+		if why := t.grade(answer(right, start)); why != "" {
 			wrong = append(wrong, t.Name+": the right answer fails: "+why)
 		}
-		if t.grade(answer(t.Wrong, start)) == "" {
+		if t.grade(answer(almost, start)) == "" {
 			wrong = append(wrong, t.Name+": the wrong answer passes, so the checks do not see what is wrong with it")
 		}
 	}
@@ -120,6 +129,25 @@ func (s *Suite) Prove(project string) error {
 		return fmt.Errorf("%w:\n- %s", ErrSuite, strings.Join(wrong, "\n- "))
 	}
 	return nil
+}
+
+// counting are the files of an answer that count as changes, as after a run.
+func (t *Task) counting(ctx context.Context, project string, files map[string]*string) (map[string]*string, error) {
+	made := make([]string, 0, len(files))
+	for name := range files {
+		if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(name))); errors.Is(err, fs.ErrNotExist) {
+			made = append(made, name)
+		}
+	}
+	out, err := leftOut(ctx, project, made, t.Checks)
+	if err != nil {
+		return nil, err
+	}
+	kept := maps.Clone(files)
+	for name := range out {
+		delete(kept, name)
+	}
+	return kept, nil
 }
 
 // linesIn returns the lines by which a run without the skill shows that it saw it. Those that a file of the project has

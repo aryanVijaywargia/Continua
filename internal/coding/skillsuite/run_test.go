@@ -23,9 +23,18 @@ const skillText = "---\nname: release-notes\ndescription: Write release notes.\n
 // ready is a test in a home folder of its own, with the skill in the project or in the folder of the person.
 func ready(t *testing.T, isPersonal bool, change func(*Suite)) *Test {
 	t.Helper()
-	home, err := filepath.EvalSymlinks(t.TempDir())
+	return readyIn(t, newHome(t), isPersonal, change)
+}
+
+// newHome is a home folder that is not in /tmp, which the lock closes.
+func newHome(t *testing.T) string {
+	t.Helper()
+	here, err := filepath.Abs("../skilltest/testdata")
 	require.NoError(t, err)
-	return readyIn(t, home, isPersonal, change)
+	home, err := os.MkdirTemp(here, "home")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	return home
 }
 
 func readyIn(t *testing.T, home string, isPersonal bool, change func(*Suite)) *Test {
@@ -121,17 +130,19 @@ func TestPlay(t *testing.T) {
 			assert.Equal(t, one.With, one.Failed == "")
 
 			finished := test.Folder
+			require.NoError(t, test.Close())
 			test.Folder = root
 			last, err = test.Prepare(t.Context(), false)
 			require.NoError(t, err)
 			require.NotNil(t, last)
 			assert.Equal(t, r.Text(), last.Text(), "the report is the same from the file")
+			require.NoError(t, test.Close())
 			test.Folder = root
 			last, err = test.Prepare(t.Context(), true)
 			require.NoError(t, err)
 			assert.Nil(t, last)
 			assert.NotEqual(t, finished, test.Folder)
-			require.NoError(t, test.Forget())
+			require.NoError(t, test.Close())
 			assert.NoDirExists(t, test.Folder)
 			assert.DirExists(t, finished)
 		})
@@ -157,14 +168,29 @@ func TestPlay_GoesOn(t *testing.T) {
 	require.NoError(t, err)
 	_, err = test.Play(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, test.Forget())
+	require.NoError(t, test.Close())
 	assert.DirExists(t, test.Folder, "it has results")
 
-	// The person works on. The test keeps the project as it was.
+	// The person works on, looks at the test, and tries --again. It keeps the project as it was, and no run is lost.
 	write(t, test.Suite.Project, "README.md", "Another shop.\n")
+	write(t, test.Runs, "left/by/a/crash", "x")
+	folder := test.Folder
 	test.Folder = root
-	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, test.Check(t.Context()))
+	said := []string{}
+	test.Say = func(line string) { said = append(said, line) }
+	_, err = test.Prepare(t.Context(), true)
 	require.NoError(t, err)
+	assert.Equal(t, folder, test.Folder)
+	assert.Equal(t, []string{"This goes on with the test from before: 9 runs are done, with the project as it was then."}, said)
+	assert.NoFileExists(t, filepath.Join(test.Runs, "left/by/a/crash"))
+	second := *test
+	second.Folder = root
+	_, err = second.Prepare(t.Context(), false)
+	require.ErrorIs(t, err, skilltest.ErrBusy)
+	require.ErrorIs(t, forgetAll(test.Data), skilltest.ErrBusy)
+	assert.DirExists(t, test.Runs)
+	require.NoError(t, test.Check(t.Context()), "a check is no danger for a test that runs")
 	text, err := os.ReadFile(filepath.Join(test.project, "README.md"))
 	require.NoError(t, err)
 	assert.Equal(t, "A shop.\n", string(text))
@@ -172,6 +198,9 @@ func TestPlay_GoesOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 64, r.Runs)
 	assert.Equal(t, 65, runs, "no run is done twice")
+	require.NoError(t, test.Close())
+	require.NoError(t, forgetAll(test.Data))
+	assert.NoDirExists(t, folder)
 }
 
 func TestPlay_SkillChanges(t *testing.T) {
@@ -200,6 +229,7 @@ func TestPlay_SkillChanges(t *testing.T) {
 			require.ErrorIs(t, err, ErrChanged)
 			assert.Equal(t, 3, runs, "no run is done in vain")
 			assert.NoDirExists(t, test.project)
+			require.NoError(t, test.Close())
 			require.NoError(t, os.Remove(filepath.Join(place, "more.md")))
 			old := test.Folder
 			test.Folder = root
@@ -225,17 +255,23 @@ func TestPlay_Again(t *testing.T) {
 	prepare := func(isAgain bool) error {
 		test.Folder = root
 		_, err := test.Prepare(t.Context(), isAgain)
-		require.NoError(t, err)
-		_, err = test.Play(t.Context())
+		if err == nil {
+			_, err = test.Play(t.Context())
+		}
+		require.NoError(t, test.Close())
 		return err
 	}
 	saw = skilltest.Stopped
 	err := prepare(false)
-	require.ErrorIs(t, err, skilltest.ErrBroke)
+	require.ErrorIs(t, err, skilltest.ErrOver)
 	assert.ErrorContains(t, err, "stopped the sandbox is not there")
-	require.Error(t, prepare(false), "the same test is over")
+	assert.ErrorContains(t, err, "broke 3 times")
+	again := prepare(false)
+	require.ErrorIs(t, again, skilltest.ErrOver)
+	assert.Equal(t, err.Error(), again.Error(), "it says the same reason")
 	saw = skilltest.SawSecret
 	require.ErrorIs(t, prepare(true), skilltest.ErrLock)
+	require.ErrorIs(t, prepare(false), skilltest.ErrOver)
 	stays, err := filepath.Glob(filepath.Join(test.Folder, "runs", "*"))
 	require.NoError(t, err)
 	assert.Empty(t, stays, "nothing of a run that saw a secret is kept")
@@ -295,7 +331,8 @@ func TestPlay_Fair(t *testing.T) {
 	}
 }
 
-// TestPlay_Link has a skill that is a link into a folder which the lock closes.
+// TestPlay_Link has a skill that is a link into a folder which the lock closes. Claude Code reads its text itself, but
+// no run can read more files there.
 func TestPlay_Link(t *testing.T) {
 	t.Parallel()
 	test := ready(t, true, nil)
@@ -306,20 +343,29 @@ func TestPlay_Link(t *testing.T) {
 	var err error
 	test.Skill, err = test.Suite.Find(test.Person.Config)
 	require.NoError(t, err)
+	runs := 0
+	test.AtOnce = 1
 	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
-		if job.Expect.With {
-			assert.Equal(t, []string{place, target}, job.Lock.Open)
-			assert.NotContains(t, job.Lock.Closed, target)
-		} else {
-			assert.Empty(t, job.Lock.Open)
-			assert.Contains(t, job.Lock.Closed, target)
+		assert.Equal(t, !job.Expect.With, slices.Contains(job.Lock.Closed, target))
+		if runs++; runs == 5 { // Now the link leads to a copy with the same text.
+			other := filepath.Join(test.Home, "other")
+			write(t, other, "SKILL.md", skillText)
+			require.NoError(t, os.Remove(place))
+			require.NoError(t, os.Symlink(other, place))
 		}
 		return writer(ctx, job)
 	}
 	_, err = test.Prepare(t.Context(), false)
 	require.NoError(t, err)
 	_, err = test.Play(t.Context())
-	require.NoError(t, err)
+	require.ErrorIs(t, err, ErrChanged)
+	assert.Equal(t, 5, runs)
+	require.NoError(t, test.Close())
+
+	write(t, target, "more.md", "More about it.\n")
+	require.ErrorContains(t, test.Check(t.Context()), "such as more.md")
+	test.Skill.Folder = test.Home
+	require.ErrorContains(t, test.Check(t.Context()), "which has "+test.Home+" in it")
 }
 
 func TestPrepare_Refuses(t *testing.T) {
@@ -345,7 +391,7 @@ func TestPrepare_Refuses(t *testing.T) {
 		change(test)
 		_, err = test.Prepare(t.Context(), false)
 		require.ErrorContains(t, err, want, want)
-		require.NoError(t, test.Forget())
+		require.NoError(t, test.Close())
 		assert.NoDirExists(t, test.Runs, want)
 	}
 
@@ -357,6 +403,23 @@ func TestPrepare_Refuses(t *testing.T) {
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "-C", test.Suite.Project, "add", "-A").Run())
 	_, err := test.Prepare(t.Context(), false)
 	require.ErrorContains(t, err, "does not have the skill")
+
+	test = ready(t, false, nil)
+	require.NoError(t, os.RemoveAll(filepath.Join(test.Suite.Project, ".git")))
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", test.Suite.Project).Run())
+	require.ErrorContains(t, test.Check(t.Context()), "at least one commit")
+}
+
+// TestCheck_Exclude has rules that Git keeps for this computer only.
+func TestCheck_Exclude(t *testing.T) {
+	t.Parallel()
+	test := ready(t, false, nil)
+	write(t, test.Suite.Project, ".git/info/exclude", "*.log\n")
+	project := filepath.Join(test.Home, "copy")
+	require.NoError(t, test.copyProject(t.Context(), project))
+	is, err := skilltest.Ignored(t.Context(), project, []string{"a.log", "a.md"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"a.log": true}, is)
 }
 
 func TestPlay_Requests(t *testing.T) {

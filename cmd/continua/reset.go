@@ -106,6 +106,11 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 	}
 
+	tests, err := skillsuite.HoldAll(filepath.Dir(cfg.Database.Path))
+	if err != nil {
+		return err
+	}
+	defer tests.Release()
 	for _, file := range found {
 		if err := sqlite.Delete(ctx, file.path); err != nil {
 			if errors.Is(err, sqlite.ErrInUse) {
@@ -115,13 +120,12 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
 	}
-	if len(results) == 0 {
-		return nil
-	}
-	if err := skillsuite.ForgetAll(filepath.Dir(cfg.Database.Path)); err != nil {
+	if err := tests.Forget(); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+	if len(results) > 0 {
+		fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+	}
 	return nil
 }
 

@@ -2,13 +2,13 @@ package skillsuite
 
 import (
 	_ "embed"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
 //go:embed guide.md
@@ -22,47 +22,74 @@ func Guide(data string) string {
 	return strings.Replace(guide, "%s", filepath.Join(data, FolderName), 1)
 }
 
-// resultFolder is the name of a folder with results. Nothing else beside a test is ours to delete.
-var resultFolder = regexp.MustCompile(`^[0-9a-f]{8}$`)
-
 // Results are the folders with what all tests came to. data is the folder of Continua.
 func Results(data string) (folders []string, err error) {
-	root := filepath.Join(data, FolderName)
-	tests, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	marks, err := filepath.Glob(filepath.Join(data, FolderName, "*", "*", markName))
+	for _, mark := range marks {
+		folders = append(folders, filepath.Dir(mark))
 	}
-	if err != nil {
-		return nil, fmt.Errorf("look for the skill tests: %w", err)
-	}
-	for _, test := range tests {
-		if !test.IsDir() { // A link leads to a folder of the person.
-			continue
-		}
-		entries, err := os.ReadDir(filepath.Join(root, test.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("look for the skill tests: %w", err)
-		}
-		for _, entry := range entries {
-			if entry.IsDir() && resultFolder.MatchString(entry.Name()) {
-				folders = append(folders, filepath.Join(root, test.Name(), entry.Name()))
-			}
-		}
-	}
-	return folders, nil
+	return folders, err
 }
 
-// ForgetAll deletes the results of all tests, with the texts of the projects in them. The tests themselves stay,
-// because the person or their agent wrote them.
-func ForgetAll(data string) error {
-	folders, err := Results(data)
-	if err != nil {
-		return err
+// AllTests are the tests that a person has, held so that none can start or go on.
+type AllTests struct {
+	// leftovers are the results, with the texts of the projects in them, and copies of projects that a killed test left.
+	leftovers []string
+	release   []func() error
+}
+
+// HoldAll takes hold of all tests until Release. While one runs, the error is skilltest.ErrBusy.
+func HoldAll(data string) (all *AllTests, err error) {
+	if place, err := filepath.EvalSymlinks(data); err == nil { // As a test finds its own folder.
+		data = place
 	}
-	for _, folder := range folders {
+	results, err := Results(data)
+	if err != nil {
+		return nil, err
+	}
+	files, err := filepath.Glob(filepath.Join(data, FolderName, "*", FileName))
+	if err != nil {
+		return nil, err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if home, err = filepath.EvalSymlinks(home); err != nil {
+		return nil, err
+	}
+	all = &AllTests{leftovers: results}
+	tests := map[string]bool{}
+	for _, name := range slices.Concat(files, results) { // A check leaves no results, and a test can be deleted before them.
+		tests[filepath.Dir(name)] = true
+	}
+	for _, test := range sorted(tests) {
+		release, err := skilltest.Hold(filepath.Join(test, lockName))
+		if err != nil {
+			all.Release()
+			return nil, fmt.Errorf("the skill test %s: %w", filepath.Base(test), err)
+		}
+		all.release = append(all.release, release)
+		runs := RunsIn(home, test)
+		all.leftovers = append(all.leftovers, runs, checksIn(runs))
+	}
+	return all, nil
+}
+
+// Forget deletes the results of all tests and what killed ones left. The tests themselves stay, because the person or
+// their agent wrote them.
+func (a *AllTests) Forget() error {
+	for _, folder := range a.leftovers {
 		if err := takeAway(folder); err != nil {
 			return fmt.Errorf("delete the results of the skill tests: %w", err)
 		}
 	}
 	return nil
+}
+
+// Release lets tests start again.
+func (a *AllTests) Release() {
+	for _, release := range a.release {
+		_ = release()
+	}
 }
