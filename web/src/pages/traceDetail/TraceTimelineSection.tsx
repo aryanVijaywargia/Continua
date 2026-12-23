@@ -59,8 +59,8 @@ export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: stri
     ? TIMELINE_FILTERS
     : TIMELINE_FILTERS.filter((option) => option.id !== 'engine');
   const rows = useMemo<TimelineRow[]>(
-    () => buildTimelineRows(events, rootSpanId, traceStartMs, isEngineTrace),
-    [events, isEngineTrace, rootSpanId, traceStartMs]
+    () => buildTimelineRows(events, rootSpanId, traceStartMs, isEngineTrace, spanIndex),
+    [events, isEngineTrace, rootSpanId, spanIndex, traceStartMs]
   );
 
   const counts = useMemo(() => {

@@ -39,11 +39,11 @@ func (q *Queries) GetExecutor(ctx context.Context, executorID string) (EngineExe
 }
 
 const getPassExecutor = `-- name: GetPassExecutor :one
-SELECT engine_executors.executor_id, engine_executors.kind, engine_executors.server, engine_executors.upstream_argv, engine_executors.upstream_url, engine_executors.cwd, engine_executors.pid_chain, engine_executors.client_info, engine_executors.capture_group, engine_executors.run_id, engine_executors.registered_at, engine_executors.updated_at, engine_executors.upstream_sha256, engine_executors.run_binding, engine_executors.pass_id FROM engine_executors
-JOIN engine_runs ON engine_runs.id = engine_executors.run_id
-WHERE engine_executors.pass_id = ?1 AND engine_runs.project_id = ?2
-  AND engine_executors.run_binding IN ('context', 'connection')
-ORDER BY engine_executors.updated_at DESC
+SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors
+WHERE pass_id = ?1
+  AND (SELECT engine_runs.project_id FROM engine_runs WHERE engine_runs.id = engine_executors.run_id) = ?2
+  AND run_binding IN ('context', 'connection')
+ORDER BY updated_at DESC
 LIMIT 1
 `
 
@@ -53,7 +53,9 @@ type GetPassExecutorParams struct {
 }
 
 // The newest executor of the pass with the run of a trace context or of a connection in the
-// project: the run that a new MCP session of the same agent life joins (#735).
+// project: the run that a new MCP session of the same agent life joins (#735). No join: with the
+// statistics of a time when the file had few runs, SQLite would read each run of the project for
+// each row (#741). A subquery on the id of the run searches its key.
 func (q *Queries) GetPassExecutor(ctx context.Context, arg GetPassExecutorParams) (EngineExecutor, error) {
 	row := q.queryRow(ctx, q.getPassExecutorStmt, getPassExecutor, arg.PassID, arg.ProjectID)
 	var i EngineExecutor

@@ -149,6 +149,19 @@ type Step struct {
 	EndedAt   *time.Time
 }
 
+// CallName returns the name of the step's call, which its span has too.
+func (st *Step) CallName() string {
+	switch {
+	case st.StepName != nil:
+		return *st.StepName
+	case st.Server != nil && st.Tool != nil:
+		return *st.Server + "/" + *st.Tool
+	case st.Tool != nil:
+		return *st.Tool
+	}
+	return string(st.Kind)
+}
+
 // InsertStep inserts st as its run's next step: it sets Seq to the run's next seq, and
 // gives a completed step the run's next completion order.
 func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {

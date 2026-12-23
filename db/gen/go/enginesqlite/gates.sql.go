@@ -11,24 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const cancelRunGates = `-- name: CancelRunGates :exec
-UPDATE engine_gates
-SET status = 'cancelled'
-WHERE run_id = ?1 AND status = 'pending' AND expires_at > ?2
-`
-
-type CancelRunGatesParams struct {
-	RunID uuid.UUID
-	Now   int64
-}
-
-// Cancels the run's pending gates whose time has not passed. A gate that expired stays
-// pending in the row, and every read shows it expired: it stays expired.
-func (q *Queries) CancelRunGates(ctx context.Context, arg CancelRunGatesParams) error {
-	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, arg.RunID, arg.Now)
-	return err
-}
-
 const countGates = `-- name: CountGates :one
 SELECT count(*) FROM engine_gates
 WHERE project_id = ?1
@@ -349,6 +331,36 @@ func (q *Queries) ListAdoptableGates(ctx context.Context, arg ListAdoptableGates
 	return items, nil
 }
 
+const listExpiredGates = `-- name: ListExpiredGates :many
+SELECT id FROM engine_gates
+WHERE status = 'pending' AND expires_at <= ?1
+ORDER BY expires_at, id
+`
+
+// The gates whose time passed and that no write recorded as expired.
+func (q *Queries) ListExpiredGates(ctx context.Context, now int64) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listExpiredGatesStmt, listExpiredGates, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGates = `-- name: ListGates :many
 SELECT id, project_id, kind, status, run_id, seq, origin_run_id, server, tool, args_hash, input_ref, candidates, policy_version, policy_rule, on_timeout, requested_at, expires_at, decision_id, verdict, scope, edited_input_ref, supplied_output_ref, candidate_seq, comment, decided_by, decided_at, consumed_run_id, consumed_seq FROM engine_gates
 WHERE project_id = ?1
@@ -424,6 +436,71 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineG
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNextGateExpiry = `-- name: ListNextGateExpiry :many
+SELECT expires_at FROM engine_gates WHERE status = 'pending' ORDER BY expires_at LIMIT 1
+`
+
+// When the next pending gate expires, in the past for one that no write recorded. No row
+// without a pending gate.
+func (q *Queries) ListNextGateExpiry(ctx context.Context) ([]int64, error) {
+	rows, err := q.query(ctx, q.listNextGateExpiryStmt, listNextGateExpiry)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var expires_at int64
+		if err := rows.Scan(&expires_at); err != nil {
+			return nil, err
+		}
+		items = append(items, expires_at)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOpenRunGates = `-- name: ListOpenRunGates :many
+SELECT id FROM engine_gates
+WHERE run_id = ?1 AND status = 'pending' AND expires_at > ?2
+ORDER BY requested_at, id
+`
+
+type ListOpenRunGatesParams struct {
+	RunID uuid.UUID
+	Now   int64
+}
+
+// The gates that the run holds and that wait for a decision. A gate whose time passed does
+// not wait any more, also when no write recorded that it expired.
+func (q *Queries) ListOpenRunGates(ctx context.Context, arg ListOpenRunGatesParams) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listOpenRunGatesStmt, listOpenRunGates, arg.RunID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

@@ -24,9 +24,6 @@ func New(db DBTX) *Queries {
 func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	q := Queries{db: db}
 	var err error
-	if q.cancelRunGatesStmt, err = db.PrepareContext(ctx, cancelRunGates); err != nil {
-		return nil, fmt.Errorf("error preparing query CancelRunGates: %w", err)
-	}
 	if q.countCallsWithIDStmt, err = db.PrepareContext(ctx, countCallsWithID); err != nil {
 		return nil, fmt.Errorf("error preparing query CountCallsWithID: %w", err)
 	}
@@ -177,11 +174,20 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listArmedReplaysOfServerStmt, err = db.PrepareContext(ctx, listArmedReplaysOfServer); err != nil {
 		return nil, fmt.Errorf("error preparing query ListArmedReplaysOfServer: %w", err)
 	}
+	if q.listExpiredGatesStmt, err = db.PrepareContext(ctx, listExpiredGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListExpiredGates: %w", err)
+	}
 	if q.listGatesStmt, err = db.PrepareContext(ctx, listGates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListGates: %w", err)
 	}
 	if q.listLastOutcomesStmt, err = db.PrepareContext(ctx, listLastOutcomes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListLastOutcomes: %w", err)
+	}
+	if q.listNextGateExpiryStmt, err = db.PrepareContext(ctx, listNextGateExpiry); err != nil {
+		return nil, fmt.Errorf("error preparing query ListNextGateExpiry: %w", err)
+	}
+	if q.listOpenRunGatesStmt, err = db.PrepareContext(ctx, listOpenRunGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenRunGates: %w", err)
 	}
 	if q.listOpenWritesStmt, err = db.PrepareContext(ctx, listOpenWrites); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenWrites: %w", err)
@@ -249,6 +255,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.payloadPageStmt, err = db.PrepareContext(ctx, payloadPage); err != nil {
 		return nil, fmt.Errorf("error preparing query PayloadPage: %w", err)
 	}
+	if q.putGateSpanStmt, err = db.PrepareContext(ctx, putGateSpan); err != nil {
+		return nil, fmt.Errorf("error preparing query PutGateSpan: %w", err)
+	}
 	if q.putPayloadStmt, err = db.PrepareContext(ctx, putPayload); err != nil {
 		return nil, fmt.Errorf("error preparing query PutPayload: %w", err)
 	}
@@ -284,11 +293,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 
 func (q *Queries) Close() error {
 	var err error
-	if q.cancelRunGatesStmt != nil {
-		if cerr := q.cancelRunGatesStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing cancelRunGatesStmt: %w", cerr)
-		}
-	}
 	if q.countCallsWithIDStmt != nil {
 		if cerr := q.countCallsWithIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countCallsWithIDStmt: %w", cerr)
@@ -539,6 +543,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listArmedReplaysOfServerStmt: %w", cerr)
 		}
 	}
+	if q.listExpiredGatesStmt != nil {
+		if cerr := q.listExpiredGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listExpiredGatesStmt: %w", cerr)
+		}
+	}
 	if q.listGatesStmt != nil {
 		if cerr := q.listGatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listGatesStmt: %w", cerr)
@@ -547,6 +556,16 @@ func (q *Queries) Close() error {
 	if q.listLastOutcomesStmt != nil {
 		if cerr := q.listLastOutcomesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listLastOutcomesStmt: %w", cerr)
+		}
+	}
+	if q.listNextGateExpiryStmt != nil {
+		if cerr := q.listNextGateExpiryStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listNextGateExpiryStmt: %w", cerr)
+		}
+	}
+	if q.listOpenRunGatesStmt != nil {
+		if cerr := q.listOpenRunGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenRunGatesStmt: %w", cerr)
 		}
 	}
 	if q.listOpenWritesStmt != nil {
@@ -659,6 +678,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing payloadPageStmt: %w", cerr)
 		}
 	}
+	if q.putGateSpanStmt != nil {
+		if cerr := q.putGateSpanStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing putGateSpanStmt: %w", cerr)
+		}
+	}
 	if q.putPayloadStmt != nil {
 		if cerr := q.putPayloadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing putPayloadStmt: %w", cerr)
@@ -748,7 +772,6 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 type Queries struct {
 	db                             DBTX
 	tx                             *sql.Tx
-	cancelRunGatesStmt             *sql.Stmt
 	countCallsWithIDStmt           *sql.Stmt
 	countGatesStmt                 *sql.Stmt
 	countReplayedWritesStmt        *sql.Stmt
@@ -799,8 +822,11 @@ type Queries struct {
 	insertWithdrawnCallStmt        *sql.Stmt
 	listAdoptableGatesStmt         *sql.Stmt
 	listArmedReplaysOfServerStmt   *sql.Stmt
+	listExpiredGatesStmt           *sql.Stmt
 	listGatesStmt                  *sql.Stmt
 	listLastOutcomesStmt           *sql.Stmt
+	listNextGateExpiryStmt         *sql.Stmt
+	listOpenRunGatesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
 	listOtherRunsOfCallStmt        *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
@@ -823,6 +849,7 @@ type Queries struct {
 	nextStepSeqStmt                *sql.Stmt
 	openStepSpanStmt               *sql.Stmt
 	payloadPageStmt                *sql.Stmt
+	putGateSpanStmt                *sql.Stmt
 	putPayloadStmt                 *sql.Stmt
 	registerExecutorStmt           *sql.Stmt
 	setRunLastCallStmt             *sql.Stmt
@@ -839,7 +866,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
 		db:                             tx,
 		tx:                             tx,
-		cancelRunGatesStmt:             q.cancelRunGatesStmt,
 		countCallsWithIDStmt:           q.countCallsWithIDStmt,
 		countGatesStmt:                 q.countGatesStmt,
 		countReplayedWritesStmt:        q.countReplayedWritesStmt,
@@ -890,8 +916,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertWithdrawnCallStmt:        q.insertWithdrawnCallStmt,
 		listAdoptableGatesStmt:         q.listAdoptableGatesStmt,
 		listArmedReplaysOfServerStmt:   q.listArmedReplaysOfServerStmt,
+		listExpiredGatesStmt:           q.listExpiredGatesStmt,
 		listGatesStmt:                  q.listGatesStmt,
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
+		listNextGateExpiryStmt:         q.listNextGateExpiryStmt,
+		listOpenRunGatesStmt:           q.listOpenRunGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
 		listOtherRunsOfCallStmt:        q.listOtherRunsOfCallStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,
@@ -914,6 +943,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		nextStepSeqStmt:                q.nextStepSeqStmt,
 		openStepSpanStmt:               q.openStepSpanStmt,
 		payloadPageStmt:                q.payloadPageStmt,
+		putGateSpanStmt:                q.putGateSpanStmt,
 		putPayloadStmt:                 q.putPayloadStmt,
 		registerExecutorStmt:           q.registerExecutorStmt,
 		setRunLastCallStmt:             q.setRunLastCallStmt,

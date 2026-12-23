@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
@@ -51,7 +52,8 @@ type modelMode struct {
 	// again.
 	decide bool
 	// policy asks for an approval of each write, and denies those with the second key. A user
-	// approves a call, rejects it, or lets its time pass, and the call can break off before that.
+	// approves a call, rejects it, or lets its time pass, also after the call broke off. Its caller
+	// can end the hold, and the next equal call takes the gate over (#589).
 	policy bool
 }
 
@@ -75,8 +77,9 @@ type modelCall struct {
 	again bool
 	// claimed is true when it claimed a decision, also when the pass did not get the answer.
 	claimed bool
-	// abandoned and unknown are true after the pass reported that.
-	abandoned, unknown bool
+	// abandoned and unknown are true after the pass reported that, and withdrawn after it stopped
+	// to wait for a decision.
+	abandoned, unknown, withdrawn bool
 }
 
 // model runs a random program again and again, as an agent that is started again after
@@ -97,8 +100,12 @@ type model struct {
 	// ran counts the calls that went upstream, and want is how many the program has. The
 	// agent beside it adds its own.
 	ran, want map[string]int
-	// approved has the approvals of a user that no call used, by the seq of their step.
-	approved map[int64]bool
+	// approved has the approvals of a user with which no write ran, and holders the last call that
+	// waited on each gate.
+	approved map[uuid.UUID]bool
+	holders  map[uuid.UUID]*modelCall
+	// adopted counts the gates that another call took over.
+	adopted int
 	// upstream has the result of each step that ran, by seq. A user who decides looks it up.
 	upstream map[int64]string
 	made     []*modelCall
@@ -199,6 +206,7 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 		{name: "a user decides, and everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, once: true, decide: true},
 		{name: "a policy", retries: 2, restart: true, policy: true},
 		{name: "a policy, and everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, policy: true},
+		{name: "a policy, and a user decides on everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, once: true, decide: true, policy: true},
 		{name: "a policy, and two agents", retries: 2, late: true, restart: true, beside: true, policy: true},
 		{name: "the server sees deaths late", retries: 2, late: true, slow: true, abandon: true, unknown: true},
 		{name: "steps in another order", retries: 1, late: true, restart: true, shuffle: true},
@@ -210,6 +218,7 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 			t.Parallel()
 			// The clock stands still until a call waits: then the dead passes go.
 			synctest.Test(t, func(t *testing.T) {
+				adopted := 0
 				f := newFixture(t, shortGrace)
 				f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
 				if mode.policy {
@@ -219,17 +228,38 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
 					require.NoError(t, err)
 					f.run = run
-					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}, approved: map[int64]bool{}, upstream: map[int64]string{}}
+					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}, approved: map[uuid.UUID]bool{}, holders: map[uuid.UUID]*modelCall{}, upstream: map[int64]string{}}
 					m.logf("seed %d", seed)
 					m.write()
 					for pass, passes := 1, 2+m.random.IntN(5); pass <= passes; pass++ {
 						m.live(fmt.Sprintf("%d-%d", seed, pass), pass, pass == passes)
 					}
-					require.Len(t, f.spans(t), len(f.detail(t).Steps))
+					require.Equal(t, spansOf(f.detail(t)), len(f.spans(t)), "seed %d", seed)
+					adopted += m.adopted
+					if mode.policy {
+						time.Sleep(11 * time.Second) // an equal write of the next run would take an open gate over
+					}
 				}
+				require.Equal(t, mode.policy, adopted > 0)
 			})
 		})
 	}
+}
+
+// spansOf returns how many spans the run has: one for each step, and one for each gate under each step
+// that held it.
+func spansOf(detail journal.RunDetail) int {
+	holder := map[uuid.UUID]int64{}
+	for i := range detail.Gates {
+		holder[detail.Gates[i].ID] = detail.Gates[i].Seq
+	}
+	n := len(detail.Steps) + len(detail.Gates)
+	for i := range detail.Steps {
+		if st := &detail.Steps[i]; st.GateID != nil && holder[*st.GateID] != st.Seq {
+			n++
+		}
+	}
+	return n
 }
 
 // modelPolicy is the policy of the mode policy. It leaves the reads alone.
@@ -370,7 +400,7 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		again := m.f.begin(m.t, c.Call)
 		m.require(again.Action == c.action && again.Step.Seq == c.seq, "the begin, sent again: %s step %d", again.Action, again.Step.Seq)
 	}
-	if m.mode.decide && c.action == calls.ActionWait {
+	if m.mode.decide && c.action == calls.ActionWait && answer.Gate.Kind == journal.GateKindInDoubt {
 		if alive = m.awaitDecision(c, &answer); !alive {
 			return "", false
 		}
@@ -408,10 +438,11 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 				item, c.item = ran, ran
 			}
 		}
-		if m.mode.policy && !item.read {
-			m.require(m.approved[c.seq], "%s runs as step %d without an approval", item.id, c.seq)
+		if m.mode.policy && !item.read && !c.again { // a decision on a write in doubt is an approval too
+			gate := m.f.detail(m.t).Steps[c.seq-1].GateID
+			m.require(gate != nil && m.approved[*gate], "%s runs as step %d without an approval", item.id, c.seq)
 			m.require(item.id != "write 1", "the policy denies %s, and it runs", item.id)
-			delete(m.approved, c.seq)
+			delete(m.approved, *gate)
 		}
 		m.ran[item.id]++
 		m.logf("%s goes upstream, run %d", item.id, m.ran[item.id])
@@ -509,34 +540,103 @@ func (m *model) awaitDecision(c *modelCall, answer *calls.Answer) (alive bool) {
 }
 
 // awaitApproval lets a user decide on the approval gate of the call, or not, and the call claim
-// the decision, or not. alive is false when the pass died.
+// the decision, or not. The gate can be one that an earlier call left, with a decision. alive is
+// false when the pass died.
 func (m *model) awaitApproval(c *modelCall, answer *calls.Answer) (alive bool) {
-	want := calls.ActionExecute
-	switch m.random.IntN(6) {
-	case 0:
-		m.f.decide(m.t, answer, gates.Decision{Verdict: journal.GateVerdictReject})
+	gate, want := answer.Gate, calls.ActionExecute
+	if before := m.holders[gate.ID]; before != nil {
+		m.adopted++
+		m.require(!m.waits(before), "%s took the gate of %s, which still waits", c.ClientCallID, before.ClientCallID)
+	} else {
+		for _, g := range m.f.detail(m.t).Gates {
+			// A claim used an approval up, also when nobody knows whether its call ran.
+			if left := m.holders[g.ID]; g.Status == journal.GateStatusApproved && g.Kind == journal.GateKindApproval && left != nil {
+				m.require(left.item != c.item || m.waits(left) || !time.Now().Before(g.ExpiresAt), "%s asks again, and nobody used the approval of %s", c.ClientCallID, left.ClientCallID)
+			}
+		}
+	}
+	m.holders[gate.ID] = c
+	switch event := m.random.IntN(6); {
+	case gate.Status == journal.GateStatusRejected:
 		want = calls.ActionDeny
-	case 1:
+	case gate.Status == journal.GateStatusApproved:
+	case event == 0:
+		m.decideApproval(gate, journal.GateVerdictReject)
+		want = calls.ActionDeny
+	case event == 1:
 		time.Sleep(11 * time.Second)
 		want = calls.ActionDeny
-	case 2:
+	case event == 2:
 		want = calls.ActionWait
 	default:
-		m.f.decide(m.t, answer, gates.Decision{Verdict: journal.GateVerdictApprove})
-		m.approved[c.seq] = true
+		m.decideApproval(gate, journal.GateVerdictApprove)
 	}
 	if !m.survives() {
 		return false
 	}
-	if m.chance(5) {
+	switch m.random.IntN(6) {
+	case 0:
 		return true // the call breaks off before its claim
+	case 1:
+		m.endHold(c)
+		return true
 	}
 	claimed := m.f.claim(m.t, answer, c.Call)
 	m.logf("%s claims step %d: %s %s", c.ClientCallID, c.seq, claimed.Action, claimed.Reason)
 	m.require(claimed.Action == want, "the claim of step %d: %s, and not %s", c.seq, claimed.Action, want)
+	if want == calls.ActionWait {
+		if m.chance(2) {
+			m.endHold(c)
+		}
+		return true
+	}
 	c.claimed = want == calls.ActionExecute
 	*answer, c.action = claimed, claimed.Action
 	return m.survives()
+}
+
+// waits reports whether the call can still claim the decision on its gate.
+func (m *model) waits(c *modelCall) bool {
+	lives := c.ExecutorID == m.pass.id || m.beside != nil && c.ExecutorID == m.beside.id || m.back[c.ExecutorID] != nil
+	return lives && !c.withdrawn && !c.abandoned
+}
+
+func (m *model) decideApproval(gate *journal.Gate, verdict journal.GateVerdict) {
+	decideGate(m.t, m.f, m.f.project, gate.ID, gates.Decision{Verdict: verdict})
+	m.approved[gate.ID] = verdict == journal.GateVerdictApprove
+	m.logf("the user decides on gate %s of step %d: %s", gate.ID, gate.Seq, verdict)
+}
+
+// decideLater lets the user decide on a gate whose call may be gone.
+func (m *model) decideLater() {
+	open := m.f.detail(m.t).Gates
+	open = slices.DeleteFunc(open, func(g journal.Gate) bool {
+		return g.Kind != journal.GateKindApproval || g.Status != journal.GateStatusPending
+	})
+	if len(open) == 0 {
+		return
+	}
+	verdict := journal.GateVerdictApprove
+	if m.chance(4) {
+		verdict = journal.GateVerdictReject
+	}
+	m.decideApproval(&open[m.random.IntN(len(open))], verdict)
+}
+
+// endHold gives up the wait of a call at the end of its hold, as a shim does. The call does not
+// count. An SDK program abandons it.
+func (m *model) endHold(c *modelCall) {
+	if c.item.step != "" {
+		m.abandon(c)
+		if !m.mode.once { // else call does it, as for each call that waits
+			m.pass.occurrence[c.item.step]--
+		}
+		return
+	}
+	require.NoError(m.t, calls.Withdraw(context.Background(), m.f.engine, m.f.project, c.ExecutorID, c.ClientCallID))
+	m.logf("%s ends its hold, step %d", c.ClientCallID, c.seq)
+	c.withdrawn = true
+	m.pass.occurrence[c.item.args]--
 }
 
 // itemWith returns the item of the program with these arguments, which can also have the number
@@ -633,7 +733,7 @@ func (m *model) receive(c *modelCall, value string) {
 // It dies as the program does, and another one comes.
 func (m *model) workBeside() {
 	if m.beside == nil {
-		m.beside = m.attach(fmt.Sprintf("beside-%d", len(m.log)), m.random.IntN(16))
+		m.beside = m.attach(fmt.Sprintf("beside-%s-%d", m.f.run.ID, len(m.log)), m.random.IntN(16))
 	}
 	m.pass, m.beside = m.beside, m.pass
 	for range 1 + m.random.IntN(3) {
@@ -659,6 +759,9 @@ func (m *model) arrivals() {
 	}
 	if m.mode.resend && len(m.made) > 0 && m.chance(3) {
 		m.resend(m.made[m.random.IntN(len(m.made))])
+	}
+	if m.mode.policy && m.chance(3) {
+		m.decideLater()
 	}
 	if m.mode.beside && m.chance(3) {
 		m.workBeside()
@@ -714,6 +817,11 @@ func (m *model) resend(c *modelCall) {
 	before := m.f.detail(m.t).Steps[c.seq-1].Status
 	if c.ExecutorID != m.pass.id && m.back[c.ExecutorID] == nil {
 		defer m.f.attach(m.t, c.ExecutorID).die()
+	}
+	if c.withdrawn {
+		_, err := calls.Begin(context.Background(), m.f.engine, m.f.project, m.f.run.ID, c.Call)
+		require.ErrorIs(m.t, err, calls.ErrWithdrawn)
+		return
 	}
 	answer := m.f.begin(m.t, c.Call)
 	m.logf("%s again: %s step %d", c.ClientCallID, answer.Action, answer.Step.Seq)

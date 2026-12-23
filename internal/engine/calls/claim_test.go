@@ -61,33 +61,40 @@ func TestClaimOfADivergence(t *testing.T) {
 		value    string
 		reason   string
 		released bool
+		message  string // of the span of the gate
 	}{
 		{
 			name: "approve", decision: gates.Decision{Verdict: journal.GateVerdictApprove},
 			action: calls.ActionExecute, status: journal.StepStatusRunning, value: `{"pr": 9}`,
+			message: "Approved by local",
 		},
 		{
 			name:     "approve with edits",
 			decision: gates.Decision{Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`)},
 			action:   calls.ActionExecute, status: journal.StepStatusRunning, value: `{"pr": 8}`,
+			message: "Approved by local",
 		},
 		{
 			name: "go live", decision: gates.Decision{Verdict: journal.GateVerdictGoLive},
 			action: calls.ActionExecute, status: journal.StepStatusRunning, value: `{"pr": 9}`, released: true,
+			message: "Run sent live by local",
 		},
 		{
 			name:     "use recorded",
 			decision: gates.Decision{Verdict: journal.GateVerdictUseRecorded, CandidateSeq: &candidate},
 			action:   calls.ActionReplay, status: journal.StepStatusReplayed, value: `{"merged": 1}`,
+			message: "Recorded result of step 1 chosen by local",
 		},
 		{
 			name:     "supply a result",
 			decision: gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`"by hand"`)},
 			action:   calls.ActionReplay, status: journal.StepStatusReplayed, value: `"by hand"`,
+			message: "Result supplied by local",
 		},
 		{
 			name: "reject", decision: gates.Decision{Verdict: journal.GateVerdictReject, Comment: &comment},
 			action: calls.ActionDeny, status: journal.StepStatusFailed, reason: comment,
+			message: "Rejected by local: " + comment,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,7 +124,13 @@ func TestClaimOfADivergence(t *testing.T) {
 			require.Len(t, detail.Gates, 1)
 			require.Len(t, detail.Steps, 1)
 			spans := f.spans(t)
-			require.Len(t, spans, 1)
+			require.Len(t, spans, 2)
+			assert.Equal(t, detail.Steps[0].SpanID, spans[0].SpanID)
+			assert.Equal(t, spans[0].SpanID, *spans[1].ParentSpanID)
+			assert.Equal(t, "divergence: github/merge", spans[1].Name)
+			assert.Equal(t, "completed", spans[1].Status)
+			assert.Equal(t, tt.message, *spans[1].StatusMessage)
+			assert.Equal(t, detail.Gates[0].Decision.DecidedAt, *spans[1].EndTime)
 			if tt.action == calls.ActionExecute {
 				assert.Equal(t, int64(1), detail.Steps[0].Attempt)
 				assert.Nil(t, spans[0].EndTime)

@@ -141,7 +141,8 @@ The console shows the runs and their steps on the
 [Engine runs](/debugger/engine-runs#engine-v2-runs) page.
 
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
-does not change that span.
+does not change that span. A gate is a child span of its call, from the request to the decision,
+with the verdict, the actor, the comment, the scope, the policy version and the rule.
 
 The journal stores a value over 16 KiB, or one that nests over 500 levels deep, once, by its
 SHA-256, and runs, steps and gates refer to it. When the engine starts, and then every 24 hours,
@@ -316,7 +317,9 @@ continua run --name nightly -- python agent.py
 ```
 
 - **The command does not change.** It keeps the terminal, its input and output, its signals,
-  job control (Ctrl-Z and `fg`) and its exit code.
+  job control (Ctrl-Z and `fg`) and its exit code. One case is different: a command that stops
+  in the first moment after `fg` can go on at once, because `continua run` passes the continue
+  signal of `fg` on to it. Stop it again then.
 - **The run ends with the command.** It is `completed` after the exit code 0, `cancelled` after
   a signal such as Ctrl-C, and `failed` after any other end. When Continua restarts at that
   moment, `continua run` waits up to 5 seconds for it. A run stays open when Continua is gone
@@ -360,7 +363,18 @@ Continua finds the run of each call. The first of these rules that applies decid
 A trace that has no run gets one only when it is the first trace of a connection. An agent that
 starts a trace for each call does not get a run for each call. A run that keeps a call with a
 new trace takes that trace in, so rule 3 finds the run for that trace later, also after 10
-minutes. Runs of one agent process have the same `capture_group`. A call cannot join a run of
+minutes.
+
+A trace has one run, and a run owns a trace that it took in like its own trace:
+
+- A call of another agent process with that trace joins the run. An equal write gets the recorded
+  result and does not run.
+- Under `continua run`, a call with a trace that another run owns goes to that run, because rule 3
+  comes before rule 4. The calls of the agent without a trace go to the run of `continua run`.
+- After the run that owns the trace ended, each call with that trace gets `409 run_ended`, and the
+  agent is told that the call did not run. Give the agent another trace, or none.
+
+Runs of one agent process have the same `capture_group`. A call cannot join a run of
 another project, and not one that ended.
 
 ## Contracts and generation
