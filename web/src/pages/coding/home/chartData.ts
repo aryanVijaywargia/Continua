@@ -8,7 +8,7 @@ import type {
 } from '../../../api/coding';
 import type { ChartSeries, ChartSlot } from '../charts/StackedChart';
 import type { RankedPart } from '../charts/RankedBars';
-import { projectHints } from '../projectLook';
+import { fullName, hintOf } from '../projectLook';
 import { timeText } from '../sessionsSearch';
 import { AGENT_NAMES, dayText, isProblemFact, modelName, PROBLEM_WORDS } from '../words';
 import type { Question } from './question';
@@ -42,6 +42,7 @@ export interface ChartColors {
 
 interface Part {
   id: string;
+  /** That no other part has. */
   name: string;
   color: string;
   repository?: CodingActivitySeries['repository'];
@@ -52,8 +53,8 @@ function partsOf({ series }: CodingActivity, colors: ChartColors): Part[] {
   return series.flatMap((of): Part[] => {
     const { agent, model, problem, repository } = of;
     if (repository) {
-      const { id, name } = repository;
-      return [{ id, name, color: colors.project(id), repository, of }];
+      const { id } = repository;
+      return [{ id, name: fullName(repository), color: colors.project(id), repository, of }];
     }
     if (model !== undefined) {
       return [{ id: model, name: modelName(model), color: colors.model(model), of }];
@@ -145,7 +146,6 @@ export function rankedParts(
   colors: ChartColors
 ): RankedPart[] {
   const parts = partsOf(activity, colors);
-  const hints = projectHints(parts.flatMap(({ repository }) => repository ?? []));
   const value = ({ of: { total } }: Part) =>
     ({
       done: total.sessions,
@@ -156,8 +156,8 @@ export function rankedParts(
   return parts
     .map((part) => ({
       id: part.id,
-      name: part.name,
-      hint: hints.get(part.id),
+      name: part.repository?.name ?? part.name,
+      hint: part.repository && hintOf(part.repository),
       color: question === 'wrong' ? BAD : part.color,
       value: value(part),
     }))

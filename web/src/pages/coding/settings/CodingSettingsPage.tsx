@@ -6,11 +6,9 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { formatBytes } from '../../../utils/format';
 import { Action, PageTitle, Planned, Switch, Waiting } from '../kit';
-import { ProjectIcon } from '../ProjectIcon';
-import { useProjectLook } from '../projectLook';
+import { fullName, useProjects } from '../projectLook';
 import {
   LIST_POLL_MS,
-  useCodingFacets,
   useCodingHealth,
   useCodingStatus,
   useGiveConsent,
@@ -20,6 +18,7 @@ import { Group, NARROW_PAGE, Problem, Row } from '../Row';
 import { useCodingView } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, plural } from '../words';
 import { AgentHealth } from './AgentHealth';
+import { Projects } from './Projects';
 import { StoredText } from './StoredText';
 
 /** The view, what Continua reads and understands, and what it keeps. */
@@ -75,39 +74,6 @@ export function CodingSettingsPage() {
   );
 }
 
-function Projects() {
-  const { data, error } = useCodingFacets();
-  const lookOf = useProjectLook();
-  return (
-    <Group title="Projects" note="A project is one folder where an agent worked.">
-      {data ? null : error ? (
-        <Problem>Could not load the projects: {error.message}</Problem>
-      ) : (
-        <Waiting className="h-[180px] !border-0 !bg-soft" />
-      )}
-      {data?.repositories.length === 0 ? (
-        <p className="m-0 text-xs text-fg-3">No project yet.</p>
-      ) : null}
-      {data?.repositories.map(({ count, label, value }) => {
-        const name = label ?? value;
-        return (
-          <Row
-            key={value}
-            title={
-              <span className="flex items-center gap-2">
-                <ProjectIcon name={name} tint={lookOf(value).tint} />
-                {name}
-              </span>
-            }
-          >
-            <span className="text-xs text-fg-3">{plural(count, 'session')}</span>
-          </Row>
-        );
-      })}
-    </Group>
-  );
-}
-
 function State({ children }: { children: ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ok">
@@ -118,6 +84,7 @@ function State({ children }: { children: ReactNode }) {
 }
 
 function Agents({ status }: { status: CodingStatus }) {
+  const known = useProjects().projects;
   const healthQuery = useCodingHealth();
   const consent = useGiveConsent();
   const takeBack = useTakeBackPermission();
@@ -182,30 +149,34 @@ function Agents({ status }: { status: CodingStatus }) {
           </Row>
         );
       })}
-      {allowed.map(({ id, name, path }) => (
-        <Row
-          key={id}
-          title={`Only the project ${name}`}
-          help={
-            <>
-              You allowed this in a check-up. When you take it back, your agents get no answers
-              about this project. What Continua has read stays until you delete it.
-              {path ? <span className="block break-all font-mono">{path}</span> : null}
-            </>
-          }
-        >
-          <Action
-            aria-label={`Take back the permission for ${name}`}
-            busy={takeBack.isPending}
-            onClick={() => {
-              consent.reset();
-              takeBack.mutate(id);
-            }}
+      {allowed.map((repository) => {
+        const { id, path } = repository;
+        const name = fullName(known?.find((project) => project.id === id) ?? repository);
+        return (
+          <Row
+            key={id}
+            title={`Only the project ${name}`}
+            help={
+              <>
+                You allowed this in a check-up. When you take it back, your agents get no answers
+                about this project. What Continua has read stays until you delete it.
+                {path ? <span className="block break-all font-mono">{path}</span> : null}
+              </>
+            }
           >
-            Take back
-          </Action>
-        </Row>
-      ))}
+            <Action
+              aria-label={`Take back the permission for ${name}`}
+              busy={takeBack.isPending}
+              onClick={() => {
+                consent.reset();
+                takeBack.mutate(id);
+              }}
+            >
+              Take back
+            </Action>
+          </Row>
+        );
+      })}
       <Row title="Gemini in Antigravity, and Cursor" help="Next on the list.">
         <Planned />
       </Row>

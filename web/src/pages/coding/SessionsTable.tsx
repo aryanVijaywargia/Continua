@@ -5,6 +5,8 @@ import type { CodingSession, CodingSessionSort } from '../../api/coding';
 import { isTypingTarget } from '../traces/keyboard';
 import { Dot, NUMBER, TD, TH } from './kit';
 import { MatchText } from './parts';
+import { ProjectName } from './ProjectIcon';
+import { fullName, hintOf } from './projectLook';
 import {
   AGENT_NAMES,
   costText,
@@ -220,7 +222,7 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
         <div className="mt-0.5 text-xs md:hidden">
           <Outcome session={session} />
           <span className="mb-1 mt-0.5 block text-fg-3">
-            {session.repository.name}, {longDuration(ms)}, {whenText(session.last_activity_at)}
+            {fullName(session.repository)}, {longDuration(ms)}, {whenText(session.last_activity_at)}
           </span>
         </div>
       </th>
@@ -228,8 +230,8 @@ function SessionRow({ ms, q, session }: { ms: number; q: string; session: Coding
         <Outcome session={session} />
       </td>
       <td className={`${TD} ${WIDE} text-fg-2`}>
-        <span className="block truncate" title={session.repository.name}>
-          {session.repository.name}
+        <span className="flex items-baseline gap-1.5" title={fullName(session.repository)}>
+          <ProjectName name={session.repository.name} hint={hintOf(session.repository)} />
         </span>
       </td>
       <td className={`${TD} ${WIDEST} text-fg-2`}>

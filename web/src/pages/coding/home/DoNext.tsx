@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CodingActivity } from '../../../api/coding';
 import { Card, CardHead, LoadError, Planned, QUIET_ACTION, Sentence, Waiting } from '../kit';
-import { TypeAndPlace } from '../suggestions/parts';
+import { TypeAndPlace, Updating } from '../suggestions/parts';
 import { suggestionPath, useSuggestions } from '../suggestions/useSuggestions';
 import { modelName, PATHS, plainSentence } from '../words';
 
@@ -12,7 +12,7 @@ const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
 /** The first suggestions, which make the setup of the person better. */
 export function DoNext({ newest }: { newest?: CodingActivity['new_models'][number] }) {
-  const { claimsQuery, findingsQuery, open } = useSuggestions();
+  const { claimsQuery, findingsQuery, open, outdated } = useSuggestions();
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const isNew = newest && Date.parse(newest.first_seen_at) > Date.now() - NEW_MODEL_MS;
 
@@ -28,7 +28,7 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
   if (findingsQuery.isPending || claimsQuery.isPending) return <Waiting className="h-[320px]" />;
   return (
     <Card labelledBy="do-next">
-      <CardHead id="do-next" title="Do next">
+      <CardHead id="do-next" title="Do next" note={outdated ? <Updating /> : null}>
         {open.length > SHOWN ? (
           <Link to={PATHS.suggestions} className={`-mr-2 ${QUIET_ACTION}`}>
             All {open.length}

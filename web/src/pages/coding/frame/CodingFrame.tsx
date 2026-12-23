@@ -21,7 +21,13 @@ import {
   STACK,
   Waiting,
 } from '../kit';
-import { LIST_POLL_MS, useCodingFacets, useCodingStatus, useRefreshCoding } from '../queries';
+import {
+  LIST_POLL_MS,
+  useCodingFacets,
+  useCodingProjects,
+  useCodingStatus,
+  useRefreshCoding,
+} from '../queries';
 import { ONE_CARD_PAGE } from '../Row';
 import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
 import { PATHS, plural, whenInSentence } from '../words';
@@ -138,15 +144,30 @@ function useTopOfNewPage() {
   }, [pathname, type]);
 }
 
-/** Drops a project or an agent from the filters when Continua has no session of it any more. */
+/**
+ * Drops a project or an agent from the filters when Continua has no session of it any more. For a
+ * folder that was joined with a project, that project takes its place.
+ */
 function useKnownScope({ agent, projects, setAgent, setProjects }: CodingView) {
   const { data } = useCodingFacets();
+  const list = useCodingProjects().data?.projects;
+  useEffect(() => {
+    if (!data || !list) return;
+    const known = projects.flatMap((id) => {
+      const own = list.find(
+        ({ joined, repository }) => repository.id === id || joined.some((each) => each.id === id)
+      );
+      if (own) return [own.repository.id];
+      // The one list can be a little older than the other one.
+      return data.repositories.some(({ value }) => value === id) ? [id] : [];
+    });
+    const next = [...new Set(known)];
+    if (next.join() !== projects.join()) setProjects(next);
+  }, [data, list, projects, setProjects]);
   useEffect(() => {
     if (!data) return;
-    const known = projects.filter((id) => data.repositories.some(({ value }) => value === id));
-    if (known.length < projects.length) setProjects(known);
     if (agent && !data.agents.some(({ value }) => value === agent)) setAgent(undefined);
-  }, [agent, data, projects, setAgent, setProjects]);
+  }, [agent, data, setAgent]);
 }
 
 function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus }) {

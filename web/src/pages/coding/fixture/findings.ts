@@ -133,7 +133,7 @@ function common(
 }
 
 const planOf = (group: Group) =>
-  Object.values(REPOSITORIES).find(({ id }) => id === group.repository.id)!;
+  Object.values(REPOSITORIES).find(({ name }) => name === group.repository.name)!;
 
 function unmarkedFailures(group: Group, answers: Answers): Found | undefined {
   const { check } = planOf(group);

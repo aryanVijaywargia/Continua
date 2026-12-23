@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
-import { useProjectLook, type Project } from '../projectLook';
+import { hintOf, useProjectLook } from '../projectLook';
 import { useSomeCodingSessions } from '../queries';
 import { useCodingView } from '../view';
 import { PATHS } from '../words';
@@ -10,7 +10,7 @@ import { SessionLink } from './SessionLink';
 const SHOWN = 12;
 
 /** The last sessions of the chosen projects, in one list. */
-export function LatestSessions({ projects }: { projects: readonly Project[] }) {
+export function LatestSessions() {
   const { query } = useCodingView();
   const lookOf = useProjectLook();
   const latest = useSomeCodingSessions({ ...query, limit: SHOWN });
@@ -44,10 +44,7 @@ export function LatestSessions({ projects }: { projects: readonly Project[] }) {
                 project={
                   <>
                     <ProjectIcon name={name} size={14} tint={lookOf(id).tint} />
-                    <ProjectName
-                      name={name}
-                      hint={projects.find((project) => project.id === id)?.hint}
-                    />
+                    <ProjectName name={name} hint={hintOf(session.repository)} />
                   </>
                 }
               />

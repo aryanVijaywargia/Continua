@@ -4,6 +4,7 @@ import { useCodingActivity } from '../activity';
 import { LegendItem } from '../charts/parts';
 import { WeekLine } from '../charts/WeekLine';
 import { Card, CardHead, Dot, LoadError, TD, TH, Waiting } from '../kit';
+import { fullName } from '../projectLook';
 import { useAllTime } from '../view';
 import {
   comparisonText,
@@ -134,7 +135,7 @@ function Changes({ findings }: { findings: readonly CodingFinding[] }) {
                   {findingTitle(finding)}
                 </Link>
                 <span className="block truncate text-xs text-fg-3">
-                  {repository.name}, changed {dayText(new Date(decision.decided_at!))}
+                  {fullName(repository)}, changed {dayText(new Date(decision.decided_at!))}
                   {others.length > 0 ? `, with ${others.length} more` : ''}
                 </span>
               </th>

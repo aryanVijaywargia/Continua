@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CodingFact, CodingFinding } from '../../api/coding';
 import { findingFor } from './problemFinding';
 import { differenceText } from './home/compare';
-import { projectHints } from './projectLook';
+import { fullName, hintOf } from './projectLook';
 import { factText, plainSentence, sentenceParts, serverName, shortAge, toolName } from './words';
 
 describe('a sentence of the server', () => {
@@ -93,20 +93,20 @@ describe('the finding about a problem', () => {
 });
 
 describe('two projects of one name', () => {
-  const hintsOf = (...paths: Array<string | undefined>) => {
-    const hints = projectHints(paths.map((path, index) => ({ id: `${index}`, name: 'api', path })));
-    return paths.map((_, index) => hints.get(`${index}`));
-  };
+  const shop = { id: 'r-1', name: 'shop' };
 
-  it('have the folder above as a hint when it tells them apart', () => {
-    expect(hintsOf('~/work/api', '~/copies/api')).toEqual(['work', 'copies']);
-    expect(hintsOf('C:\\work\\api', 'C:\\old\\api')).toEqual(['work', 'old']);
-    expect(hintsOf('~/a/src/api', '~/b/src/api', '~/work/api')).toEqual(['a/src', 'b/src', 'work']);
+  it('are named with the folder above, or with the time of the last session', () => {
+    expect(fullName({ ...shop, parent: 'dev/work' })).toBe('dev/work/shop');
+    expect(hintOf({ ...shop, parent: 'dev/work' })).toBe('dev/work');
+    expect(fullName({ ...shop, parent: '/' })).toBe('/shop');
+    const last_used_at = new Date(2025, 4, 3, 12).toISOString();
+    expect(fullName({ ...shop, last_used_at })).toBe('shop, last used Sat 3 May 2025, 12:00');
+    expect(hintOf({ ...shop, last_used_at })).toBe('Sat 3 May 2025, 12:00');
   });
 
-  it('have no hint when a folder is not known, and neither has a name of its own', () => {
-    expect(hintsOf('~/work/api', undefined)).toEqual([undefined, undefined]);
-    expect(hintsOf('~/work/api')).toEqual([undefined]);
+  it('need no more than the name when no other project has it', () => {
+    expect(fullName(shop)).toBe('shop');
+    expect(hintOf(shop)).toBeUndefined();
   });
 });
 

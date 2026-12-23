@@ -15,6 +15,7 @@ import {
   TEXT_LINK,
   Waiting,
 } from '../kit';
+import { fullName } from '../projectLook';
 import { useChangeCodingSetup, useCodingCleanUp } from '../queries';
 import { WHOLE_SETUP } from '../suggestions/useSuggestions';
 import { useAllTime } from '../view';
@@ -200,7 +201,8 @@ const ROW = 'flex items-start gap-3 border-t border-line py-2.5 first:border-t-0
 function Where({ item: { agent, kind, repository } }: { item: CodingSetupItem }) {
   return (
     <span className="block text-xs text-fg-3">
-      {KINDS[kind]} · <span>{repository?.name ?? WHOLE_SETUP}</span> · {AGENT_NAMES[agent]}
+      {KINDS[kind]} · <span>{repository ? fullName(repository) : WHOLE_SETUP}</span> ·{' '}
+      {AGENT_NAMES[agent]}
     </span>
   );
 }
@@ -333,7 +335,7 @@ function DoneList({
                 <Sentence>{item.says}</Sentence>
               </span>
               <span className="block text-xs text-fg-3">
-                {KINDS[item.kind]} · {item.repository?.name ?? WHOLE_SETUP} ·{' '}
+                {KINDS[item.kind]} · {item.repository ? fullName(item.repository) : WHOLE_SETUP} ·{' '}
                 <DateTime relative value={item.at} />
               </span>
             </div>

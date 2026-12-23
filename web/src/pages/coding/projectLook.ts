@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { CodingSession } from '../../api/coding';
 import { useLatestSessions } from './activity';
 import { useCodingFacets } from './queries';
+import { whenInSentence, whenText } from './words';
 
 /** The projects with the most sessions have the colors of the charts. */
 const SERIES = 4;
@@ -50,47 +51,26 @@ export function lettersOf(name: string): string {
   return letters.toUpperCase();
 }
 
-export interface Project {
-  id: string;
-  name: string;
-  /** What tells it from another project of the same name. */
+type Repository = CodingSession['repository'];
+
+export interface Project extends Repository {
+  /** What tells it from another project of the same name, for a small word beside the name. */
   hint?: string;
-  path?: string;
   lastUsed: string;
 }
 
-/** The names of the folders that a project is in, the nearest one first. */
-const foldersAbove = (path = '') => path.split(/[\\/]/).slice(0, -1).reverse();
+/** The folders above a project, or its last use, but only when another project has its name. */
+export const hintOf = ({ last_used_at, parent }: Repository): string | undefined =>
+  parent ?? (last_used_at ? whenText(last_used_at) : undefined);
 
-/**
- * What tells projects of one name apart: the folder above each, with as many above that one as it
- * takes. A project has no hint when its folder is not known.
- */
-export function projectHints(
-  repositories: ReadonlyArray<CodingSession['repository']>
-): Map<string, string> {
-  const hints = new Map<string, string>();
-  for (const { id, name, path } of repositories) {
-    const folders = foldersAbove(path);
-    const others = repositories
-      .filter((other) => other.id !== id && other.name === name && other.path)
-      .map((other) => foldersAbove(other.path));
-    if (others.length === 0) continue;
-    const isShared = (folder: string, index: number) =>
-      others.some((other) =>
-        [...folders.slice(0, index), folder].every((each, place) => other[place] === each)
-      );
-    const first = folders.findIndex((folder, index) => !isShared(folder, index));
-    if (first !== -1)
-      hints.set(
-        id,
-        folders
-          .slice(0, first + 1)
-          .reverse()
-          .join('/')
-      );
-  }
-  return hints;
+/** The name of a project that no other one has: "shop", "work/shop" or "shop, last used …". */
+export function fullName({
+  last_used_at,
+  name,
+  parent,
+}: Pick<Repository, 'last_used_at' | 'name' | 'parent'>): string {
+  if (parent) return `${parent.replace(/\/$/, '')}/${name}`;
+  return last_used_at ? `${name}, last used ${whenInSentence(last_used_at)}` : name;
 }
 
 const NO_FILTER = {};
@@ -98,19 +78,17 @@ const NO_FILTER = {};
 /** Every project that has a session, of any time. The one that was used last is the first. */
 export function useProjects() {
   const { data, isError, isFetching, refetch } = useLatestSessions(NO_FILTER, 1);
-  const projects = useMemo(() => {
-    if (!data) return undefined;
-    const hints = projectHints(data.projects.map(({ repository }) => repository));
-    return data.projects.map(
-      ({ repository: { id, name, path }, sessions }): Project => ({
-        id,
-        name,
-        path,
-        hint: hints.get(id),
-        lastUsed: sessions[0].last_activity_at,
-      })
-    );
-  }, [data]);
+  const projects = useMemo(
+    () =>
+      data?.projects.map(
+        ({ repository, sessions }): Project => ({
+          ...repository,
+          hint: hintOf(repository),
+          lastUsed: sessions[0].last_activity_at,
+        })
+      ),
+    [data]
+  );
   return { projects, isError, isFetching, refetch };
 }
 
@@ -119,7 +97,3 @@ export const UNUSED_DAYS = 30;
 
 export const isUnused = (lastUsed: string) =>
   Date.now() - Date.parse(lastUsed) >= UNUSED_DAYS * 86_400_000;
-
-/** As it is read out, and in the labels of buttons. */
-export const fullName = ({ hint, name }: Pick<Project, 'hint' | 'name'>) =>
-  hint ? `${name} in ${hint}` : name;

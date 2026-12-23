@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { CodingClaim, CodingFinding } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { Card, CardHead, Label, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
+import { fullName } from '../projectLook';
 import { useDecideCoding } from '../queries';
 import {
   comparisonText,
@@ -13,7 +14,7 @@ import {
   sinceChangeText,
 } from '../words';
 import { useOnSaved } from './saved';
-import { projectOf, useDecidedClaims, WHOLE_SETUP, type Suggestion } from './useSuggestions';
+import { placeOf, useDecidedClaims, type Suggestion } from './useSuggestions';
 
 const ROW = 'flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line py-2';
 
@@ -33,9 +34,7 @@ export function Noted({ claims }: { claims: readonly CodingClaim[] }) {
             <li key={claim.id} className={ROW}>
               <span className="min-w-0 flex-[1_1_280px] leading-[1.5]">
                 <Sentence>{claim.says}</Sentence>
-                <span className="block text-xs text-fg-3">
-                  {projectOf(claim)?.name ?? WHOLE_SETUP}
-                </span>
+                <span className="block text-xs text-fg-3">{placeOf(claim)}</span>
               </span>
               {first ? (
                 <Link
@@ -138,7 +137,7 @@ function DecidedFindings({ findings }: { findings: readonly [CodingFinding, ...C
       title={findingTitle(findings[0])}
       about={
         <>
-          {repository.name}, last seen <DateTime relative value={lastSeen} />
+          {fullName(repository)}, last seen <DateTime relative value={lastSeen} />
         </>
       }
     >
@@ -170,8 +169,7 @@ function DecidedClaim({ suggestion: { claim, reasons, title } }: { suggestion: S
       title={plainSentence(title)}
       about={
         <>
-          {projectOf(claim)?.name ?? WHOLE_SETUP}, last seen{' '}
-          <DateTime relative value={claim.last_seen_at} />
+          {placeOf(claim)}, last seen <DateTime relative value={claim.last_seen_at} />
         </>
       }
     >
