@@ -4,7 +4,7 @@ description: "Environment variables, ports, and troubleshooting for running Cont
 ---
 
 Continua is designed to be self-hosted. The server is a single Go binary. It stores its
-data in SQLite at `$CONTINUA_HOME/continua.db`, or in Postgres when `DATABASE_URL` is set.
+data in SQLite at `$CONTINUA_HOME/continua.db`.
 There is no required SaaS dependency.
 
 ## Configuration
@@ -14,8 +14,7 @@ The server reads configuration from environment variables (see
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `CONTINUA_HOME` | `~/.continua` | Directory of the SQLite file `continua.db`, which holds the data when `DATABASE_URL` is not set. The server creates the directory with mode `0700` and the file with mode `0600` |
-| `DATABASE_URL` | unset | Postgres connection string. When it is set, the server stores its data in Postgres and serves the Go workflow engine, which needs Postgres. Without it, every `/v1/engine/*` request answers `501 engine_unavailable` |
+| `CONTINUA_HOME` | `~/.continua` | Directory of the SQLite file `continua.db`, which holds the data. The server creates the directory with mode `0700` and the file with mode `0600` |
 | `HOST` | `127.0.0.1` | Server bind host |
 | `CONTINUA_AUTH_TOKEN` | unset | Bearer token every API request must send, except `GET /api/health`. Required when `HOST` is not a loopback address. See [Auth](#auth) |
 | `PORT` | `8080` | Server bind port. When `PORT` is not set and `8080` is in use, the server takes the next free port up to `8090` and prints its URL. When `PORT` is set, the server uses only that port |
@@ -58,7 +57,7 @@ by IP therefore keep working.
   Other hosts get `403 host_not_allowed`.
 - An `Origin` header must name a host from the same list. Other origins, and the opaque
   origin `null`, get `403 origin_not_allowed`. A request without `Origin` passes, so
-  curl, the SDKs, OTLP exporters, and engine workers are not affected.
+  curl, the SDKs, and OTLP exporters are not affected.
 - A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/*` must send its body as
   `Content-Type: application/json`. Other content types get
   `415 unsupported_media_type`. A request without a body can omit the header. Trace
@@ -85,17 +84,14 @@ server, if that name is not loopback and not the `HOST` value:
 An entry is a host name or an IP address. A port in an entry is ignored. The server does
 not start if an entry is a URL, such as `https://continua.example.com`.
 
-### Engine surface (preview)
+### Engine (preview)
 
-The `/v1/engine/*` endpoints are always on: they need no setting and no preview header.
-The engine runtime is a preview. See [Engine foundation](/concepts/engine-foundation)
-for what's implemented and [Roadmap](/roadmap) for what isn't.
+The [engine](/concepts/engine-foundation) is always on and needs no setting. Its journal is in
+the same `continua.db`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ENGINE_DATABASE_URL` | falls back to `DATABASE_URL` | Optional separate Postgres for the engine schema |
-| `ENGINE_PROJECTION_RETENTION_AFTER` | unset | How long to retain projection state after a run reaches terminal state |
-| `ENGINE_HISTORY_RETENTION_AFTER` | unset | Retention window for run history. Must be greater than `ENGINE_PROJECTION_RETENTION_AFTER` |
+| `ENGINE_START_GRACE` | `3s` | How long a new server process waits for the agents of the last one to attach again, before it marks their running calls as `in_doubt`. See [Installation](/guides/installation#runtime-configuration) |
 
 ### OTLP trace ingestion
 
@@ -142,10 +138,7 @@ docker run -d --name continua -p 8080:8080 \
   the image. A volume that an older image wrote as root needs a new owner first:
   `docker run --rm -v continua-data:/data busybox chown -R 65532:65532 /data`.
 - The image has no shell, no `/tmp` and no CA certificates. The server needs none of them
-  with SQLite. To store the data in Postgres instead, add
-  `-e DATABASE_URL="postgres://continua:continua@host.docker.internal:5432/continua?sslmode=disable"`.
-  With `sslmode=verify-ca` or `verify-full`, mount the CA certificate file and name it with
-  `sslrootcert` in `DATABASE_URL`.
+  to store and show traces.
 
 To load the sample traces, run `continua demo` where you have the binary, with
 `CONTINUA_ENDPOINT` set to the URL of the server and `CONTINUA_AUTH_TOKEN` to its token.
@@ -154,121 +147,39 @@ To load the sample traces, run `continua demo` where you have the binary, with
 
 `continua` (or `continua serve`) applies the pending platform migrations before it
 listens. A migration that fails stops the start with an error and a non-zero exit code.
-Servers that start together on one database migrate one at a time (a Postgres advisory
-lock, or the SQLite write gate), so each migration runs once. A restart on a current database applies nothing.
+Servers that start together on one data file migrate one at a time, so each migration runs once. A restart on a current database applies nothing.
 
-The engine schema is Postgres only, and it is not created at start. With `DATABASE_URL`
-the server creates it on the first `/v1/engine/*` request, or at start when `ENGINE_PROJECTION_RETENTION_AFTER` is set.
-`GET /v1/engine/health`, which the web UI polls on every page load, does not create it: without the schema it reports an empty snapshot.
-`continua-engine migrate up` still applies it, for a worker that starts before the server
-gets an engine request.
+The first write of the engine creates its tables. After an update, the first use of the engine
+applies their pending migrations.
 
-A server waits at most 15 seconds for the migration lock. After that, the start stops with
-`another process holds the migration lock`. Let the other process finish, then start again.
+A server that starts while another one migrates the same file waits for it to finish. When a
+program other than Continua holds the write lock of the file, the start fails after 5 seconds.
+Close that program, then start again.
 
-### Upgrade with async batches still pending
+When a newer version of Continua changed the schema of the data file, an older version does not
+start on it, or starts without the engine. `continua doctor` says so. Install the newer version again, or start the older one with another `CONTINUA_HOME`.
 
-Ingest is synchronous only from migration `000027_sync_ingest_only`. An older server could
-answer `202` to an async batch and ingest it later. This release cannot ingest such a batch.
-While one is not ingested yet, the server does not migrate and does not start. Its error
-lists those batches, and the database version does not change. To finish the batches:
+### From Postgres
 
-1. Re-queue the batches that will stay queued. An older server stops retrying a batch when
-   its River job runs out of attempts, and the batch then stays queued (#310). Run this SQL
-   against the database before you start the previous release. It revives a job that ran
-   out of attempts, and adds a job for a batch whose job River already deleted. A batch
-   with a live job gets no second job.
-
-   ```sql
-   UPDATE river_job
-   SET state = 'available', finalized_at = NULL, scheduled_at = now(), max_attempts = attempt + 25
-   WHERE kind = 'ingest_batch' AND state IN ('discarded', 'cancelled');
-
-   INSERT INTO river_job (kind, args, queue, max_attempts, priority, state)
-   SELECT 'ingest_batch', jsonb_build_object('batch_id', b.id), 'ingest', 25, 1, 'available'
-   FROM ingest_batches AS b
-   JOIN ingest_batch_payloads AS p ON p.batch_id = b.id
-   WHERE b.status <> 'failed'
-     AND NOT EXISTS (
-       SELECT 1
-       FROM river_job AS j
-       WHERE j.kind = 'ingest_batch'
-         AND j.args->>'batch_id' = b.id::text
-         AND j.state IN ('available', 'pending', 'retryable', 'running', 'scheduled')
-     );
-   ```
-
-2. Start the previous release until each listed batch is completed or failed. That
-   release reports a batch's status at `GET /v1/ingest/batches/{id}`.
-3. Start the new release.
-
-If the error says to run `continua migrate force 26` first, do that before step 1. This
-happens only when a batch arrived during the upgrade and migration 27 stopped with version
-27 dirty. Do not force version 27: that skips migration 27, and the server refuses to start
-until you force version 26 and let migration 27 run.
-
-To discard a pending batch instead, delete its `ingest_batches` row. The migration deletes
-the rows of failed async batches, so a client can resend those batches with the same
-`batch_key`.
-
-### Recover a dirty migration version
-
-A migration that fails part of the way through marks its version dirty. Each later start
-stops with `Dirty database version N. Fix and force version.` Continua cannot know which
-changes of migration `N` the database has, so you fix it by hand:
-
-1. Read migration `N` in `db/platform/migrations/postgres/`. Find which of its changes are
-   in the database.
-2. Apply the missing changes, or undo the applied ones.
-3. Record the version that the schema now matches: `N` if migration `N` is complete, or
-   the version before `N` if you undid it.
-
-   ```bash
-   continua migrate force <version>
-   ```
-
-4. Start the server. It applies the migrations after that version.
-
-A dirty engine version (`apply engine migrations: Dirty database version N`) has the same
-fix. Its migrations are in `engine/db/migrations/postgres/`, and step 3 is this SQL:
-
-```sql
-UPDATE engine_schema_migrations SET version = <version>, dirty = false;
-```
-
-Migrations are immutable once committed. Create new ones with:
-
-```bash
-make migrate-create name=<short_description>
-```
+Version 0.2.0 is the last release that stores data in Postgres. With `DATABASE_URL` set, the
+current server starts on SQLite and prints a note, and does not touch your Postgres database. See
+[how to stay on 0.2.0 or export your data](/concepts/engine-foundation#the-old-engine-for-go-workflows).
 
 ## Background work
 
-The platform server has no job queue and no separate worker binary. On Postgres, its only
-background work is engine retention, which runs in one goroutine of the server process. That goroutine
-starts only when `DATABASE_URL` and `ENGINE_PROJECTION_RETENTION_AFTER` are set. It runs once at start and
-then every 24 hours. A run purges, in batches of 100, every engine run that completed
-before a retention window. A run that stops partway keeps what it purged, and the next run
-purges the rest. A Postgres advisory lock lets only one server on a database purge at a time.
+The server has no job queue and no separate worker binary. Ingest writes trace totals (span and
+error counts, duration, cost, token counts) in the same transaction as the spans.
 
-On SQLite, the server that owns the engine v2 journal deletes each stored payload that no
-run, step or gate uses any more, for example after you delete a trace or a project. It does
-this when the engine starts, at the first engine request, and then every 24 hours. Each
-transaction checks at most 100 payloads. A server that never starts the engine does no
-background work.
+The server that owns the journal of the engine deletes each stored payload that no run, step or
+gate uses any more, for example after you delete a project. It does this when the
+engine starts, at the first engine request, and then every 24 hours. Each transaction checks at
+most 100 payloads. A server that never starts the engine deletes no payloads. The server
+also refreshes the statistics of SQLite every hour, and keeps the semantic index up to date in
+each project that uses semantic search.
 
-A purge also deletes each AI thread that is
-about a purged trace or that read it, because the answers can quote its payloads. The delete
-of a trace or a session does the same on every database. Nothing else deletes AI threads by
-age. See [AI threads](/concepts/data-model#ai-threads).
-
-Ingest needs no queue. Trace totals (span and error counts, duration, cost, token counts)
-are written in the same transaction as the spans.
-
-With `DATABASE_URL`, retention and API requests share one Postgres pool, which is fixed at 25 connections (a
-`pool_max_conns` in `DATABASE_URL` is ignored). No part of the pool is reserved for API traffic.
-A retention run holds one pool connection for its advisory lock, and borrows another for each
-database operation.
+Nothing deletes traces or AI threads by age. When you delete a project, its traces, sessions and
+AI threads go with it. See
+[AI threads](/concepts/data-model#ai-threads).
 
 ## Health check
 
@@ -304,11 +215,6 @@ Check that the UI shows the project you sent data to.
 For the Python SDK, pass `token=` or set `CONTINUA_AUTH_TOKEN` where it runs. In the
 debugger console, enter the same value on the **Enter access token** screen.
 
-### Requests fail with `501 engine_unavailable`
-
-The server stores its data in SQLite, and the Go workflow engine needs Postgres. Start the
-server with `DATABASE_URL` set to a Postgres database to run Go workflows.
-
 ### Requests fail with `403 host_not_allowed` or `403 origin_not_allowed`
 
 The request names a host that the server does not answer. Add that host name to
@@ -330,8 +236,8 @@ for that case.
 Per the current [architecture baseline](/concepts/overview), these surfaces are preview or
 not implemented and **should not** be relied on in production:
 
-- Durable engine workflow execution (preview: Go-only authoring)
+- The [engine](/concepts/engine-foundation) (preview: its API can still change)
 - Live WebSocket runtime (not implemented)
 - Proxy capture runtime (not implemented)
-- Platform trace-replay execution (not implemented; engine crash-recovery workflow replay is implemented)
+- Platform trace-replay execution (not implemented)
 - A TypeScript SDK (not implemented)

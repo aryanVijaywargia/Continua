@@ -4,7 +4,7 @@ description: "The continua-sdk Python package: what it does and how its pieces f
 ---
 
 `continua-sdk` is the official Python client for Continua. It sends AI agent traces,
-spans, sessions, events, and engine control requests to a Continua server.
+spans, sessions, events, and durable tool calls to a Continua server.
 
 <Note>
   On macOS, Linux and Windows (amd64 or arm64), `pip install continua-sdk` also installs the
@@ -42,20 +42,13 @@ The full public surface from `continua/__init__.py`:
 
 - `TraceContext`, `SpanContext`, `SessionContext`
 
-<Note>
-  The SDK also exports `EngineControlClient`, `ActivityWorker`, and `ActivityTaskContext`
-  for the durable engine surface. The engine runtime executes Go-defined workflows
-  end-to-end, but this surface is **preview** (Go-only authoring): see
-  [Roadmap & status](/roadmap) before depending on it in production.
-</Note>
-
 ### Context getters
 
 - `get_current_trace()`, `get_current_span()`, `get_current_session()`
 
 ### Exceptions
 
-- [`ContinuaError`](/sdk/python/exceptions) (base) and 8 subclasses
+- [`ContinuaError`](/sdk/python/exceptions) (base) and its subclasses
 
 ## Where each thing lives
 
@@ -65,8 +58,6 @@ The full public surface from `continua/__init__.py`:
 | `continua.trace` | `@trace` decorator + `TraceContext` |
 | `continua.span` | `@span` context manager + `SpanContext` (see [Span events](/sdk/python/span-events) for every method) |
 | `continua.session` | `@session` context manager + `SessionContext` |
-| `continua.worker` | `ActivityWorker`, `@activity` decorator (engine surface: preview, see [Roadmap](/roadmap)) |
-| `continua.engine_control` | `EngineControlClient` (engine surface: preview, see [Roadmap](/roadmap)) |
 | `continua.exceptions` | Exception hierarchy: see [Exceptions](/sdk/python/exceptions) |
 | `continua.types` | Generated Pydantic models from the OpenAPI contract |
 

@@ -91,8 +91,8 @@ guards against it. If you need a different session inside an existing one, set
 
 ### Sessions are observability state, not product state
 
-Don't treat the session as your conversation store. Continua may truncate or compact
-data older than your retention window. Keep the authoritative session in your product
+Don't treat the session as your conversation store. Continua cuts
+long inputs and outputs, and deleting a project deletes its sessions. Keep the authoritative session in your product
 database and use the Continua session id as a foreign key.
 
 ### Re-using session ids across runs

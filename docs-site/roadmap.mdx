@@ -20,37 +20,36 @@ shape. Everything in the rest of this docs site assumes they exist.
 | **Auth** | No credential on a loopback bind; one bearer token (`CONTINUA_AUTH_TOKEN`) required on any other bind |
 | **Python SDK** | Decorators, context managers, batching, retries |
 | **Debugger UI** | Traces list, trace detail (waterfall, span tree, timeline, payload inspector), sessions list / detail / compare, settings, command palette, theming |
-| **Engine schema + control + console** | Postgres engine schema with reversible migrations, `/v1/engine/*` control endpoints (always on), and the runs console UI. The execution runtime is **preview**, see below |
-| **Background work** | Engine retention on a timer in the server process (at start, then every 24 h), run only when engine retention is configured |
-| **Self-hosting** | Single Go binary that stores its data in SQLite at `~/.continua/continua.db`, or in Postgres with `DATABASE_URL`; env-only config, embedded SPA, platform migrations applied at start, engine schema created on first use (Postgres only) |
+| **Self-hosting** | Single Go binary that stores its data in SQLite at `~/.continua/continua.db`; env-only config, embedded SPA, migrations applied at start |
 
 ## Preview: works, but not production-hardened
 
 These have real implementations and end-to-end tests, but carry caveats that keep them out
 of "shippable today." Use them, just not on a production-critical path.
 
-### Durable engine workflow execution
+### Engine
 
-The `continua-engine` worker runtime executes **Go-defined** workflows end-to-end:
+The [engine](/concepts/engine-foundation) journals the tool calls of agents that use MCP or the
+Python SDK:
 
-- It claims runs, schedules activities, fires timers, delivers signals, spawns child
-  workflows, and replays event-sourced history to drive each run to a terminal result.
-- Activities retry with exponential backoff; runs and activities recover across process
-  restarts via leases + history replay (covered by the restart suite in
-  [`engine/cmd/continua-engine/`](https://github.com/aryanVijaywargia/Continua/tree/main/engine/cmd/continua-engine)).
-- Run state is projected into `public.traces` for the [engine runs](/debugger/engine-runs)
-  console.
+- A run continues after a crash: recorded results are served again, and a write that may have run
+  is held.
+- A policy allows or denies each call, or holds it until you decide.
+- The writes of a run can be undone, when the policy says how.
+- A fork replays the recorded calls of a run up to a step, and runs live after it.
+- The [Engine runs](/debugger/engine-runs) page shows the runs, their steps and their gates.
 
-Preview caveats:
+What to know before you use it:
 
-- **Go-only authoring**: no SDK for authoring workflows in another language yet.
-- **Workflows compile into a worker**: you run your own workflows in a Go program that
-  embeds `engine/pkg/runtime` (see [Run your own workflows](/guides/run-your-own-workflows)). There's no dynamic
-  definition loading, and `continua-engine serve` runs only the built-in demo
-  definitions.
-- **Unfrozen REST contract**: the `/v1/engine/*` endpoints need no setting or preview header, but their shapes can still change.
+- **The API can change.** The endpoints of the engine under `/v1/` are not frozen.
+- **It sees only the calls that go through it.** See [What Continua records](/guides/agents/coverage).
+- **Each local program that can reach the server can decide a held call**, also an agent. See
+  [Approve a call](/guides/agents/approvals).
+- **Undo needs a rule for each tool.** Continua never guesses how to undo a write. See
+  [Undo](/guides/agents/policy#undo).
 
-See [Engine foundation](/concepts/engine-foundation) for the full picture.
+The older engine for workflows written in Go is removed. Version 0.2.0 is the last release with it:
+see [how to stay on 0.2.0 or export your data](/concepts/engine-foundation#the-old-engine-for-go-workflows).
 
 ## Not implemented
 
@@ -75,16 +74,16 @@ OpenTelemetry SDK instead.
 ### Trace-replay execution
 
 Re-executing recorded runs against new code or model versions is planned. Not implemented.
-This is distinct from engine crash-recovery workflow replay, which is implemented. Use
+A [fork](/debugger/engine-runs#fork-a-run) of the engine is not that: it replays the recorded
+calls of one agent run. Use
 [session compare](/debugger/session-compare) for offline diffing.
 
 ## What we'd reach for next
 
 Rough ordering, subject to change as feedback comes in:
 
-1. The durable engine on SQLite, so the engine also runs without a Postgres server. Until then the engine needs `DATABASE_URL`.
-2. Graduate the durable engine from preview: multi-tenant workflow definition loading, non-Go (TypeScript/Python) workflow authoring, and a frozen `/v1/engine/*` contract.
-3. Platform trace-replay execution as a layer on top of durable engine workflows.
+1. Take the engine out of preview, with an API that no longer changes.
+2. Trace-replay execution on top of the engine.
 
 If you have a strong opinion on the order, open an issue on
 [GitHub](https://github.com/aryanVijaywargia/Continua/issues): we read every one.

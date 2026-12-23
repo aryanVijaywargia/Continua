@@ -24,8 +24,7 @@ There are two ways to connect:
 ## Run it on your machine
 
 The agent starts `continua mcp serve` and talks to it over standard input and output. The
-command opens the database for reads at each call: the SQLite file in `$CONTINUA_HOME`, or
-Postgres with `DATABASE_URL`. It never creates or migrates the database. It works while the
+command opens the SQLite file in `$CONTINUA_HOME` for reads at each call. It never creates or migrates the database. It works while the
 Continua server runs and while it does not.
 
 Replace `my-agent` with the name of your project. Without `--project`, the command reads
@@ -69,7 +68,7 @@ the `default` project.
 | `--no-payloads` | off | Never return or search the text of prompts, outputs, metadata and events |
 | `--console-url` | From `HOST` and `PORT`: `http://127.0.0.1:8080` | The address that the links in the results start with. Set it when your server uses another address or port. It takes no query and no fragment |
 
-If you set `CONTINUA_HOME` or `DATABASE_URL` for the server, set the same value in the
+If you set `CONTINUA_HOME` for the server, set the same value in the
 environment of the MCP configuration. An agent may not pass on the variables of your shell.
 
 ## Connect to a running server
@@ -134,7 +133,7 @@ console URL. In Claude Code:
 ### Engine runs
 
 An engine run is the journal of the calls of one agent or program. Two tools read it, in the
-same way as the [Engine runs](/debugger/engine-runs#engine-v2-runs) page:
+same way as the [Engine runs](/debugger/engine-runs) page:
 
 - `list_runs` returns the metadata of the runs of the project, newest first, with the number
   of steps that failed or are in doubt. It leaves out the output, the launch command and the
@@ -147,16 +146,14 @@ same way as the [Engine runs](/debugger/engine-runs#engine-v2-runs) page:
 The digest shows no arguments and no results. Each call in it has a `span_uuid`, with which
 `get_span` reads them.
 
-Know these limits:
+Know this limit:
 
 - **A call can stay running after a crash.** When the process that made a call stops, the
   call stays `running` and its time grows. It becomes `in_doubt` only when the Continua server
   starts again.
-- **Undo calls have no rows yet.** The digest shows them when a later version writes them.
 
 These tools only read the journal. They do not start the engine or create its tables. A
-project without runs gets an empty list. On Postgres there are no such runs, and both tools
-answer with the error `engine_unavailable`.
+project without runs gets an empty list.
 
 ## What the agent sees
 
@@ -232,7 +229,7 @@ one such as Ollama's `nomic-embed-text`.
 - A semantic or hybrid search ranks the best 200 matches of each list. Use filters to reach
   other ones.
 
-It works over `/v1/mcp` on the default SQLite store, from the same machine or with
+It works over `/v1/mcp`, from the same machine or with
 `CONTINUA_AUTH_TOKEN` set. `continua mcp serve` and `continua tools` search by keyword only.
 
 ## Search in payloads

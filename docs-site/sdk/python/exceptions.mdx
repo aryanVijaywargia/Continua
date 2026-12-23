@@ -30,15 +30,8 @@ ContinuaError
 ├── CallDeniedError
 │   └── GateRejectedError
 ├── ToolError
-├── ResultNotRecordedError
-├── EngineRunNotTerminalError
-├── EngineRunNotFoundError
-├── EngineRunWaitTimeoutError
-└── EngineRunContinuationDepthError
+└── ResultNotRecordedError
 ```
-
-`NonRetryableError` is raised **by you** inside an activity handler to mark a task as
-permanently failed. It does not derive from `ContinuaError`.
 
 ## Ingest / client errors
 
@@ -53,11 +46,12 @@ Raised on `401 Unauthorized` from the server. The server returns `401` only when
 same value as `token=`, or set `CONTINUA_AUTH_TOKEN` where the SDK runs.
 
 ```python
-from continua import AuthenticationError, EngineControlClient
+import continua
+from continua import AuthenticationError
 
-client = EngineControlClient(endpoint="...", token="wrong-token")
 try:
-    client.get_run(run_id)
+    with continua.run("refund", key="ticket-17"):
+        refund("order-3", 20)
 except AuthenticationError:
     log.error("The server requires a bearer token")
 ```
@@ -102,59 +96,6 @@ if result.failed:
 | `ResultNotRecordedError` | The call ran, and the journal does not have its result. | `step` |
 
 A call also raises `NetworkError` when the server does not answer. The tool did not run then.
-
-## Engine errors
-
-These are raised by `EngineControlClient` when interacting with the durable engine
-surface. The engine surface is **preview** today: see [Roadmap](/roadmap) before
-depending on it in production.
-
-### `EngineRunNotTerminalError`
-
-Raised when an operation requires the run to be in a terminal state (e.g. `get_result`)
-but the run is still running.
-
-### `EngineRunNotFoundError`
-
-Raised on `404` from engine endpoints. The run does not exist or belongs to another
-project.
-
-### `EngineRunWaitTimeoutError`
-
-Raised by `wait_for_terminal()` when the timeout elapses before the run reaches a
-terminal state. Carries `run_id` and `timeout` attributes.
-
-```python
-try:
-    result = client.wait_for_terminal(run_id, timeout=60)
-except EngineRunWaitTimeoutError as exc:
-    log.warning("Run %s still running after %ss", exc.run_id, exc.timeout)
-```
-
-### `EngineRunContinuationDepthError`
-
-Raised when a run exceeds the engine's continuation depth limit. Carries `run_id` and
-`max_continuations`.
-
-## Activity-handler errors
-
-### `NonRetryableError`
-
-**You raise this**, the SDK does not. Raise inside an `ActivityWorker` handler to mark a
-task as permanently failed without retry:
-
-```python
-from continua import NonRetryableError
-
-@worker.activity("validate_email")
-def validate_email(args: dict) -> dict:
-    if "@" not in args["email"]:
-        raise NonRetryableError("Invalid email format")
-    return {"valid": True}
-```
-
-Any other exception raised inside a handler is treated as a retryable failure per the
-engine's retry policy.
 
 ## Retry behavior
 

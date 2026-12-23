@@ -1,29 +1,17 @@
 ---
 title: "Engine runs console"
-description: "Inspect engine runs: the steps, forks and gates of engine v2 runs, and Go workflow runs with pending work and projection repair."
+description: "Inspect the runs of agents: their steps, forks and gates."
 ---
 
-The Engine runs console at `/engine/runs` is the operator surface for the durable engine.
-Use it to inspect run state, see what work is still pending, and (in operator workflows)
-repair projection state.
+The Engine runs console at `/engine/runs` shows the runs of the [engine](/concepts/engine-foundation):
+the calls of agents and programs that the server journals. Use it to see what an agent did, to
+decide on a call that waits, and to replay a run in a fork.
 
 <Warning>
-  The engine surface is in preview. The `/v1/engine/*` endpoints need no server setting.
-  Workflow execution works (Go-defined workflows, run by your own worker program; see
-  [Run your own workflows](/guides/run-your-own-workflows)), but it's preview, not production-hardened. See
-  [Engine foundation](/concepts/engine-foundation) and [Roadmap](/roadmap).
+  The engine is a preview, and its API can still change. See [Roadmap](/roadmap).
 </Warning>
 
-## Which runs the page shows
-
-A server has one engine, and the page shows the runs of that engine:
-
-| Server | Runs on the page |
-| --- | --- |
-| SQLite (the default) | [Engine v2 runs](#engine-v2-runs): the calls of agents and programs that the server journals |
-| Postgres (`DATABASE_URL`) | Go workflow runs: the [runs list](#runs-list) and the sections after it |
-
-## Engine v2 runs
+## Runs
 
 The list polls `GET /v1/runs` every 5 seconds, newest run first. The URL keeps the status
 tab (`status`), the page (`offset`, `limit`), and the selected run (`run`). Each row shows the
@@ -180,81 +168,3 @@ When the agent of a waiting call stops waiting, the gate stays and you can still
 equal call takes the gate over: the gate moves to the run of that call, and links the run that
 opened it. The step of the first call is then `superseded` or `abandoned`, and the trace of each of
 the two calls has a span for the gate.
-
-## Runs list
-
-This list and the sections after it are for Go workflow runs, on a server with Postgres.
-
-The list page polls `GET /api/traces?engine_only=true` on a 5-second interval, so newly
-created runs appear without a manual refresh.
-
-Columns:
-
-| Column | Source |
-| --- | --- |
-| Run / trace | Run id and trace name |
-| Definition | `definition_name · definition_version` from the engine projection |
-| Status | Run status (RUNNING, COMPLETED, FAILED, SUSPENDED, etc.) |
-| Pending work | Activities + inbox items waiting. Hover shows the breakdown |
-| Updated | Last projection update; falls back to trace start |
-
-You can start a new run inline from the page (dev / preview only). It calls `POST
-/v1/engine/runs` with the chosen definition + a generated request key.
-
-## Run detail
-
-Clicking a row opens the [Trace detail](/debugger/trace-detail) page, with engine-aware
-panels enabled:
-
-- **Engine badge** in the header with the definition name and version.
-- **Pending work panel**
-  ([`EnginePendingWorkPanel`](https://github.com/aryanVijaywargia/Continua/blob/main/web/src/pages/EnginePendingWorkPanel.tsx))
-  listing pending activity tasks and inbox items, with retry / lease information.
-- **Engine control bar**
-  ([`EngineControlBar`](https://github.com/aryanVijaywargia/Continua/blob/main/web/src/pages/EngineControlBar.tsx))
-  exposing signal / suspend / resume / cancel / terminate. Each action calls the
-  matching `/v1/engine/runs/{run_id}/*` endpoint.
-
-The span waterfall on the underlying trace shows the workflow's emitted spans, so engine
-runs benefit from the same failure-first navigation as any other trace.
-
-Run-history availability is bounded by `ENGINE_RETENTION_TERMINAL_RUNS`. Once retention
-deletes a terminal run's journal, the projected trace and root span remain and the
-debugger renders the run's expired-history state.
-
-## Projection repair
-
-Projection repair is a section of the Engine health page
-(`/tools/engine-health#projection-repair`); the old `/tools/engine-projections` URL
-redirects there. It is an operator tool for inspecting and repairing the projection
-state on a run. Use it when:
-
-- The runs list shows a projection-state label that is unexpected (e.g. stuck in
-  rebuilding).
-- An incident requires backfilling projections from history.
-
-The section calls `POST /v1/engine/projections/backfill`. Run a dry run first: it reports
-the eligible, skipped, and repair-requested counts and the action for each run. The
-repair then asks for confirmation before it sends the same filters with `dry_run: false`.
-
-## What's real and what isn't
-
-**Real today (preview):**
-
-- End-to-end execution of Go-defined workflows via the `continua-engine` worker runtime —
-  activities, timers, signals, child workflows, cancellation, continue-as-new, and
-  crash-recovery replay — projected into this console
-- Engine schema + store with reversible migrations
-- Run lifecycle endpoints (start, get, suspend, resume, cancel, terminate, signal)
-- Activity-task endpoints (claim, heartbeat, complete, fail)
-- Projection backfill + repair tooling
-- Engine runs console UI (this page)
-
-**Not yet:**
-
-- Non-Go workflow authoring, and dynamic loading of workflow definitions (today they
-  compile into your worker program)
-- A GA, non-preview `/v1/engine/*` control plane
-
-For the full status breakdown, see [Engine foundation](/concepts/engine-foundation) and
-[Engine project provisioning](/guides/engine-project-provisioning).
