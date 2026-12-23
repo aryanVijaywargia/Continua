@@ -5351,9 +5351,10 @@ paths:
         both. One that does not work stops no other one, and its result says why.
 
         `switch_off_skills` is `switch_off` for skills by their names, also for those that sessions
-        use, such as after a test. `add_advice` writes the `change` of a claim or of a finding at
-        the end of the instruction file of its project, and records it as applied. `bring_back`
-        undoes these two as well.
+        use, such as after a test. `switch_off_servers` is it for the MCP servers of claims that say
+        they fail often. `add_advice` writes the `change` of a claim or of a finding at the end of
+        the instruction file of its project, and records it as applied. `bring_back` undoes these
+        three as well.
 
         The ids come from `GET /api/coding/clean-up` and the lists of skills, claims and findings.
         The server looks for them again, so a request can't name a file or a text.
@@ -13366,13 +13367,13 @@ components:
       properties:
         action:
           type: string
-          enum: [switch_off, keep, bring_back, switch_off_skills, add_advice]
+          enum: [switch_off, keep, bring_back, switch_off_skills, switch_off_servers, add_advice]
         ids:
           type: array
           description: |
             Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The
-            names of skills for `switch_off_skills`, and the ids of claims or findings for
-            `add_advice`.
+            names of skills for `switch_off_skills`, the ids of claims with `switch_off` for
+            `switch_off_servers`, and the ids of claims or findings for `add_advice`.
           minItems: 1
           maxItems: 1000
           items:
@@ -13748,6 +13749,21 @@ components:
         - unused_extension
         - failing_extension
 
+    CodingServerOff:
+      type: object
+      description: |
+        How `switch_off_servers` switches off the MCP server that a claim is about. Only in the list
+        of claims, and absent when Continua can't do it, such as for a server of a plugin or of a
+        claude.ai account, or when it is not sure which server it was.
+      required: [change, all_projects]
+      properties:
+        change:
+          type: string
+          description: What Continua changes, in one or two sentences
+        all_projects:
+          type: boolean
+          description: True when the server goes from all projects, and false when only from that of the claim
+
     CodingClaim:
       type: object
       required: [id, kind, says, agent, scope, times, sessions, of_sessions, first_seen_at, last_seen_at, still_true, proof, next, can_add]
@@ -13817,6 +13833,8 @@ components:
             know the folder of the project or may not read it, for chats without a project, when
             `change` asks for a line that somebody has to write, when the file is a link to
             another place, and when it has the line already.
+        switch_off:
+          $ref: '#/components/schemas/CodingServerOff'
         finding_id:
           type: string
           description: The finding to draft from. Absent when there is none.

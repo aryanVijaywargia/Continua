@@ -40,7 +40,7 @@ const PLANNED: readonly Planned[] = [
     name: 'whiteboard',
     says: 'The MCP server `whiteboard` cannot start: its program `~/tools/whiteboard/server` is not there any more.',
     change:
-      'Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions start without it. A server with the same name in any other project is off then too.',
+      'Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too.',
   },
   {
     id: 'setup-rule-tabs',
@@ -58,7 +58,7 @@ const PLANNED: readonly Planned[] = [
     kind: 'mcp_server',
     says: unusedSays('MCP server `calendar`', 31),
     change:
-      'Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions start without it. A server with the same name in any other project is off then too.',
+      'Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too.',
   },
   skill('pdf-forms'),
   skill('brand-colors'),
@@ -96,7 +96,9 @@ const PLANNED: readonly Planned[] = [
 
 /** Starts the id of a change, which is another one than that of the item. */
 const BACK = 'change-';
-/** Starts the id of the change of a skill that went by its name. */
+/** Starts the id of the claim about a server that fails. */
+export const FAILING_SERVER = `${CLAIM_PREFIX}failing_extension-`;
+/** Starts the id of the change of what went by its name. */
 const BY_NAME = 'skill-';
 
 /** The made-up setup, with what the person switched off or keeps. */
@@ -131,10 +133,10 @@ export class SampleSetup {
         });
       }
     }
-    for (const [name, at] of this.named) {
+    for (const [name, { at, claim }] of this.named) {
       const item: CodingSetupItem = {
         id: BY_NAME + name,
-        kind: 'skill',
+        kind: claim ? 'mcp_server' : 'skill',
         agent: 'claude_code',
         name,
         says: 'Continua switched it off in ~/.claude/settings.json.',
@@ -146,11 +148,11 @@ export class SampleSetup {
     return { reading: false, items, done: done.reverse() };
   }
 
-  /** The skills that the person switched off by their names, such as after a test, and when. */
-  private readonly named = new Map<string, string>();
+  /** What the person switched off by its name, such as a skill after a test, and when. */
+  private readonly named = new Map<string, { at: string; claim?: string }>();
 
   skillsOff(): ReadonlySet<string> {
-    return new Set(this.named.keys());
+    return new Set([...this.named].flatMap(([name, { claim }]) => (claim ? [] : [name])));
   }
 
   /** Returns what became of each, and the claims that the change answers or not any more. */
@@ -159,10 +161,18 @@ export class SampleSetup {
     const results = ids.map((id) => {
       const name = id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : id;
       if (action === 'switch_off_skills') {
-        this.named.set(id, new Date().toISOString());
+        this.named.set(id, { at: new Date().toISOString() });
         return { id, name, done: true, change: BY_NAME + id };
       }
+      if (action === 'switch_off_servers') {
+        const server = id.slice(FAILING_SERVER.length);
+        this.named.set(server, { at: new Date().toISOString(), claim: id });
+        claims.push(id);
+        return { id, name: server, done: true, change: BY_NAME + server };
+      }
       if (id.startsWith(BY_NAME)) {
+        const claim = this.named.get(name)?.claim;
+        if (claim) claims.push(claim);
         this.named.delete(name);
         return { id, name, done: true };
       }

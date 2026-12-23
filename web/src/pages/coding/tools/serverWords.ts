@@ -5,6 +5,7 @@ import type {
   CodingClaim,
   CodingExtension,
   CodingSetupItem,
+  CodingSetupRequest,
 } from '../../../api/coding';
 import { fullName } from '../projectLook';
 import type { Mark } from '../simple';
@@ -17,6 +18,8 @@ export interface Server {
   claims: readonly CodingClaim[];
   /** The agents that load it and never used it. The person can switch it off for them. */
   idleFor: readonly CodingAgentId[];
+  /** What switches it off, when Continua can do that: the request, what it changes, and for which projects. */
+  off?: { change: string; request: CodingSetupRequest; where: string };
 }
 
 export const ORIGINS: ReadonlyArray<{
@@ -72,6 +75,36 @@ const isAbout = ({ kind, name }: CodingSetupItem, server: string) =>
     ? server.startsWith(`plugin_${name.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_')}_`)
     : kind === 'mcp_server' && name === server;
 
+/** What the sessions of each project and agent show about one server is a claim of its own. */
+function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[]): Server['off'] {
+  if (claims.length > 0) {
+    const known = claims.flatMap(({ agent, id, repository, switch_off }) => {
+      if (!switch_off) return [];
+      const { all_projects, change } = switch_off;
+      const project = repository ? fullName(repository) : 'its project';
+      return all_projects
+        ? { id, change, where: `all projects of ${AGENT_NAMES[agent]}` }
+        : { id, change: `In ${project}: ${change}`, where: project };
+    });
+    if (known.length === 0) return undefined;
+    return {
+      change: [...new Set(known.map(({ change }) => change))].join(' '),
+      where: [...new Set(known.map(({ where }) => where))].join(' and '),
+      request: { action: 'switch_off_servers', ids: known.map(({ id }) => id) },
+    };
+  }
+  // Several places, or a whole plugin, are a choice that Suggestions shows.
+  const [item] = idle;
+  if (idle.length !== 1 || item.kind !== 'mcp_server' || !item.change) return undefined;
+  return {
+    change: item.change,
+    where: item.repository
+      ? fullName(item.repository)
+      : `all projects of ${AGENT_NAMES[item.agent]}`,
+    request: { action: 'switch_off', ids: [item.id] },
+  };
+}
+
 /** `unused` is what the person can switch off, so this page and Suggestions name the same servers. */
 export function serversOf(
   extensions: readonly CodingExtension[],
@@ -83,20 +116,21 @@ export function serversOf(
   return extensions
     .filter(({ kind }) => kind === 'mcp_server')
     .map((row) => {
-      const idleFor = unused
-        .filter((item) => item.reason === 'unused' && isAbout(item, row.name))
-        .map(({ agent }) => agent);
-      return {
+      const idle = unused.filter((item) => item.reason === 'unused' && isAbout(item, row.name));
+      const failing = claims.filter(
+        (claim) =>
+          claim.kind === 'failing_extension' &&
+          failsNow(claim, projects) &&
+          claim.extension?.kind === 'mcp_server' &&
+          claim.extension.name === row.name
+      );
+      const server: Server = {
         row,
-        claims: claims.filter(
-          (claim) =>
-            claim.kind === 'failing_extension' &&
-            failsNow(claim, projects) &&
-            claim.extension?.kind === 'mcp_server' &&
-            claim.extension.name === row.name
-        ),
-        idleFor: [...new Set(idleFor)].sort(),
+        claims: failing,
+        idleFor: [...new Set(idle.map(({ agent }) => agent))].sort(),
       };
+      const off = isOwn(server) ? offOf(failing, idle) : undefined;
+      return off ? { ...server, off } : server;
     })
     .sort((a, b) => b.row.uses - a.row.uses || a.row.name.localeCompare(b.row.name));
 }

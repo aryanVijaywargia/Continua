@@ -539,8 +539,12 @@ func howOff(item *agentsetup.Item, off *agentsetup.Edit) string {
 	if item.Kind == agentlog.Skill {
 		what = "files of the skill stay"
 	}
-	says := fmt.Sprintf("Continua switches it off in %s. The %s, and new sessions start without it.", file, what)
-	if item.Agent == agentlog.ClaudeCode && item.Kind == agentlog.MCPServer && item.Project == "" {
+	where, isForAll := "", item.Kind == agentlog.MCPServer && item.Project == ""
+	if isForAll {
+		where = " in all your projects"
+	}
+	says := fmt.Sprintf("Continua switches it off in %s. The %s, and new sessions%s start without it.", file, what, where)
+	if isForAll && item.Agent == agentlog.ClaudeCode {
 		says += " A server with the same name in any other project is off then too."
 	}
 	if isForOne(item, off) {
@@ -598,9 +602,11 @@ const (
 	SwitchOff SetupAction = "switch_off"
 	Keep      SetupAction = "keep"
 	BringBack SetupAction = "bring_back"
-	// SwitchOffSkills has the names of skills, and AddAdvice the ids of claims or findings.
-	SwitchOffSkills SetupAction = "switch_off_skills"
-	AddAdvice       SetupAction = "add_advice"
+	// SwitchOffSkills has the names of skills, SwitchOffServers the ids of claims, and AddAdvice those of claims or
+	// findings.
+	SwitchOffSkills  SetupAction = "switch_off_skills"
+	SwitchOffServers SetupAction = "switch_off_servers"
+	AddAdvice        SetupAction = "add_advice"
 )
 
 // SetupResult is what became of one item. Problem is "" when it is done, and Change is then the id to
@@ -620,6 +626,8 @@ func ChangeSetup(ctx context.Context, db *coding.DB, scope *SetupScope, action S
 		return bringBack(ctx, db, once)
 	case SwitchOffSkills:
 		return switchOffSkills(ctx, db, scope, once)
+	case SwitchOffServers:
+		return switchOffServers(ctx, db, scope, once)
 	case AddAdvice:
 		return addAdvice(ctx, db, scope, once)
 	}

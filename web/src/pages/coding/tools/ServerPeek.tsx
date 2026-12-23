@@ -9,6 +9,7 @@ import { CopyForAgent } from '../simple';
 import { barsOfUsers, slotsOf, usesIn } from '../skills/uses';
 import { ageText, PATHS, plural, serverName } from '../words';
 import { Failures } from './Failures';
+import { ServerOff } from './ServerOff';
 import {
   failsText,
   idleText,
@@ -32,7 +33,7 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
     title.current?.focus({ preventScroll: true });
   }, [isBeside]);
   const modelColor = useModelColor();
-  const { claims, idleFor, row } = server;
+  const { claims, idleFor, off, row } = server;
   const fails = claims.length > 0;
   const {
     last_used_at,
@@ -73,18 +74,24 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
         </p>
       </div>
       {fails ? (
-        <div className="mt-3.5">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2">
           <CopyForAgent
             main
             label={isOwn(server) ? 'Copy repair prompt' : 'Copy prompt'}
             text={repairPrompt(server)}
           />
+          <ServerOff server={server} />
+        </div>
+      ) : off ? (
+        <div className="mt-3.5 flex flex-wrap items-center gap-2">
+          <ServerOff main server={server} />
         </div>
       ) : idleFor.length > 0 ? (
         <Link to={PATHS.switchOff} className={`mt-3.5 ${SECOND_ACTION}`}>
           See what you can switch off
         </Link>
       ) : null}
+      {off ? <p className="m-0 mt-2.5 max-w-[70ch] text-xs text-fg-3">{off.change}</p> : null}
 
       {uses > 0 ? (
         <section aria-label="Calls over time" className="mt-5">

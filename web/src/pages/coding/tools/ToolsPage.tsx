@@ -23,6 +23,7 @@ import { BuiltInTools } from './BuiltInTools';
 import { FailingCommands } from './FailingCommands';
 import { Failures } from './Failures';
 import { ServerCharts } from './ServerCharts';
+import { ServerOff } from './ServerOff';
 import { ServerPeek } from './ServerPeek';
 import {
   faultsIn,
@@ -199,13 +200,23 @@ export function ToolsPage() {
                   key={server.row.name}
                   mark="repair"
                   title={<ServerLink server={server} isPicked={server === picked} />}
-                  why={<Failures server={server} />}
+                  why={
+                    <>
+                      <Failures server={server} />
+                      {server.off ? (
+                        <span className="mt-1 block text-xs text-fg-3">{`“Switch it off” is for ${server.off.where}.`}</span>
+                      ) : null}
+                    </>
+                  }
                   action={
-                    <CopyForAgent
-                      label={isOwn(server) ? 'Copy repair prompt' : 'Copy prompt'}
-                      text={repairPrompt(server)}
-                      what={serverName(server.row.name)}
-                    />
+                    <div className="flex flex-wrap gap-2">
+                      <CopyForAgent
+                        label={isOwn(server) ? 'Copy repair prompt' : 'Copy prompt'}
+                        text={repairPrompt(server)}
+                        what={serverName(server.row.name)}
+                      />
+                      <ServerOff isNamed server={server} />
+                    </div>
                   }
                 />
               ))}
@@ -222,9 +233,13 @@ export function ToolsPage() {
                   }
                   why={`${idleText(group[0], group.length === 1 ? 'it' : 'them')}. Your agent loads ${group.length === 1 ? 'it' : 'them'} all the same.`}
                   action={
-                    <Link to={PATHS.switchOff} className={SECOND_ACTION}>
-                      Choose which to switch off
-                    </Link>
+                    group.length === 1 && group[0].off ? (
+                      <ServerOff isNamed server={group[0]} />
+                    ) : (
+                      <Link to={PATHS.switchOff} className={SECOND_ACTION}>
+                        Choose which to switch off
+                      </Link>
+                    )
                   }
                 />
               ))}

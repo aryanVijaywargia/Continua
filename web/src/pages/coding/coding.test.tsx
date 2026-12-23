@@ -3514,28 +3514,67 @@ describe('the other pages', () => {
       claims: [
         {
           ...claim,
-          kind: 'failing_extension',
-          still_true: 'yes',
+          kind: 'failing_extension' as const,
+          still_true: 'yes' as const,
           says: '4 of 9 calls failed.',
-          extension: { kind: 'mcp_server', name: 'tracker' },
+          switch_off: { change: 'Continua switches it off in a file.', all_projects: false },
+          extension: { kind: 'mcp_server' as const, name: 'tracker' },
           proof: [{ session_id: 'one', at: '2026-12-01T10:00:00Z' }],
         },
-      ],
+      ].flatMap((one) => [
+        one,
+        {
+          ...one,
+          id: 'other',
+          agent: 'codex' as const,
+          switch_off: { change: 'And in another one.', all_projects: true },
+        },
+      ]),
       total: 1,
       outdated: false,
     });
-    open(`${PATHS.tools}?server=tracker`, api);
+    const change = vi
+      .spyOn(api, 'changeSetup')
+      .mockResolvedValue({ results: [{ id: claim.id, done: true, change: 'change-1' }] });
+    const { user } = open(`${PATHS.tools}?server=tracker`, api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
-    expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
+    expect((await within(server).findAllByText(/4 of 9 calls failed/))[0]).toBeInTheDocument();
     expect(server).toHaveTextContent(`In ${claim.repository!.name}, with Claude Code: 4 of 9`);
-    expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
+    expect(within(server).getAllByRole('link', { name: 'Show the proof' })[0]).toHaveAttribute(
       'href',
       sessionPath('one')
     );
     expect(
       screen.getByText(/^1 server fails often, and you could switch off 2/)
     ).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent('tracker');
+    const todo = screen.getByRole('region', { name: 'What you can do' });
+    expect(todo).toHaveTextContent('tracker');
+    expect(within(todo).getByRole('button', { name: /^Switch it off ?: tracker/ })).toBeVisible();
+    expect(server).toHaveTextContent(
+      `In ${claim.repository!.name}: Continua switches it off in a file. And in another one.`
+    );
+    await user.click(within(server).getByRole('button', { name: 'Switch it off' }));
+    expect(change).toHaveBeenLastCalledWith({
+      action: 'switch_off_servers',
+      ids: [claim.id, 'other'],
+    });
+    expect(
+      await screen.findByText(/^tracker is switched off in .* and all projects of Codex\./)
+    ).toBeVisible();
+  });
+
+  it('switches off a server that nobody used, and brings it back', async () => {
+    const { user } = open(`${PATHS.tools}?server=calendar`);
+    const server = await screen.findByRole('region', { name: 'The server calendar' });
+    await user.click(await within(server).findByRole('button', { name: 'Switch it off' }));
+    expect(
+      await screen.findByText(/^calendar is switched off in all projects of Claude Code\./)
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(within(server).queryByRole('button', { name: 'Switch it off' })).toBeNull()
+    );
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await within(server).findByRole('button', { name: 'Switch it off' })).toBeVisible();
   });
 
   it('has the command for each agent, and says that Continua does not ask again', async () => {
