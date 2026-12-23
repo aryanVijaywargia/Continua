@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import functools
+import json
 import re
 from typing import Any, TypeVar
 
-from ._run import Call, Execute, Failed, Recorded, current_pass, text_of
+from ._run import Call, Execute, Failed, Recorded, check_json, current_pass, text_of
 from .exceptions import ResultNotRecordedError
 
 T = TypeVar("T")
 
-# The codes of the errors that the MCP client makes itself when no answer came: the connection
-# closed, or the time was over (408 before mcp 2). A server can use them too.
-_NO_ANSWER = (-32000, -32001, 408)
-# What mcp 1 says when the server does not know the session any more.
-_SESSION_ENDED = 32600
+# The codes of the errors that the MCP client makes itself when no answer came, or none that it can
+# read: the connection closed, the time was over (408 in mcp 1), an HTTP status such as 504, a body
+# that is no JSON, or none at all. A server can use them too. Then a user decides without need,
+# which is better than a write that runs twice.
+_NO_ANSWER = (-32000, -32001, 408, -32603, -32700, -32600, 32600)
+# What the client or the server says after an HTTP 404: the server does not know the session or
+# the address, so it did not run the call.
+_NOT_FOUND = ("Session terminated", "Session not found", "Not Found")
 _WITHOUT = "To call it without the journal, use the client from before wrap."
 # How `continua mcp wrap` records a JSON-RPC error too.
 _RPC_ERROR = re.compile(r"(.*) \(JSON-RPC error (-?\d+)\)", re.DOTALL)
+# What the server puts before the error of an equal call that the program gave up.
+_REPEATED = "This call did not run. This is the recorded error of an earlier equal call: "
 
 
 def wrap(session: T, server: str | None = None) -> T:
@@ -82,6 +88,13 @@ def _client_type(base: type[Any], server: str | None) -> type[Any]:
 @functools.cache
 def _session_type(base: type[Any], server: str | None) -> type[Any]:
     class JournaledSession(_Journaled, base):  # type: ignore[misc]
+        if hasattr(base, "experimental"):  # mcp 1
+
+            @property
+            def experimental(self) -> Any:
+                # The one of the base is in the shared state, and belongs to one of the two clients.
+                return type(super().experimental)(self)
+
         # call_tool ends here. It checks the result against the schema of the tool after this, so
         # the journal has a result that does not fit.
         async def send_request(
@@ -96,7 +109,9 @@ def _session_type(base: type[Any], server: str | None) -> type[Any]:
             run = current_pass(tool, _WITHOUT)
             if run is None:
                 return await send(request, result_type, *args, **kwargs)
-            call = run.start_mcp(server or _name_of(self), tool, sent.get("arguments") or {})
+            arguments = sent.get("arguments") or {}
+            check_json(arguments, f"the arguments of {tool!r}")
+            call = run.start_mcp(server or _name_of(self), tool, arguments)
             with call:
                 answer = await run.journal.adrive(call.begin())
                 if isinstance(answer, Recorded):
@@ -140,9 +155,20 @@ def _edit(request: Any, answer: Execute) -> Any:
 
 
 def _validate(result_type: Any, value: Any) -> Any:
-    if hasattr(result_type, "model_validate"):
-        return result_type.model_validate(value)
-    return result_type.validate_python(value, by_name=False)  # a TypeAdapter
+    import pydantic
+
+    validate = getattr(result_type, "model_validate", None)
+    if validate is None:
+        validate = functools.partial(result_type.validate_python, by_name=False)  # a TypeAdapter
+    try:
+        return validate(value)
+    except pydantic.ValidationError:
+        # A user supplied this result at a gate, as a plain value.
+        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        result: dict[str, Any] = {"content": [{"type": "text", "text": text}]}
+        if isinstance(value, dict):
+            result["structuredContent"] = value
+        return validate(result)
 
 
 def _record(call: Call, error: Exception) -> None:
@@ -150,25 +176,25 @@ def _record(call: Call, error: Exception) -> None:
     import anyio
 
     code = getattr(getattr(error, "error", None), "code", None)
+    text = text_of(error)
     if (
         # The connection closed before the client could write the request to it.
         isinstance(error, anyio.ClosedResourceError | anyio.BrokenResourceError)
-        # The server refused the session and not the call.
-        or code == _SESSION_ENDED
         or type(error).__name__ == "SessionNotFoundError"
+        or text in _NOT_FOUND
     ):
         call.not_sent(error)
     elif code is None or code in _NO_ANSWER:
-        call.lost_answer(f"The answer is lost: {type(error).__name__}: {text_of(error)}", error)
+        call.lost_answer(f"The answer is lost: {type(error).__name__}: {text}", error)
     else:
-        call.refused(f"{text_of(error)} (JSON-RPC error {code})", error)
+        call.refused(f"{text} (JSON-RPC error {code})", error)
 
 
 def _error(call: Call, reason: str) -> Exception:
     """Return the error of the MCP client again that the call ended with."""
     import mcp
 
-    found = _RPC_ERROR.fullmatch(reason)
+    found = _RPC_ERROR.fullmatch(reason.removeprefix(_REPEATED))
     if found is None:
         return ResultNotRecordedError(call.step, reason)
     message, code = found[1], int(found[2])

@@ -4,12 +4,15 @@ tests/test_mcp_e2e.py has the tests with real servers.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any
 
 import anyio
 import mcp
 import pytest
 from mcp import types
+from mcp.client.streamable_http import streamable_http_client
 
 import continua
 from tests.test_run import FakeJournal, journal
@@ -66,7 +69,7 @@ async def test_the_begin_of_a_call(journal: FakeJournal) -> None:
     assert journal.steps[0]["result"]["content"] == [{"type": "text", "text": "done"}]
 
 
-@pytest.mark.parametrize("code", [408, -32000, -32001])
+@pytest.mark.parametrize("code", [408, -32000, -32001, -32600, -32603, -32700])
 async def test_an_error_without_an_answer_leaves_the_call_in_doubt(
     journal: FakeJournal, code: int
 ) -> None:
@@ -91,7 +94,13 @@ async def test_an_error_of_the_server_is_recorded(journal: FakeJournal) -> None:
 
 
 @pytest.mark.parametrize(
-    "error", [anyio.ClosedResourceError(), rpc_error(32600, "Session terminated")]
+    "error",
+    [
+        anyio.ClosedResourceError(),
+        rpc_error(32600, "Session terminated"),
+        rpc_error(-32600, "Session not found"),
+        rpc_error(-32601, "Not Found"),
+    ],
 )
 async def test_a_call_that_did_not_reach_the_server_runs_later(
     journal: FakeJournal, error: Exception
@@ -129,3 +138,124 @@ async def test_a_server_without_a_name(journal: FakeJournal) -> None:
         with pytest.raises(ValueError, match="server="):
             await call(continua.mcp.wrap(session))
     assert journal.steps == []
+
+
+class HTTPServer:
+    """An MCP server that takes the initialize, and answers a tools/call with ``status`` and
+    ``body``.
+    """
+
+    def __init__(self, status: int, kind: str, body: str) -> None:
+        self.answer = (status, kind, body)
+        self.calls = 0
+
+    def __call__(self, request: Any) -> Any:
+        library = __import__(type(request).__module__.partition(".")[0])  # httpx, or httpx2
+        if request.method != "POST":
+            return library.Response(405)
+        message = json.loads(request.content)
+        if message["method"] == "initialize":
+            result = {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "serverInfo": {"name": "notes", "version": "1"},
+            }
+            body = {"jsonrpc": "2.0", "id": message["id"], "result": result}
+            return library.Response(200, json=body, headers={"mcp-session-id": "s"})
+        if message["method"] != "tools/call":
+            return library.Response(202)
+        self.calls += 1
+        status, kind, text = self.answer
+        return library.Response(status, content=text, headers={"content-type": kind})
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "body", "end"),
+    [
+        (504, "text/html", "timeout", "in_doubt"),
+        (500, "application/json", "{}", "in_doubt"),
+        (404, "text/plain", "no session", "abandoned"),
+        (200, "application/json", "{", "in_doubt"),
+        (200, "text/html", "<p>Hello</p>", "in_doubt"),
+        (202, "text/plain", "", "in_doubt"),
+    ],
+)
+async def test_an_http_answer_that_is_no_answer(
+    journal: FakeJournal, status: int, kind: str, body: str, end: str
+) -> None:
+    module: Any = __import__(streamable_http_client.__module__, fromlist=["httpx"])
+    library = getattr(module, "httpx2", None) or module.httpx
+    server = HTTPServer(status, kind, body)
+
+    async def program() -> None:
+        async with (
+            library.AsyncClient(transport=library.MockTransport(server)) as http,
+            streamable_http_client("http://notes.test/mcp", http_client=http) as streams,
+            mcp.ClientSession(streams[0], streams[1]) as session,
+        ):
+            await session.initialize()
+            tools = continua.mcp.wrap(session, server="notes")
+            async with continua.run("agent", key="k"):
+                # Some versions of mcp do not see a bad answer, and wait on.
+                await asyncio.wait_for(tools.call_tool("write", {"n": 1}), 1)
+
+    with pytest.raises(BaseException):  # noqa: B017 - an ExceptionGroup in some versions of mcp
+        await program()
+    assert server.calls == 1
+    [step] = journal.steps
+    if step["status"] == "running":  # mcp 1 cancels the program, and the server sees that it left
+        step["status"] = "in_doubt"
+    assert step["status"] == end
+
+
+async def test_arguments_that_are_not_json_do_not_harm_the_next_call(journal: FakeJournal) -> None:
+    tools = continua.mcp.wrap(Session(result("done")), server="notes")
+    async with continua.run("agent", key="k"):
+        with pytest.raises((TypeError, ValueError)):
+            await call(tools, text="\ud83d")
+        assert await call(tools, text="ok") == result("done")
+    assert len(journal.steps) == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "text"), [("sent", "sent"), ({"ok": True}, '{"ok": true}'), (3, "3")]
+)
+async def test_a_plain_value_that_a_user_supplied(
+    journal: FakeJournal, value: Any, text: str
+) -> None:
+    tools = continua.mcp.wrap(Session(result("done")), server="notes")
+    async with continua.run("agent", key="k"):
+        await call(tools)
+    journal.steps[0]["result"] = value
+    journal.status = "open"
+    async with continua.run("agent", key="k"):
+        got = await call(tools)
+    assert got.content == result(text).content
+
+
+async def test_equal_numbers_are_equal_calls(journal: FakeJournal) -> None:
+    waits = asyncio.Event()
+
+    class Slow(Session):
+        async def send_request(self, *args: Any, **kwargs: Any) -> Any:
+            await waits.wait()
+            return await super().send_request(*args, **kwargs)
+
+    tools = continua.mcp.wrap(Slow(result("done")), server="notes")
+    async with continua.run("agent", key="k"):
+        first = asyncio.create_task(call(tools, n=1))
+        await asyncio.sleep(0.1)
+        with pytest.raises(continua.StepNameError):
+            await call(tools, n=1.0)
+        waits.set()
+        await first
+
+
+@pytest.mark.skipif(not hasattr(mcp.ClientSession, "experimental"), reason="only in mcp 1")
+async def test_the_tasks_of_mcp_1_are_recorded(journal: FakeJournal) -> None:
+    session = Session(result("done"))
+    session.__dict__["_experimental_features"] = None
+    before = session.experimental
+    tools = continua.mcp.wrap(session, server="notes")
+    assert tools.experimental._session is tools
+    assert session.experimental is before

@@ -153,7 +153,11 @@ server tells its own name.
 - Every MCP tool counts as a write. A call that broke off, or whose answer is lost, waits for your
   decision, and a tool with `effect="read"` cannot call an MCP tool.
 - An error that the server answers is the result of the call. A later pass gets the same error, and
-  the call is not sent again.
+  the call is not sent again. The JSON-RPC codes -32600, -32603 and -32700 are an exception: the
+  client uses them too when it got no answer that it can read, such as an HTTP 504, so the call
+  waits for your decision.
+- When you supply a result at a gate, give it the form of an MCP result, such as
+  `{"content": [{"type": "text", "text": "done"}]}`. The program gets any other value as text.
 - Two equal calls at the same time have no fixed order. The second one raises `StepNameError`.
 - The rest of the client works as before. The session that you passed in stays usable, and Continua
   does not record its calls.

@@ -592,7 +592,7 @@ class Pass:
         so it does not matter which of them gets which result. A nested call has a step name all
         the same, for the reason that ``start`` gives.
         """
-        outer, step = self._level(f"{server}/{tool}:{hash_of(arguments)[:16]}", "write")
+        outer, step = self._level(f"{server}/{tool}:{hash_of(_canonical(arguments))[:16]}", "write")
         self._check_open(step)
         with self._lock:
             if step in self._running:
@@ -696,6 +696,17 @@ class Pass:
 
 def hash_of(arguments: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
+
+
+def _canonical(value: Any) -> Any:
+    """Write 1.0 as 1, as the server does before it hashes the arguments."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _canonical(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    return value
 
 
 def _not_received(path: str, client_call_id: str) -> tuple[str, dict[str, Any]]:
