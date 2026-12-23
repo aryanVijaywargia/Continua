@@ -92,12 +92,16 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 }
 
 // cleanUp is CleanUp with another way to read the setup.
-func cleanUp(ctx context.Context, db *coding.DB, scope *SetupScope, read func(*agentsetup.Places, []string) *agentsetup.Setup) (*cleaner, error) {
+func cleanUp(ctx context.Context, db *coding.DB, scope *SetupScope, read func(places *agentsetup.Places, projects []string, others ...string) *agentsetup.Setup) (*cleaner, error) {
 	changes, err := db.SetupChanges(ctx)
 	if err != nil {
 		return nil, err
 	}
-	c, err := newCleaner(ctx, db, scope, read)
+	known, err := db.SetupProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := newCleaner(ctx, db, scope, known, read)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +143,8 @@ type cleaner struct {
 	may      *coding.Permission
 }
 
-func newCleaner(ctx context.Context, db *coding.DB, scope *SetupScope, read func(*agentsetup.Places, []string) *agentsetup.Setup) (*cleaner, error) {
+// newCleaner reads the setup. known are the projects whose hooks and subagents can use something of it.
+func newCleaner(ctx context.Context, db *coding.DB, scope *SetupScope, known []coding.Repository, read func(places *agentsetup.Places, projects []string, others ...string) *agentsetup.Setup) (*cleaner, error) {
 	may, err := db.Permission(ctx)
 	if err != nil {
 		return nil, err
@@ -152,7 +157,11 @@ func newCleaner(ctx context.Context, db *coding.DB, scope *SetupScope, read func
 		c.projects[project.Path] = project
 		c.ids = append(c.ids, project.ID)
 	}
-	c.setup = read(scope.Places, folders)
+	others := make([]string, len(known))
+	for i := range known {
+		others[i] = known[i].Path
+	}
+	c.setup = read(scope.Places, folders, others...)
 	return c, nil
 }
 
@@ -182,13 +191,13 @@ func unusedThatCanGo(ctx context.Context, db *coding.DB, setup *SetupScope, filt
 	if setup == nil || setup.Places == nil || setup.Reading || len(unused) == 0 {
 		return nil, nil
 	}
+	known, err := db.SetupProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
 	scope := *setup
 	if scope.Projects == nil {
-		projects, err := db.SetupProjects(ctx)
-		if err != nil {
-			return nil, err
-		}
-		scope.Projects = slices.DeleteFunc(projects, func(p coding.Repository) bool {
+		scope.Projects = slices.DeleteFunc(slices.Clone(known), func(p coding.Repository) bool {
 			return len(filter.Projects) > 0 && !slices.Contains(filter.Projects, p.ID) ||
 				!slices.ContainsFunc(unused, func(h coding.Habit) bool { return h.SeenIn(p.ID) })
 		})
@@ -197,7 +206,7 @@ func unusedThatCanGo(ctx context.Context, db *coding.DB, setup *SetupScope, filt
 	if err != nil {
 		return nil, err
 	}
-	c, err := newCleaner(ctx, db, &scope, agentsetup.ReadItems)
+	c, err := newCleaner(ctx, db, &scope, known, agentsetup.ReadItems)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +280,7 @@ func (c *cleaner) unused(habit *coding.Habit, projects []coding.Repository) {
 			continue
 		}
 		found = true
-		if item.IsOff || item.Project != "" && !c.may.Covers(item.Agent, c.projects[item.Project].ID) {
+		if item.IsOff || c.setup.LoadsUnseen(item) || item.Project != "" && !c.may.Covers(item.Agent, c.projects[item.Project].ID) {
 			continue
 		}
 		more := ""

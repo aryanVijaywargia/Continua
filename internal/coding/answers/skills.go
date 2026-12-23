@@ -102,7 +102,7 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 	if err != nil {
 		return nil, err
 	}
-	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}}
+	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}, loadsUnseen: setup.setup.LoadsUnseen}
 	files := map[skillOf][]*agentsetup.Item{}
 	for i := range setup.setup.Items {
 		item := &setup.setup.Items[i]
@@ -153,6 +153,8 @@ type adviser struct {
 	// projects has them by their folder.
 	projects map[string]coding.Repository
 	byName   map[string]*SkillAdvice
+	// loadsUnseen is LoadsUnseen of the setup.
+	loadsUnseen func(*agentsetup.Item) bool
 }
 
 // placeOf returns the words for a project, and what its paths start with. With only one project
@@ -253,6 +255,8 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		add(SkillInUse, fmt.Sprintf("It was opened in %d of %s. That can be right for a skill that few tasks need.", seen.Opened, sessions(seen.Listed)), "")
 	case seen.Listed < enoughSessions:
 		add(SkillTooEarly, fmt.Sprintf("Nobody opened it yet, but only %s had it. That is too few to say something.", sessions(seen.Listed)), "")
+	case slices.ContainsFunc(files, a.loadsUnseen):
+		add(SkillNotOpened, fmt.Sprintf("Nobody opened it in %s, but a hook, a subagent or your instructions can load it, and no session shows that.", sessions(seen.Listed)), "")
 	default:
 		add(SkillNotOpened, fmt.Sprintf("Nobody opened it in %s since %s. Agents can overlook a skill, so that does not make it a bad one.", sessions(seen.Listed), day(seen.FirstListed)), "")
 	}

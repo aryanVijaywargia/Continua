@@ -190,6 +190,28 @@ func TestCleanUp(t *testing.T) {
 	assert.Len(t, look().Items, len(first.Items))
 }
 
+// A hook can put the text of a skill into a session, and then no history shows a use of it.
+func TestCleanUp_SkillOfAHook(t *testing.T) {
+	db, facts := openAllowed(t, true)
+	s := newMadeUpSetup(t)
+	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, facts.Folder)}
+	hasSkill := func() bool {
+		c, err := CleanUp(context.Background(), db, scope)
+		require.NoError(t, err)
+		has := slices.ContainsFunc(c.Items, func(item SetupItem) bool { return item.Name == "pdf-forms" })
+		claims, err := Claims(context.Background(), db, scope, &coding.Filter{}, string(coding.HabitUnused))
+		require.NoError(t, err)
+		assert.Equal(t, has, slices.ContainsFunc(claims, func(c Claim) bool { return c.Extension.Name == "pdf-forms" }))
+		return has
+	}
+	require.True(t, hasSkill())
+	s.write(t, "harbor/.claude/settings.json", `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node $CLAUDE_PROJECT_DIR/.claude/hooks/prompt.js"}]}]}}`)
+	s.write(t, "harbor/.claude/hooks/prompt.js", "const rules = require('../skills/skill-rules.json')\n")
+	require.True(t, hasSkill())
+	s.write(t, "harbor/.claude/skills/skill-rules.json", `{"pdf-forms": {"words": ["form"]}}`)
+	assert.False(t, hasSkill())
+}
+
 // Something that the user switched on again themselves is no switched-off thing any more, and one
 // that Continua cannot change says why.
 func TestCleanUp_ChangedSince(t *testing.T) {

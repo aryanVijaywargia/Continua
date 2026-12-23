@@ -159,6 +159,13 @@ func TestSkills(t *testing.T) {
 	assert.NotContains(t, skillsNamed(look(&coding.Filter{})), "rare")
 	assert.Empty(t, look(&coding.Filter{Agents: []agentlog.Agent{agentlog.Codex}}).Skills)
 
+	// No session shows what a hook loads.
+	require.Equal(t, SkillTryWithout, byName["lost-too"].Group)
+	s.write(t, "harbor/.claude/settings.json", `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "cat .claude/skills/lost-too/SKILL.md"}]}]}}`)
+	loaded := skillsNamed(look(&coding.Filter{}))["lost-too"]
+	assert.Equal(t, SkillFine, loaded.Group)
+	assert.Equal(t, "Nobody opened it in 30 sessions, but a hook, a subagent or your instructions can load it, and no session shows that.", loaded.Facts[0].Says)
+
 	// While Continua still reads, it calls nothing unused.
 	scope.Reading = true
 	for _, skill := range look(&coding.Filter{}).Skills {

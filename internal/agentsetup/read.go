@@ -25,6 +25,8 @@ import (
 
 // Places is where the agents keep the setup of the user. An agent without a folder has none.
 type Places struct {
+	// Home is the folder of the user, or "" when it is the one with ClaudeFolder.
+	Home string
 	// ClaudeFolder is ~/.claude, and ClaudeState the file ~/.claude.json with the MCP servers.
 	ClaudeFolder, ClaudeState string
 	// ClaudeManaged has the settings of the organization, which win against all others.
@@ -40,6 +42,7 @@ func DefaultPlaces() (Places, error) {
 		return Places{}, fmt.Errorf("find the setup of the agents: %w", err)
 	}
 	places := Places{
+		Home:         home,
 		ClaudeFolder: filepath.Join(home, ".claude"), ClaudeState: filepath.Join(home, ".claude.json"),
 		CodexFolder:  cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex")),
 		SharedSkills: filepath.Join(home, ".agents", "skills"),
@@ -121,12 +124,14 @@ type Setup struct {
 
 	// offSomewhere has the names of the servers that Claude Code does not load in some project.
 	offSomewhere map[string]bool
+	loaders      []loaders
 }
 
 // Read looks at the setup of the user and of these projects. A file that is not there or that
-// cannot be read has nothing in it. The setup is never stored.
-func Read(places *Places, projects []string) *Setup {
-	return read(places, projects, func(r *reader) {
+// cannot be read has nothing in it. The setup is never stored. Others are more projects: only what their
+// hooks and subagents load is read, because something of the user can be in use there.
+func Read(places *Places, projects []string, others ...string) *Setup {
+	return read(places, projects, others, func(r *reader) {
 		for _, project := range projects {
 			r.projectRules(project)
 		}
@@ -134,21 +139,28 @@ func Read(places *Places, projects []string) *Setup {
 }
 
 // ReadSkills is Read without the rules, and with what is wrong in the text of each skill.
-func ReadSkills(places *Places, projects []string) *Setup {
-	return read(places, projects, (*reader).checkSkills)
+func ReadSkills(places *Places, projects []string, others ...string) *Setup {
+	return read(places, projects, others, (*reader).checkSkills)
 }
 
 // ReadItems is Read without the rules. It does not ask Git, so it is fast.
-func ReadItems(places *Places, projects []string) *Setup {
-	return read(places, projects, func(*reader) {})
+func ReadItems(places *Places, projects []string, others ...string) *Setup {
+	return read(places, projects, others, func(*reader) {})
 }
 
-func read(places *Places, projects []string, more func(*reader)) *Setup {
+func read(places *Places, projects, others []string, more func(*reader)) *Setup {
 	ctx, cancel := context.WithTimeout(context.Background(), gitFor)
 	defer cancel()
 	r := reader{places: places, ctx: ctx, Setup: Setup{offSomewhere: map[string]bool{}}}
 	if places.ClaudeFolder != "" {
 		r.claude(projects)
+		all := slices.Concat(projects, others)
+		slices.Sort(all)
+		r.readLoaders(slices.Compact(all))
+		for i := range r.Plugins {
+			plugin := &r.Plugins[i]
+			plugin.WorksUnseen = plugin.WorksUnseen || slices.ContainsFunc(r.loaders, func(l loaders) bool { return l.loadsPart(plugin) })
+		}
 	}
 	if places.CodexFolder != "" {
 		r.codex(projects)
