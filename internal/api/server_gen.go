@@ -1024,6 +1024,12 @@ const (
 	UndoStateQueued       UndoState = "queued"
 )
 
+// Defines values for ListCodingSessionsParamsExtensionKind.
+const (
+	McpServer ListCodingSessionsParamsExtensionKind = "mcp_server"
+	Skill     ListCodingSessionsParamsExtensionKind = "skill"
+)
+
 // Defines values for ListCodingSessionsParamsSort.
 const (
 	ListCodingSessionsParamsSortEstimatedCost ListCodingSessionsParamsSort = "estimated_cost"
@@ -2377,7 +2383,9 @@ type CodingEffects struct {
 
 // CodingExtension defines model for CodingExtension.
 type CodingExtension struct {
-	Kind CodingExtensionKind `json:"kind"`
+	// Failed How many of the calls the history marks as an error
+	Failed int                 `json:"failed"`
+	Kind   CodingExtensionKind `json:"kind"`
 
 	// LastUsedAt Absent when no use was seen
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
@@ -2393,6 +2401,10 @@ type CodingExtension struct {
 
 	// Uses How many calls
 	Uses int `json:"uses"`
+
+	// UsesOverTime A row for each quarter of an hour with a use, the first one first. They add up to `uses`. A
+	// skill that a history only says to be in use counts at its last time.
+	UsesOverTime []CodingUsesAt `json:"uses_over_time"`
 }
 
 // CodingExtensionKind defines model for CodingExtension.Kind.
@@ -2478,6 +2490,25 @@ type CodingFactShown string
 // that a hook stopped. `subagent_output`: subagents wrote over half of the output tokens.
 // `compacted`: the agent shortened its context.
 type CodingFactKind string
+
+// CodingFailingCommand defines model for CodingFailingCommand.
+type CodingFailingCommand struct {
+	// Failed How many runs failed. A test, build, lint or type check failed when its output or its mark
+	// shows it, also when a pipe hid the failure, and not when another command of the line failed.
+	// Another command failed when the line has an error mark, and counts for its main command. A
+	// search that found nothing and a comparison that found a difference did not fail.
+	Failed       int       `json:"failed"`
+	LastFailedAt time.Time `json:"last_failed_at"`
+
+	// Name The program with its subcommand, or the tool of a test, build, lint or type check
+	Name string `json:"name"`
+
+	// Proof The last failed run
+	Proof CodingProof `json:"proof"`
+
+	// Runs How often it ran to an end. A call that somebody or something refused or stopped is no run.
+	Runs int `json:"runs"`
+}
 
 // CodingFinding Something that came back in the same repository with the same agent. The object with the
 // name of the `kind` has its numbers, and the other three are missing. When the user has
@@ -3601,6 +3632,30 @@ type CodingTokens struct {
 	Output int64 `json:"output"`
 }
 
+// CodingTool defines model for CodingTool.
+type CodingTool struct {
+	Agents []CodingAgentId `json:"agents"`
+	Calls  int             `json:"calls"`
+
+	// Failed How many of the calls the history marks as an error
+	Failed int `json:"failed"`
+
+	// MedianDurationMs How long a call took that came to an end. Absent when none did.
+	MedianDurationMs *int64 `json:"median_duration_ms,omitempty"`
+	Name             string `json:"name"`
+}
+
+// CodingToolList defines model for CodingToolList.
+type CodingToolList struct {
+	// BuiltIn The tools that are no MCP server and no skill, the most called first. An agent that reads the
+	// file of a skill calls such a tool too, so that call counts here and for the skill.
+	BuiltIn []CodingTool `json:"built_in"`
+
+	// Commands The shell commands that failed, the one that failed most first. A command whose text is
+	// hidden or expired is not here, but a test, build, lint or type check stays.
+	Commands []CodingFailingCommand `json:"commands"`
+}
+
 // CodingTotals What some sessions add up to in the period
 type CodingTotals struct {
 	// ActiveMs How long the main agents worked, as the `length_ms` of a session. Sessions at the
@@ -3650,6 +3705,13 @@ type CodingUnmarkedFailures struct {
 
 	// Unmarked How many of them have no error mark in the log
 	Unmarked int `json:"unmarked"`
+}
+
+// CodingUsesAt defines model for CodingUsesAt.
+type CodingUsesAt struct {
+	// At When a quarter of an hour starts
+	At   time.Time `json:"at"`
+	Uses int       `json:"uses"`
 }
 
 // CodingWeek defines model for CodingWeek.
@@ -6799,6 +6861,13 @@ type ListCodingSessionsParams struct {
 	// quarters of an hour here, as in `/api/coding/activity`.
 	Model *string `form:"model,omitempty" json:"model,omitempty"`
 
+	// Extension Only the sessions that used the skill or MCP server with this name in the period, as
+	// `used_sessions` of `/api/coding/extensions` counts them. Needs `extension_kind`.
+	Extension *string `form:"extension,omitempty" json:"extension,omitempty"`
+
+	// ExtensionKind What `extension` is. Needs `extension`.
+	ExtensionKind *ListCodingSessionsParamsExtensionKind `form:"extension_kind,omitempty" json:"extension_kind,omitempty"`
+
 	// Q Only the sessions that contain this text: in the title, the repository, the branch or
 	// the id, or in a stored prompt, answer, or input or output of a tool. The case of the
 	// letters A to Z does not matter. A session with the text in its prompts, answers or
@@ -6811,6 +6880,9 @@ type ListCodingSessionsParams struct {
 	Limit  *int                          `form:"limit,omitempty" json:"limit,omitempty"`
 	Offset *int                          `form:"offset,omitempty" json:"offset,omitempty"`
 }
+
+// ListCodingSessionsParamsExtensionKind defines parameters for ListCodingSessions.
+type ListCodingSessionsParamsExtensionKind string
 
 // ListCodingSessionsParamsSort defines parameters for ListCodingSessions.
 type ListCodingSessionsParamsSort string
@@ -6889,6 +6961,26 @@ type ListCodingMissedSkillParams struct {
 
 	// Machine Only the sessions on these machines, by `CodingMachine.id`
 	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+}
+
+// ListCodingToolsParams defines parameters for ListCodingTools.
+type ListCodingToolsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
 }
 
 // ListSessionsParams defines parameters for ListSessions.
@@ -7635,6 +7727,9 @@ type ServerInterface interface {
 	// Read the stored text of one step
 	// (GET /api/coding/steps/{id}/text)
 	GetCodingStepText(w http.ResponseWriter, r *http.Request, id string)
+	// List the agents' own tools, and the commands that fail most
+	// (GET /api/coding/tools)
+	ListCodingTools(w http.ResponseWriter, r *http.Request, params ListCodingToolsParams)
 	// List all projects in the deployment
 	// (GET /api/projects)
 	ListProjects(w http.ResponseWriter, r *http.Request)
@@ -8160,6 +8255,12 @@ func (_ Unimplemented) GetCodingStatus(w http.ResponseWriter, r *http.Request) {
 // Read the stored text of one step
 // (GET /api/coding/steps/{id}/text)
 func (_ Unimplemented) GetCodingStepText(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the agents' own tools, and the commands that fail most
+// (GET /api/coding/tools)
+func (_ Unimplemented) ListCodingTools(w http.ResponseWriter, r *http.Request, params ListCodingToolsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10321,6 +10422,22 @@ func (siw *ServerInterfaceWrapper) ListCodingSessions(w http.ResponseWriter, r *
 		return
 	}
 
+	// ------------- Optional query parameter "extension" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "extension", r.URL.Query(), &params.Extension)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "extension", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "extension_kind" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "extension_kind", r.URL.Query(), &params.ExtensionKind)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "extension_kind", Err: err})
+		return
+	}
+
 	// ------------- Optional query parameter "q" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "q", r.URL.Query(), &params.Q)
@@ -10799,6 +10916,71 @@ func (siw *ServerInterfaceWrapper) GetCodingStepText(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCodingStepText(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingTools operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingTools(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingToolsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingTools(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13856,6 +14038,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/steps/{id}/text", wrapper.GetCodingStepText)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/tools", wrapper.ListCodingTools)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/projects", wrapper.ListProjects)

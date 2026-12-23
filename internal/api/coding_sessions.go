@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"unicode/utf8"
 
+	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
 )
@@ -20,6 +21,7 @@ const (
 	defaultCodingMatches    = 100
 	maxCodingMatches        = 200
 	maxCodingSearch         = 200
+	maxFailingCommands      = 20
 )
 
 // readCoding answers with what read returns. No page waits for a search that is only needed because an
@@ -80,10 +82,17 @@ func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, para
 		writeError(w, http.StatusBadRequest, "invalid_request", "q has at most 200 characters.")
 		return
 	}
+	kind := agentlog.ExtensionKind(valueOf(params.ExtensionKind))
+	isKind := kind == agentlog.Skill || kind == agentlog.MCPServer
+	if isKind != (valueOf(params.Extension) != "") || kind != "" && !isKind {
+		writeError(w, http.StatusBadRequest, "invalid_request", "extension needs extension_kind, which is skill or mcp_server.")
+		return
+	}
 	s.readCoding(w, func(db *coding.DB) (any, error) {
 		page, err := db.Sessions(r.Context(), &coding.SessionQuery{
 			Filter: codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To),
 			Fact:   coding.FactKind(valueOf(params.Fact)), Problem: valueOf(params.Problem), Model: valueOf(params.Model), Text: valueOf(params.Q),
+			ExtensionKind: kind, Extension: valueOf(params.Extension),
 			Sort:   coding.Sort(valueOf(params.Sort)),
 			Limit:  int(normalizeLimit(params.Limit, defaultCodingSessions, maxCodingSessions)),
 			Offset: max(0, valueOf(params.Offset)),
@@ -194,5 +203,17 @@ func (s *Server) ListCodingExtensions(w http.ResponseWriter, r *http.Request, pa
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		extensions, sessions, err := db.Extensions(r.Context(), &filter)
 		return CodingExtensionList{Extensions: mapAll(extensions, codingExtension), SessionCount: sessions}, err
+	})
+}
+
+// ListCodingTools handles GET /api/coding/tools.
+func (s *Server) ListCodingTools(w http.ResponseWriter, r *http.Request, params ListCodingToolsParams) {
+	if refusesListFilter(w, r) {
+		return
+	}
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		tools, commands, err := db.Tools(r.Context(), &filter, maxFailingCommands)
+		return CodingToolList{BuiltIn: mapAll(tools, codingTool), Commands: mapAll(commands, codingFailingCommand)}, err
 	})
 }

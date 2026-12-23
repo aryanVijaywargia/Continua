@@ -227,7 +227,7 @@ func (q *Queries) ListCommandsAfterSkills(ctx context.Context) ([]ListCommandsAf
 }
 
 const listExtensionUses = `-- name: ListExtensionUses :many
-SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
+SELECT sources.session, steps.name, steps.skill, CAST(steps.started_at / 900000000 AS INTEGER) AS quarter, count(*) AS uses,
        count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
        CAST(max(steps.started_at) AS INTEGER) AS last_at,
        CAST(coalesce((
@@ -239,7 +239,7 @@ JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
   AND steps.started_at >= CAST(?1 AS INTEGER) AND steps.started_at < CAST(?2 AS INTEGER)
-GROUP BY sources.session, steps.name, steps.skill, model
+GROUP BY sources.session, steps.name, steps.skill, quarter, model
 `
 
 type ListExtensionUsesParams struct {
@@ -251,6 +251,7 @@ type ListExtensionUsesRow struct {
 	Session int64
 	Name    string
 	Skill   *string
+	Quarter int64
 	Uses    int64
 	Failed  int64
 	LastAt  int64
@@ -259,7 +260,7 @@ type ListExtensionUsesRow struct {
 
 // The calls of skills and MCP servers, with the model of the answer that made them. That is a few
 // steps before the call, or the step itself when the user typed the skill, and a session can have
-// thousands of steps before it.
+// thousands of steps before it. Quarters are as in activity.
 func (q *Queries) ListExtensionUses(ctx context.Context, arg ListExtensionUsesParams) ([]ListExtensionUsesRow, error) {
 	rows, err := q.query(ctx, q.listExtensionUsesStmt, listExtensionUses, arg.Since, arg.Before)
 	if err != nil {
@@ -273,6 +274,7 @@ func (q *Queries) ListExtensionUses(ctx context.Context, arg ListExtensionUsesPa
 			&i.Session,
 			&i.Name,
 			&i.Skill,
+			&i.Quarter,
 			&i.Uses,
 			&i.Failed,
 			&i.LastAt,

@@ -30,6 +30,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addCheckupStmt, err = db.PrepareContext(ctx, addCheckup); err != nil {
 		return nil, fmt.Errorf("error preparing query AddCheckup: %w", err)
 	}
+	if q.addCommandUsesStmt, err = db.PrepareContext(ctx, addCommandUses); err != nil {
+		return nil, fmt.Errorf("error preparing query AddCommandUses: %w", err)
+	}
 	if q.addConsentStmt, err = db.PrepareContext(ctx, addConsent); err != nil {
 		return nil, fmt.Errorf("error preparing query AddConsent: %w", err)
 	}
@@ -53,6 +56,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.addStepTitleStmt, err = db.PrepareContext(ctx, addStepTitle); err != nil {
 		return nil, fmt.Errorf("error preparing query AddStepTitle: %w", err)
+	}
+	if q.addToolUsesStmt, err = db.PrepareContext(ctx, addToolUses); err != nil {
+		return nil, fmt.Errorf("error preparing query AddToolUses: %w", err)
 	}
 	if q.addUnknownStmt, err = db.PrepareContext(ctx, addUnknown); err != nil {
 		return nil, fmt.Errorf("error preparing query AddUnknown: %w", err)
@@ -107,6 +113,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteActivityStmt, err = db.PrepareContext(ctx, deleteActivity); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteActivity: %w", err)
+	}
+	if q.deleteCommandUsesStmt, err = db.PrepareContext(ctx, deleteCommandUses); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteCommandUses: %w", err)
 	}
 	if q.deleteConsentsStmt, err = db.PrepareContext(ctx, deleteConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteConsents: %w", err)
@@ -167,6 +176,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.deleteTextStmt, err = db.PrepareContext(ctx, deleteText); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteText: %w", err)
+	}
+	if q.deleteToolUsesStmt, err = db.PrepareContext(ctx, deleteToolUses); err != nil {
+		return nil, fmt.Errorf("error preparing query DeleteToolUses: %w", err)
 	}
 	if q.deleteUnusedAnswersStmt, err = db.PrepareContext(ctx, deleteUnusedAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query DeleteUnusedAnswers: %w", err)
@@ -336,6 +348,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listCommandRunsStmt, err = db.PrepareContext(ctx, listCommandRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandRuns: %w", err)
 	}
+	if q.listCommandUsesStmt, err = db.PrepareContext(ctx, listCommandUses); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCommandUses: %w", err)
+	}
 	if q.listCommandsAfterSkillsStmt, err = db.PrepareContext(ctx, listCommandsAfterSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandsAfterSkills: %w", err)
 	}
@@ -485,6 +500,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSubagentStartsStmt, err = db.PrepareContext(ctx, listSubagentStarts); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentStarts: %w", err)
+	}
+	if q.listSubagentsOfStmt, err = db.PrepareContext(ctx, listSubagentsOf); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSubagentsOf: %w", err)
+	}
+	if q.listToolUsesStmt, err = db.PrepareContext(ctx, listToolUses); err != nil {
+		return nil, fmt.Errorf("error preparing query ListToolUses: %w", err)
 	}
 	if q.listTypedCommandsStmt, err = db.PrepareContext(ctx, listTypedCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTypedCommands: %w", err)
@@ -702,6 +723,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addCheckupStmt: %w", cerr)
 		}
 	}
+	if q.addCommandUsesStmt != nil {
+		if cerr := q.addCommandUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addCommandUsesStmt: %w", cerr)
+		}
+	}
 	if q.addConsentStmt != nil {
 		if cerr := q.addConsentStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addConsentStmt: %w", cerr)
@@ -740,6 +766,11 @@ func (q *Queries) Close() error {
 	if q.addStepTitleStmt != nil {
 		if cerr := q.addStepTitleStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addStepTitleStmt: %w", cerr)
+		}
+	}
+	if q.addToolUsesStmt != nil {
+		if cerr := q.addToolUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addToolUsesStmt: %w", cerr)
 		}
 	}
 	if q.addUnknownStmt != nil {
@@ -830,6 +861,11 @@ func (q *Queries) Close() error {
 	if q.deleteActivityStmt != nil {
 		if cerr := q.deleteActivityStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteActivityStmt: %w", cerr)
+		}
+	}
+	if q.deleteCommandUsesStmt != nil {
+		if cerr := q.deleteCommandUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteCommandUsesStmt: %w", cerr)
 		}
 	}
 	if q.deleteConsentsStmt != nil {
@@ -930,6 +966,11 @@ func (q *Queries) Close() error {
 	if q.deleteTextStmt != nil {
 		if cerr := q.deleteTextStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing deleteTextStmt: %w", cerr)
+		}
+	}
+	if q.deleteToolUsesStmt != nil {
+		if cerr := q.deleteToolUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing deleteToolUsesStmt: %w", cerr)
 		}
 	}
 	if q.deleteUnusedAnswersStmt != nil {
@@ -1212,6 +1253,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listCommandRunsStmt: %w", cerr)
 		}
 	}
+	if q.listCommandUsesStmt != nil {
+		if cerr := q.listCommandUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCommandUsesStmt: %w", cerr)
+		}
+	}
 	if q.listCommandsAfterSkillsStmt != nil {
 		if cerr := q.listCommandsAfterSkillsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCommandsAfterSkillsStmt: %w", cerr)
@@ -1460,6 +1506,16 @@ func (q *Queries) Close() error {
 	if q.listSubagentStartsStmt != nil {
 		if cerr := q.listSubagentStartsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSubagentStartsStmt: %w", cerr)
+		}
+	}
+	if q.listSubagentsOfStmt != nil {
+		if cerr := q.listSubagentsOfStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSubagentsOfStmt: %w", cerr)
+		}
+	}
+	if q.listToolUsesStmt != nil {
+		if cerr := q.listToolUsesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listToolUsesStmt: %w", cerr)
 		}
 	}
 	if q.listTypedCommandsStmt != nil {
@@ -1838,6 +1894,7 @@ type Queries struct {
 	tx                            *sql.Tx
 	addActivityStmt               *sql.Stmt
 	addCheckupStmt                *sql.Stmt
+	addCommandUsesStmt            *sql.Stmt
 	addConsentStmt                *sql.Stmt
 	addListedStmt                 *sql.Stmt
 	addProjectConsentStmt         *sql.Stmt
@@ -1846,6 +1903,7 @@ type Queries struct {
 	addSetupChangeStmt            *sql.Stmt
 	addStartStmt                  *sql.Stmt
 	addStepTitleStmt              *sql.Stmt
+	addToolUsesStmt               *sql.Stmt
 	addUnknownStmt                *sql.Stmt
 	addVersionStmt                *sql.Stmt
 	addWorkElsewhereStmt          *sql.Stmt
@@ -1864,6 +1922,7 @@ type Queries struct {
 	countUnmarkedFailuresStmt     *sql.Stmt
 	countVersionsStmt             *sql.Stmt
 	deleteActivityStmt            *sql.Stmt
+	deleteCommandUsesStmt         *sql.Stmt
 	deleteConsentsStmt            *sql.Stmt
 	deleteMessageStmt             *sql.Stmt
 	deleteNeedlessConsentsStmt    *sql.Stmt
@@ -1884,6 +1943,7 @@ type Queries struct {
 	deleteSourceVersionsStmt      *sql.Stmt
 	deleteSourceWorkElsewhereStmt *sql.Stmt
 	deleteTextStmt                *sql.Stmt
+	deleteToolUsesStmt            *sql.Stmt
 	deleteUnusedAnswersStmt       *sql.Stmt
 	deleteUnusedCheckupsStmt      *sql.Stmt
 	deleteUnusedRepositoriesStmt  *sql.Stmt
@@ -1940,6 +2000,7 @@ type Queries struct {
 	listCallsForTestsStmt         *sql.Stmt
 	listChangesStmt               *sql.Stmt
 	listCommandRunsStmt           *sql.Stmt
+	listCommandUsesStmt           *sql.Stmt
 	listCommandsAfterSkillsStmt   *sql.Stmt
 	listConsentsStmt              *sql.Stmt
 	listDeletedStmt               *sql.Stmt
@@ -1990,6 +2051,8 @@ type Queries struct {
 	listStepsStmt                 *sql.Stmt
 	listSubagentRowsStmt          *sql.Stmt
 	listSubagentStartsStmt        *sql.Stmt
+	listSubagentsOfStmt           *sql.Stmt
+	listToolUsesStmt              *sql.Stmt
 	listTypedCommandsStmt         *sql.Stmt
 	listTypedRequestsStmt         *sql.Stmt
 	listUsedExtensionsStmt        *sql.Stmt
@@ -2065,6 +2128,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		tx:                            tx,
 		addActivityStmt:               q.addActivityStmt,
 		addCheckupStmt:                q.addCheckupStmt,
+		addCommandUsesStmt:            q.addCommandUsesStmt,
 		addConsentStmt:                q.addConsentStmt,
 		addListedStmt:                 q.addListedStmt,
 		addProjectConsentStmt:         q.addProjectConsentStmt,
@@ -2073,6 +2137,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addSetupChangeStmt:            q.addSetupChangeStmt,
 		addStartStmt:                  q.addStartStmt,
 		addStepTitleStmt:              q.addStepTitleStmt,
+		addToolUsesStmt:               q.addToolUsesStmt,
 		addUnknownStmt:                q.addUnknownStmt,
 		addVersionStmt:                q.addVersionStmt,
 		addWorkElsewhereStmt:          q.addWorkElsewhereStmt,
@@ -2091,6 +2156,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countUnmarkedFailuresStmt:     q.countUnmarkedFailuresStmt,
 		countVersionsStmt:             q.countVersionsStmt,
 		deleteActivityStmt:            q.deleteActivityStmt,
+		deleteCommandUsesStmt:         q.deleteCommandUsesStmt,
 		deleteConsentsStmt:            q.deleteConsentsStmt,
 		deleteMessageStmt:             q.deleteMessageStmt,
 		deleteNeedlessConsentsStmt:    q.deleteNeedlessConsentsStmt,
@@ -2111,6 +2177,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteSourceVersionsStmt:      q.deleteSourceVersionsStmt,
 		deleteSourceWorkElsewhereStmt: q.deleteSourceWorkElsewhereStmt,
 		deleteTextStmt:                q.deleteTextStmt,
+		deleteToolUsesStmt:            q.deleteToolUsesStmt,
 		deleteUnusedAnswersStmt:       q.deleteUnusedAnswersStmt,
 		deleteUnusedCheckupsStmt:      q.deleteUnusedCheckupsStmt,
 		deleteUnusedRepositoriesStmt:  q.deleteUnusedRepositoriesStmt,
@@ -2167,6 +2234,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCallsForTestsStmt:         q.listCallsForTestsStmt,
 		listChangesStmt:               q.listChangesStmt,
 		listCommandRunsStmt:           q.listCommandRunsStmt,
+		listCommandUsesStmt:           q.listCommandUsesStmt,
 		listCommandsAfterSkillsStmt:   q.listCommandsAfterSkillsStmt,
 		listConsentsStmt:              q.listConsentsStmt,
 		listDeletedStmt:               q.listDeletedStmt,
@@ -2217,6 +2285,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listStepsStmt:                 q.listStepsStmt,
 		listSubagentRowsStmt:          q.listSubagentRowsStmt,
 		listSubagentStartsStmt:        q.listSubagentStartsStmt,
+		listSubagentsOfStmt:           q.listSubagentsOfStmt,
+		listToolUsesStmt:              q.listToolUsesStmt,
 		listTypedCommandsStmt:         q.listTypedCommandsStmt,
 		listTypedRequestsStmt:         q.listTypedRequestsStmt,
 		listUsedExtensionsStmt:        q.listUsedExtensionsStmt,

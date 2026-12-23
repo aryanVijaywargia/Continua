@@ -2867,6 +2867,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the agents' own tools, and the commands that fail most
+         * @description Counts the calls of the sessions that match every given filter. The times of the filters
+         *     count in quarters of an hour, and an inherited step does not count.
+         *
+         */
+        get: operations["listCodingTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/health": {
         parameters: {
             query?: never;
@@ -7136,6 +7158,53 @@ export interface components {
             /** @description How many sessions the filters match, so a count has a whole */
             session_count: number;
         };
+        CodingToolList: {
+            /** @description The tools that are no MCP server and no skill, the most called first. An agent that reads the
+             *     file of a skill calls such a tool too, so that call counts here and for the skill.
+             *      */
+            built_in: components["schemas"]["CodingTool"][];
+            /** @description The shell commands that failed, the one that failed most first. A command whose text is
+             *     hidden or expired is not here, but a test, build, lint or type check stays.
+             *      */
+            commands: components["schemas"]["CodingFailingCommand"][];
+        };
+        CodingTool: {
+            name: string;
+            agents: components["schemas"]["CodingAgentId"][];
+            calls: number;
+            /** @description How many of the calls the history marks as an error */
+            failed: number;
+            /**
+             * Format: int64
+             * @description How long a call took that came to an end. Absent when none did.
+             */
+            median_duration_ms?: number;
+        };
+        CodingFailingCommand: {
+            /** @description The program with its subcommand, or the tool of a test, build, lint or type check */
+            name: string;
+            /** @description How often it ran to an end. A call that somebody or something refused or stopped is no run.
+             *      */
+            runs: number;
+            /** @description How many runs failed. A test, build, lint or type check failed when its output or its mark
+             *     shows it, also when a pipe hid the failure, and not when another command of the line failed.
+             *     Another command failed when the line has an error mark, and counts for its main command. A
+             *     search that found nothing and a comparison that found a difference did not fail.
+             *      */
+            failed: number;
+            /** Format: date-time */
+            last_failed_at: string;
+            /** @description The last failed run */
+            proof: components["schemas"]["CodingProof"];
+        };
+        CodingUsesAt: {
+            /**
+             * Format: date-time
+             * @description When a quarter of an hour starts
+             */
+            at: string;
+            uses: number;
+        };
         CodingExtension: {
             /** @enum {string} */
             kind: "skill" | "mcp_server";
@@ -7145,6 +7214,12 @@ export interface components {
             used_sessions: number;
             /** @description How many calls */
             uses: number;
+            /** @description How many of the calls the history marks as an error */
+            failed: number;
+            /** @description A row for each quarter of an hour with a use, the first one first. They add up to `uses`. A
+             *     skill that a history only says to be in use counts at its last time.
+             *      */
+            uses_over_time: components["schemas"]["CodingUsesAt"][];
             /**
              * Format: date-time
              * @description Absent when no use was seen
@@ -11636,6 +11711,12 @@ export interface operations {
                  *     quarters of an hour here, as in `/api/coding/activity`.
                  *      */
                 model?: string;
+                /** @description Only the sessions that used the skill or MCP server with this name in the period, as
+                 *     `used_sessions` of `/api/coding/extensions` counts them. Needs `extension_kind`.
+                 *      */
+                extension?: string;
+                /** @description What `extension` is. Needs `extension`. */
+                extension_kind?: "skill" | "mcp_server";
                 /** @description Only the sessions that contain this text: in the title, the repository, the branch or
                  *     the id, or in a stored prompt, answer, or input or output of a tool. The case of the
                  *     letters A to Z does not matter. A session with the text in its prompts, answers or
@@ -12477,6 +12558,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodingExtensionList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingTools: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tools and the commands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingToolList"];
                 };
             };
             400: components["responses"]["InvalidRequest"];

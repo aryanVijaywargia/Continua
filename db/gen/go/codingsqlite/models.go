@@ -25,6 +25,18 @@ type Checkup struct {
 	Summary *string
 }
 
+type CommandUse struct {
+	Session          int64
+	Quarter          int64
+	Name             string
+	IsCheck          int64
+	Runs             int64
+	Failed           int64
+	LastFailedAt     *int64
+	LastFailedSource int64
+	LastFailedSeq    int64
+}
+
 type Consent struct {
 	Agent   string
 	GivenAt int64
@@ -210,4 +222,13 @@ type Text struct {
 	OriginalBytes int64
 	Cut           int64
 	Masked        int64
+}
+
+type ToolUse struct {
+	Session   int64
+	Quarter   int64
+	Name      string
+	Calls     int64
+	Failed    int64
+	Durations string
 }

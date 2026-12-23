@@ -201,8 +201,8 @@ WHERE messages.counted_in IS NULL AND opened.skill IS NOT NULL AND ran.mark IN (
 -- name: ListExtensionUses :many
 -- The calls of skills and MCP servers, with the model of the answer that made them. That is a few
 -- steps before the call, or the step itself when the user typed the skill, and a session can have
--- thousands of steps before it.
-SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
+-- thousands of steps before it. Quarters are as in activity.
+SELECT sources.session, steps.name, steps.skill, CAST(steps.started_at / 900000000 AS INTEGER) AS quarter, count(*) AS uses,
        count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
        CAST(max(steps.started_at) AS INTEGER) AS last_at,
        CAST(coalesce((
@@ -214,7 +214,7 @@ JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND (steps.skill IS NOT NULL OR substr(steps.name, 1, 5) = 'mcp__')
   AND steps.started_at >= CAST(sqlc.arg(since) AS INTEGER) AND steps.started_at < CAST(sqlc.arg(before) AS INTEGER)
-GROUP BY sources.session, steps.name, steps.skill, model;
+GROUP BY sources.session, steps.name, steps.skill, quarter, model;
 
 -- name: ListInvokedSkills :many
 -- The skills that a session had in use, and that no step of it started, not even an inherited

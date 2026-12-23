@@ -31,8 +31,8 @@ export type CodingDraftKind = Schemas['CodingDraftKind'];
 export type CodingEffect = Schemas['CodingEffect'];
 export type CodingEffects = Schemas['CodingEffects'];
 export type CodingEffectNumber = Schemas['CodingEffectNumber'];
-export type CodingExtension = Schemas['CodingExtension'] & {
-  /** Each quarter of an hour in which it was used. The server does not count them yet. */
+export type CodingExtension = Omit<Schemas['CodingExtension'], 'uses_over_time'> & {
+  /** Each quarter of an hour in which it was used. An older server does not count them. */
   uses_over_time?: ReadonlyArray<{ at: string; uses: number }>;
 };
 export type CodingExtensionList = Omit<Schemas['CodingExtensionList'], 'extensions'> & {

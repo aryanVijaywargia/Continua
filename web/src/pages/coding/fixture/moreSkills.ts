@@ -114,6 +114,7 @@ const unusedOne = (kind: CodingExtension['kind'], name: string): CodingExtension
   listed_sessions: 28,
   used_sessions: 0,
   uses: 0,
+  failed: 0,
   used_by: [],
 });
 
@@ -137,6 +138,7 @@ function usedOnes(
       listed_sessions: 44,
       used_sessions: Math.min(40, Math.ceil(uses * 0.7)),
       uses,
+      failed: 0,
       last_used_at: all.at(-1)?.at,
       uses_over_time: all,
       used_by: models.flatMap(([model, share]) => {
