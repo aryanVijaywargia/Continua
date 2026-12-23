@@ -1629,13 +1629,27 @@ paths:
         `effect_hint` while it answers tools/list with the recorded tools, so an MCP tool runs on
         a miss only when a rule of the policy says `effect: read`.
 
-        For an SDK tool or step, the `ignore_args` of the run's policy leave paths out of
-        `args_hash`, and so out of the call key of a tool: those of the first rule of the
-        server `sdk` whose `match` names the tool or step name. A call with other values there
-        is equal. The run's policy is the version that was active when the run was made
-        (`policy_version`), so a later policy does not make a recorded call look new; a replay
-        run keeps the version of its source run. An MCP call hashes all its arguments, because
-        the shim counts its calls by their key before it begins one.
+        The `ignore_args` of the run's policy leave paths out of `args_hash`, and so out of the
+        call key of a tool: those of the first rule whose `match` names the tool or step name,
+        under the MCP server of the call, or under the server `sdk` for an SDK tool or step. A
+        call with other values there is equal. The step still stores all the arguments. The run's
+        policy is the version that was active when the run was made (`policy_version`), so a later
+        policy does not make a recorded call look new; a replay run keeps the version of its
+        source run. A call is compared with one of another run by the paths of that other run.
+
+        A caller counts its calls, and holds back an equal one while it does not know how the
+        first one ended, by the same call key. So it says in `ignore_args` of the begin which paths
+        its key leaves out, `[]` for none. When the run leaves out others, the server makes no step
+        and answers `409` with code `run_changed`, the `run_id` and the `ignore_args` of the run
+        for this tool. The caller then keys the call without them, counts it again, checks again
+        whether an equal call of its own is still open, and only then sends the begin again. So no
+        call gets an answer under a key that its caller does not know.
+
+        A caller that sends no `ignore_args` counts by all the arguments. The first MCP call of a
+        run decides: when its caller sends none, no MCP call of the run leaves arguments out, and
+        each caller hears `[]`. In a run that does leave some out for the tool, a call of such a
+        caller gets `409` with code `ignore_args_required` and does not run. In a run from before
+        #753 no MCP call leaves arguments out either.
 
         Before a new gate opens for the call, the call adopts the gate of an equal call whose
         caller is gone: its step becomes the holder of the gate, and the call gets `wait` on it.
@@ -1651,8 +1665,9 @@ paths:
         from the run of the call. The earlier step becomes `superseded` when it still waited.
         A `pending` gate gets the `policy_version`, the timeout and the `on_timeout` of the policy
         of the new holder when these are other ones, and its time starts again. A decision counts
-        as it is. When an SDK call needs an approval and other arguments that `ignore_args` names,
-        it gets a gate of its own: a user approves the arguments that the gate shows.
+        as it is. When a call needs an approval, and has other arguments that `ignore_args` names,
+        or the gate is of a run that leaves out other paths and any argument differs, it gets a gate
+        of its own: a user approves the arguments that the gate shows.
 
         A caller holds its agent's call for `hold_for_ms` and polls claimCall. When the hold ends
         without a decision, it withdraws the call (withdrawCall) and tells the agent to repeat it.
@@ -1934,6 +1949,8 @@ paths:
         the begin again, with the same `client_call_id`. A call without
         `occurrence_run_id` that rule 3 gives a run gets `run_changed` too: the first answer
         settles the equal call, so only rule 1 finds that run for a begin that is sent again.
+        For a caller that sends `ignore_args`, the answer also has those of that run, and it comes
+        for the same run too when they are others (see beginCall).
       tags:
         - Calls
       requestBody:
@@ -4716,8 +4733,10 @@ components:
         outcome, and the agent may not have it, or the agent cancelled it and it still runs.
         Send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
         `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
-        `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
-        `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
+        `client_call_id`. Code `run_changed` comes with `run_id` and `ignore_args`: count the call
+        again and send the begin again (resolveCall, beginCall). Code `ignore_args_required` means
+        that the run leaves arguments out of the key of the call, and its caller is too old to know
+        that (beginCall). Code `run_in_other_project` is for resolveCall. Code `run_not_replay` is for releaseRun,
         and `run_not_armed` for bindRun. Code `invalid_policy` means that the
         stored policy has a rule that the server cannot apply to the call, such as an
         `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
@@ -5618,6 +5637,13 @@ components:
           type: string
           format: uuid
           description: For code `run_changed`. The run that the call belongs to.
+        ignore_args:
+          type: array
+          items:
+            type: string
+          description: |
+            For code `run_changed`, when the begin had `ignore_args`. The paths that the key of the
+            call leaves out in that run, in the order in which to remove them.
     Project:
       type: object
       required:
@@ -9507,7 +9533,8 @@ components:
           minimum: 1
           description: |
             The caller counts it: the number of earlier calls in this pass with the same
-            call key, plus one. It starts again at 1 in a new pass. The MCP sessions of one
+            call key, plus one. The call key leaves out the paths in `ignore_args`. It starts again
+            at 1 in a new pass. The MCP sessions of one
             pass do not know of each other, so each can count its own calls. The server does
             not count it. A denied call counts too. A call that the caller abandoned does not:
             an agent makes it again, and a later pass makes the two once. In a new run the
@@ -9530,6 +9557,18 @@ components:
             another run, it gets `409` with code `run_changed` and makes no step (see
             resolveCall). Without it, the server takes `occurrence` as it is, except for a
             call that joins the run of an unsettled equal call: that one gets `run_changed`.
+        ignore_args:
+          type: array
+          items:
+            type: string
+          description: |
+            The paths of the arguments that the caller left out of the call key by which it
+            counted `occurrence`, exactly as the `run_changed` answer gave them, or `[]` for none.
+            When the run leaves out others for this call, it gets `409` with code `run_changed`
+            and makes no step (see beginCall). A key that a path names goes from its object, and
+            an array element becomes null, before the hash. Arguments with a key twice in one
+            object are compared as their text, with nothing left out. Each caller that counts by
+            the arguments sends it. Without it, the caller counts by all of them.
         jsonrpc_id:
           type: string
           description: The JSON-RPC id of the agent's request, as text
@@ -10219,7 +10258,9 @@ components:
         - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
           tool. Without either, a tool is a write.
         - `idempotent`: true for a tool that is safe to send again. See beginCall.
-        - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+        - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+          the same call, made again. An approval still counts only for the arguments that its gate
+          shows. See beginCall.
         - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
           write completes, its `undo` is filled and stored as the `undo_spec` of the step.
           undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.

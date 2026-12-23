@@ -455,6 +455,56 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineG
 	return items, nil
 }
 
+const listKeyingsOfGates = `-- name: ListKeyingsOfGates :many
+SELECT DISTINCT engine_runs.policy_version, engine_runs.mcp_ignore_args FROM engine_gates
+JOIN engine_runs ON engine_runs.id = engine_gates.run_id
+WHERE engine_gates.server IS ?1 AND engine_gates.tool IS ?2
+  AND engine_gates.status IN ('pending', 'approved', 'rejected')
+  AND engine_gates.kind = ?3 AND engine_gates.expires_at > ?4
+`
+
+type ListKeyingsOfGatesParams struct {
+	Server   *string
+	Tool     *string
+	GateKind string
+	Now      int64
+}
+
+type ListKeyingsOfGatesRow struct {
+	PolicyVersion *int64
+	McpIgnoreArgs *int64
+}
+
+// How the runs with a gate of the tool that ListAdoptableGates can return leave arguments out of the
+// key of a call.
+func (q *Queries) ListKeyingsOfGates(ctx context.Context, arg ListKeyingsOfGatesParams) ([]ListKeyingsOfGatesRow, error) {
+	rows, err := q.query(ctx, q.listKeyingsOfGatesStmt, listKeyingsOfGates,
+		arg.Server,
+		arg.Tool,
+		arg.GateKind,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListKeyingsOfGatesRow{}
+	for rows.Next() {
+		var i ListKeyingsOfGatesRow
+		if err := rows.Scan(&i.PolicyVersion, &i.McpIgnoreArgs); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listNextGateExpiry = `-- name: ListNextGateExpiry :many
 SELECT expires_at FROM engine_gates WHERE status = 'pending' ORDER BY expires_at LIMIT 1
 `

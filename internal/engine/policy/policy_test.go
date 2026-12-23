@@ -596,7 +596,11 @@ func TestWarnings(t *testing.T) {
 		{rule(`"undo": {"manual": "a"}`), nil},
 		{rule(`"effect": "read", "undo": "irreversible"`), []string{noEffect + " servers.s.tools[0].undo"}},
 		{rule(`"undo": "irreversible"`), []string{irreversible + " servers.s.tools[0]"}},
-		{rule(`"effect": "read", "ignore_args": ["$.a"]`), []string{noEffect + " servers.s.tools[0].ignore_args"}},
+		{rule(`"effect": "read", "ignore_args": ["$.a"]`), nil},
+		{
+			`{"servers": {"s": {"tools": [{"match": "*", "effect": "read"}, {"match": "x", "effect": "read", "ignore_args": ["$.a"]}]}}}`,
+			[]string{noEffect + " servers.s.tools[1].ignore_args"},
+		},
 		{rule(`"effect": "read", "idempotent": true, ` + when), []string{noEffect + " servers.s.tools[0].idempotent"}},
 		{`{"servers": {"sdk": {"tools": [{"match": "x", "effect": "read", "ignore_args": ["$.a"], "idempotent": true}]}}}`, nil},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x"}, {"match": "y", "effect": "write"}]}}}`, []string{noUndo + " servers.s.tools[1]"}},

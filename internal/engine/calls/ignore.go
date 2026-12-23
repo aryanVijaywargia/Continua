@@ -2,7 +2,9 @@ package calls
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/policy"
@@ -71,31 +73,90 @@ func policyNames(st *journal.Step) (server, tool string) {
 	return server, *name
 }
 
-// ignoredArgs returns the paths of the arguments that the run's policy leaves out of the
+// ErrIgnoreArgs reports a call whose run leaves arguments out of its key, while its caller counts and
+// holds its calls by all of them (Call.IgnoreArgs). Such a caller would not hold back a call that the
+// server takes for an earlier one whose end is still on its way, and the write would run twice.
+var ErrIgnoreArgs = errors.New("the policy of the run ignores arguments of this call, and its caller is from an older " +
+	"Continua that does not know it: start the agent again with this version")
+
+// ignoredArgs returns the paths of the arguments that a run with this keying leaves out of the
 // argument hash of the call, so that volatile values such as request ids or times do not keep
 // a call from matching its recorded one (design 2.4). The run keeps the policy version that was
 // active when it was made: a later policy never makes a recorded call look new. A replay run
-// keeps the version of its source run (#592), so its calls hash as the recorded ones; with
-// another version a call misses the replay set, and a write waits on a gate.
+// keeps the keying of its source run (#592), so its calls hash as the recorded ones.
 //
-// The paths are the ignore_args of the first rule under the server sdk whose match names the
-// tool or step name. That rule's when is not checked: the key of a call cannot depend on the
-// values that it leaves out. Only SDK tools and steps have them: a caller counts its calls by
-// their key before it begins one, and the shim cannot know the policy of the run (#590), so an
-// MCP call hashes all its arguments. So no MCP server, also one named sdk, gets these rules.
-func ignoredArgs(ctx context.Context, tx *journal.Tx, run *journal.Run, c *Call) ([]policy.Path, error) {
-	tool := c.Tool
-	if c.Kind == journal.StepKindStep {
-		tool = c.StepName
-	}
-	if c.Kind != journal.StepKindTool && c.Kind != journal.StepKindStep || tool == nil {
+// The paths are the ignore_args of the first rule whose match names the tool or step name, of
+// the MCP server or of the server sdk (policyNames). That rule's when is not checked: the key of a
+// call cannot depend on the values that it leaves out.
+//
+// A caller counts its calls by their key, and holds back an equal one until the server knows how
+// the first one ended. So it has to know the paths before the server answers a begin (#753): begin
+// answers one that was keyed by others with the right ones, and does nothing else. A run whose first
+// MCP call came from a caller that cannot do this keys no MCP call without arguments
+// (journal.Run.MCPIgnoreArgs).
+func ignoredArgs(ctx context.Context, tx *journal.Tx, keying journal.Keying, c *Call) ([]policy.Path, error) {
+	server, tool := policyNames(&journal.Step{Kind: c.Kind, Server: c.Server, Tool: c.Tool, StepName: c.StepName})
+	if tool == "" || keying.PolicyVersion == 0 || c.Kind == journal.StepKindMCP && !keying.MCP {
 		return nil, nil
 	}
-	rule, err := firstRule(ctx, tx, run, policy.SDKServer, *tool)
+	rule, err := firstRule(ctx, tx, &journal.Run{PolicyVersion: &keying.PolicyVersion}, server, tool)
 	if rule == nil || err != nil {
 		return nil, err
 	}
 	return rule.IgnoreArgs, nil
+}
+
+// decideKeying gives the run of the first MCP call its keying (journal.Run.MCPIgnoreArgs).
+func (c *newCall) decideKeying(ctx context.Context, tx *journal.Tx, run *journal.Run) error {
+	if c.Kind != journal.StepKindMCP || run.MCPIgnoreArgs != nil {
+		return nil
+	}
+	knows := c.IgnoreArgs != nil
+	run.MCPIgnoreArgs = &knows
+	updated, err := tx.UpdateRun(ctx, run)
+	*run = updated
+	return err
+}
+
+// ignoredIn returns the paths that the run leaves out of the key of the call, as text, and whether
+// its caller keyed it by the same ones.
+func (c *newCall) ignoredIn(ctx context.Context, tx *journal.Tx, run *journal.Run) (paths []string, same bool, err error) {
+	ignored, err := ignoredArgs(ctx, tx, run.Keying(), c.Call)
+	if err != nil {
+		return nil, false, err
+	}
+	paths = make([]string, len(ignored))
+	for i, path := range ignored {
+		paths[i] = path.String()
+	}
+	if c.IgnoreArgs == nil {
+		if c.Kind == journal.StepKindMCP && len(paths) > 0 {
+			return nil, false, ErrIgnoreArgs
+		}
+		return nil, true, nil
+	}
+	return paths, slices.Equal(paths, c.IgnoreArgs), nil
+}
+
+// hashIn returns the argument hash of the call in a run with this keying, and whether it leaves
+// arguments out. The hash of a recorded call can be compared only with one that left out the same.
+func (c *newCall) hashIn(ctx context.Context, tx *journal.Tx, keying journal.Keying) (argsHash string, ignores bool, err error) {
+	ignored, err := ignoredArgs(ctx, tx, keying, c.Call)
+	if err != nil || len(ignored) == 0 {
+		return c.fullHash, false, err
+	}
+	argsHash, err = hashArgs(c.input.Value(), ignored)
+	return argsHash, true, err
+}
+
+// hashInOther is hashIn for another run than that of the call. found is false when the policy of that
+// run cannot be read for the call: then no equal call ran there.
+func (c *newCall) hashInOther(ctx context.Context, tx *journal.Tx, keying journal.Keying) (argsHash string, found bool, err error) {
+	argsHash, _, err = c.hashIn(ctx, tx, keying)
+	if errors.Is(err, ErrInvalidPolicy) {
+		return "", false, nil
+	}
+	return argsHash, err == nil, err
 }
 
 // idempotent reports whether the run's policy says that the call of the step is safe to send

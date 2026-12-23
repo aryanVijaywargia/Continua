@@ -365,6 +365,10 @@ class EngineConflictError(BaseModel):
     run_id: UUID | None = Field(
         None, description="For code `run_changed`. The run that the call belongs to."
     )
+    ignore_args: list[str] | None = Field(
+        None,
+        description="For code `run_changed`, when the begin had `ignore_args`. The paths that the key of the\ncall leaves out in that run, in the order in which to remove them.\n",
+    )
 
 
 class Project(BaseModel):
@@ -2204,12 +2208,16 @@ class CallBeginRequest(BaseModel):
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nWith a `step_name`, do not count a call that got a step which the pass had before,\nsuch as the call that gets an undelivered outcome again. A later pass gets that step\nonce. After a pass was denied for a name, or did not get an outcome of it, a new\nwrite of that name runs only when the pass has the outcome of each step of the name,\nand its number follows the numbers of those steps. Until then it is denied.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. The call key leaves out the paths in `ignore_args`. It starts again\nat 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nWith a `step_name`, do not count a call that got a step which the pass had before,\nsuch as the call that gets an undelivered outcome again. A later pass gets that step\nonce. After a pass was denied for a name, or did not get an outcome of it, a new\nwrite of that name runs only when the pass has the outcome of each step of the name,\nand its number follows the numbers of those steps. Until then it is denied.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     occurrence_run_id: UUID | None = Field(
         None,
         description="The run for which the caller counted `occurrence`. When the call belongs to\nanother run, it gets `409` with code `run_changed` and makes no step (see\nresolveCall). Without it, the server takes `occurrence` as it is, except for a\ncall that joins the run of an unsettled equal call: that one gets `run_changed`.\n",
+    )
+    ignore_args: list[str] | None = Field(
+        None,
+        description="The paths of the arguments that the caller left out of the call key by which it\ncounted `occurrence`, exactly as the `run_changed` answer gave them, or `[]` for none.\nWhen the run leaves out others for this call, it gets `409` with code `run_changed`\nand makes no step (see beginCall). A key that a path names goes from its object, and\nan array element becomes null, before the hash. Arguments with a key twice in one\nobject are compared as their text, with nothing left out. Each caller that counts by\nthe arguments sends it. Without it, the caller counts by all of them.\n",
     )
     jsonrpc_id: str | None = Field(
         None, description="The JSON-RPC id of the agent's request, as text"
@@ -2598,7 +2606,9 @@ class PolicyDocument(BaseModel):
     - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
       tool. Without either, a tool is a write.
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
-    - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+    - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+      the same call, made again. An approval still counts only for the arguments that its gate
+      shows. See beginCall.
     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
       write completes, its `undo` is filled and stored as the `undo_spec` of the step.
       undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.

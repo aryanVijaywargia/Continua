@@ -3,14 +3,15 @@ INSERT INTO engine_runs (
     id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq,
     replay_released, overrides, capture_group, launch, process_pid, process_start_time,
     policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at,
-    created_at, updated_at, ended_at
+    created_at, updated_at, ended_at, mcp_ignore_args
 ) VALUES (
     sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(origin), sqlc.arg(name), sqlc.narg(run_key),
     sqlc.arg(status), sqlc.arg(mode), sqlc.narg(source_run_id), sqlc.narg(replay_through_seq),
     sqlc.arg(replay_released), sqlc.narg(overrides), sqlc.narg(capture_group), sqlc.narg(launch),
     sqlc.narg(process_pid), sqlc.narg(process_start_time), sqlc.narg(policy_version),
     sqlc.narg(tool_catalog_ref), sqlc.arg(trace_id), sqlc.narg(session_id), sqlc.narg(output_ref),
-    sqlc.narg(error), sqlc.narg(last_call_at), sqlc.arg(now), sqlc.arg(now), sqlc.narg(ended_at)
+    sqlc.narg(error), sqlc.narg(last_call_at), sqlc.arg(now), sqlc.arg(now), sqlc.narg(ended_at),
+    sqlc.narg(mcp_ignore_args)
 )
 RETURNING *;
 
@@ -92,6 +93,7 @@ SET status = sqlc.arg(status),
     error = sqlc.narg(error),
     last_call_at = sqlc.narg(last_call_at),
     ended_at = sqlc.narg(ended_at),
+    mcp_ignore_args = sqlc.narg(mcp_ignore_args),
     updated_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id)
 RETURNING *;
@@ -118,6 +120,14 @@ SET status = sqlc.arg(status),
     updated_at = max(updated_at, CAST(sqlc.arg(now) AS INTEGER)),
     version = version + 1
 WHERE id = sqlc.arg(trace_id);
+
+-- name: ListOtherKeyingsOfPass :many
+-- How the other runs in which the pass began a call of this tool or name leave arguments out of its
+-- key.
+SELECT DISTINCT policy_version, mcp_ignore_args FROM engine_runs
+WHERE id IN (SELECT engine_pass_calls.run_id FROM engine_pass_calls
+             WHERE engine_pass_calls.pass_id = sqlc.arg(pass_id) AND engine_pass_calls.called = sqlc.arg(called)
+               AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> sqlc.arg(run_id));
 
 -- name: ListArmedReplaysOfServer :many
 -- The armed runs of the project that replay a call of the server, the oldest first (#592): their

@@ -319,14 +319,29 @@ func resolveRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *new
 // outcome the pass does not know. There the call is denied, or gets the outcome; in another
 // run it would run beside the one that may have run.
 func unsettledRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *newCall) (journal.Run, error) {
-	runs, err := tx.UnsettledRuns(ctx, &journal.PassCall{PassID: c.PassID, Key: c.key})
+	unsettled, err := tx.UnsettledCalls(ctx, c.PassID, c.keyPrefix())
 	if err != nil {
 		return journal.Run{}, err
 	}
-	for _, id := range runs {
-		run, err := projectRun(ctx, tx, projectID, id)
-		if !errors.Is(err, journal.ErrNotFound) {
-			return run, err
+	var run journal.Run
+	var key string
+	for i := range unsettled {
+		if id := unsettled[i].RunID; id != run.ID { // the calls of a run follow each other
+			key = ""
+			if run, err = projectRun(ctx, tx, projectID, id); errors.Is(err, journal.ErrNotFound) {
+				run.ID = id
+				continue
+			} else if err != nil {
+				return journal.Run{}, err
+			}
+			if argsHash, found, err := c.hashInOther(ctx, tx, run.Keying()); err != nil {
+				return journal.Run{}, err
+			} else if found {
+				key = c.callKey(argsHash)
+			}
+		}
+		if key != "" && unsettled[i].HasKey(key) {
+			return run, nil
 		}
 	}
 	return journal.Run{}, journal.ErrNotFound

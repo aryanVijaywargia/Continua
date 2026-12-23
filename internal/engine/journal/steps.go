@@ -458,6 +458,43 @@ func (t *Tx) KeepPassCall(ctx context.Context, c *PassCall, st *Step, began bool
 	return nil
 }
 
+// Keying is what decides which arguments the call keys of a run leave out: its policy version, and
+// for MCP calls Run.MCPIgnoreArgs, with false for nil. Hashes of calls can be compared only when both
+// left out the same ones.
+type Keying struct {
+	PolicyVersion int64 // 0 without a policy
+	MCP           bool
+}
+
+// Keying returns the one of the run.
+func (r *Run) Keying() Keying {
+	k := Keying{MCP: r.MCPIgnoreArgs != nil && *r.MCPIgnoreArgs}
+	if r.PolicyVersion != nil {
+		k.PolicyVersion = *r.PolicyVersion
+	}
+	return k
+}
+
+// OtherKeyings returns those of the other runs in which the pass began a call of the same tool or
+// name as c, with any arguments.
+func (r reader) OtherKeyings(ctx context.Context, c *PassCall) ([]Keying, error) {
+	called, err := c.called()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.q.ListOtherKeyingsOfPass(ctx, enginesqlite.ListOtherKeyingsOfPassParams{
+		PassID: c.PassID, Called: called, RunID: c.RunID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the keyings of the other runs of pass %q: %w", c.PassID, err)
+	}
+	var keyings []Keying
+	for _, row := range rows {
+		keyings = append(keyings, (&Run{PolicyVersion: row.PolicyVersion, MCPIgnoreArgs: boolPtr(row.McpIgnoreArgs)}).Keying())
+	}
+	return keyings, nil
+}
+
 // OtherRunsOfCall returns the newest runs, of any project and without the run of the call, in which
 // the pass began an equal call.
 func (r reader) OtherRunsOfCall(ctx context.Context, c *PassCall) ([]uuid.UUID, error) {
@@ -595,22 +632,33 @@ func (r reader) HasEachStep(ctx context.Context, c *PassCall, occurrence int64) 
 	return row.Steps == occurrence-1 && row.Numbers == occurrence-1, nil
 }
 
-// UnsettledRuns returns the runs, newest first, that have an equal call of the pass whose
-// outcome it does not know: a write that is in doubt, or a step that StepsOwed returns and that
-// ran or may have run. It does not use the RunID of the call.
-func (r reader) UnsettledRuns(ctx context.Context, c *PassCall) ([]uuid.UUID, error) {
-	from, to := stepKeys(c.Key)
-	rows, err := r.q.ListUnsettledCalls(ctx, enginesqlite.ListUnsettledCallsParams{PassID: &c.PassID, FromKey: from, ToKey: to})
+// UnsettledCall is a step of a pass whose outcome the pass does not know (UnsettledCalls).
+type UnsettledCall struct {
+	RunID   uuid.UUID
+	stepKey string
+}
+
+// HasKey reports whether the step has the call key.
+func (u *UnsettledCall) HasKey(callKey string) bool {
+	return strings.HasPrefix(u.stepKey, callKey) && hasCallKey(u.stepKey, callKey)
+}
+
+// UnsettledCalls returns the steps of all runs, those of the newest run first, whose outcome the pass
+// does not know: a write that is in doubt, or a step that StepsOwed returns and that ran or may have
+// run. Their step keys start with prefix, which ends in the separator after a tool or a step name.
+func (r reader) UnsettledCalls(ctx context.Context, passID, prefix string) ([]UnsettledCall, error) {
+	last := len(prefix) - 1
+	rows, err := r.q.ListUnsettledCalls(ctx, enginesqlite.ListUnsettledCallsParams{
+		PassID: &passID, FromKey: prefix, ToKey: prefix[:last] + string(prefix[last]+1),
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list the unsettled calls %q of pass %q: %w", c.Key, c.PassID, err)
+		return nil, fmt.Errorf("list the unsettled calls %q of pass %q: %w", prefix, passID, err)
 	}
-	var runs []uuid.UUID
-	for _, row := range rows {
-		if hasCallKey(row.StepKey, c.Key) {
-			runs = append(runs, row.RunID)
-		}
+	unsettled := make([]UnsettledCall, len(rows))
+	for i, row := range rows {
+		unsettled[i] = UnsettledCall{RunID: row.RunID, stepKey: row.StepKey}
 	}
-	return slices.Compact(runs), nil
+	return unsettled, nil
 }
 
 // KnowsCall reports whether a begin with this client call id got an answer in the run: its

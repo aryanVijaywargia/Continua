@@ -63,19 +63,22 @@ type apiError struct {
 	status  int
 	code    string
 	message string
-	// run is the run that the call belongs to, for the code run_changed.
-	run uuid.UUID
+	// run is the run that the call belongs to, for the code run_changed, and ignoreArgs the paths that
+	// the run leaves out of its key. A continua from before #753 leaves out none.
+	run        uuid.UUID
+	ignoreArgs []string
 }
 
 func (e *apiError) Error() string { return e.message }
 
-// runChanged returns the run of a call that was counted for another one.
-func runChanged(err error) (run uuid.UUID, changed bool) {
+// runChanged returns the run of a call that was counted for another one, or by another key, and the
+// paths that its key leaves out there.
+func runChanged(err error) (run uuid.UUID, ignoreArgs []string, changed bool) {
 	var answered *apiError
 	if errors.As(err, &answered) {
-		run = answered.run
+		run, ignoreArgs = answered.run, answered.ignoreArgs
 	}
-	return run, run != uuid.Nil
+	return run, ignoreArgs, run != uuid.Nil
 }
 
 // nilIfZero returns the id for a field that a request can have.
@@ -272,6 +275,9 @@ func (c *client) open(ctx context.Context, method, path string, body any) (*http
 	failed := &apiError{status: resp.StatusCode, code: answered.Code, message: answered.Message}
 	if answered.RunId != nil {
 		failed.run = *answered.RunId
+	}
+	if answered.IgnoreArgs != nil {
+		failed.ignoreArgs = *answered.IgnoreArgs
 	}
 	return nil, failed
 }

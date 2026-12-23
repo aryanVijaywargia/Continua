@@ -26,9 +26,16 @@ type call struct {
 	// request is the begin of the call. A begin that is sent again has the same
 	// client_call_id, so continua makes one step for it.
 	request contract.CallBeginRequest
-	// key is the call key of the server, which counts the occurrences, and named the run that
-	// the baggage of the call names, or zero.
-	key   string
+	// keys are the call keys of the call, one for each list of arguments that a run of the session
+	// leaves out of the keys of the tool, and first the one of all the arguments. key is the one of the
+	// run for which the call is counted, which is the key of the server once it answered the begin.
+	keys []callKey
+	key  callKey
+	// turned is true once the turn of the call to go to continua came. The lock of the shim is for it.
+	turned bool
+	// recounts counts the times that continua gave the call another run or key.
+	recounts int
+	// named is the run that the baggage of the call names, or zero.
 	named uuid.UUID
 	// arrived is when the agent made the call.
 	arrived time.Time
@@ -141,15 +148,9 @@ func (s *shim) callTool(m *message) {
 	if args == nil || string(args) == "null" {
 		args = json.RawMessage(`{}`)
 	}
-	kind := calls.Call{Kind: journal.StepKindMCP, Server: &s.cfg.Server, Tool: &tool, Args: args}
-	key, err := kind.Key()
-	if err != nil {
-		s.agent.write(errorLine(m.id, codeInvalidParams, err.Error()))
-		return
-	}
 	id, meta, confirms := string(m.id), m.meta(), true
 	c := &call{
-		message: *m, meta: meta, key: key, arrived: time.Now(), settled: make(chan struct{}), ended: make(chan struct{}),
+		message: *m, meta: meta, arrived: time.Now(), settled: make(chan struct{}), ended: make(chan struct{}),
 		request: contract.CallBeginRequest{
 			ExecutorId: s.executorID, PassId: s.passID, JsonrpcId: &id, ConfirmsErrors: &confirms,
 			Kind: contract.CallKindMcp, Server: &s.cfg.Server, Tool: &tool, Args: args, TraceContext: meta.traceContext(),
@@ -157,6 +158,10 @@ func (s *shim) callTool(m *message) {
 	}
 	if tc := c.request.TraceContext; tc != nil && tc.Baggage != nil {
 		c.named, _ = (&calls.TraceContext{Baggage: *tc.Baggage}).RunID()
+	}
+	if err := s.keyCall(c); err != nil {
+		s.agent.write(errorLine(m.id, codeInvalidParams, err.Error()))
+		return
 	}
 	c.waiting, c.stop = context.WithCancel(s.ctx)
 
@@ -176,27 +181,98 @@ func (s *shim) callTool(m *message) {
 	}
 }
 
+// keyCall gives the call its keys for the lists of ignored arguments that the session knows for its
+// tool.
+func (s *shim) keyCall(c *call) error {
+	for _, ignored := range s.passes.ignoredLists(*c.request.Tool)[len(c.keys):] {
+		key, err := c.keyWithout(ignored)
+		if err != nil {
+			return err
+		}
+		c.keys = append(c.keys, key)
+	}
+	return nil
+}
+
+// keyWithout returns the call key of the call without the ignored arguments.
+func (c *call) keyWithout(ignored string) (callKey, error) {
+	named := calls.Call{
+		Kind: journal.StepKindMCP, Server: c.request.Server, Tool: c.request.Tool, Args: c.request.Args.(json.RawMessage),
+		IgnoreArgs: ignoredPaths(ignored),
+	}
+	key, err := named.Key()
+	return callKey{ignored, key}, err
+}
+
 // queue gives the call its turn to go to continua, after the calls before it. When an equal
 // call has no answer yet, it returns that one, and the call gets no turn. The caller holds the
 // lock.
+//
+// The key of a call before it can change when that one learns which arguments its run ignores. So
+// decide looks for an equal call again when the turn of the call has come.
 func (s *shim) queue(c *call) *call {
-	equal := callInRun{c.named, c.key}
-	if first := s.unanswered[equal]; first != nil {
+	if first := s.equalTo(c, func(*call) bool { return true }); first != nil {
 		return first
 	}
-	s.unanswered[equal] = c
+	c.key, c.turned = s.passes.probableKey(c), false
+	s.unanswered[callInRun{c.named, c.key}] = c
 	turn, next := s.turn, make(chan struct{})
 	s.turn = next
 	go func() {
-		defer c.stop()
 		<-turn
-		wait := s.decide(c)
+		wait, first := s.decide(c)
 		close(next)
+		if first != nil {
+			s.awaitEqual(c, first)
+			return
+		}
+		defer c.stop()
 		if wait != nil {
 			s.awaitGate(c, wait)
 		}
 	}()
 	return nil
+}
+
+// equalTo returns a call without an answer that is equal to c, by the arguments that count in the run
+// of that call, and that is one of those to look at, or nil. The caller holds the lock.
+func (s *shim) equalTo(c *call, among func(*call) bool) *call {
+	for _, key := range c.keys {
+		if first := s.unanswered[callInRun{c.named, key}]; first != nil && first != c && among(first) {
+			return first
+		}
+	}
+	return nil
+}
+
+// before returns an equal call without an answer whose turn came before the one of c, or nil. Then c
+// gives up its turn: awaitEqual makes it wait for that call.
+func (s *shim) before(c *call) *call {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c.turned = true
+	first := s.equalTo(c, func(other *call) bool { return other.turned })
+	if first != nil {
+		s.unplace(c)
+	}
+	return first
+}
+
+// place puts the call, whose turn it is, among the calls without an answer under the key of its
+// begin. A call there whose turn did not come yet finds it then (before).
+func (s *shim) place(c *call) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unplace(c)
+	c.key = c.begun.key
+	s.unanswered[callInRun{c.named, c.key}] = c
+}
+
+// unplace takes the call out of the calls without an answer. The caller holds the lock.
+func (s *shim) unplace(c *call) {
+	if equal := (callInRun{c.named, c.key}); s.unanswered[equal] == c {
+		delete(s.unanswered, equal)
+	}
 }
 
 // awaitEqual handles a call that the agent made while an equal one, first, had no answer yet
@@ -346,9 +422,7 @@ func (s *shim) take(id string) *call {
 func (s *shim) free(c *call) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if equal := (callInRun{c.named, c.key}); s.unanswered[equal] == c {
-		delete(s.unanswered, equal)
-	}
+	s.unplace(c)
 }
 
 // reply sends the agent the answer to the call.
@@ -382,45 +456,75 @@ func (s *shim) finish(c *call) {
 
 // decide asks continua what to do with the call, and does it. It returns the answer for a call
 // that has to wait for the decision on a gate, which is all that is left to do (awaitGate), else nil.
-func (s *shim) decide(c *call) (wait *beginAnswer) {
+// Or it returns the equal call that the call has to wait for first (awaitEqual).
+//
+// The run of a call can leave arguments out of its key (policy ignore_args), and only continua knows
+// the run. A begin says by which key the shim counted the call. When the run has another one, continua
+// does nothing but say it (errRekeyed). Then the call starts again here: with the new key it can be
+// equal to one whose answer or whose records are still on their way (#753). So the shim knows the key
+// of each call before continua lets it run, or gives it an outcome.
+func (s *shim) decide(c *call) (wait *beginAnswer, first *call) {
 	s.link.identify(c.meta.ClientInfo)
-	if !s.awaitRecords(c) {
-		return nil
-	}
-	c.begun = s.passes.begin(c.named, c.key)
-	if c.begun.back != nil && !s.awaitGiveBack(c) {
-		return nil
-	}
-	c.request.ClientCallId = c.begun.id
 	c.request.EffectHint = s.catalog.effectHint(*c.request.Tool)
-
-	answer, away, err := s.begin(c)
-	if err != nil {
-		s.notBegun(c, away, err)
-		return nil
+	var answer *beginAnswer
+	for rekeyed := true; rekeyed; {
+		if err := s.keyCall(c); err != nil {
+			s.refuse(c, notKeyed(err))
+			return nil, nil
+		}
+		if first := s.before(c); first != nil {
+			return nil, first
+		}
+		if !s.awaitRecords(c) {
+			return nil, nil
+		}
+		c.begun = s.passes.begin(c)
+		s.place(c)
+		if c.begun.back != nil && !s.awaitGiveBack(c) {
+			return nil, nil
+		}
+		c.request.ClientCallId = c.begun.id
+		var away bool
+		var err error
+		answer, away, err = s.begin(c)
+		if rekeyed = errors.Is(err, errRekeyed); err != nil && !rekeyed {
+			s.notBegun(c, away, err)
+			return nil, nil
+		}
 	}
 	s.passes.count(c.begun, answer.RunId)
 	s.publishCatalog(answer.RunId)
 	if answer.givesOutcome() {
 		s.replay(c, answer)
-		return nil
+		return nil, nil
 	}
 	if _, cancelled := c.state(); cancelled && answer.Action == contract.CallActionDeny {
 		// The agent does not get this answer. When it makes the call again, it does.
 		s.passes.leave(c.begun, false)
 		s.drop(c)
-		return nil
+		return nil, nil
 	}
 	switch answer.Action {
 	case contract.CallActionExecute:
-		// The arguments of the answer are those of the call: only a claim can have others.
+		if c.begun.key.ignored != "" {
+			c.setArguments(answer.EffectiveArgs) // the step can be of an equal call with other ignored ones
+		}
 		s.send(c, &step{run: answer.RunId, seq: answer.Seq})
 	case contract.CallActionDeny:
 		s.refuse(c, denyReason(answer))
 	default:
-		return answer
+		return answer, nil
 	}
-	return nil
+	return nil, nil
+}
+
+// errRekeyed is the answer to a begin whose key is another one in its run.
+var errRekeyed = errors.New("the run of the call has another key for it")
+
+// notKeyed tells the agent that the shim cannot read which arguments the run ignores. A newer continua
+// can have paths that this shim does not know.
+func notKeyed(err error) string {
+	return "This call did not run, because Continua cannot tell whether it repeats another one: " + err.Error() + "."
 }
 
 // denyReason tells the agent why its call is denied.
@@ -443,7 +547,8 @@ const maxRecounts = 10
 //
 // The shim counts the call for the run of the last one. Only continua knows whether it
 // belongs to that run, for example after a long time without a call. When it does not, the
-// begin goes again, counted for its own run.
+// begin goes again, counted for its own run. When the call has another key there, begin returns
+// errRekeyed, and the caller begins the call again.
 func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	deadline := time.Now().Add(s.beginWait)
 	if c.arrived.Before(s.lateAt) {
@@ -452,20 +557,29 @@ func (s *shim) begin(c *call) (answer *beginAnswer, away bool, err error) {
 	}
 	ctx, cancel := context.WithDeadline(c.waiting, deadline)
 	defer cancel()
-	away = !c.begun.unsure
+	away = !c.begun.unsure && c.recounts == 0
 	for n := 0; ; n++ {
 		attempt := errAgentGone // the link learns it a moment after the shim
 		if s.attached.Err() == nil {
 			attempt = s.link.ready(ctx)
 		}
 		if attempt == nil {
+			ignored := ignoredPaths(c.begun.key.ignored)
 			c.request.Occurrence, c.request.OccurrenceRunId = c.begun.occurrence, nilIfZero(c.begun.run)
+			c.request.IgnoreArgs = &ignored
 			if answer, attempt = s.sendBegin(ctx, deadline, c); attempt == nil {
 				return answer, false, nil
 			}
-			if run, changed := runChanged(attempt); changed && n < maxRecounts {
-				s.passes.recount(c.begun, run)
+			if run, ignored, changed := runChanged(attempt); changed && c.recounts < maxRecounts {
+				c.recounts++
 				away = false
+				key, err := c.keyWithout(joinPaths(ignored))
+				if err != nil {
+					return nil, false, &apiError{status: http.StatusConflict, message: err.Error()}
+				}
+				if s.passes.recount(c.begun, run, *c.request.Tool, key) {
+					return nil, false, errRekeyed
+				}
 				continue
 			}
 			// The settle learns the answer of a request that the call left on its way.
@@ -699,17 +813,20 @@ func (s *shim) awaitGiveBack(c *call) bool {
 // have run (cutOff). A begin before that would run the call again. It refuses the call when
 // the records take longer than the begin wait.
 func (s *shim) awaitRecords(c *call) bool {
-	held := s.passes.held(c.key)
-	if held == nil {
-		return true
-	}
 	ctx, cancel := context.WithTimeout(c.waiting, s.beginWait)
 	defer cancel()
-	select {
-	case <-held:
-		return true
-	case <-ctx.Done():
-	case <-s.attached.Done():
+	for {
+		held := s.passes.held(c.keys)
+		if held == nil {
+			return true
+		}
+		select {
+		case <-held:
+			continue
+		case <-ctx.Done():
+		case <-s.attached.Done():
+		}
+		break
 	}
 	s.refuse(c, "This call was not sent to the MCP server, because Continua did not record in time what happened to an "+
 		"equal call before it. Make sure that Continua runs (`continua serve`), and make the same call again.")
@@ -1017,7 +1134,7 @@ func (s *shim) settlement(
 	ctx context.Context, c *call, unread <-chan sentBegin, had bool,
 ) (func(context.Context) error, error) {
 	answer, err := s.beginAnswer(ctx, c, unread, had)
-	_, changed := runChanged(err)
+	_, _, changed := runChanged(err)
 	switch {
 	case errors.Is(err, errNoBegin) || changed:
 		s.passes.settle(c.begun, "", nil) // continua, or the run, does not have the begin
@@ -1115,7 +1232,7 @@ func (s *shim) persist(name string, record func(context.Context) error, err erro
 type begun struct {
 	// named is the run that the baggage of the call names, or zero.
 	named uuid.UUID
-	key   string
+	key   callKey
 	id    string
 	// occurrence is the number of the call in run. A zero run is not known yet, and then no
 	// call of the shim has an answer.
@@ -1149,7 +1266,32 @@ type passes struct {
 	// a new trace for each call, so the trace does not tell two identical calls apart.
 	left map[callInRun]*begun
 	// holds are the records that the next equal call waits for, by call key (awaitRecords).
-	holds map[string]*hold
+	holds map[callKey]*hold
+	// ignored has the arguments that each run leaves out of the keys of a tool, when there are any,
+	// and lists the different ones of each tool: first none, and then in the order in which the
+	// session learned them.
+	ignored map[toolInRun]string
+	lists   map[string][]string
+}
+
+// callKey is a call key of the server, for the runs that leave the ignored arguments out of the keys
+// of the tool (joinPaths). Two calls are equal for a run when both have one key without what this run
+// ignores. A key without other arguments says nothing about that.
+type callKey struct{ ignored, key string }
+
+type toolInRun struct {
+	run  uuid.UUID
+	tool string
+}
+
+// joinPaths makes one text of a list of paths, which have no line break, and ignoredPaths reads it.
+func joinPaths(paths []string) string { return strings.Join(paths, "\n") }
+
+func ignoredPaths(joined string) []string {
+	if joined == "" {
+		return []string{}
+	}
+	return strings.Split(joined, "\n")
 }
 
 // hold is the records of one call key that are on their way. done is closed after the last.
@@ -1160,7 +1302,7 @@ type hold struct {
 
 type callInRun struct {
 	run uuid.UUID
-	key string
+	key callKey
 }
 
 // occurrences are the numbers of the identical calls in a run.
@@ -1171,12 +1313,47 @@ type occurrences struct {
 }
 
 func newPasses() *passes {
-	return &passes{made: map[callInRun]*occurrences{}, left: map[callInRun]*begun{}, holds: map[string]*hold{}}
+	return &passes{
+		made: map[callInRun]*occurrences{}, left: map[callInRun]*begun{}, holds: map[callKey]*hold{},
+		ignored: map[toolInRun]string{}, lists: map[string][]string{},
+	}
+}
+
+// ignoredLists returns the different lists of arguments that the runs of the session leave out of the
+// keys of the tool, and first the empty one. A later call only adds to the list.
+func (p *passes) ignoredLists(tool string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string{""}, p.lists[tool]...)
+}
+
+// probableKey returns the key of the call in the run where it belongs unless continua says otherwise.
+func (p *passes) probableKey(c *call) callKey {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.keyIn(c, p.runOf(c))
+}
+
+// runOf returns the run that the baggage of the call names, or the one of the last call.
+func (p *passes) runOf(c *call) uuid.UUID {
+	if c.named != uuid.Nil {
+		return c.named
+	}
+	return p.run
+}
+
+// keyIn returns the key of the call in the run, as far as the session knows what that ignores.
+func (p *passes) keyIn(c *call, run uuid.UUID) callKey {
+	ignored := p.ignored[toolInRun{run, *c.request.Tool}]
+	if i := slices.IndexFunc(c.keys, func(k callKey) bool { return k.ignored == ignored }); i >= 0 {
+		return c.keys[i]
+	}
+	return c.keys[0] // the session just learned it: decide knows the key
 }
 
 // hold makes the next call with this call key wait until release: a record that changes its
 // answer is on its way.
-func (p *passes) hold(key string) (release func()) {
+func (p *passes) hold(key callKey) (release func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	h := p.holds[key]
@@ -1199,30 +1376,36 @@ func (p *passes) hold(key string) (release func()) {
 	}
 }
 
-// held returns what a call with this call key waits for, or nil.
-func (p *passes) held(key string) <-chan struct{} {
+// held returns what a call with these call keys waits for, or nil.
+func (p *passes) held(keys []callKey) <-chan struct{} {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if h := p.holds[key]; h != nil {
-		return h.done
+	for _, key := range keys {
+		if h := p.holds[key]; h != nil {
+			return h.done
+		}
 	}
 	return nil
 }
 
-// begin returns the begin of the next call with this call key. named is the run that its
-// baggage names, or zero.
-func (p *passes) begin(named uuid.UUID, key string) *begun {
+// begin returns the begin of the call: the one that an equal call left, else the one that the call
+// has since continua gave it another key, else a new one. Continua has nothing of a begin that got
+// another key, so the call can drop that one.
+func (p *passes) begin(c *call) *begun {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if b := p.left[callInRun{named, key}]; b != nil {
-		delete(p.left, callInRun{named, key})
+	for _, key := range c.keys {
+		if b := p.left[callInRun{c.named, key}]; b != nil {
+			delete(p.left, callInRun{c.named, key})
+			return b
+		}
+	}
+	if b := c.begun; b != nil {
+		p.number(b, b.run)
 		return b
 	}
-	b := &begun{named: named, key: key, id: uuid.NewString()}
-	run := named
-	if run == uuid.Nil {
-		run = p.run
-	}
+	run := p.runOf(c)
+	b := &begun{named: c.named, key: p.keyIn(c, run), id: uuid.NewString()}
 	p.number(b, run)
 	return b
 }
@@ -1238,11 +1421,20 @@ func (p *passes) number(b *begun, run uuid.UUID) {
 	}
 }
 
-// recount counts the begin for another run than before: continua says that it belongs there.
-func (p *passes) recount(b *begun, run uuid.UUID) {
+// recount counts the begin for another run than before, or with another key: continua says that it
+// belongs there, and has this key there. It returns whether the key is another one.
+func (p *passes) recount(b *begun, run uuid.UUID, tool string, key callKey) (rekeyed bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if key.ignored != "" {
+		p.ignored[toolInRun{run, tool}] = key.ignored
+		if !slices.Contains(p.lists[tool], key.ignored) {
+			p.lists[tool] = append(p.lists[tool], key.ignored)
+		}
+	}
+	rekeyed, b.key = b.key != key, key
 	p.number(b, run)
+	return rekeyed
 }
 
 // leave keeps the begin for the next identical call. The call that had it did not go

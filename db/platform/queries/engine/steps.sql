@@ -171,8 +171,8 @@ WHERE engine_steps.run_id = sqlc.arg(run_id)
 ORDER BY seq;
 
 -- name: ListUnsettledCalls :many
--- The steps of every run that can settle another call of the pass with this call key: its
--- writes that are in doubt, and ListStepsOwed without those that did not run. The + keeps
+-- The steps of every run that can settle another call of the pass with a step key in
+-- [from_key, to_key): its writes that are in doubt, and ListStepsOwed without those that did not run. The + keeps
 -- SQLite from searching each run by the key.
 SELECT engine_steps.run_id, engine_steps.step_key FROM engine_steps
 WHERE engine_steps.status = 'in_doubt' AND engine_steps.pass_id = sqlc.arg(pass_id)

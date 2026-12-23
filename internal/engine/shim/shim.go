@@ -217,7 +217,7 @@ type shim struct {
 	// ending has the calls whose end is there, by idKey, until the agent got it.
 	ending map[string]*call
 	// unanswered has the first of the equal calls without an answer, by the run that its baggage
-	// names and its call key.
+	// names and its call key. A call can get another key when its turn comes (place).
 	unanswered map[callInRun]*call
 	// turn is closed when the last call that the agent made has gone upstream, or has not.
 	turn chan struct{}

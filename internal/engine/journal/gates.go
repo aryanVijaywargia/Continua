@@ -279,6 +279,21 @@ func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
 	return gateFromRow(&row)
 }
 
+// GateKeyings returns the keyings of the runs that can have gates for AdoptableGates.
+func (t *Tx) GateKeyings(ctx context.Context, c *PassCall, kind GateKind) ([]Keying, error) {
+	rows, err := t.q.ListKeyingsOfGates(ctx, enginesqlite.ListKeyingsOfGatesParams{
+		Server: c.Server, Tool: c.Tool, GateKind: string(kind), Now: t.now.UnixMicro(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the keyings of the gates like those of run %s: %w", c.RunID, err)
+	}
+	var keyings []Keying
+	for _, row := range rows {
+		keyings = append(keyings, (&Run{PolicyVersion: row.PolicyVersion, MCPIgnoreArgs: boolPtr(row.McpIgnoreArgs)}).Keying())
+	}
+	return keyings, nil
+}
+
 // AdoptableGates returns the gates of this kind that an equal call of c can take over, the
 // decided ones first and then the oldest: nobody claimed the decision yet, and their time has not
 // passed. Whether their holders are gone is not known here. With inRun they are gates of the run

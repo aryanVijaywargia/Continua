@@ -2066,8 +2066,8 @@ type ListUnsettledCallsRow struct {
 	StepKey string
 }
 
-// The steps of every run that can settle another call of the pass with this call key: its
-// writes that are in doubt, and ListStepsOwed without those that did not run. The + keeps
+// The steps of every run that can settle another call of the pass with a step key in
+// [from_key, to_key): its writes that are in doubt, and ListStepsOwed without those that did not run. The + keeps
 // SQLite from searching each run by the key.
 func (q *Queries) ListUnsettledCalls(ctx context.Context, arg ListUnsettledCallsParams) ([]ListUnsettledCallsRow, error) {
 	rows, err := q.query(ctx, q.listUnsettledCallsStmt, listUnsettledCalls, arg.PassID, arg.FromKey, arg.ToKey)

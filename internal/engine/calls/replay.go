@@ -207,7 +207,14 @@ func (b *beginning) armed(ctx context.Context) (Answer, bool, error) {
 			if set == nil {
 				continue
 			}
-			if repeats, err := b.tx.Repeats(ctx, set, b.lookup); err != nil {
+			recorded, found, err := b.lookupIn(ctx, &replays[i])
+			if err != nil {
+				return Answer{}, false, err
+			}
+			if !found {
+				continue
+			}
+			if repeats, err := b.tx.Repeats(ctx, set, recorded); err != nil {
 				return Answer{}, false, err
 			} else if !repeats {
 				continue

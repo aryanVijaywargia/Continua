@@ -107,12 +107,13 @@ func (s *shim) claim(c *call, st *step, until time.Time) (*beginAnswer, error) {
 	}
 }
 
-// setArguments puts the arguments of a decision into the call. A user can have edited them. A call
-// with the same ones goes upstream as the bytes that came.
+// setArguments puts the arguments of the step into the call. A user can have edited them, or the step
+// is of an equal call before this one, with other values of the arguments that the policy ignores. A
+// call with the same ones goes upstream as the bytes that came.
 func (c *call) setArguments(args json.RawMessage) {
 	decided := calls.Call{Kind: journal.StepKindMCP, Server: c.request.Server, Tool: c.request.Tool, Args: args}
-	if key, err := decided.Key(); args == nil || err == nil && key == c.key {
-		return
+	if key, err := decided.Key(); args == nil || err == nil && key == c.keys[0].key {
+		return // the key of all the arguments: also an ignored one goes upstream as the journal has it
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(c.line, &fields) // fromAgent checked the line
