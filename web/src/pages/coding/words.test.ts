@@ -95,12 +95,13 @@ describe('the finding about a problem', () => {
 describe('two projects of one name', () => {
   const shop = { id: 'r-1', name: 'shop' };
 
-  it('are named with the folder above, or with the day of the last session', () => {
+  it('are named with the folder above, or with the time of the last session', () => {
     expect(fullName({ ...shop, parent: 'dev/work' })).toBe('dev/work/shop');
     expect(hintOf({ ...shop, parent: 'dev/work' })).toBe('dev/work');
+    expect(fullName({ ...shop, parent: '/' })).toBe('/shop');
     const last_used_at = new Date(2025, 4, 3, 12).toISOString();
-    expect(fullName({ ...shop, last_used_at })).toBe('shop, last used Sat 3 May 2025');
-    expect(hintOf({ ...shop, last_used_at })).toBe('last used Sat 3 May 2025');
+    expect(fullName({ ...shop, last_used_at })).toBe('shop, last used Sat 3 May 2025, 12:00');
+    expect(hintOf({ ...shop, last_used_at })).toBe('Sat 3 May 2025, 12:00');
   });
 
   it('need no more than the name when no other project has it', () => {

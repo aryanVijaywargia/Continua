@@ -26,6 +26,7 @@ import type {
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
+  CodingSetupItem,
   CodingSetupRequest,
   CodingStatus,
   CodingStep,
@@ -284,9 +285,6 @@ class SampleApi implements CodingApi {
       if (!projects.some(({ repository }) => repository.id === id)) throw notFound();
     }
     if (same) {
-      for (const [folder, into] of this.joined) {
-        if (into === project) this.joined.set(folder, other);
-      }
       for (const { finding } of this.found()) {
         const { decision, repository } = finding;
         if (repository.id !== project || decision.state === 'open') continue;
@@ -630,11 +628,17 @@ class SampleApi implements CodingApi {
 
   async getCleanUp({ agent, project }: CodingFilter) {
     this.requireConsent();
-    return this.setup.list(
+    const list = this.setup.list(
       (item) =>
         (!agent || agent.includes(item.agent)) &&
         (!project || !item.repository || project.includes(item.repository.id))
     );
+    const { projects } = await this.listProjects();
+    const named = (item: CodingSetupItem): CodingSetupItem => {
+      const known = projects.find(({ repository }) => repository.id === item.repository?.id);
+      return known ? { ...item, repository: known.repository } : item;
+    };
+    return { ...list, items: list.items.map(named), done: list.done.map(named) };
   }
 
   async changeSetup(body: CodingSetupRequest) {
@@ -726,7 +730,8 @@ class SampleApi implements CodingApi {
   /** The session in the project that the person said it is of. */
   private inProject(built: BuiltSession): BuiltSession {
     const own = built.session.repository;
-    const other = this.joined.get(own.id);
+    let other = this.joined.get(own.id);
+    while (other && this.joined.has(other)) other = this.joined.get(other);
     const known =
       this.built.find(({ session }) => session.repository.id === other)?.session.repository ?? own;
     const isOne = [...this.joined.keys()].some((id) => id in PARENTS);

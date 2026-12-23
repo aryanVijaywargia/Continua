@@ -6,6 +6,7 @@ import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { formatBytes } from '../../../utils/format';
 import { Action, PageTitle, Planned, Switch, Waiting } from '../kit';
+import { fullName, useProjects } from '../projectLook';
 import {
   LIST_POLL_MS,
   useCodingHealth,
@@ -83,6 +84,7 @@ function State({ children }: { children: ReactNode }) {
 }
 
 function Agents({ status }: { status: CodingStatus }) {
+  const known = useProjects().projects;
   const healthQuery = useCodingHealth();
   const consent = useGiveConsent();
   const takeBack = useTakeBackPermission();
@@ -147,30 +149,34 @@ function Agents({ status }: { status: CodingStatus }) {
           </Row>
         );
       })}
-      {allowed.map(({ id, name, path }) => (
-        <Row
-          key={id}
-          title={`Only the project ${name}`}
-          help={
-            <>
-              You allowed this in a check-up. When you take it back, your agents get no answers
-              about this project. What Continua has read stays until you delete it.
-              {path ? <span className="block break-all font-mono">{path}</span> : null}
-            </>
-          }
-        >
-          <Action
-            aria-label={`Take back the permission for ${name}`}
-            busy={takeBack.isPending}
-            onClick={() => {
-              consent.reset();
-              takeBack.mutate(id);
-            }}
+      {allowed.map((repository) => {
+        const { id, path } = repository;
+        const name = fullName(known?.find((project) => project.id === id) ?? repository);
+        return (
+          <Row
+            key={id}
+            title={`Only the project ${name}`}
+            help={
+              <>
+                You allowed this in a check-up. When you take it back, your agents get no answers
+                about this project. What Continua has read stays until you delete it.
+                {path ? <span className="block break-all font-mono">{path}</span> : null}
+              </>
+            }
           >
-            Take back
-          </Action>
-        </Row>
-      ))}
+            <Action
+              aria-label={`Take back the permission for ${name}`}
+              busy={takeBack.isPending}
+              onClick={() => {
+                consent.reset();
+                takeBack.mutate(id);
+              }}
+            >
+              Take back
+            </Action>
+          </Row>
+        );
+      })}
       <Row title="Gemini in Antigravity, and Cursor" help="Next on the list.">
         <Planned />
       </Row>

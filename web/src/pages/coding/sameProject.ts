@@ -2,8 +2,6 @@
 
 import type { CodingProjectList } from '../../api/coding';
 import { fullName } from './projectLook';
-import { useAnswerProject } from './queries';
-import { useCodingView } from './view';
 
 export interface AlikePair {
   /** Joins `other` when they are one. */
@@ -30,25 +28,4 @@ export function alikePairs({ alike, projects }: CodingProjectList): AlikePair[] 
         : `${name} and ${otherName} are copies of the same repository. Join them?`;
     return [{ project, other, name, otherName, question }];
   });
-}
-
-/** Joins one project into another. The filter goes along, so the page stays about its sessions. */
-export function useJoinProjects() {
-  const { projects, setProjects } = useCodingView();
-  const answer = useAnswerProject();
-  const join = (project: string, other: string, onJoined?: () => void) =>
-    answer.mutate(
-      { project, other, same: true },
-      {
-        onSuccess: () => {
-          if (projects.includes(project)) {
-            setProjects([...new Set(projects.map((id) => (id === project ? other : id)))]);
-          }
-          onJoined?.();
-        },
-      }
-    );
-  const keepApart = (project: string, other: string, onKept?: () => void) =>
-    answer.mutate({ project, other, same: false }, { onSuccess: onKept });
-  return { join, keepApart, isPending: answer.isPending, error: answer.error };
 }

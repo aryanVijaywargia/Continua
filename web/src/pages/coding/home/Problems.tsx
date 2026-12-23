@@ -53,10 +53,8 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
   });
   const { openFindings } = useSuggestions();
   const known = useProjects().projects;
-  const nameOf = (id: string) => {
-    const project = known?.find((each) => each.id === id);
-    return project && fullName(project);
-  };
+  const nameOf = (id: string, label: string) =>
+    fullName(known?.find((project) => project.id === id) ?? { name: label });
   const { title, why } = PROBLEM_WORDS[kind];
   const where = (data?.facets.repositories ?? []).filter(
     ({ value }) => projects.length === 0 || projects.includes(value)
@@ -78,14 +76,14 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
       <div className="min-w-0 flex-1">
         <h3 className="m-0 text-[13px] font-semibold">{title}</h3>
         <p className="m-0 mt-0.5 max-w-[92ch] text-fg-2">{why}</p>
-        {where.length > 0 ? (
+        {known && where.length > 0 ? (
           <p className="m-0 mt-1 text-xs text-fg-3">
             Where:{' '}
             {where
               .slice(0, PROJECTS_NAMED)
               .map(
                 ({ count: sessions, label, value }) =>
-                  `${nameOf(value) ?? label ?? value} (${sessions})`
+                  `${nameOf(value, label ?? value)} (${sessions})`
               )
               .join(', ')}
             {where.length > PROJECTS_NAMED

@@ -15,9 +15,10 @@ import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
 import { createSampleApi } from './fixture/sampleApi';
+import { alikePairs } from './sameProject';
 import { StartPage } from './StartPage';
 import { periodStart, type Period } from './view';
-import { PATHS, sessionPath, stepPath } from './words';
+import { draftPath, findingPath, PATHS, sessionPath, stepPath } from './words';
 
 // jsdom has no layout, so no way to scroll.
 const scrollIntoView = vi.fn();
@@ -606,6 +607,7 @@ describe('the chosen projects, agent and time', () => {
   });
 
   it('counts today by hour, however many sessions an hour has', async () => {
+    setClockToNoon();
     keepView({ period: 'today' });
     const api = createSampleApi();
     const getActivity = api.getActivity.bind(api);
@@ -663,6 +665,7 @@ describe('the charts of Home', () => {
   });
 
   it('keep the number that is picked in the link of a column', async () => {
+    setClockToNoon();
     const { router, user } = open('/agents?look=wrong');
     const wrong = await findChart('Sessions with a problem');
     await user.click(within(wrong).getAllByRole('button', { name: /: [1-9]\d* of \d+/ })[0]);
@@ -969,8 +972,9 @@ describe('two folders of one project', () => {
     await user.click((await question()).getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText(QUESTION)).toBeInTheDocument();
     expect(
-      await screen.findByRole('button', { name: 'Projects: projects/tidepool-shop' })
+      await screen.findByRole('button', { name: 'Projects: old/tidepool-shop' })
     ).toBeInTheDocument();
+    expect(kept()).toEqual([OLD]);
   });
 
   it('show no more about it after Done', async () => {
@@ -1001,6 +1005,22 @@ describe('two folders of one project', () => {
     expect(screen.queryByRole('region', { name: NAME })).not.toBeInTheDocument();
   });
 
+  it('keep the filter when the answer comes after the person went to another page', async () => {
+    keepView({ projects: [OLD] });
+    const api = createSampleApi({ withCopy: true });
+    const answerProject = api.answerProject.bind(api);
+    let save = () => {};
+    const saved = new Promise<void>((resolve) => (save = resolve));
+    api.answerProject = async (...answer) => saved.then(() => answerProject(...answer));
+    const { router, user } = open(PATHS.settings, api);
+    const card = within(await screen.findByRole('region', { name: 'Projects' }));
+    await user.click(await card.findByRole('button', { name: 'Join them' }));
+    await act(() => router.navigate(PATHS.sessions));
+    save();
+    await screen.findByRole('button', { name: 'Projects: tidepool-shop' });
+    expect(kept()).toEqual([NOW]);
+  });
+
   it('say so when the answer is not saved', async () => {
     const api = createSampleApi({ withCopy: true });
     api.answerProject = () => Promise.reject(new Error('The disk is full.'));
@@ -1014,9 +1034,92 @@ describe('two folders of one project', () => {
     const { user } = open(PATHS.settings, createSampleApi({ withCopy: true }));
     const card = within(await screen.findByRole('region', { name: 'Projects' }));
     await user.click(await card.findByRole('button', { name: 'Join them' }));
-    await user.click(await card.findByRole('button', { name: 'Separate ~/old/tidepool-shop' }));
+    const button = await card.findByRole('button', { name: 'Separate ~/old/tidepool-shop' });
+    expect(card.getByRole('status')).toHaveTextContent(/ is joined with /);
+    expect(screen.getByRole('main')).toHaveFocus();
+    await user.click(button);
     expect(await card.findByRole('heading', { name: QUESTION })).toBeInTheDocument();
+    expect(card.getByRole('status')).toHaveTextContent('is a project of its own again');
+    expect(screen.getByRole('main')).toHaveFocus();
     expect(card.queryByRole('button', { name: /^Separate/ })).not.toBeInTheDocument();
+  });
+
+  it('ask with other words about a folder that was moved', () => {
+    const project = (id: string, parent: string) => ({
+      repository: { id, name: 'shop', parent },
+      sessions: 1,
+      last_activity_at: '2026-12-01T10:00:00Z',
+      joined: [],
+    });
+    const projects = [project('b', 'new'), project('a', 'old')];
+    const [pair] = alikePairs({
+      projects,
+      alike: [{ project: 'a', other: 'b', because: 'moved' }],
+    });
+    expect(pair.question).toBe('The folder old/shop is gone. Is it new/shop now?');
+  });
+
+  /** The names of the two that nothing tells apart. */
+  const bareNames = () => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const bare: string[] = [];
+    while (walker.nextNode()) {
+      const text = walker.currentNode.textContent!;
+      const beside = walker.currentNode.parentElement!.nextElementSibling?.textContent;
+      if (!/(^|[^/])tidepool-shop/.test(text) || /^(old|projects)$/.test(beside ?? '')) continue;
+      bare.push(text);
+    }
+    return bare;
+  };
+
+  it.each([
+    ['Home', async () => PATHS.home],
+    ['the problems of Home', async () => `${PATHS.home}?look=wrong`],
+    ['the sessions', async () => PATHS.sessions],
+    [
+      'a session',
+      async (api: CodingApi) =>
+        sessionPath((await api.listSessions({ project: [OLD] })).sessions[0].id),
+    ],
+    ['the suggestions', async () => PATHS.suggestions],
+    [
+      'a finding',
+      async (api: CodingApi) =>
+        findingPath((await api.listFindings({ project: [NOW] })).findings[0].id),
+    ],
+    [
+      'a draft',
+      async (api: CodingApi) =>
+        draftPath((await api.listFindings({ project: [NOW] })).findings[0].id, 'skill'),
+    ],
+    ['the evals', async () => PATHS.evals],
+    ['Clean up', async () => PATHS.cleanUp],
+    ['the settings', async () => PATHS.settings],
+  ])('have names that differ on %s', async (_page, pathIn) => {
+    const api = createSampleApi({ withCopy: true });
+    const { client } = open(await pathIn(api), api);
+    await screen.findByRole('region', { name: NAME });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    const main = screen.getByRole('main');
+    await waitFor(() => expect(main).toHaveTextContent(/tidepool-shop/));
+    expect(bareNames()).toEqual([]);
+  });
+
+  it('have names that differ where the person allowed only them', async () => {
+    const api = createSampleApi({ withCopy: true });
+    const getStatus = api.getStatus.bind(api);
+    api.getStatus = async (signal) => ({
+      ...(await getStatus(signal)),
+      projects: [OLD, NOW].map((id) => ({ id, name: 'tidepool-shop' })),
+    });
+    open(PATHS.settings, api);
+    for (const folder of ['old', 'projects']) {
+      expect(
+        await screen.findByRole('button', {
+          name: `Take back the permission for ${folder}/tidepool-shop`,
+        })
+      ).toBeInTheDocument();
+    }
   });
 
   it('can be any two, under the name of the last used one', async () => {
@@ -1035,7 +1138,7 @@ describe('two folders of one project', () => {
     expect(
       await card.findByRole('button', { name: 'Separate ~/projects/ferry-maps' })
     ).toBeInTheDocument();
-    expect(first).toHaveValue('');
+    expect(card.getByRole('combobox', { name: 'First project' })).toHaveValue('');
   });
 });
 
@@ -1122,6 +1225,7 @@ describe('the session list', () => {
   });
 
   it('shows the time and the model of a link as filters that a click takes out', async () => {
+    setClockToNoon();
     keepView({ period: 'today' });
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 25);
@@ -1697,6 +1801,15 @@ describe('the suggestions', () => {
     await waitFor(() => expect(router.state.location.pathname).not.toBe(PATHS.suggestions));
     await act(() => router.navigate(-1));
     expect((await toDecide())[1]).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('says quietly that the list is from before the last work of an agent', async () => {
+    const api = createSampleApi();
+    const list = await api.listClaims({ grouped: true });
+    vi.spyOn(api, 'listClaims').mockResolvedValue({ ...list, outdated: true });
+    open(PATHS.suggestions, api);
+    await toDecide();
+    expect(screen.getByText('Updating')).toBeInTheDocument();
   });
 
   it('says what came back without a change to suggest', async () => {

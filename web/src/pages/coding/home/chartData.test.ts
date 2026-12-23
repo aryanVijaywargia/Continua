@@ -112,14 +112,17 @@ describe('the bars beside it', () => {
   });
 
   it('tell two projects of one name apart by the folder above', () => {
-    const series = ['work', 'sites'].map((folder) => ({
-      ...project(folder, [1, 0, 1]),
-      repository: { id: folder, name: 'blog', parent: folder },
+    const series = ['one', 'two'].map((id) => ({
+      ...project(id, [1, 0, 1]),
+      repository: { id, name: 'blog', parent: `in-${id}` },
     }));
-    expect(rankedParts(activity({ series }), 'done', colors).map(({ hint }) => hint)).toEqual([
-      'work',
-      'sites',
+    const parts = rankedParts(activity({ series }), 'done', colors);
+    expect(parts.map(({ hint, name }) => [name, hint])).toEqual([
+      ['blog', 'in-one'],
+      ['blog', 'in-two'],
     ]);
+    const names = chartSeries(activity({ series }), 'done', colors).map(({ name }) => name);
+    expect(names.slice(0, 2)).toEqual(['in-one/blog', 'in-two/blog']);
   });
 });
 

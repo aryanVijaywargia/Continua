@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { CodingProjectList } from '../../../api/coding';
+import { focusPage } from '../focusPage';
 import { Action, Waiting } from '../kit';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, hintOf, useProjectLook } from '../projectLook';
-import { useCodingProjects, useSeparateProject } from '../queries';
+import { useAnswerProject, useCodingProjects, useSeparateProject } from '../queries';
 import { Group, Problem, Row } from '../Row';
-import { alikePairs, useJoinProjects } from '../sameProject';
+import { alikePairs, type AlikePair } from '../sameProject';
 import { plural } from '../words';
 
 /** Each project, the folders that the person joined with it, and the way to join and separate. */
@@ -26,20 +27,49 @@ export function Projects() {
 
 function List({ list }: { list: CodingProjectList }) {
   const lookOf = useProjectLook();
+  const answer = useAnswerProject();
   const separate = useSeparateProject();
-  const { error, isPending, join, keepApart } = useJoinProjects();
-  const failed = error ?? separate.error;
+  const [done, setDone] = useState('');
+  const failed = answer.error ?? separate.error;
+  const nameOf = (id: string) =>
+    fullName(list.projects.find(({ repository }) => repository.id === id)!.repository);
+  // The button goes away with its project or its question, so the page takes the focus.
+  const finish = (text: string) => () => {
+    setDone(text);
+    focusPage();
+  };
+  const join = (project: string, other: string) => {
+    separate.reset();
+    answer.mutate(
+      { project, other, same: true },
+      { onSuccess: finish(`${nameOf(project)} is joined with ${nameOf(other)}.`) }
+    );
+  };
+  const keepApart = ({ name, other, otherName, project }: AlikePair) => {
+    separate.reset();
+    answer.mutate(
+      { project, other, same: false },
+      { onSuccess: finish(`${name} and ${otherName} stay two projects.`) }
+    );
+  };
+  const takeOut = (id: string, name: string) => {
+    answer.reset();
+    separate.mutate(id, { onSuccess: finish(`${name} is a project of its own again.`) });
+  };
   if (list.projects.length === 0) {
     return <p className="m-0 text-xs text-fg-3">No project yet.</p>;
   }
   return (
     <>
-      {alikePairs(list).map(({ other, project, question }) => (
-        <Row key={project} title={question}>
-          <Action main busy={isPending} onClick={() => join(project, other)}>
+      <p role="status" className="sr-only">
+        {done}
+      </p>
+      {alikePairs(list).map((pair) => (
+        <Row key={pair.project} title={pair.question}>
+          <Action main busy={answer.isPending} onClick={() => join(pair.project, pair.other)}>
             Join them
           </Action>
-          <Action busy={isPending} onClick={() => keepApart(project, other)}>
+          <Action busy={answer.isPending} onClick={() => keepApart(pair)}>
             Keep apart
           </Action>
         </Row>
@@ -54,7 +84,8 @@ function List({ list }: { list: CodingProjectList }) {
             </span>
           }
           more={joined.map((folder) => {
-            const name = folder.path ?? fullName(folder);
+            // Without its path, only the id tells it from another folder of this name.
+            const name = folder.path ?? `${folder.name} (${folder.id})`;
             return (
               <div key={folder.id} className="flex min-h-[32px] items-center gap-3 pl-6 text-xs">
                 <span className="min-w-0 flex-1 text-fg-3 [overflow-wrap:anywhere]">
@@ -63,7 +94,7 @@ function List({ list }: { list: CodingProjectList }) {
                 <Action
                   aria-label={`Separate ${name}`}
                   busy={separate.isPending}
-                  onClick={() => separate.mutate(folder.id)}
+                  onClick={() => takeOut(folder.id, name)}
                 >
                   Separate
                 </Action>
@@ -75,7 +106,13 @@ function List({ list }: { list: CodingProjectList }) {
         </Row>
       ))}
       {list.projects.length > 1 ? (
-        <JoinTwo projects={list.projects} busy={isPending} onJoin={join} />
+        <JoinTwo
+          // Starts anew when two are joined or separated.
+          key={list.projects.flatMap(({ joined }) => joined).length}
+          projects={list.projects}
+          busy={answer.isPending}
+          onJoin={join}
+        />
       ) : null}
       {failed ? <Problem>{failed.message}</Problem> : null}
     </>
@@ -89,7 +126,7 @@ function JoinTwo({
   projects,
 }: {
   busy: boolean;
-  onJoin: ReturnType<typeof useJoinProjects>['join'];
+  onJoin: (project: string, other: string) => void;
   /** The last used one first. */
   projects: CodingProjectList['projects'];
 }) {
@@ -127,7 +164,7 @@ function JoinTwo({
             disabled={!isReady}
             onClick={() => {
               const [last, before] = place(one) < place(two) ? [one, two] : [two, one];
-              onJoin(before, last, () => setPicked(['', '']));
+              onJoin(before, last);
             }}
           >
             Join

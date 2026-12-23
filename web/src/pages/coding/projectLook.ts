@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { CodingSession } from '../../api/coding';
 import { useLatestSessions } from './activity';
 import { useCodingFacets } from './queries';
-import { dayText } from './words';
+import { whenInSentence, whenText } from './words';
 
 /** The projects with the most sessions have the colors of the charts. */
 const SERIES = 4;
@@ -59,15 +59,18 @@ export interface Project extends Repository {
   lastUsed: string;
 }
 
-/** The folders above a project, or when it was used, but only when another one has its name. */
+/** The folders above a project, or its last use, but only when another project has its name. */
 export const hintOf = ({ last_used_at, parent }: Repository): string | undefined =>
-  parent ?? (last_used_at ? `last used ${dayText(new Date(last_used_at))}` : undefined);
+  parent ?? (last_used_at ? whenText(last_used_at) : undefined);
 
 /** The name of a project that no other one has: "shop", "work/shop" or "shop, last used …". */
-export function fullName(repository: Pick<Repository, 'last_used_at' | 'name' | 'parent'>): string {
-  const { last_used_at, name, parent } = repository;
-  if (parent) return `${parent}/${name}`;
-  return last_used_at ? `${name}, last used ${dayText(new Date(last_used_at))}` : name;
+export function fullName({
+  last_used_at,
+  name,
+  parent,
+}: Pick<Repository, 'last_used_at' | 'name' | 'parent'>): string {
+  if (parent) return `${parent.replace(/\/$/, '')}/${name}`;
+  return last_used_at ? `${name}, last used ${whenInSentence(last_used_at)}` : name;
 }
 
 const NO_FILTER = {};
