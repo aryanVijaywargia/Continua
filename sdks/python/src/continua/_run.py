@@ -752,9 +752,13 @@ class Execute:
 
 @dataclass(frozen=True)
 class Recorded:
-    """The tool does not run: this is its recorded result."""
+    """The tool does not run: this is its recorded result.
+
+    ``edited`` is true when it ran with arguments that a user changed at a gate.
+    """
 
     value: Any
+    edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -956,9 +960,17 @@ class Call:
             if self.effect == "write":
                 self.numbered = self._key
             effective = answer["effective_args"]
-            return Execute(None if effective == self._arguments else effective)
+            # Not ==: for Python, true and 1 are equal.
+            if hash_of(effective) == self.arguments_hash:
+                return Execute(None)
+            logger.warning(
+                "Continua: %s runs with other arguments than the program gave it: a person edited "
+                "them in Continua.",
+                self._key,
+            )
+            return Execute(effective)
         if answer["action"] == "replay":
-            return Recorded(self._recorded(answer))
+            return Recorded(self._recorded(answer), bool(answer.get("args_edited")))
         if answer.get("recorded") and self._kind == "mcp":
             return Failed(answer["reason"])
         gate = answer.get("gate")
@@ -1041,6 +1053,12 @@ class Call:
             logger.warning(
                 "Continua: %s got its recorded result, but it ran with other arguments than it "
                 "has now. A step is the same step when it has the same name.",
+                self._key,
+            )
+        if answer.get("args_edited"):
+            logger.warning(
+                "Continua: %s got its recorded result, but it ran with arguments that a person "
+                "edited in Continua.",
                 self._key,
             )
         if answer.get("reason"):

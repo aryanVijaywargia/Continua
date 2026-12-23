@@ -18,14 +18,29 @@ export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step:
       </p>
     );
   }
-  const changes = argumentDiff(callArgs, recorded.value);
-  if (changes.length === 0) {
+  if (argumentDiff(callArgs, recorded.value).length === 0) {
     return (
       <p className="m-0 text-xs text-fg-2">
         The arguments are the same as those of step {step.seq}.
       </p>
     );
   }
+  return (
+    <DiffTable
+      name="Argument diff"
+      left={{ label: 'This call', value: callArgs }}
+      right={{ label: `Step ${step.seq}`, value: recorded.value }}
+    />
+  );
+}
+
+interface DiffSide {
+  label: string;
+  value: unknown;
+}
+
+/** The paths where two arguments differ, with the value of each side. */
+export function DiffTable({ left, name, right }: { left: DiffSide; name: string; right: DiffSide }) {
   // A long value scrolls in its cell.
   const show = (value: unknown) => (
     <div className="max-h-24 overflow-y-auto">
@@ -33,16 +48,16 @@ export function ArgumentDiffTable({ callArgs, step }: { callArgs: unknown; step:
     </div>
   );
   return (
-    <table aria-label="Argument diff" className="w-full border-collapse font-mono text-xs">
+    <table aria-label={name} className="w-full border-collapse font-mono text-xs">
       <thead>
         <tr className="text-left text-fg-3">
           <th className="border-b border-line py-1 pr-2 font-normal">Path</th>
-          <th className="border-b border-line py-1 pr-2 font-normal">This call</th>
-          <th className="border-b border-line py-1 font-normal">Step {step.seq}</th>
+          <th className="border-b border-line py-1 pr-2 font-normal">{left.label}</th>
+          <th className="border-b border-line py-1 font-normal">{right.label}</th>
         </tr>
       </thead>
       <tbody>
-        {changes.map((change) => (
+        {argumentDiff(left.value, right.value).map((change) => (
           <tr key={change.path} className="align-top">
             <td className="border-b border-line py-1 pr-2 text-fg-2">{visibleText(change.path)}</td>
             <td className="border-b border-line py-1 pr-2 text-accent [overflow-wrap:anywhere]">

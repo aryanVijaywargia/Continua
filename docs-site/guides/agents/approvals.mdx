@@ -7,7 +7,7 @@ Continua holds a call when it must not run without your decision. Each held call
 
 | Gate | Why the call waits |
 | --- | --- |
-| Approval | An armed fork holds the writes of agents that no run binds |
+| Approval | The [policy](/guides/agents/policy) asks for your approval, or an armed fork holds the writes of agents that no run binds |
 | Divergence | A write of a replay has no recorded result in the replay set |
 | In doubt | An equal write may have run already, and its result is lost |
 
@@ -30,8 +30,46 @@ click. When it expires before others, select **Sort by expiry** to move it up.
    select **Inspect the arguments** to see all of them.
 2. Select **Approve** to let the call run, or **Reject** to deny it. For a divergence, the button to
    approve is **Run live**.
-3. To write a comment, or for the other choices of a gate, select **Decide with a comment** or
-   **Other choices**. The agent gets the comment of a rejection.
+3. To edit the arguments, to approve more than this call, to write a comment, or for the other
+   choices of a gate, select **Other choices**. The agent gets the comment of a rejection.
+
+### Edit the arguments
+
+When you approve a call or run a divergence live, you can select **Edit the arguments**. The call
+then runs with your JSON in place of the arguments of the agent. Through `continua mcp wrap`, the
+`/mcp/` front and `continua.mcp.wrap`, the result of the agent starts with this line:
+
+```text
+Continua: a person edited the arguments of this call before it ran.
+```
+
+- The step keeps the arguments of the agent and has yours as `effective_input`. The run and the trace
+  page show both.
+- When the agent makes its original call again after a restart, or in a fork, it gets the recorded
+  result. Your arguments do not make a new call for it.
+- The arguments of a tool must be a JSON object. The policy is checked again: when it denies your
+  arguments, the decision is refused, and the gate still waits.
+- The undo of the step uses your arguments, because these are what ran.
+- An SDK tool gets your arguments as its parameters. When a name does not fit its function, it raises
+  an error, and the function does not run.
+
+### Approve more than one call
+
+An approval that a policy asked for is for one call, unless you choose more:
+
+| Choice | `scope` | What runs without another gate |
+| --- | --- | --- |
+| **This call** | `once` | Nothing |
+| **Also equal calls of this run** | `run_tool_args` | Later calls of this run with the same tool and the same arguments |
+| **All calls of this run to this tool** | `run_tool` | Later calls of this run to this tool |
+
+The later call must go to the same MCP server, and the same policy rule must ask for its approval. A
+call that waits already keeps its own gate. The choice is never for another run, also not for a fork.
+It does not let a call run that the policy denies, that may have run before, that differs from a
+recording, or that an armed fork holds. An approval with edited arguments is always for one call:
+nobody approved the arguments of the next one.
+
+### A call in doubt
 
 A call in doubt has no button that runs it again. Look in the target system first. Then select **Other
 choices**, and supply the result when the change is there, or run the call when it is not.
@@ -48,6 +86,8 @@ The page needs a server that stores its data in SQLite.
 continua engine gates
 continua engine decide <id> --approve
 continua engine decide <id> --reject --comment "Not into main."
+continua engine decide <id> --approve --edit-args '{"base": "dev", "pr": 7}'
+continua engine decide <id> --approve --scope run_tool_args
 ```
 
 `engine gates` prints each pending gate with its id, its arguments and the choices that it takes:
@@ -55,6 +95,8 @@ continua engine decide <id> --reject --comment "Not into main."
 | Flag of `engine decide` | Gates | What happens |
 | --- | --- | --- |
 | `--approve` | All | The call runs. For a call in doubt this means that it did not run before |
+| `--approve --edit-args JSON` | Approval, divergence | The call runs with these arguments. Give all of them, not only the changed ones |
+| `--approve --scope SCOPE` | Approval by a policy | `run_tool_args` or `run_tool`: later calls of the run also run |
 | `--reject` | All | The call is denied |
 | `--supply-result JSON` | Divergence, in doubt | The call gets this result and does not run |
 | `--use-recorded SEQ` | Divergence | The call gets the result of this recorded step |

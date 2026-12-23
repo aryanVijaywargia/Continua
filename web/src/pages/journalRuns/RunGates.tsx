@@ -3,9 +3,10 @@ import type { To } from 'react-router-dom';
 import type { RunDetail } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { StatusPill } from '../../components/ui/StatusPill';
+import { GateEdits } from './EditedArguments';
 import { GateDialog } from './GateDialog';
 import { GateOrigin } from './GateOrigin';
-import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
+import { GATE_KIND_LABELS, decisionLabel, gateToolName } from './gateChoices';
 
 /** The gates that the run's calls wait or waited on, with a Decide action for each pending one. */
 export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string) => To }) {
@@ -42,14 +43,10 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
               </div>
               {gate.decision ? (
                 <span className="text-fg-2">
-                  Decision:{' '}
-                  {GATE_CHOICES[gate.kind].find((choice) => choice.verdict === gate.decision?.verdict)
-                    ?.label ?? gate.decision.verdict}
-                  {gate.decision.candidate_seq !== undefined
-                    ? ` (recorded step ${gate.decision.candidate_seq})`
-                    : ''}
+                  Decision: {decisionLabel(gate.kind, gate.decision)}
                 </span>
               ) : null}
+              {gate.decision?.edited_args ? <GateEdits gate={gate} /> : null}
               <GateOrigin gate={gate} runTo={runTo} />
             </li>
           );

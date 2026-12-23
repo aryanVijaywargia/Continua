@@ -14,6 +14,8 @@ import (
 	"github.com/continua-ai/continua/internal/api"
 )
 
+const editedNote = "Continua: a person edited the arguments of this call before it ran."
+
 // approvalScene is a server whose policy asks for an approval of each write of the toy. The line
 // that a write appends chooses its times.
 type approvalScene struct {
@@ -58,8 +60,14 @@ func (s *approvalScene) awaitGates(t *testing.T, n int) []api.Gate {
 
 func (s *approvalScene) decide(t *testing.T, gate *api.Gate, verdict api.GateVerdict, comment string) {
 	t.Helper()
+	s.decideWith(t, gate, fmt.Sprintf(`"verdict":%q,"comment":%q`, verdict, comment))
+}
+
+// decideWith decides the gate with these fields of the request.
+func (s *approvalScene) decideWith(t *testing.T, gate *api.Gate, fields string) {
+	t.Helper()
 	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPost, s.url+"/v1/gates/"+gate.Id+"/decision",
-		fmt.Sprintf(`{"decision_id":%q,"verdict":%q,"comment":%q}`, uuid.NewString(), verdict, comment), new(api.Gate)))
+		fmt.Sprintf(`{"decision_id":%q,%s}`, uuid.NewString(), fields), new(api.Gate)))
 }
 
 // A policy asks for an approval of an MCP tool, and an agent calls it through continua mcp wrap (#589,
@@ -94,6 +102,37 @@ func TestAPolicyApproval(t *testing.T) {
 			assert.Len(t, s.gates(t), 2)
 			assert.Equal(t, []string{"short hold"}, linesOf(s.path))
 			assert.Zero(t, a.exit())
+		},
+		"approved with edits": func(t *testing.T, s *approvalScene) {
+			a := startNextAgent(t, s.url, s.run.String(), wrapArgs(t)...)
+			a.call(1, "append_line", appendArgs(s.path, "one"))
+			gate := s.awaitGates(t, 1)[0]
+			s.decideWith(t, &gate, `"verdict":"approve","edited_args":`+appendArgs(s.path, "edited"))
+			assert.Equal(t, []string{editedNote, "appended edited"}, a.nextTexts(1, false))
+			step := requireSteps(t, s.url, s.run, "completed")[0]
+			assert.Equal(t, "one", step.Input.Value.(map[string]any)["line"])
+			assert.Equal(t, "edited", step.EffectiveInput.Value.(map[string]any)["line"])
+			assert.Zero(t, a.exit())
+
+			// The next agent of the run makes the call that the first one made, and it does not run.
+			next := s.agent(t, 1, "one")
+			assert.Equal(t, []string{editedNote, "appended edited"}, next.nextTexts(1, false))
+			assert.Zero(t, next.exit())
+			assert.Equal(t, []string{"edited"}, linesOf(s.path))
+			assert.Len(t, s.gates(t), 1)
+		},
+		"approved for the run": func(t *testing.T, s *approvalScene) {
+			a := s.agent(t, 1, "short hold")
+			gate := s.awaitGates(t, 1)[0]
+			s.decideWith(t, &gate, `"verdict":"approve","scope":"run_tool_args"`)
+			assert.Equal(t, "appended short hold", a.nextResult(1, false))
+			a.call(2, "append_line", appendArgs(s.path, "short hold"))
+			assert.Equal(t, "appended short hold", a.nextResult(2, false))
+			assert.Len(t, s.gates(t), 1, "the second equal call has no gate")
+			assert.Equal(t, []string{"short hold", "short hold"}, linesOf(s.path))
+			a.call(3, "append_line", appendArgs(s.path, "other"))
+			s.awaitGates(t, 2)
+			a.kill()
 		},
 		"rejected": func(t *testing.T, s *approvalScene) {
 			a := s.agent(t, 1, "one")

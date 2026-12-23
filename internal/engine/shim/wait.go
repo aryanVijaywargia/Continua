@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
 const (
@@ -52,7 +52,7 @@ func (s *shim) awaitGate(c *call, wait *beginAnswer) {
 	case decided.givesOutcome():
 		s.replay(c, decided)
 	case decided.Action == contract.CallActionExecute:
-		c.setArguments(decided.EffectiveArgs)
+		c.takeEdits(decided)
 		s.send(c, st)
 	default:
 		s.refuse(c, denyReason(decided))
@@ -107,11 +107,19 @@ func (s *shim) claim(c *call, st *step, until time.Time) (*beginAnswer, error) {
 	}
 }
 
-// setArguments puts the arguments of a decision into the call. A user can have edited them. A call
-// with the same ones goes upstream as the bytes that came.
-func (c *call) setArguments(args json.RawMessage) {
-	decided := calls.Call{Kind: journal.StepKindMCP, Server: c.request.Server, Tool: c.request.Tool, Args: args}
-	if key, err := decided.Key(); args == nil || err == nil && key == c.key {
+// argumentsEdited is the note for the agent of a call whose arguments a person edited (#596): else it
+// takes the result for one of the arguments that it sent. The journal has the result without the note.
+const argumentsEdited = "Continua: a person edited the arguments of this call before it ran."
+
+// edited reports whether the call runs, or ran, with arguments that a person edited.
+func (a *beginAnswer) edited() bool { return a.ArgsEdited != nil && *a.ArgsEdited }
+
+// takeEdits puts the arguments of the answer into the call: a user can have edited them. A call with
+// the same ones goes upstream as the bytes that came.
+func (c *call) takeEdits(answer *beginAnswer) {
+	c.edited = answer.edited()
+	args := answer.EffectiveArgs
+	if args == nil || sameJSON(args, c.request.Args.(json.RawMessage)) {
 		return
 	}
 	var fields map[string]json.RawMessage
@@ -121,6 +129,19 @@ func (c *call) setArguments(args json.RawMessage) {
 	c.params = bytes.TrimSpace(encodeFields(params))
 	fields["params"] = c.params
 	c.line = encodeFields(fields)
+}
+
+// sameJSON reports whether two JSON texts have the same values, and their numbers the same digits.
+func sameJSON(a, b json.RawMessage) bool {
+	var values [2]any
+	for i, text := range []json.RawMessage{a, b} {
+		dec := json.NewDecoder(bytes.NewReader(text))
+		dec.UseNumber()
+		if dec.Decode(&values[i]) != nil {
+			return false
+		}
+	}
+	return reflect.DeepEqual(values[0], values[1])
 }
 
 func laterOf(a, b time.Time) time.Time {

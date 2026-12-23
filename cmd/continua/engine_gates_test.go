@@ -157,10 +157,10 @@ func TestEngineGates(t *testing.T) {
 		"  choices  --supply-result JSON (it ran), --approve (it did not run: run it), --reject\n",
 		diverged.Id + "  divergence  github/merge\n",
 		"  recorded steps  1\n",
-		"  choices  --use-recorded SEQ, --approve, --supply-result JSON, --reject, --go-live\n",
+		"  choices  --use-recorded SEQ, --approve [--edit-args JSON], --supply-result JSON, --reject, --go-live\n",
 		approval.Id + "  approval  github/merge\n",
 		"  held by  run " + fork + "\n",
-		"  choices  --approve, --reject\n",
+		"  choices  --approve [--edit-args JSON], --reject\n",
 	} {
 		require.Contains(t, out, want)
 		places = append(places, strings.Index(out, want))
@@ -208,6 +208,36 @@ func TestEngineDecide(t *testing.T) {
 	assert.Contains(t, out, "No call waits")
 }
 
+// An approval of a policy also takes edited arguments, or a scope.
+func TestEngineDecideWithEditsOrAScope(t *testing.T) {
+	s := newGateServer(t)
+	require.Equal(t, http.StatusOK, engineRequest(t, http.MethodPut, s.url+"/v1/policy",
+		`{"base_version":0,"doc":{"servers":{"github":{"tools":[{"match":"merge","verdict":"require_approval"}]}}}}`, new(contract.Policy)))
+	run, shim := s.run(), s.shim()
+	_, edited := s.begin(shim, run, `{"pr":4}`)
+	_, scoped := s.begin(shim, run, `{"pr":5}`)
+	out, err := runCommand(t, nil, "engine", "gates")
+	require.NoError(t, err)
+	assert.Contains(t, out, "  choices  --approve [--edit-args JSON | --scope run_tool_args|run_tool], --reject\n")
+
+	gate := s.waiting(edited)
+	_, err = runCommand(t, nil, "engine", "decide", gate.Id, "--reject", "--edit-args", "{}")
+	require.ErrorContains(t, err, "approve")
+	_, err = runCommand(t, nil, "engine", "decide", gate.Id, "--approve", "--scope", "forever")
+	require.ErrorContains(t, err, "scope")
+	_, err = runCommand(t, nil, "engine", "decide", gate.Id, "--approve", "--edit-args", `{"pr":9007199254740993}`)
+	require.NoError(t, err)
+	out, err = runCommand(t, nil, "engine", "decide", gate.Id, "--approve", "--json")
+	assert.Equal(t, exitGateClosed, err)
+	assert.Contains(t, out, `"pr": 9007199254740993`)
+	assert.Equal(t, contract.GateScopeOnce, s.stored(gate.Id).Decision.Scope)
+
+	gate = s.waiting(scoped)
+	_, err = runCommand(t, nil, "engine", "decide", gate.Id, "--approve", "--scope", "run_tool_args")
+	require.NoError(t, err)
+	assert.Equal(t, contract.GateScopeRunToolArgs, s.stored(gate.Id).Decision.Scope)
+}
+
 // The first decision wins: another one gets the exit code 2, and the stored gate with --json.
 func TestEngineDecideAGateThatIsClosed(t *testing.T) {
 	s := newGateServer(t)
@@ -249,6 +279,12 @@ func TestEngineDecideRefuses(t *testing.T) {
 		{[]string{gate.Id, "--approve=false"}, "choose a decision"},
 		{[]string{gate.Id, "--supply-result", "{"}, "--supply-result is not JSON"},
 		{[]string{gate.Id, "--go-live"}, "an in_doubt gate takes supply_result, approve or reject, not go_live"},
+		{[]string{gate.Id, "--approve", "--edit-args", "{"}, "--edit-args is not JSON"},
+		{[]string{gate.Id, "--approve", "--edit-args", " null"}, "not null"},
+		{[]string{gate.Id, "--approve", "--edit-args", ""}, "--edit-args is not JSON"},
+		{[]string{gate.Id, "--approve", "--edit-args", "{}"}, "in_doubt"},
+		{[]string{gate.Id, "--approve", "--edit-args", "{}", "--scope", "once"}, "none of the others can be"},
+		{[]string{gate.Id, "--approve", "--scope", "run_tool_args"}, "scope"},
 		{[]string{missing, "--approve"}, "no gate " + missing + " in the project default"},
 		{[]string{"a/b", "--approve"}, "no gate a/b in the project default"},
 	} {

@@ -149,6 +149,11 @@ func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journ
 		return Answer{}, err
 	}
 	if _, err := b.tx.UpdateGate(ctx, gate.ID, gate.Status, func(g *journal.Gate) {
+		if g.RunID != inserted.RunID && g.Decision != nil {
+			decision := *g.Decision
+			decision.Scope = journal.GateScopeOnce // "for this run" was about the run that the user saw
+			g.Decision = &decision
+		}
 		g.ProjectID, g.RunID, g.Seq = b.run.ProjectID, inserted.RunID, inserted.Seq
 		b.renew(g, origin)
 	}); err != nil {
@@ -164,7 +169,7 @@ func (b *beginning) adopt(ctx context.Context, gate *journal.Gate, holder *journ
 // policy version, or end another way: a gate that allows its call on timeout must not do that for a
 // call that an armed replay holds, or that a later policy denies then. The time starts again, as for
 // a new gate. With the same terms it goes on, so an agent that repeats its call does not extend it.
-// A decision stays as it is.
+// A decision stays as it is, but for its scope in another run (adopt).
 func (b *beginning) renew(g *journal.Gate, origin uuid.UUID) {
 	if g.Status != journal.GateStatusPending {
 		return

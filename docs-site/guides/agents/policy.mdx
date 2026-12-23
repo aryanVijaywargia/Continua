@@ -99,7 +99,9 @@ Decide it with `POST /v1/gates/{id}/decision`, or on the
 [Engine runs](/debugger/engine-runs#engine-v2-runs) page.
 
 - One approval runs one call. The next equal call opens a new gate, and two equal calls that wait at
-  the same time need two approvals.
+  the same time need two approvals. You can also approve the
+  [later calls of the run](/guides/agents/approvals#approve-more-than-one-call), or
+  [edit the arguments](/guides/agents/approvals#edit-the-arguments).
 - `gate_timeout` is how long the gate waits, 24 hours by default. After that, `on_timeout: deny`
   (the default) denies the call and the step is `failed`. `on_timeout: allow` runs the call.
 - When an agent starts again in its run and makes a call that has a recorded result or a recorded

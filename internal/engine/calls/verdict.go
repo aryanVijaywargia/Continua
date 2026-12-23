@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/policy"
 )
@@ -38,17 +40,13 @@ func ruleOn(ctx context.Context, tx *journal.Tx, run *journal.Run, c *Call) (rul
 	if reads && c.Kind != journal.StepKindMCP {
 		allowed.Effect = journal.StepEffectRead
 	}
-	server, tool := policyNames(&journal.Step{Kind: c.Kind, Server: c.Server, Tool: c.Tool, StepName: c.StepName})
-	if run.PolicyVersion == nil || tool == "" && c.Kind != journal.StepKindMCP {
-		return allowed, nil
-	}
-	doc, err := loadPolicy(ctx, tx, *run.PolicyVersion)
+	st := &journal.Step{Kind: c.Kind, Server: c.Server, Tool: c.Tool, StepName: c.StepName}
+	decision, found, err := policy.ForStep(ctx, tx, run, st, c.Args, reads)
 	if err != nil {
 		return ruling{}, err
 	}
-	decision, err := doc.Evaluate(&policy.Call{Server: server, Tool: tool, Args: c.Args, ReadOnlyHint: reads})
-	if err != nil {
-		return ruling{}, fmt.Errorf("policy version %d: %w", *run.PolicyVersion, err)
+	if !found {
+		return allowed, nil
 	}
 	return ruling{Decision: decision, version: run.PolicyVersion}, nil
 }
@@ -78,11 +76,90 @@ func (b *beginning) ruled(ctx context.Context) (a Answer, found bool, err error)
 		if a, found, err := b.adopted(ctx); found || err != nil {
 			return a, found, err
 		}
+		if b.approvedBy, err = b.approvedInRun(ctx); b.approvedBy != nil || err != nil {
+			return Answer{}, false, err
+		}
 		a, err = b.gated(ctx, journal.GateKindApproval, nil, b.run.ID)
 	default:
 		a, err = b.denied(ctx)
 	}
 	return a, true, err
+}
+
+// approvedInRun returns the approval of an earlier call of the run that covers this one too, or nil
+// (#596). A user gave it for the tool and arguments (GateScopeRunToolArgs), or for the tool
+// (GateScopeRunTool), in the rest of the run. It stands only for the approval that a rule asks for,
+// and only for the same rule. So it covers nothing that another rule of beginning.answer or begun
+// holds before: a write in doubt, a divergence, a call that an armed replay holds, and what the
+// policy denies. As one that is adopted, it is for one exact MCP server and for the arguments that
+// the user saw.
+func (b *beginning) approvedInRun(ctx context.Context) (*uuid.UUID, error) {
+	found, err := b.tx.RunApprovals(ctx, b.lookup, *b.call.ruling.version, b.call.ruling.rule())
+	if err != nil {
+		return nil, err
+	}
+	for i := range found {
+		g := &found[i]
+		if g.Decision.Scope == journal.GateScopeRunToolArgs {
+			if covers, err := b.covers(ctx, g); err != nil {
+				return nil, err
+			} else if !covers {
+				continue
+			}
+		}
+		holder, err := b.tx.Step(ctx, g.RunID, g.Seq)
+		if err != nil {
+			return nil, err
+		}
+		if same, err := b.sameUpstream(ctx, *holder.ExecutorID); err != nil {
+			return nil, err
+		} else if same {
+			return &g.ID, nil
+		}
+	}
+	return nil, nil
+}
+
+// checkEdits applies the policy version of the run to the arguments that a user put in place of
+// those of the call. They are new to it: gates.Decide checked them for the run that held the gate
+// then, and the run of a call that adopted the decision can have another version. refusal is why the
+// call does not run, or "". A read whose edited arguments make a write is one from now on, so it never
+// runs twice in silence.
+func (b *beginning) checkEdits(ctx context.Context, st *journal.Step, edited journal.PayloadRef) (refusal string, err error) {
+	args, err := b.tx.Value(ctx, edited)
+	if err != nil {
+		return "", err
+	}
+	readOnlyHint, err := b.countedAsRead(ctx, st)
+	if err != nil {
+		return "", err
+	}
+	d, found, err := policy.ForStep(ctx, b.tx, b.run, st, args, readOnlyHint)
+	if err != nil || !found {
+		return "", err
+	}
+	if d.Verdict == policy.VerdictDeny {
+		return fmt.Sprintf("This call did not run: a person edited its arguments, and the policy in Continua denies the edited ones "+
+			"(%s, version %d).", d.By(), *b.run.PolicyVersion), nil
+	}
+	if d.Effect == journal.StepEffectWrite {
+		st.Effect = journal.StepEffectWrite
+	}
+	return "", nil
+}
+
+// countedAsRead reports whether the step is a read because its begin said so (Call.EffectHint), and no
+// rule. The step does not keep the hint.
+func (b *beginning) countedAsRead(ctx context.Context, st *journal.Step) (bool, error) {
+	if st.Effect != journal.StepEffectRead {
+		return false, nil
+	}
+	args, err := b.tx.Value(ctx, *st.Input)
+	if err != nil {
+		return false, err
+	}
+	d, _, err := policy.ForStep(ctx, b.tx, b.run, st, args, false)
+	return d.Effect == journal.StepEffectWrite, err
 }
 
 // denied makes a failed step for a call that the policy denies.
@@ -91,11 +168,8 @@ func (b *beginning) denied(ctx context.Context) (Answer, error) {
 	if err != nil {
 		return Answer{}, err
 	}
-	by := "a default"
-	if rule := b.call.ruling.rule(); rule != nil {
-		by = *rule
-	}
-	reason := fmt.Sprintf("This call did not run: the policy in Continua denies it (%s, version %d).", by, *b.call.ruling.version)
+	reason := fmt.Sprintf("This call did not run: the policy in Continua denies it (%s, version %d).",
+		b.call.ruling.By(), *b.call.ruling.version)
 	st.Status, st.Error, st.EndedAt, st.Diverged = journal.StepStatusFailed, &reason, st.StartedAt, b.diverged
 	return b.insertEnded(ctx, st)
 }

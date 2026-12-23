@@ -24,7 +24,7 @@ export type CardVerdict = 'approve' | 'reject';
  * has no button that runs it: a click by mistake would make the write a second time.
  */
 export const CARD_ACTIONS: Record<GateKind, { verdicts: readonly CardVerdict[]; more: string }> = {
-  approval: { verdicts: ['approve', 'reject'], more: 'Decide with a comment…' },
+  approval: { verdicts: ['approve', 'reject'], more: 'Other choices…' },
   divergence: { verdicts: ['approve', 'reject'], more: 'Other choices…' },
   in_doubt: { verdicts: ['reject'], more: 'Other choices…' },
 };

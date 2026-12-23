@@ -38,6 +38,9 @@ type beginning struct {
 	again bool
 	// diverged is true when the call missed the replay set of its run and runs anyway.
 	diverged bool
+	// approvedBy is the approval of an earlier call that lets the call run without a gate
+	// (approvedInRun), or nil.
+	approvedBy *uuid.UUID
 }
 
 func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Run, c *newCall, waited bool) *beginning {
@@ -74,7 +77,8 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //  8. begun: the call runs, as a new step. In a replay run the replay set decides first
 //     (replayed): the call can get a recorded outcome, or wait on a divergence gate. Then the
 //     policy of the run does (ruled): it can deny the call, or ask for an approval. A call
-//     that was made before and waited for a decision takes its gate over (adopted, gated).
+//     that was made before and waited for a decision takes its gate over (adopted, gated), and
+//     an approval for the rest of the run covers a later call (approvedInRun).
 //
 // A step in doubt of rules 4 and 6 is a write that may have run: the call waits on its in_doubt
 // gate, or runs it again when it is idempotent (inDoubt). A read of a gone agent runs again.
@@ -500,7 +504,7 @@ func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, err
 
 // take gives the step to the call, so no other pass resumes it.
 func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) {
-	if err := b.tx.TakeCall(ctx, st); err != nil {
+	if err := b.takeCall(ctx, st); err != nil {
 		return Answer{}, err
 	}
 	st.ClientCallID, st.ExecutorID, st.PassID = &b.call.ClientCallID, &b.call.ExecutorID, &b.call.PassID
@@ -510,6 +514,22 @@ func (b *beginning) take(ctx context.Context, st *journal.Step) (Answer, error) 
 		return Answer{}, err
 	}
 	return b.answerFor(ctx, &updated)
+}
+
+// takeCall records that the step leaves the call that holds it. An approval of the step for the rest
+// of the run is for the MCP server of that call. The step has only one executor, so when the next one
+// has another server, the approval is for no later call any more (approvedInRun).
+func (b *beginning) takeCall(ctx context.Context, st *journal.Step) error {
+	if st.ExecutorID != nil {
+		if same, err := b.sameUpstream(ctx, *st.ExecutorID); err != nil {
+			return err
+		} else if !same {
+			if err := b.tx.NarrowGateScopes(ctx, st); err != nil {
+				return err
+			}
+		}
+	}
+	return b.tx.TakeCall(ctx, st)
 }
 
 // heldUp is the last check before a call runs. A write waits while an equal write of the
@@ -871,10 +891,12 @@ func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Tim
 		// names the gate that the step waits on.
 		Replayed bool       `json:"replayed,omitempty"`
 		GateID   *uuid.UUID `json:"gate_id,omitempty"`
+		// ApprovedBy is the gate whose approval also covers this call.
+		ApprovedBy *uuid.UUID `json:"approved_by_gate_id,omitempty"`
 	}
 	metadata, err := json.Marshal(map[string]engineStep{"engine": {
 		RunID: st.RunID.String(), Seq: st.Seq, StepKey: st.StepKey, Kind: st.Kind, Effect: st.Effect,
-		Replayed: st.SourceSeq != nil, GateID: st.GateID,
+		Replayed: st.SourceSeq != nil, GateID: st.GateID, ApprovedBy: b.approvedBy,
 	}})
 	if err != nil {
 		return fmt.Errorf("encode the metadata of span %s: %w", st.SpanID, err)

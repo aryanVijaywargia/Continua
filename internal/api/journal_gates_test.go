@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,4 +238,43 @@ func TestClaimCall(t *testing.T) {
 	assert.Equal(t, CallActionDeny, denied.Action)
 	assert.Contains(t, *denied.Reason, "no")
 	assert.Equal(t, GateVerdictReject, denied.Gate.Decision.Verdict)
+}
+
+// An approval with edited arguments: what the server refuses, and what the caller gets.
+func TestEditedArgumentsOnTheWire(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"servers": {"github": {
+		"tools": [{"match": "*", "verdict": "deny", "when": {"path": "$.pr", "op": "==", "value": 1}},
+			{"match": "*", "verdict": "require_approval"}]}}}}`).Code)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	runPath := "/v1/runs/" + run.Id.String()
+	held := postOK[CallBeginResponse](t, f, runPath+"/calls:begin", beginBody("c1", `{"pr":2}`))
+	decision := "/v1/gates/" + held.Gate.Id + "/decision"
+
+	for name, tt := range map[string]struct {
+		fields  string
+		status  int
+		problem string
+	}{
+		"denied by the policy": {`"edited_args":{"pr":1}`, http.StatusBadRequest, "servers.github.tools[0], version 1"},
+		"no object":            {`"edited_args":[1]`, http.StatusBadRequest, "object"},
+		"with a wider scope":   {`"edited_args":{"pr":3},"scope":"run_tool_args"`, http.StatusBadRequest, "scope"},
+		"over 8 MiB":           {`"edited_args":{"pr":"` + strings.Repeat("x", journal.MaxPayloadBytes) + `"}`, http.StatusRequestEntityTooLarge, "8 MiB"},
+		"nested too deep":      {`"edited_args":{"pr":` + nestedArrays(maxPayloadLevels+1) + `}`, http.StatusBadRequest, "depth"},
+	} {
+		rec := call(f.router, http.MethodPost, decision, `{"decision_id":"d","verdict":"approve",`+tt.fields+`}`)
+		assert.Equal(t, tt.status, rec.Code, "%s: %.500s", name, rec.Body.String())
+		assert.Contains(t, decodeJSONBody[Error](t, rec).Message, tt.problem, name)
+	}
+	require.Equal(t, GateStatusPending, getOK[Gate](t, f, "/v1/gates/"+held.Gate.Id).Status)
+
+	postOK[Gate](t, f, decision, `{"decision_id":"d","verdict":"approve","edited_args":{"pr":3}}`)
+	claimed := postOK[CallBeginResponse](t, f, runPath+"/calls/1:claim", `{"client_call_id":"c1","executor_id":"shim-1"}`)
+	assert.Equal(t, CallActionExecute, claimed.Action)
+	assert.Equal(t, map[string]any{"pr": float64(3)}, claimed.EffectiveArgs)
+	assert.True(t, *claimed.ArgsEdited)
+	step := getOK[RunStep](t, f, runPath+"/steps/1")
+	assert.Equal(t, map[string]any{"pr": float64(2)}, step.Input.Value)
+	assert.Equal(t, map[string]any{"pr": float64(3)}, step.EffectiveInput.Value)
 }
