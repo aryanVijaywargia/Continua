@@ -121,7 +121,7 @@ func Advice(effects []Effect) string {
 }
 
 // isEarly reports whether too few sessions came after the change, and more can come.
-func (e *Effect) isEarly() bool { return e.Open && !e.TooLong && e.After < fewSessions }
+func (e *Effect) isEarly() bool { return e.Open && e.After < fewSessions }
 
 func effectOf(c *coding.Change) Effect {
 	e := Effect{Change: c, Title: titleOf(c)}
@@ -240,10 +240,10 @@ func (e *Effect) judge() {
 		e.Verdict, e.Says = VerdictBetter, "It is better since then: "+listed(less)+"."
 	case len(more) > 0:
 		e.Verdict, e.Says = VerdictWorse, "It is worse since then: "+listed(more)+"."
-	case e.TooLong:
-		e.Says = fmt.Sprintf("Nobody can say, because one change came after another for %d days. In so long a time the work changes too.", daysOf(e.Change))
 	case e.Unseen && len(e.Answered) == 0:
 		e.Says = "Nobody can say, because the text of sessions close to it is hidden or deleted. So Continua can't see if the instructions changed too."
+	case e.Crowded && e.Kind == coding.ChangeSeveral:
+		e.Says = "Nobody can say, because other changes came so close before or after these that too few sessions show these alone."
 	case e.Crowded && len(e.Answered) == 0:
 		e.Says = "Nobody can say, because other changes came so close to it that too few sessions show this one alone."
 	case e.Moved:

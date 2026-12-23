@@ -421,6 +421,23 @@ func TestChanges_Instructions(t *testing.T) {
 	assert.Equal(t, []Changed{{"file", "CLAUDE.md"}}, singleChanges(t, db, &Filter{Projects: []string{changes[0].Repository.ID}})[1].Names)
 }
 
+// An agent that edits a file each day makes a change for each week, and not one of a whole month.
+func TestChanges_InstructionsEachDay(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(50, 40, func(i int, h *history) {
+		h.answer(1)
+		if i >= 10 && i < 26 {
+			h.edits("/home/dev/shop/CLAUDE.md")
+		}
+	})...)
+	changes := changesOf(t, db, &Filter{})
+	require.Len(t, changes, 2)
+	for _, c := range changes {
+		assert.Equal(t, 7*24*time.Hour, c.At.Sub(c.From).Round(time.Hour))
+		assert.True(t, c.Crowded)
+	}
+}
+
 // A skill that came while the setup grew by itself, one that came with a jump, and one next to another change.
 func TestChanges_WhatElseChanged(t *testing.T) {
 	for name, tt := range map[string]struct {

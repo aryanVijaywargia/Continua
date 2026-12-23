@@ -266,10 +266,10 @@ func TestEffect_Several(t *testing.T) {
 	assert.Equal(t, []string{"An agent changed CLAUDE.md in shop", "An agent changed CLAUDE.md in other", "An agent changed CLAUDE.md for all projects"}, e.Parts)
 
 	c = several(gone)
-	c.At, c.Elsewhere, c.TooLong, c.Problems.Trend, c.Setup.Trend = at(20), 2, true, coding.TrendUnknown, coding.TrendUnknown
+	c.At, c.Elsewhere, c.Crowded, c.Problems.Trend, c.Setup.Trend = at(9), 2, true, coding.TrendUnknown, coding.TrendUnknown
 	e = effectOf(c)
-	assert.Equal(t, "1 thing changed here, and 2 changes came elsewhere within 16 days", e.Title)
-	assert.Equal(t, "Nobody can say, because one change came after another for 16 days. In so long a time the work changes too.", e.Says)
+	assert.Equal(t, "1 thing changed here, and 2 changes came elsewhere within 5 days", e.Title)
+	assert.Equal(t, "Nobody can say, because other changes came so close before or after these that too few sessions show these alone.", e.Says)
 }
 
 func TestAdvice(t *testing.T) {
