@@ -447,7 +447,8 @@ func (s *Supervisor) expireGates() {
 	}
 }
 
-// expireDueGates records the expiries that are due, and returns when the next one is.
+// expireDueGates records expiries that are due, in one short transaction, and returns when the next
+// one is: a time in the past while more are due.
 func (s *Supervisor) expireDueGates() (next *time.Time, err error) {
 	next, err = s.journal.NextGateExpiry(s.stopping)
 	if err != nil || next == nil || next.After(time.Now()) {

@@ -748,3 +748,33 @@ func TestOwnerRecordsGateExpiry(t *testing.T) {
 		assert.Equal(t, []time.Duration{time.Minute, 30 * time.Minute, 24 * time.Hour}, ended())
 	})
 }
+
+// The owner records every expiry of the time without an owner, also when one transaction does not.
+func TestOwnerRecordsManyGateExpiries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFixture(t)
+		const gates = 250
+		require.NoError(t, journal.New(f.db).WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
+			for range gates {
+				if _, err := tx.InsertGate(ctx, &journal.Gate{
+					ProjectID: f.project, Kind: journal.GateKindApproval, Status: journal.GateStatusPending, RunID: f.run,
+					Seq: 1, OriginRunID: f.run, OnTimeout: journal.GateTimeoutDeny, ExpiresAt: tx.Now().Add(time.Minute),
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		time.Sleep(48 * time.Hour)
+		require.NoError(t, supervise(t, f.db).Start(ctx))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		var expired, ended int
+		require.NoError(t, f.db.ReadDB().QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM engine_gates WHERE status = 'expired'),
+			(SELECT count(*) FROM spans WHERE status = 'completed')`).Scan(&expired, &ended))
+		assert.Equal(t, gates, expired)
+		assert.Equal(t, gates, ended)
+	})
+}

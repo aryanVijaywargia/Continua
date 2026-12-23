@@ -219,9 +219,14 @@ func gateSpanID(g *Gate) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// ExpireGates records that the pending gates whose time passed are expired, and ends their spans.
+// maxExpiredGates is how many gates one ExpireGates ends. After days without an owner thousands
+// can be due, and every other write to the file waits for the transaction.
+const maxExpiredGates = 100
+
+// ExpireGates records that pending gates whose time passed are expired, the oldest expiry first, and
+// ends their spans. It ends at most maxExpiredGates: NextGateExpiry is in the past while some are left.
 func (t *Tx) ExpireGates(ctx context.Context) error {
-	ids, err := t.q.ListExpiredGates(ctx, t.now.UnixMicro())
+	ids, err := t.q.ListExpiredGates(ctx, enginesqlite.ListExpiredGatesParams{Now: t.now.UnixMicro(), MaxGates: maxExpiredGates})
 	if err != nil {
 		return fmt.Errorf("list the expired gates: %w", err)
 	}
