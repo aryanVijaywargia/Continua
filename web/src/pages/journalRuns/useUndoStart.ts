@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { undoRun, type RunDetail, type UndoPlanItem, type UndoRequest } from '../../api/client';
 import { currentUndoItem } from './undoView';
@@ -43,7 +43,23 @@ export function useUndoStart(
       JSON.stringify(query?.queryKey[3]) === JSON.stringify(selection) ? previous : undefined,
     staleTime: Infinity,
   });
-  const selected = preview.data?.items ?? [];
+  const isOld = preview.isPlaceholderData;
+  // Until the next preview arrives, the undo knows better how far its steps are.
+  const now = new Map(isOld ? plan?.items.map((item) => [item.seq, item]) : []);
+  const selected = (preview.data?.items ?? []).map((item) => now.get(item.seq) ?? item);
+  const isStartedElsewhere =
+    !isOld &&
+    selected.some(
+      (item) =>
+        ['queued', 'running', 'failed'].includes(item.state) &&
+        !plan?.items.some(({ seq }) => seq === item.seq)
+    );
+  const { refetch } = current;
+  useEffect(() => {
+    if (isStartedElsewhere) {
+      void refetch();
+    }
+  }, [isStartedElsewhere, refetch]);
   const items = keepSkipped
     ? selected.filter((item) => !(item.settled && NEEDS_UNDO.includes(item.state)))
     : selected;

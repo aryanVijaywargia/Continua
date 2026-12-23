@@ -61,13 +61,21 @@ export function ActionDialog({
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       const dialog = dialogRef.current;
-      if (event.target !== document.body || !dialog || dialog.querySelector('[role="dialog"]')) {
+      if (
+        event.defaultPrevented || // a dialog in this one took the key, and can be gone by now
+        event.target !== document.body ||
+        !dialog ||
+        dialog.querySelector('[role="dialog"]')
+      ) {
         return;
       }
       if (event.key === 'Escape') {
+        event.preventDefault();
         onClose();
       } else if (event.key === 'Tab') {
-        dialog.focus();
+        event.preventDefault();
+        const focusable = dialog.querySelectorAll<HTMLElement>(FOCUSABLE);
+        (focusable[event.shiftKey ? focusable.length - 1 : 0] ?? dialog).focus();
       }
     };
     document.addEventListener('keydown', onKeyDown);

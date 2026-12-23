@@ -272,8 +272,12 @@ func (b *book) item(st *journal.Step) Item {
 		// The call was in doubt when the plan started, so the user did not know of it.
 		item.Blocks = stored.Outcome == nil
 	}
-	// One that ran again after the user undid it needs a new undo.
-	item.Settled = !item.open() && (item.State != StateDone || !b.fresh(st))
+	item.Settled = !item.open()
+	if (item.State == StateDone || item.State == StateSkipped) && hadEffect(st) && ranAgain(st, &stored) {
+		// What the user said was about an earlier run of the call.
+		state, _ := stateOf(st, nil)
+		item.Settled = state == StateCannot
+	}
 	return item
 }
 

@@ -629,6 +629,47 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 	})
 }
 
+// A skip is about the run of the call that the user knew of. The same call, made again, holds up
+// a fork until somebody decides on it.
+func TestAWriteThatRanAgainAfterItsUndoWasSkipped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	assertSettled := func(want bool) {
+		t.Helper()
+		_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+		if want {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, undo.ErrNotEnded)
+		}
+		assert.Equal(t, want, f.preview(t, from(1)).Items[0].Settled)
+	}
+	c, st := f.begin(t, "label")
+	message := "the connection broke"
+	_, err := calls.Complete(ctx, f.engine, f.project, f.run.ID, st.Seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Error: &message, OutcomeUnknown: true})
+	require.NoError(t, err)
+	f.start(t, from(1), false)
+	assertSettled(false)
+	f.settled(t, st.Seq, undo.OutcomeSkipped)
+	assertSettled(true)
+
+	again := *c
+	again.ClientCallID, again.PassID = "again", "pass-2"
+	answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, &again)
+	require.NoError(t, err)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	assertStates(t, f.preview(t, from(1)), "1:in_doubt")
+	assertSettled(false)
+	f.complete(t, &again, st.Seq)
+	assertStates(t, f.preview(t, from(1)), "1:planned")
+	assertSettled(false)
+	f.start(t, from(1), false)
+	f.settled(t, st.Seq, undo.OutcomeSkipped)
+	assertSettled(true)
+}
+
 // An attempt that did not go upstream is none: the one before it is still the last that ran.
 func TestAnAttemptThatDidNotGoUpstream(t *testing.T) {
 	t.Parallel()

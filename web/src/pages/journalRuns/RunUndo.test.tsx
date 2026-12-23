@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Gate, RunDetail, RunStep, UndoPlan, UndoPlanItem } from '../../api/client';
@@ -649,6 +649,12 @@ describe('a fork after the undo of the later steps', () => {
     );
     await dialog.findByText(/^Nothing is left to undo after step 1/);
     expect(document.body).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog.getByRole('button', { name: 'Arm fork' })).toHaveFocus();
+    act(() => (document.activeElement as HTMLElement).blur());
+    await user.tab();
+    expect(dialog.getByRole('button', { name: 'Close' })).toHaveFocus();
+    act(() => (document.activeElement as HTMLElement).blur());
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -667,4 +673,21 @@ describe('a fork after the undo of the later steps', () => {
     await user.click(dialog.getByRole('button', { name: 'Load again' }));
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeEnabled());
   }, 15_000);
+
+  it('follows an undo that another window started', async () => {
+    const queued: UndoPlanItem = { ...CLOSE, state: 'queued', executor_live: true };
+    let reads = 0;
+    serve({ post: () => plan([queued], { dry_run: true }) });
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((input: RequestInput, init?: RequestInit) => {
+      const isRead = readRequestUrl(input).includes(UNDO_PATH) && init?.method !== 'POST';
+      if (isRead && (reads += 1) > 1) {
+        return Promise.resolve(new Response(stringifyExactJson(plan([queued]))));
+      }
+      return answer(input, init) as Promise<Response>;
+    });
+    const { dialog } = await openFork();
+    expect(await dialog.findByText('The undo runs.')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeDisabled();
+  });
 });
