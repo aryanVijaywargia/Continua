@@ -128,19 +128,26 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 	wrong := []string{}
 	for i := range s.Tasks {
 		t := &s.Tasks[i]
-		right, err := t.counting(ctx, project, t.Right)
-		if err != nil {
-			return err
+		texts, ok := map[string]map[string]*string{}, true
+		for side, files := range map[string]Files{"right": t.Right, "wrong": t.Wrong} {
+			made, not := files.texts(startOf(project))
+			for _, why := range not {
+				wrong, ok = append(wrong, t.Name+", "+side+": "+why), false
+			}
+			var err error
+			if texts[side], err = t.counting(ctx, project, made); err != nil {
+				return err
+			}
 		}
-		almost, err := t.counting(ctx, project, t.Wrong)
-		if err != nil {
-			return err
+		if !ok {
+			continue
 		}
+		right, almost := texts["right"], texts["wrong"]
 		if t.grade(answer(nil, project)) == "" {
 			wrong = append(wrong, t.Name+": all checks hold before anybody did the task")
 		}
 		if why := t.grade(answer(right, project)); why != "" {
-			wrong = append(wrong, t.Name+": the right answer fails: "+why)
+			wrong = append(wrong, t.Name+": the right answer fails: "+why+t.hint(project, answer(right, project)))
 		}
 		if t.grade(answer(almost, project)) == "" {
 			wrong = append(wrong, t.Name+": the wrong answer passes, so the checks do not see what is wrong with it")
@@ -150,6 +157,21 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 		return fmt.Errorf("%w:\n- %s", ErrSuite, strings.Join(wrong, "\n- "))
 	}
 	return nil
+}
+
+// hint helps with a check that finds a text which the file had before the task, and may keep.
+func (t *Task) hint(project string, o *outcome) string {
+	for i := range t.Checks {
+		c := &t.Checks[i]
+		if c.look(o) == "" {
+			continue
+		}
+		if before := answer(nil, project); c.File != "" && (c.Lacks != "" || c.MatchesNot != "") && c.look(before) != "" && before.had(c.File) {
+			return `. The file had it before the task too. If some of it may stay, use "has" or "matches" with "most", the number that may be left`
+		}
+		break
+	}
+	return ""
 }
 
 // counting are the files of an answer that count as changes, as after a run.
@@ -170,6 +192,8 @@ func (t *Task) counting(ctx context.Context, project string, files map[string]*s
 	}
 	return kept, nil
 }
+
+var errNoLine = fmt.Errorf("%w: the skill has no line of its own of 40 letters or more, so nobody could see that a run without it read it", skilltest.ErrLock)
 
 // linesIn returns the lines by which a run without the skill shows that it saw it. Those that a file of the project has
 // too say nothing. copied is a copy without the skill.
@@ -200,7 +224,7 @@ func (k *Skill) linesIn(ctx context.Context, copied string) ([]string, error) {
 		lines = slices.DeleteFunc(lines, isThere)
 	}
 	if len(lines) == 0 {
-		return nil, fmt.Errorf("%w: the skill has no line of its own of 40 letters or more, so nobody could see that a run without it read it", skilltest.ErrLock)
+		return nil, errNoLine
 	}
 	return lines, nil
 }

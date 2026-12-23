@@ -24,7 +24,9 @@ part of the limit of their plan, or costs money with an API key.
 5. Files that the project ignores, and folders such as `node_modules`, do not count as changes. A check about a file
    above 1 MB, or a link that leads out of the project, fails.
 6. Each task must be done with files in the project, in a few minutes, without the internet and without a question to
-   the person.
+   the person. The agent can build and run the tests of a project in Go, Node or Python if they run for the person now:
+   it has the packages that are in `node_modules` and `.venv`, and the modules in `go.sum` that Go has loaded. It has no
+   other file that Git ignores, and can't load anything.
 7. Check the result, not the way to it. A check that accepts only one wording fails good answers. `right` is
    a good answer in full, and `wrong` is the mistake that an agent without the skill would most likely make.
 8. Don't look at results and then change tasks until the skill wins.
@@ -63,15 +65,26 @@ A task passes when all its checks hold. A check has one condition:
 | `"is": "text"` | the file has just this text; spaces at its start and end do not count |
 | `"has": "text"`, `"lacks": "text"` | the text is in it, or is not |
 | `"matches": "pattern"`, `"matches_not": "pattern"` | the pattern (RE2, as in Go) is in it, or is not |
+| `"has": "text", "most": 2` or `"matches": "pattern", "most": 2` | it is there at most so many times, or not at all; to want it there too, add a second check with only `has` or `matches` |
 | `"same": true` | the file is as it was |
 | `"gone": true` | the file is not there |
 | `"only": ["a.txt", "notes/"]` | no other file was changed; a folder ends with a slash |
 | `"most_added": 30` | the run added at most so many lines that are not empty |
 
 `"file"` is the path in the project. Without it, `has`, `lacks`, `matches`, `matches_not` and `most_added` look at all
-lines that the run added. No check can run a command, so a test can't yet say if the tests of the project pass.
+lines that the run added. So a bad line that was there before and stays is seen only with `"file"`. When the file has
+more of them, which have nothing to do with the task, say with `most` how many may be left. No check can run a command, so a test can't yet say if the tests of the project pass.
 
-`right` and `wrong` have the whole text of each file that such an answer writes. `null` deletes a file.
+`right` and `wrong` have each file that such an answer writes. For a new file that is its whole text. For one that the
+project has, only what changes is enough, and a list can have several changes. They are done one after
+the other. The text to replace must then be in the file exactly once, so take the lines around it too. `null` deletes a file:
+
+```json
+"right": {
+  "shop/cart.go": {"replace": "\treturn total\n", "with": "\treturn total.Round()\n"},
+  "shop/old.go": null
+}
+```
 
 ## Does the agent open the skill at all?
 

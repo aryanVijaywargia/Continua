@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -102,7 +103,24 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (report *Report, err e
 	} else {
 		t.Say(fmt.Sprintf("This goes on with the test from before: %d runs are done, with the project as it was then.", done))
 	}
+	t.Say("Getting the packages that the project needs. This can take a minute.")
+	// Of the folder of the project itself, because Git ignores these packages. A test that goes on takes them as they are now.
+	if t.supplies, err = skilltest.Supply(ctx, t.Suite.Project, t.project, t.Home, filepath.Join(t.Runs, hash(t.Folder, "supplies")), t.Suite.Skill, t.Skill.Text); err != nil {
+		return nil, err
+	}
+	if len(t.supplies.About) > 0 {
+		t.Say(fmt.Sprintf("To build and test the project the runs also get %s. The rest of your home folder stays closed for them.", list(t.supplies.About)))
+	}
+	if len(t.supplies.Missing) > 0 {
+		t.Say(fmt.Sprintf("What the runs do not get, on both sides: %s.", list(t.supplies.Missing)))
+	}
 	t.lines, err = t.prove(ctx, t.project, filepath.Join(t.Runs, hash(t.Folder, "without")))
+	if err == nil {
+		t.lines = slices.DeleteFunc(t.lines, func(line string) bool { return slices.Contains(t.supplies.Known, line) })
+		if len(t.lines) == 0 {
+			err = errNoLine
+		}
+	}
 	return nil, noteCheck(ctx, filepath.Dir(t.Folder), t.Suite, t.Skill, err)
 }
 
@@ -129,10 +147,14 @@ func (t *Test) canStart(ctx context.Context) error {
 	if !isModel.MatchString(t.Model) {
 		return fmt.Errorf("%q is not the full name of a model, such as claude-opus-5-6", t.Model)
 	}
-	for _, folder := range []string{t.Data, t.Runs, t.Home} {
-		if isIn(t.Suite.Project, folder) { // The copies would have the answers, or each other.
-			return fmt.Errorf("%w: the project %s has %s in it", ErrSuite, t.Suite.Project, folder)
-		}
+	switch project := t.Suite.Project; { // The copies would have the answers, or each other.
+	case isIn(project, t.Home):
+		return fmt.Errorf("%w: the project %s has your home folder in it", ErrSuite, project)
+	case isIn(project, t.Data):
+		return fmt.Errorf("%w: the project %s has the data folder of Continua in it, %s, where the right answers are. "+
+			"Start Continua with CONTINUA_HOME set to a folder outside the project, and save the test there", ErrSuite, project, t.Data)
+	case isIn(project, t.Runs):
+		return fmt.Errorf("%w: the project %s has %s in it, where the copies for the runs are", ErrSuite, project, t.Runs)
 	}
 	if _, err := skilltest.State(ctx, t.Suite.Project); err != nil {
 		return fmt.Errorf("%w: the project needs Git and at least one commit: %w", ErrSuite, err)
@@ -186,7 +208,7 @@ func (t *Test) prove(ctx context.Context, project, without string) ([]string, er
 }
 
 func (t *Test) lock(run string, with bool) *skilltest.Lock {
-	lock := &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Suite.Project, t.Data}}
+	lock := &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Suite.Project, t.Data}, Supplies: t.supplies}
 	if t.Skill.IsPersonal && !with {
 		lock.Off = t.Skill.Name
 		if t.isLink() {

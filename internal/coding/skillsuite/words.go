@@ -283,6 +283,8 @@ func (c *Check) Text() string {
 		where = "what the run adds"
 	}
 	switch {
+	case c.Most != nil:
+		return fmt.Sprintf("%s has %s at most %d times", where, c.wanted(), *c.Most)
 	case c.Is != nil:
 		return fmt.Sprintf("%s is %q", where, *c.Is)
 	case c.Has != "":

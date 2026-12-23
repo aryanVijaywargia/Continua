@@ -71,8 +71,9 @@ type Test struct {
 	Say func(string)
 	Do  Agent
 
-	project string
-	release func() error
+	project  string
+	supplies *skilltest.Supplies
+	release  func() error
 	// lines show that a run without the skill saw it.
 	lines []string
 }
@@ -444,8 +445,11 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 	if _, err := skilltest.Copy(ctx, t.project, run, leftOut); err != nil {
 		return nil, err
 	}
-	before, err := filesOf(run)
+	before, err := filesOf(run, t.supplies.Packages...)
 	if err != nil {
+		return nil, err
+	}
+	if err := t.supplies.Fill(ctx, run); err != nil {
 		return nil, err
 	}
 	job.Claude, job.Model, job.Out = t.Claude, t.Model, filepath.Join(folder, "out")
@@ -462,7 +466,7 @@ func (t *Test) one(ctx context.Context, round string, spec skilltest.Spec, job *
 	stays := &kept{Spec: spec, Answer: a.Answer}
 	passed := false
 	if task != nil {
-		o, err := outcomeOf(ctx, t.project, run, before, task.Checks)
+		o, err := outcomeOf(ctx, t.project, run, before, t.supplies.Packages, task.Checks)
 		if err != nil {
 			return nil, err
 		}
