@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -376,7 +378,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 		session := &sessions[i]
 		*session = Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), AgentVersion: deref(row.AgentVersion),
-			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
+			Title: sessionTitle(rows[i].Title), Branch: deref(rows[i].Branch),
 			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].ProjectTemporary, rows[i].FolderName, rows[i].FolderPath),
 			Machine:    Machine{ID: deref(row.Machine), Name: deref(rows[i].MachineName)},
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
@@ -595,10 +597,31 @@ func factsOf(steps []notableStep, output, bySubagents int64) []Fact {
 	return facts
 }
 
-// oneLine returns the first line of a text that has words.
-func oneLine(text string) string {
+var (
+	// escape is one of the five characters that a program escapes in a prompt with tags, or in a title.
+	escape = regexp.MustCompile(`&(#0*(34|38|39|60|62)|#[xX]0*(22|26|27|3[cCeE])|amp|lt|gt|quot|apos);`)
+	// cutEscape is what the limit of a stored title can leave of one.
+	cutEscape = regexp.MustCompile(`&(#\w*|am?p?|apos?|lt?|gt?|qu?o?t?)?…$`)
+)
+
+// sessionTitle is a stored title, or a first prompt in its place, as a person reads it.
+func sessionTitle(text string) string {
+	line := firstLine(text)
+	if strings.Contains(line, "&") {
+		plain := escape.ReplaceAllStringFunc(cutEscape.ReplaceAllString(line, "…"), html.UnescapeString)
+		if plain != line { // An escape can hide a secret from the redactor.
+			line = maskName(plain)
+		}
+	}
+	return shorten(line, maxTitle)
+}
+
+// oneLine returns the first line of a text that has words, cut to the length of a title.
+func oneLine(text string) string { return shorten(firstLine(text), maxTitle) }
+
+func firstLine(text string) string {
 	line, _, _ := strings.Cut(insideTags(text), "\n")
-	return shorten(strings.Join(strings.Fields(line), " "), maxTitle)
+	return strings.Join(strings.Fields(line), " ")
 }
 
 func timeOf(us int64) time.Time { return time.UnixMicro(us).UTC() }
