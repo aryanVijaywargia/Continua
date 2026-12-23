@@ -5824,8 +5824,9 @@ export interface components {
             other: string;
             /**
              * @description `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-             *     the same name, and the folder of `project` is gone and was last used before `other` was.
-             *     Nobody asks this about a folder whose path is not known any more.
+             *     the same name, the folder of `project` is gone and was last used before `other` was, and a
+             *     session of `project` goes on in `other`. Nobody asks this about a temporary folder, or one
+             *     whose path is not known any more.
              *
              * @enum {string}
              */
@@ -5833,6 +5834,7 @@ export interface components {
         };
         CodingProjectList: {
             projects: components["schemas"]["CodingProject"][];
+            /** @description At most one for each `project`, those with the same address first */
             alike: components["schemas"]["CodingAlikeProjects"][];
         };
         CodingSameProject: {

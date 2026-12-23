@@ -31,8 +31,9 @@ type Because string
 const (
 	// SameAddress is for two copies of one repository of a server.
 	SameAddress Because = "same_address"
-	// Moved is for two folders with one name, where the first is gone and was last used before the
-	// second one was.
+	// Moved is for two folders with one name, where the first is gone, was last used before the second
+	// one was, and has a session that goes on in the second. Many folders have a name such as work or
+	// 001, so the name alone says nothing.
 	Moved Because = "moved"
 )
 
@@ -217,33 +218,61 @@ func (db *DB) alike(ctx context.Context, projects []Project) ([]Alike, error) {
 	for _, row := range rows {
 		apart[row], apart[codingsqlite.ListApartRow{Project: row.Other, Other: row.Project}] = true, true
 	}
-	var alike []Alike
+	continued, err := db.q.ListContinuedProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read which projects go on from another one: %w", err)
+	}
+	var copies, moved []Alike
 	for i := range projects {
-		older := &projects[i]
+		// One question for each project, and the one with the best reason.
+		older, into := &projects[i], map[Because]string{}
 		for j := range projects[:i] {
 			newer := &projects[j]
-			because := db.looksLike(older, newer, remote)
-			if because == "" || apart[codingsqlite.ListApartRow{Project: older.Repository.ID, Other: newer.Repository.ID}] {
-				continue
+			because := db.looksLike(older, newer, remote, continued)
+			if because != "" && into[because] == "" && !apart[codingsqlite.ListApartRow{Project: older.Repository.ID, Other: newer.Repository.ID}] {
+				into[because] = newer.Repository.ID
 			}
-			alike = append(alike, Alike{Project: older.Repository.ID, Into: newer.Repository.ID, Because: because})
-			break // One question for each project.
+		}
+		if id := into[SameAddress]; id != "" {
+			copies = append(copies, Alike{Project: older.Repository.ID, Into: id, Because: SameAddress})
+		} else if id := into[Moved]; id != "" {
+			moved = append(moved, Alike{Project: older.Repository.ID, Into: id, Because: Moved})
 		}
 	}
-	return alike, nil
+	return append(copies, moved...), nil
 }
 
-func (db *DB) looksLike(older, newer *Project, remote map[string]string) Because {
+func (db *DB) looksLike(older, newer *Project, remote map[string]string, continued []codingsqlite.ListContinuedProjectsRow) Because {
 	one, other := remotesOf(older, remote), remotesOf(newer, remote)
 	switch {
 	case slices.ContainsFunc(one, func(id string) bool { return slices.Contains(other, id) }):
 		return SameAddress
-	case len(one) > 0 && len(other) > 0, older.Repository.Name != newer.Repository.Name, newer.FirstActivity.Before(older.LastActivity):
+	case len(one) > 0 && len(other) > 0, older.Repository.Name != newer.Repository.Name, newer.FirstActivity.Before(older.LastActivity),
+		isTemporary(older.Repository.Path), isTemporary(newer.Repository.Path):
+		return ""
+	case !slices.ContainsFunc(continued, func(row codingsqlite.ListContinuedProjectsRow) bool {
+		return older.has(row.Older) && newer.has(row.Newer)
+	}):
 		return ""
 	case older.Repository.Path != "" && db.folders.isGone(older.Repository.Path):
 		return Moved
 	}
 	return "" // Nobody knows whether a folder is gone whose path is too old to be stored.
+}
+
+// has reports whether a folder is this project or joined with it.
+func (p *Project) has(id string) bool {
+	return p.Repository.ID == id || slices.ContainsFunc(p.Joined, func(r Repository) bool { return r.ID == id })
+}
+
+// isTemporary reports whether a path is in a folder that a program or a person made for a short time.
+func isTemporary(folder string) bool {
+	if within := strings.TrimPrefix(folder, "/private"); strings.HasPrefix(within, "/var/folders/") {
+		return true
+	}
+	return slices.ContainsFunc(strings.Split(folder, "/"), func(part string) bool {
+		return slices.Contains([]string{"tmp", ".tmp", "temp", "scratch", "scratchpad"}, strings.ToLower(part))
+	})
 }
 
 func remotesOf(p *Project, remote map[string]string) (ids []string) {

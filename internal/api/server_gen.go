@@ -1881,8 +1881,9 @@ type CodingAgentVersion struct {
 // used last.
 type CodingAlikeProjects struct {
 	// Because `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-	// the same name, and the folder of `project` is gone and was last used before `other` was.
-	// Nobody asks this about a folder whose path is not known any more.
+	// the same name, the folder of `project` is gone and was last used before `other` was, and a
+	// session of `project` goes on in `other`. Nobody asks this about a temporary folder, or one
+	// whose path is not known any more.
 	Because CodingAlikeProjectsBecause `json:"because"`
 
 	// Other The id of a project in the list
@@ -1893,8 +1894,9 @@ type CodingAlikeProjects struct {
 }
 
 // CodingAlikeProjectsBecause `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-// the same name, and the folder of `project` is gone and was last used before `other` was.
-// Nobody asks this about a folder whose path is not known any more.
+// the same name, the folder of `project` is gone and was last used before `other` was, and a
+// session of `project` goes on in `other`. Nobody asks this about a temporary folder, or one
+// whose path is not known any more.
 type CodingAlikeProjectsBecause string
 
 // CodingChange defines model for CodingChange.
@@ -2712,6 +2714,7 @@ type CodingProject struct {
 
 // CodingProjectList defines model for CodingProjectList.
 type CodingProjectList struct {
+	// Alike At most one for each `project`, those with the same address first
 	Alike    []CodingAlikeProjects `json:"alike"`
 	Projects []CodingProject       `json:"projects"`
 }

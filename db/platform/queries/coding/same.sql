@@ -11,6 +11,15 @@ UPDATE repositories SET remote = sqlc.arg(remote) WHERE id = sqlc.arg(id);
 SELECT id, CAST(remote AS TEXT) AS remote FROM repositories
 WHERE remote IS NOT NULL AND coalesce(project, id) = id ORDER BY id;
 
+-- name: ListContinuedProjects :many
+-- The projects with a session that goes on from one of another project.
+SELECT DISTINCT CAST(coalesce(older.project, older.id) AS TEXT) AS older, CAST(coalesce(newer.project, newer.id) AS TEXT) AS newer
+FROM sessions
+JOIN sessions AS before ON before.id = sessions.continued_from
+JOIN repositories AS older ON older.id = before.repository
+JOIN repositories AS newer ON newer.id = sessions.repository
+WHERE coalesce(older.project, older.id) <> coalesce(newer.project, newer.id);
+
 -- name: ListJoined :many
 SELECT joined_projects.project, repositories.id, repositories.name, repositories.path
 FROM joined_projects JOIN repositories ON repositories.id = joined_projects.other

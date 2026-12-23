@@ -336,6 +336,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listConsentsStmt, err = db.PrepareContext(ctx, listConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListConsents: %w", err)
 	}
+	if q.listContinuedProjectsStmt, err = db.PrepareContext(ctx, listContinuedProjects); err != nil {
+		return nil, fmt.Errorf("error preparing query ListContinuedProjects: %w", err)
+	}
 	if q.listDeletedStmt, err = db.PrepareContext(ctx, listDeleted); err != nil {
 		return nil, fmt.Errorf("error preparing query ListDeleted: %w", err)
 	}
@@ -1176,6 +1179,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listConsentsStmt: %w", cerr)
 		}
 	}
+	if q.listContinuedProjectsStmt != nil {
+		if cerr := q.listContinuedProjectsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listContinuedProjectsStmt: %w", cerr)
+		}
+	}
 	if q.listDeletedStmt != nil {
 		if cerr := q.listDeletedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listDeletedStmt: %w", cerr)
@@ -1844,6 +1852,7 @@ type Queries struct {
 	listChangesStmt               *sql.Stmt
 	listCommandRunsStmt           *sql.Stmt
 	listConsentsStmt              *sql.Stmt
+	listContinuedProjectsStmt     *sql.Stmt
 	listDeletedStmt               *sql.Stmt
 	listExtensionUsesStmt         *sql.Stmt
 	listFailedExtensionCallsStmt  *sql.Stmt
@@ -2059,6 +2068,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listChangesStmt:               q.listChangesStmt,
 		listCommandRunsStmt:           q.listCommandRunsStmt,
 		listConsentsStmt:              q.listConsentsStmt,
+		listContinuedProjectsStmt:     q.listContinuedProjectsStmt,
 		listDeletedStmt:               q.listDeletedStmt,
 		listExtensionUsesStmt:         q.listExtensionUsesStmt,
 		listFailedExtensionCallsStmt:  q.listFailedExtensionCallsStmt,

@@ -209,11 +209,22 @@ func TestProjects_AddressFromTheHistory(t *testing.T) {
 	assert.Equal(t, []Alike{{repositoryID("/home/dev/0/shop-0"), repositoryID("/home/dev/1/shop-1"), SameAddress}}, alike)
 }
 
-// A folder that was moved is known by its name, when the old one is gone and was used before.
+// goesOn stores a session in a folder and, two days later, one that goes on from it in another folder.
+func goesOn(t *testing.T, db *DB, from, to string, daysAgo int) {
+	t.Helper()
+	before := day(daysAgo, "same").answer(1)
+	before.Folder = from
+	store(t, db, mainFile("before"), &before.Batch)
+	after := day(daysAgo, "same").answer(1)
+	after.Folder, after.at = to, after.at.AddDate(0, 0, 2)
+	after.prompt("go on").answer(1)
+	store(t, db, mainFile("after"), &after.Batch)
+}
+
+// A folder that was moved has the name of the old one, which is gone, and a session goes on in it.
 func TestProjects_Moved(t *testing.T) {
 	db, ctx := openTestDB(t), context.Background()
-	inFolder(t, db, "/home/dev/old/shop", 9, "a")
-	inFolder(t, db, "/home/dev/new/shop", 7, "b")
+	goesOn(t, db, "/home/dev/old/shop", "/home/dev/new/shop", 9)
 	inFolder(t, db, "/home/dev/new/docs", 6, "c")
 	_, alike, err := db.Projects(ctx)
 	require.NoError(t, err)
@@ -228,8 +239,7 @@ func TestProjects_Moved(t *testing.T) {
 	db = openTestDB(t)
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "one", "shop"), 0o700))
-	inFolder(t, db, filepath.Join(root, "one", "shop"), 9, "a")
-	inFolder(t, db, "/home/dev/new/shop", 7, "b")
+	goesOn(t, db, filepath.Join(root, "one", "shop"), "/home/dev/new/shop", 9)
 	_, alike, err = db.Projects(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, alike)
@@ -240,6 +250,49 @@ func TestProjects_Moved(t *testing.T) {
 	_, alike, err = db.Projects(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, alike)
+}
+
+// A name is no reason to ask, and neither is anything about a temporary folder.
+func TestProjects_NotMoved(t *testing.T) {
+	for name, folders := range map[string][2]string{
+		"another name":          {"/home/dev/old/shop", "/home/dev/new/store"},
+		"from a temporary one":  {"/private/tmp/run-1/work", "/home/dev/work"},
+		"to a temporary one":    {"/home/dev/work", "/var/folders/x1/T/work"},
+		"in a scratch folder":   {"/home/dev/scratchpad/001", "/home/dev/tests/001"},
+		"between two temporary": {"/tmp/a/agent", "/tmp/b/agent"},
+	} {
+		db := openTestDB(t)
+		goesOn(t, db, folders[0], folders[1], 9)
+		_, alike, err := db.Projects(context.Background())
+		require.NoError(t, err)
+		assert.Empty(t, alike, name)
+	}
+	db := openTestDB(t)
+	inFolder(t, db, "/home/dev/a/work", 9, "a")
+	inFolder(t, db, "/home/dev/b/work", 7, "b")
+	_, alike, err := db.Projects(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, alike, "no session goes on")
+}
+
+// Copies of a repository come before a folder that was moved, also as the question about one project.
+func TestProjects_AskAboutCopiesFirst(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	goesOn(t, db, "/home/dev/old/docs", "/home/dev/new/docs", 5)
+	inFolder(t, db, "/home/dev/a/shop", 9, "a")
+	inFolder(t, db, "/home/dev/b/shop", 8, "b")
+	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
+		for _, folder := range []string{"/home/dev/a/shop", "/home/dev/b/shop"} {
+			if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{ID: repositoryID(folder), Remote: ptr("x")}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	_, alike, err := db.Projects(ctx)
+	require.NoError(t, err)
+	require.Len(t, alike, 2)
+	assert.Equal(t, []Because{SameAddress, Moved}, []Because{alike[0].Because, alike[1].Because})
 }
 
 // The other project can become a part of a repository, or have no session for a time.

@@ -2848,8 +2848,9 @@ class CodingProject(BaseModel):
 class Because(Enum):
     """
     `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-    the same name, and the folder of `project` is gone and was last used before `other` was.
-    Nobody asks this about a folder whose path is not known any more.
+    the same name, the folder of `project` is gone and was last used before `other` was, and a
+    session of `project` goes on in `other`. Nobody asks this about a temporary folder, or one
+    whose path is not known any more.
 
     """
 
@@ -2868,13 +2869,16 @@ class CodingAlikeProjects(BaseModel):
     other: str = Field(..., description="The id of a project in the list")
     because: Because = Field(
         ...,
-        description="`same_address`: both have the same address on a server, such as GitHub. `moved`: they have\nthe same name, and the folder of `project` is gone and was last used before `other` was.\nNobody asks this about a folder whose path is not known any more.\n",
+        description="`same_address`: both have the same address on a server, such as GitHub. `moved`: they have\nthe same name, the folder of `project` is gone and was last used before `other` was, and a\nsession of `project` goes on in `other`. Nobody asks this about a temporary folder, or one\nwhose path is not known any more.\n",
     )
 
 
 class CodingProjectList(BaseModel):
     projects: list[CodingProject]
-    alike: list[CodingAlikeProjects]
+    alike: list[CodingAlikeProjects] = Field(
+        ...,
+        description="At most one for each `project`, those with the same address first",
+    )
 
 
 class CodingSameProject(BaseModel):

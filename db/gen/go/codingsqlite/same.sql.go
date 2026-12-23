@@ -114,6 +114,44 @@ func (q *Queries) ListApart(ctx context.Context) ([]ListApartRow, error) {
 	return items, nil
 }
 
+const listContinuedProjects = `-- name: ListContinuedProjects :many
+SELECT DISTINCT CAST(coalesce(older.project, older.id) AS TEXT) AS older, CAST(coalesce(newer.project, newer.id) AS TEXT) AS newer
+FROM sessions
+JOIN sessions AS before ON before.id = sessions.continued_from
+JOIN repositories AS older ON older.id = before.repository
+JOIN repositories AS newer ON newer.id = sessions.repository
+WHERE coalesce(older.project, older.id) <> coalesce(newer.project, newer.id)
+`
+
+type ListContinuedProjectsRow struct {
+	Older string
+	Newer string
+}
+
+// The projects with a session that goes on from one of another project.
+func (q *Queries) ListContinuedProjects(ctx context.Context) ([]ListContinuedProjectsRow, error) {
+	rows, err := q.query(ctx, q.listContinuedProjectsStmt, listContinuedProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListContinuedProjectsRow{}
+	for rows.Next() {
+		var i ListContinuedProjectsRow
+		if err := rows.Scan(&i.Older, &i.Newer); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJoined = `-- name: ListJoined :many
 SELECT joined_projects.project, repositories.id, repositories.name, repositories.path
 FROM joined_projects JOIN repositories ON repositories.id = joined_projects.other
