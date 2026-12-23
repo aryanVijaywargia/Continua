@@ -1,13 +1,13 @@
-import { useState } from 'react';
-import { ChevronsUpDown, Folder, List, ListTree } from 'lucide-react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import { ChevronsUpDown, Folder, List, ListTree, X } from 'lucide-react';
 import { Waiting } from '../kit';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
-import { fullName, useProjectLook, useProjects } from '../projectLook';
+import { fullName, isUnused, useProjectLook, useProjects } from '../projectLook';
 import { useScopeName } from '../useScopeName';
 import { useCodingView } from '../view';
 import { LatestSessions } from './LatestSessions';
 import { NotLoaded } from './NotLoaded';
-import { ProjectFolders } from './ProjectFolders';
+import { ProjectFolders, ProjectSessions } from './ProjectFolders';
 import { ProjectPopover } from './ProjectPopover';
 import { useKept } from './useKept';
 
@@ -18,6 +18,13 @@ const isIds = (value: unknown): value is string[] =>
 const NO_PINS: string[] = [];
 /** The icons of more projects than this say nothing. */
 const ICONS = 3;
+/** The height of a project, and of the sessions below an open one. */
+const LINE = 36;
+const SESSIONS = 118;
+const LEAST = 180;
+const MOST = 340;
+const SMALL =
+  'inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-[919px]:h-10 max-[919px]:w-10';
 
 /** What every page is about: a button that chooses the projects, and their last sessions. */
 export function ProjectPicker() {
@@ -35,7 +42,14 @@ export function ProjectPicker() {
   };
 
   if (!known) {
-    if (!isError) return <Waiting className="h-[30px] max-[919px]:h-10" />;
+    if (!isError) {
+      return (
+        <div>
+          <Waiting className="mb-1.5 h-[30px] max-[919px]:h-10" />
+          <Room height={MOST} />
+        </div>
+      );
+    }
     return <NotLoaded what="projects" onRetry={() => void refetch()} retrying={isFetching} />;
   }
   if (known.length === 0) return null;
@@ -51,6 +65,14 @@ export function ProjectPicker() {
     setProjects(known.every((project) => next.includes(project.id)) ? [] : next);
   };
   const other = layout === 'projects' ? 'latest' : 'projects';
+  // Of all projects, so that a choice of them moves nothing either.
+  const lines = known.filter((project) => isPinned(project) || !isUnused(project.lastUsed)).length;
+  const height = (lines < known.length ? lines + 1 : lines) * LINE + SESSIONS;
+  const showOnly = (ids: string[]) => {
+    setProjects(ids);
+    // What was clicked is gone then.
+    button?.focus();
+  };
   const switchLabel = layout === 'projects' ? 'Show the latest sessions' : 'Group by project';
 
   return (
@@ -86,25 +108,41 @@ export function ProjectPicker() {
           )}
           <ChevronsUpDown aria-hidden="true" className="ml-auto h-3.5 w-3.5 shrink-0 text-fg-3" />
         </button>
-        <button
-          type="button"
-          aria-label={switchLabel}
-          title={switchLabel}
-          onClick={() => setLayout(other)}
-          className="inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[6px] text-fg-3 hover:bg-hover hover:text-fg max-[919px]:h-10 max-[919px]:w-10"
-        >
-          {layout === 'projects' ? (
-            <ListTree aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
-          ) : (
-            <List aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
-          )}
-        </button>
+        {picked.length === 1 ? (
+          <button
+            type="button"
+            aria-label="Show all projects"
+            title="Show all projects"
+            onClick={() => showOnly([])}
+            className={SMALL}
+          >
+            <X aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={switchLabel}
+            title={switchLabel}
+            onClick={() => setLayout(other)}
+            className={SMALL}
+          >
+            {layout === 'projects' ? (
+              <ListTree aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
+            ) : (
+              <List aria-hidden="true" strokeWidth={1.75} className="h-4 w-4" />
+            )}
+          </button>
+        )}
       </div>
-      {layout === 'projects' ? (
-        <ProjectFolders projects={projects} pins={pins} />
-      ) : (
-        <LatestSessions />
-      )}
+      <Room height={height}>
+        {picked.length === 1 ? (
+          <ProjectSessions project={only} />
+        ) : layout === 'projects' ? (
+          <ProjectFolders projects={projects} pins={pins} onOnly={(id) => showOnly([id])} />
+        ) : (
+          <LatestSessions />
+        )}
+      </Room>
       {isOpen && button ? (
         <ProjectPopover
           anchor={button}
@@ -122,6 +160,18 @@ export function ProjectPicker() {
           onClose={close}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** The room for the list. It keeps its height, so that the menu below it never moves. */
+function Room({ children, height }: { children?: ReactNode; height: number }) {
+  return (
+    <div
+      style={{ '--need': `${Math.min(MOST, Math.max(LEAST, height))}px` } as CSSProperties}
+      className="-mx-1 overflow-y-auto px-1 [scrollbar-width:thin] max-[919px]:max-h-[38vh] min-[920px]:h-[min(var(--need),max(150px,calc(100vh-545px)))]"
+    >
+      {children}
     </div>
   );
 }

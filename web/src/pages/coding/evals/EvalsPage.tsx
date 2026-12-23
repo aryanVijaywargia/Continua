@@ -1,137 +1,346 @@
-import type { ReactNode } from 'react';
+import { useState } from 'react';
+import { ArrowRight, FileText, Play, Scale, type LucideIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import type { CodingExtension, CodingFinding } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import { fullName } from '../projectLook';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
+import { BESIDE } from '../findings/look';
 import {
+  Bar,
   Card,
   CardHead,
   Chip,
-  DUO,
+  Label,
   LoadError,
+  MAIN_ACTION,
+  NUMBER,
   PAGE,
   PageTitle,
   Planned,
+  PlannedAction,
   SECOND_ACTION,
   STACK,
   TD,
   TH,
   Waiting,
 } from '../kit';
+import { ProjectIcon } from '../ProjectIcon';
+import { fullName, useProjectLook } from '../projectLook';
+import { useCodingDraft, useCodingExtensions } from '../queries';
+import { useAllTime } from '../view';
+import { Stats } from '../sessions/SessionPeek';
 import { useSuggestions } from '../suggestions/useSuggestions';
-import { draftPath, findingPath, findingTitle } from '../words';
+import { draftPath, findingPath, findingTitle, plural, shortAge, skillPath } from '../words';
 
-/** The evals that Continua can write today, and what an eval is good for. It cannot run them yet. */
+/** From so many sessions on, a skill is worth a test. */
+const OFTEN = 3;
+const SHOWN = 5;
+const TWO_COLUMNS =
+  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.3fr)_minmax(360px,1fr)]';
+
+/** The evals that Continua can write today, and the skills that are worth a test. */
 export function EvalsPage() {
   useDocumentTitle('Evals');
+  const isWide = useMediaQuery('(min-width: 1181px)');
   const { findingsQuery, openFindings } = useSuggestions();
-  const ready = openFindings
-    .filter(({ drafts, drafts_off }) => !drafts_off && drafts.includes('eval'))
-    .map((finding) => ({ finding, title: findingTitle(finding) }));
+  const [picked, setPicked] = useState<string>();
+  const ready = openFindings.filter(
+    ({ drafts, drafts_off }) => !drafts_off && drafts.includes('eval')
+  );
+  const open = ready.find(({ id }) => id === picked) ?? ready[0];
+  const toTest = useCodingExtensions(useAllTime()).data?.extensions.filter(
+    ({ kind, used_sessions }) => kind === 'skill' && used_sessions >= OFTEN
+  );
 
   return (
     <div className={`${PAGE} ${STACK}`}>
-      <PageTitle lead="An eval is a small test that you can repeat: a task, and a check that says whether the agent got it right.">
-        Evals
-      </PageTitle>
-      <div className={DUO}>
-        {findingsQuery.isError && !findingsQuery.data ? (
-          <LoadError
-            title="Could not load what came back in your sessions."
-            error={findingsQuery.error}
-            onRetry={() => void findingsQuery.refetch()}
-          />
-        ) : findingsQuery.isPending ? (
-          <Waiting className="h-[240px]" />
-        ) : (
-          <Card labelledBy="ready">
-            <CardHead
-              id="ready"
-              title="Evals that Continua can write now"
-              note="Each repeats a task of one project"
+      <PageTitle>Evals</PageTitle>
+      {findingsQuery.isError && !findingsQuery.data ? (
+        <LoadError
+          title="Could not load what came back in your sessions."
+          error={findingsQuery.error}
+          onRetry={() => void findingsQuery.refetch()}
+        />
+      ) : findingsQuery.isPending ? (
+        <Waiting className="h-[420px]" />
+      ) : (
+        <>
+          <NumberCards label="Your evals in numbers">
+            <NumberCard
+              name="Ready to write"
+              value={`${ready.length}`}
+              note="from what came back in your sessions"
             />
-            {ready.length === 0 ? (
-              <p className="m-0 text-fg-2">
-                None right now. Continua can write one when something comes back in several sessions
-                of a project, and it has the text of those sessions.
-              </p>
-            ) : (
-              <table className="w-full table-fixed border-separate border-spacing-0">
-                <thead className="max-md:sr-only">
-                  <tr>
-                    <th scope="col" className={TH}>
-                      Came from
-                    </th>
-                    <th scope="col" className={`${TH} w-[22%] max-md:hidden`}>
-                      Project
-                    </th>
-                    <th scope="col" className={`${TH} w-[122px]`}>
-                      <span className="sr-only">Draft</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ready.map(({ finding, title }) => (
-                    <tr key={finding.id} className="hover:bg-hover">
-                      <th scope="row" className={`${TD} text-left font-normal`}>
-                        <Link
-                          to={findingPath(finding.id)}
-                          title={title}
-                          className="block truncate font-medium text-fg underline-offset-[3px] hover:underline max-md:line-clamp-2 max-md:whitespace-normal"
-                        >
-                          {title}
-                        </Link>
-                        <span className="block truncate text-xs text-fg-3 md:hidden">
-                          {fullName(finding.repository)}
-                        </span>
-                      </th>
-                      <td className={`${TD} truncate text-fg-2 max-md:hidden`}>
-                        {fullName(finding.repository)}
-                      </td>
-                      <td className={`${TD} text-right`}>
-                        <Link
-                          to={draftPath(finding.id, 'eval')}
-                          aria-label={`See the draft: ${title}`}
-                          className={SECOND_ACTION}
-                        >
-                          See the draft
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </Card>
-        )}
-        <Card labelledBy="use">
-          <CardHead id="use" title="What you can do with an eval" />
-          <ul className="m-0 list-none p-0">
-            <Way mark={<Chip tone="good">Works today</Chip>} title="Continua writes it">
-              You get a folder of files to read, change and keep. Harbor and the tools that read its
-              task folders can run it. Run it again when a new model comes out.
-            </Way>
-            <Way mark={<Planned />} title="Continua runs it">
-              With a skill and without it, on the models that you pick, so you know whether the
-              skill is worth keeping. It says first how many runs that is.
-            </Way>
-            <Way mark={<Planned />} title="A connected agent runs it">
-              Say “run the evals” to Claude Code or Codex. Continua keeps the results.
-            </Way>
-          </ul>
-        </Card>
-      </div>
+            <NumberCard
+              name="Projects with one"
+              value={`${new Set(ready.map(({ repository }) => repository.id)).size}`}
+              note="each eval repeats a task of one project"
+            />
+            <NumberCard
+              name="Skills worth a test"
+              value={toTest ? `${toTest.length}` : '…'}
+              note="used often, and nobody knows if they help"
+            />
+            <NumberCard name="Skills tested" value="0" note="Continua cannot run tests yet">
+              <PartsBar colors={['var(--ok)', 'var(--bar)']} parts={[0, 1]} />
+            </NumberCard>
+          </NumberCards>
+          <div className={TWO_COLUMNS}>
+            <div className={STACK}>
+              <Card labelledBy="ready" className="!pb-1.5">
+                <CardHead id="ready" title="Evals that Continua can write now" />
+                {ready.length === 0 ? (
+                  <p className="m-0 pb-2 text-fg-2">
+                    None right now. Continua can write one when something comes back in several
+                    sessions of a project, and it has the text of those sessions.
+                  </p>
+                ) : (
+                  <Ready findings={ready} open={open?.id} onPick={setPicked} />
+                )}
+              </Card>
+              {!isWide && open ? <EvalPeek key={open.id} finding={open} /> : null}
+              <SkillsToTest skills={toTest?.slice(0, SHOWN) ?? []} />
+              <Steps />
+            </div>
+            {isWide && open ? (
+              <div className={BESIDE}>
+                <EvalPeek key={open.id} finding={open} />
+              </div>
+            ) : null}
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
-function Way({ children, mark, title }: { children: ReactNode; mark: ReactNode; title: string }) {
+function Ready({
+  findings,
+  onPick,
+  open,
+}: {
+  findings: readonly CodingFinding[];
+  onPick: (id: string) => void;
+  open?: string;
+}) {
+  const lookOf = useProjectLook();
+  const now = new Date();
+  const most = Math.max(1, ...findings.map(({ session_count }) => session_count));
   return (
-    <li className="border-t border-line py-2.5 first:border-t-0 first:pt-1 last:pb-0">
-      <span className="flex items-center justify-between gap-2">
-        <span className="font-medium">{title}</span>
-        {mark}
-      </span>
-      <p className="m-0 mt-0.5 text-xs leading-[1.5] text-fg-3">{children}</p>
-    </li>
+    <table aria-label="Evals" className="w-full table-fixed border-separate border-spacing-0">
+      <thead className="max-md:sr-only">
+        <tr>
+          <th scope="col" className={`${TH} !pl-2`}>
+            Came from
+          </th>
+          <th scope="col" className={`${TH} w-[120px] max-md:hidden`}>
+            Sessions
+          </th>
+          <th scope="col" className={`${TH} ${NUMBER} w-[74px] !pr-2 max-md:hidden`}>
+            Last seen
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {findings.map((finding) => {
+          const { id, last_seen_at, repository, session_count } = finding;
+          return (
+            <tr key={id} className={`relative ${id === open ? 'bg-sel' : 'hover:bg-hover'}`}>
+              <th
+                scope="row"
+                className={`${TD} !h-[52px] rounded-l-[6px] !pl-2 text-left font-normal`}
+              >
+                <span className="flex items-start gap-2.5">
+                  <span className="mt-0.5 flex">
+                    <ProjectIcon
+                      name={repository.name}
+                      size={18}
+                      tint={lookOf(repository.id).tint}
+                    />
+                  </span>
+                  <span className="min-w-0">
+                    <button
+                      type="button"
+                      aria-pressed={id === open}
+                      onClick={() => onPick(id)}
+                      className="block max-w-full truncate text-left font-medium after:absolute after:inset-0"
+                    >
+                      {findingTitle(finding)}
+                    </button>
+                    <span className="block truncate text-xs text-fg-3">{fullName(repository)}</span>
+                  </span>
+                </span>
+              </th>
+              <td className={`${TD} max-md:hidden`}>
+                <span className="font-medium">{session_count}</span>
+                <span className="mt-1 block w-20">
+                  <Bar share={session_count / most} />
+                </span>
+              </td>
+              <td
+                className={`${TD} ${NUMBER} rounded-r-[6px] !pr-2 text-xs text-fg-3 max-md:hidden`}
+              >
+                {shortAge(last_seen_at, now)}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+const LINES = 16;
+
+/** The files of one eval, before the person opens it. */
+function EvalPeek({ finding }: { finding: CodingFinding }) {
+  const { data, error, isError, refetch } = useCodingDraft(finding.id, 'eval');
+  // The task for the agent, and the check at the end. The others only set the stage.
+  const files = data ? [data.files[0], ...data.files.slice(1).slice(-1)] : [];
+  const now = new Date();
+  return (
+    <Card label={`The eval of ${findingTitle(finding)}`} className="!px-5 !pb-5 !pt-4">
+      <h2 className="m-0 text-base font-semibold leading-[1.35] [overflow-wrap:anywhere]">
+        {findingTitle(finding)}
+      </h2>
+      <Stats
+        items={[
+          ['Came back in', plural(finding.session_count, 'session')],
+          ['Project', fullName(finding.repository)],
+          ['Last seen', shortAge(finding.last_seen_at, now)],
+        ]}
+      />
+      <Label as="h3" className="mt-5">
+        What Continua writes
+      </Label>
+      {data ? (
+        <>
+          {files.map(({ path, text }) => {
+            const lines = text.split('\n');
+            return (
+              <div key={path} className="mt-2 overflow-hidden rounded-[8px] border border-line">
+                <div className="border-b border-line bg-soft px-3 py-1.5 font-mono text-[11px] text-fg-2">
+                  {path}
+                </div>
+                <pre className="m-0 whitespace-pre-wrap bg-code px-3 py-2.5 font-mono text-xs leading-[1.65] text-fg-2 [overflow-wrap:anywhere]">
+                  {lines.slice(0, LINES).join('\n')}
+                </pre>
+                {lines.length > LINES ? (
+                  <p className="m-0 border-t border-line px-3 py-1.5 text-xs text-fg-3">
+                    {plural(lines.length - LINES, 'more line')} in the draft
+                  </p>
+                ) : null}
+              </div>
+            );
+          })}
+          {data.files.length > files.length ? (
+            <p className="m-0 mt-2 text-xs text-fg-3">
+              And{' '}
+              {data.files
+                .slice(1, -1)
+                .map(({ path }) => path)
+                .join(', ')}
+            </p>
+          ) : null}
+        </>
+      ) : isError ? (
+        <div className="mt-2">
+          <LoadError
+            title="Could not write the eval."
+            error={error}
+            onRetry={() => void refetch()}
+          />
+        </div>
+      ) : (
+        <Waiting className="mt-2 h-[300px] !border-0 !bg-soft" />
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Link to={draftPath(finding.id, 'eval')} className={MAIN_ACTION}>
+          Open the draft
+        </Link>
+        <Link to={findingPath(finding.id)} className={SECOND_ACTION}>
+          Show the proof
+        </Link>
+      </div>
+    </Card>
+  );
+}
+
+/** Those that agents open often, because a wrong one costs there most. */
+function SkillsToTest({ skills }: { skills: readonly CodingExtension[] }) {
+  if (skills.length === 0) return null;
+  return (
+    <Card labelledBy="skills-to-test">
+      <CardHead id="skills-to-test" title="Skills worth a test" />
+      <ul className="m-0 list-none p-0">
+        {skills.map(({ name, used_sessions, uses }) => (
+          <li
+            key={name}
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line py-2 first:border-t-0"
+          >
+            <span className="min-w-0 flex-[1_1_240px]">
+              <Link to={skillPath(name)} className="font-mono text-xs font-medium hover:underline">
+                {name}
+              </Link>
+              <span className="block text-xs text-fg-3">
+                Opened {plural(uses, 'time')} in {plural(used_sessions, 'session')}, and nobody
+                knows if it helps
+              </span>
+            </span>
+            <PlannedAction>Test it</PlannedAction>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+const STEPS: ReadonlyArray<{ Icon: LucideIcon; title: string; text: string; works?: boolean }> = [
+  {
+    Icon: FileText,
+    title: 'Continua writes it',
+    text: 'A task from your own sessions, and a check that says whether the agent got it right.',
+    works: true,
+  },
+  {
+    Icon: Play,
+    title: 'You run it',
+    text: 'With a skill and without it, on the models that you pick. It says first how many runs.',
+  },
+  {
+    Icon: Scale,
+    title: 'You see if it helps',
+    text: 'Helps, hurts, not needed, or can’t tell yet. For each model on its own.',
+  },
+];
+
+function Steps() {
+  return (
+    <Card labelledBy="how">
+      <CardHead id="how" title="How an eval works" />
+      <ol className="m-0 grid list-none gap-3 p-0 pb-1 md:grid-cols-3">
+        {STEPS.map(({ Icon, text, title, works }, index) => (
+          <li key={title} className="relative rounded-[8px] border border-line bg-raised p-3">
+            <span className="flex items-center gap-2">
+              <Icon aria-hidden="true" className="h-4 w-4 text-accent" />
+              <span className="font-medium">{title}</span>
+              <span className="ml-auto">
+                {works ? <Chip tone="good">Works today</Chip> : <Planned />}
+              </span>
+            </span>
+            <p className="m-0 mt-1.5 text-xs leading-[1.5] text-fg-3">{text}</p>
+            {index < STEPS.length - 1 ? (
+              <span
+                aria-hidden="true"
+                className="absolute -right-[19px] top-1/2 z-[1] -translate-y-1/2 rounded-full border border-line bg-panel p-[3px] text-fg-3 max-md:hidden"
+              >
+                <ArrowRight className="h-3 w-3" />
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+    </Card>
   );
 }

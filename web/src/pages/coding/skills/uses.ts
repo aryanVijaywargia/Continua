@@ -1,0 +1,76 @@
+/** When skills were used, in the columns of a chart. */
+
+import type { CodingExtension } from '../../../api/coding';
+import type { ChartSlot } from '../charts/StackedChart';
+import { timeText } from '../sessionsSearch';
+import type { Period } from '../view';
+import { dayText } from '../words';
+
+const MOST_DAYS = 31;
+
+export interface UseSlots {
+  step: 'hour' | 'day' | 'week';
+  starts: number[];
+  end: number;
+  slots: ChartSlot[];
+}
+
+/** The columns from the start of the chosen time until now. */
+export function slotsOf(
+  extensions: readonly CodingExtension[],
+  period: Period,
+  from: string | undefined,
+  now = new Date()
+): UseSlots {
+  const times = extensions.flatMap(({ uses_over_time = [] }) =>
+    uses_over_time.map(({ at }) => Date.parse(at))
+  );
+  const first = from ? Date.parse(from) : Math.min(now.getTime(), ...times);
+  const start = new Date(first);
+  const step =
+    period === 'today' ? 'hour' : (now.getTime() - first) / 86_400_000 > MOST_DAYS ? 'week' : 'day';
+  if (step !== 'hour') start.setHours(0, 0, 0, 0);
+  if (step === 'week') start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  const starts: number[] = [];
+  const at = new Date(start);
+  while (at <= now) {
+    starts.push(at.getTime());
+    if (step === 'hour') at.setHours(at.getHours() + 1);
+    else at.setDate(at.getDate() + (step === 'week' ? 7 : 1));
+  }
+  const end = at.getTime();
+  const slots = starts.map((slot, index): ChartSlot => {
+    const date = new Date(slot);
+    const day = `${date.getDate()} ${date.toLocaleDateString('en-US', { month: 'short' })}`;
+    if (step === 'hour') {
+      const clock = `${date.getHours()}:00`;
+      return { key: `${slot}`, label: clock, name: `${day}, ${clock}` };
+    }
+    const to = new Date(starts[index + 1] ?? end).toISOString();
+    return {
+      key: `${slot}`,
+      label:
+        starts.length <= 7 && step === 'day'
+          ? `${date.toLocaleDateString('en-US', { weekday: 'short' })} ${date.getDate()}`
+          : day,
+      name: step === 'week' ? timeText({ from: date.toISOString(), to }, now)! : dayText(date, now),
+    };
+  });
+  return { step, starts, end, slots };
+}
+
+/** Only the counts of a server that knows the times make a chart. */
+export const hasTimes = (extensions: readonly CodingExtension[]) =>
+  extensions.some(({ uses_over_time }) => uses_over_time !== undefined);
+
+/** How often one was used in each column. */
+export function usesIn({ uses_over_time = [] }: CodingExtension, { end, starts }: UseSlots) {
+  const counts = starts.map(() => 0);
+  for (const { at, uses } of uses_over_time) {
+    const time = Date.parse(at);
+    if (time >= end) continue;
+    const slot = starts.filter((start) => start <= time).length - 1;
+    if (slot !== -1) counts[slot] += uses;
+  }
+  return counts;
+}

@@ -1,9 +1,10 @@
 import { useId, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { Card, CardHead, PAGE } from './kit';
+import { Card, CardHead } from './kit';
 
-/** A page of settings or steps: columns that are as wide as a line reads well. */
-export const NARROW_PAGE = `${PAGE} gap-3 min-[1500px]:columns-2 min-[2200px]:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid max-[1499px]:[&>*]:max-w-[760px]`;
+/** Cards of settings or steps, one after the other in as many columns as have room. */
+export const COLUMNS =
+  'gap-3 min-[1181px]:columns-2 min-[1800px]:columns-3 [&>*]:mb-3 [&>*]:break-inside-avoid';
 
 /** A page with one card and no side menu, such as the first visit. */
 export const ONE_CARD_PAGE = 'mx-auto w-full max-w-[584px] px-3 pb-10 pt-4 md:pt-[10vh]';

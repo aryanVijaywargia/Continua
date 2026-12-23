@@ -3,17 +3,31 @@ import { X } from 'lucide-react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingFactKind, CodingSessionSort, CodingStatus } from '../../api/coding';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { focusPage } from './focusPage';
-import { Action, Card, LoadError, PAGE, PageTitle, SECOND_ACTION, STACK, Waiting } from './kit';
+import {
+  Action,
+  Card,
+  LoadError,
+  PAGE,
+  PageTitle,
+  PICKED_CARD,
+  SECOND_ACTION,
+  STACK,
+  Waiting,
+} from './kit';
 import { FilterSelect } from './parts';
 import { useCodingSessions } from './queries';
 import { SearchBox } from './SearchBox';
-import { SessionsTable } from './SessionsTable';
+import { DayStrip } from './sessions/DayStrip';
+import { SessionList } from './sessions/SessionList';
+import { SessionPeek } from './sessions/SessionPeek';
 import { readSessionsSearch, SORT_NAMES, timeText } from './sessionsSearch';
 import { useCodingView } from './view';
 import { FACT_FILTERS, modelName, plural } from './words';
 
-const PROBLEM = 'problem';
+/** From here, a session fits beside the list. */
+const TWO_COLUMNS = '(min-width: 1500px)';
 
 /** All sessions, with a search in everything that was said and done in them. */
 export function CodingSessionsPage() {
@@ -53,6 +67,11 @@ export function CodingSessionsPage() {
       { replace: true }
     );
 
+  const isAllShown = !own.fact && !own.problem;
+  const isWide = useMediaQuery(TWO_COLUMNS);
+  const shown = search.get('show');
+  const picked = isWide ? (sessions.find(({ id }) => id === shown) ?? sessions[0]) : undefined;
+
   const shownPeriod = useRef(period);
   useEffect(() => {
     if (shownPeriod.current === period) return;
@@ -73,25 +92,6 @@ export function CodingSessionsPage() {
           />
         </div>
         <FilterSelect
-          label="Show"
-          all="All sessions"
-          value={own.problem ? PROBLEM : own.fact}
-          onChange={(value) =>
-            change({
-              problem: value === PROBLEM ? '1' : undefined,
-              fact: value === PROBLEM ? undefined : value,
-            })
-          }
-          options={[
-            { value: PROBLEM, label: 'With a problem' },
-            ...shownFacts.map(({ count, value }) => ({
-              value,
-              count,
-              label: FACT_FILTERS[value as CodingFactKind],
-            })),
-          ]}
-        />
-        <FilterSelect
           label="Order"
           all={SORT_NAMES.last_activity}
           value={own.sort}
@@ -100,6 +100,35 @@ export function CodingSessionsPage() {
             .filter(([value]) => value !== 'last_activity')
             .map(([value, label]) => ({ value, label }))}
         />
+      </div>
+      <DayStrip from={own.from} to={own.to} onPick={(from, to) => change({ from, to })} />
+      <div role="group" aria-label="Show" className="flex flex-wrap items-center gap-1.5">
+        <Pill
+          count={isAllShown ? total : undefined}
+          isOn={isAllShown}
+          onClick={() => change({ problem: undefined, fact: undefined })}
+        >
+          All
+        </Pill>
+        <Pill
+          count={own.problem ? total : undefined}
+          isOn={Boolean(own.problem)}
+          onClick={() => change({ problem: own.problem ? undefined : '1', fact: undefined })}
+        >
+          With a problem
+        </Pill>
+        {shownFacts.map(({ count, value }) => (
+          <Pill
+            key={value}
+            count={count}
+            isOn={value === own.fact}
+            onClick={() =>
+              change({ fact: value === own.fact ? undefined : value, problem: undefined })
+            }
+          >
+            {FACT_FILTERS[value as CodingFactKind]}
+          </Pill>
+        ))}
       </div>
       {time || own.model ? (
         <div className="-mt-1 flex flex-wrap gap-2">
@@ -160,33 +189,40 @@ export function CodingSessionsPage() {
           ) : null}
         </Card>
       ) : (
-        <Card className="!pb-1.5 !pt-1">
-          <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
-            <SessionsTable
-              keys
-              label="Sessions"
-              onSort={(sort) => change({ sort })}
-              q={own.q}
-              sessions={sessions}
-              sort={own.sort}
-            />
-          </div>
-          {sessionsQuery.hasNextPage ? (
-            <div className="flex items-center gap-3 border-t border-line py-2">
-              <Action
-                busy={sessionsQuery.isFetchingNextPage}
-                onClick={() => void sessionsQuery.fetchNextPage()}
-              >
-                Show more
-              </Action>
-              {sessionsQuery.isFetchNextPageError ? (
-                <span role="alert" className="text-err">
-                  {sessionsQuery.error.message}
-                </span>
-              ) : null}
+        <div className="grid items-start gap-3 min-[1500px]:grid-cols-[minmax(0,1fr)_minmax(480px,34%)]">
+          <Card className="!pb-1.5 !pt-1">
+            <div aria-busy={sessionsQuery.isPlaceholderData} className="aria-busy:opacity-50">
+              <SessionList
+                onPick={isWide ? (id) => change({ show: id }) : undefined}
+                onSort={(sort) => change({ sort })}
+                picked={picked?.id}
+                q={own.q}
+                sessions={sessions}
+                sort={own.sort}
+              />
+            </div>
+            {sessionsQuery.hasNextPage ? (
+              <div className="flex items-center gap-3 border-t border-line py-2">
+                <Action
+                  busy={sessionsQuery.isFetchingNextPage}
+                  onClick={() => void sessionsQuery.fetchNextPage()}
+                >
+                  Show more
+                </Action>
+                {sessionsQuery.isFetchNextPageError ? (
+                  <span role="alert" className="text-err">
+                    {sessionsQuery.error.message}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </Card>
+          {picked ? (
+            <div className={`rounded-[10px] ${PICKED_CARD}`}>
+              <SessionPeek key={picked.id} q={own.q} session={picked} />
             </div>
           ) : null}
-        </Card>
+        </div>
       )}
     </div>
   );
@@ -206,6 +242,31 @@ function FilterChip({ children, onRemove }: { children: string; onRemove: () => 
     >
       <span className="truncate">{children}</span>
       <X aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-3" />
+    </button>
+  );
+}
+
+/** One of the kinds of sessions, with how many there are. */
+function Pill({
+  children,
+  count,
+  isOn,
+  onClick,
+}: {
+  children: string;
+  count?: number;
+  isOn: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={isOn}
+      onClick={onClick}
+      className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[14px] border border-line px-3 text-xs font-medium text-fg-2 hover:bg-hover hover:text-fg aria-pressed:border-line-strong aria-pressed:bg-sel aria-pressed:text-fg max-md:min-h-[40px]"
+    >
+      {children}
+      {count === undefined ? null : <span className="tabular-nums text-fg-3">{count}</span>}
     </button>
   );
 }

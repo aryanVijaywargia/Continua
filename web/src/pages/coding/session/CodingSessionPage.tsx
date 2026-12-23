@@ -4,29 +4,31 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import type { CodingFact, CodingSession, CodingSessionDetail } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
-import { formatTokens } from '../../../utils/format';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
+import { formatDuration, formatTokens } from '../../../utils/format';
+import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
 import { ConfirmDialog } from '../ConfirmDialog';
 import {
-  Action,
   BackLink,
   Bar,
   Card,
   CardHead,
   Dot,
   DUO,
-  HERO,
   InBar,
+  Label,
   LoadError,
   MAIN_ACTION,
   PAGE,
-  Planned,
   QUIET_ACTION,
   SECOND_ACTION,
   STACK,
   TEXT_LINK,
   Waiting,
 } from '../kit';
+import { useModelColor } from '../home/useHomeChart';
 import { NotHere } from '../NotHere';
+import { FactLine } from '../parts';
 import { findingFor } from '../problemFinding';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
@@ -35,6 +37,7 @@ import { LiveMark } from '../SessionsTable';
 import { useCameFrom, useCodingView } from '../view';
 import {
   AGENT_NAMES,
+  allTokens,
   costText,
   draftPath,
   factText,
@@ -117,99 +120,229 @@ function WayBack() {
 function SessionContent({ detail }: { detail: CodingSessionDetail }) {
   const { session } = detail;
   const { advanced, setAdvanced } = useCodingView();
+  const isWide = useMediaQuery(THREE_COLUMNS);
   const [search] = useSearchParams();
   const showSteps = advanced || PLACES.some((place) => search.has(place));
+  const about = (
+    <>
+      <Problems detail={detail} />
+      <InShort detail={detail} />
+      <Details session={session} />
+    </>
+  );
 
   return (
     <div className={`${PAGE} ${STACK}`}>
       <InBar>
         <WayBack />
       </InBar>
-      <div className={DUO}>
-        <div className={STACK}>
-          <Asked detail={detail} />
-          <InShort detail={detail} />
-          {showSteps ? null : (
-            <Card
-              label="Advanced view"
-              className="flex flex-wrap items-center gap-x-5 gap-y-2 !py-2.5"
-            >
-              <p className="m-0 min-w-0 flex-[1_1_260px] text-xs text-fg-3">
-                The advanced view also shows each step, command and output.
-              </p>
-              <Action onClick={() => setAdvanced(true)}>Turn on the advanced view</Action>
+      <Head session={session} />
+      <Numbers detail={detail} />
+      {!showSteps ? (
+        <div className={DUO}>
+          <Requests detail={detail} onShowSteps={() => setAdvanced(true)} />
+          <Card label="About this session" className={ABOUT}>
+            {about}
+          </Card>
+        </div>
+      ) : (
+        <>
+          <SessionSteps detail={detail} about={isWide ? about : null} />
+          {isWide ? null : (
+            <Card label="About this session" className={ABOUT}>
+              {about}
             </Card>
           )}
-        </div>
-        <div className={STACK}>
-          <Details session={session} />
-          <Tokens session={session} />
-        </div>
-      </div>
-      {showSteps ? <SessionSteps detail={detail} /> : null}
+        </>
+      )}
     </div>
   );
 }
 
-/** What the person asked for, and what went wrong with it. */
-function Asked({ detail }: { detail: CodingSessionDetail }) {
-  const { problems, session } = detail;
-  const { live, models, repository } = session;
+/** From here, what is known about the session has its place beside the steps. */
+const THREE_COLUMNS = '(min-width: 1181px)';
+const ABOUT = '!p-0';
+const PART = 'border-b border-line px-4 py-3.5 last:border-b-0';
+
+/** What the person asked for, and where. */
+function Head({ session }: { session: CodingSession }) {
+  const { agent, branch, live, models, repository } = session;
   const { tint } = useProjectLook()(repository.id);
+  const colorOf = useModelColor();
+  return (
+    <header className="pb-1 pt-0.5">
+      <h1 className="m-0 text-[22px] font-semibold leading-[1.3] tracking-[-0.015em] [overflow-wrap:anywhere]">
+        {session.title ?? UNTITLED_SESSION}
+      </h1>
+      <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-2">
+        <span className="inline-flex items-center gap-2 font-medium">
+          <ProjectIcon name={repository.name} tint={tint} />
+          {fullName(repository)}
+        </span>
+        {branch ? <span className="font-mono text-[11px] text-fg-3">{branch}</span> : null}
+        <span>{AGENT_NAMES[agent]}</span>
+        {models.length > 0 ? (
+          models.map((model) => (
+            <span key={model} className="inline-flex items-center gap-1.5">
+              <Dot color={colorOf(model)} />
+              {modelName(model)}
+            </span>
+          ))
+        ) : (
+          <span className="text-fg-3">model not recorded</span>
+        )}
+        <span className="text-fg-3">{whenText(session.last_activity_at)}</span>
+        {live ? <LiveMark /> : null}
+      </p>
+    </header>
+  );
+}
+
+function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetail }) {
+  const { estimated_cost, longest_wait_ms, step_count, subagent_count, tokens } = session;
+  const own = requests.filter(({ inherited }) => !inherited);
+  const all = allTokens(tokens);
+  return (
+    <NumberCards label="This session in numbers">
+      <NumberCard
+        name="Worked"
+        value={longDuration(session.length_ms)}
+        note={
+          longest_wait_ms === undefined
+            ? `since ${whenText(session.started_at)}`
+            : `${longDuration(longest_wait_ms)} was the longest wait`
+        }
+      >
+        <PartsBar
+          colors={own.map(({ facts }) =>
+            facts.some(({ kind }) => isProblemFact(kind)) ? 'var(--alarm)' : 'var(--series-1)'
+          )}
+          parts={own.map(({ length_ms }) => length_ms)}
+        />
+      </NumberCard>
+      <NumberCard
+        name="Requests"
+        value={session.request_count.toLocaleString('en-US')}
+        note={[
+          plural(step_count, 'step'),
+          ...(subagent_count > 0 ? [plural(subagent_count, 'subagent')] : []),
+        ].join(', ')}
+      />
+      <NumberCard
+        name="Tokens"
+        value={formatTokens(all)}
+        note={
+          all > 0
+            ? `${Math.round((100 * tokens.cache_read) / all)}% is the chat, read again`
+            : undefined
+        }
+      >
+        <PartsBar parts={[tokens.cache_read, tokens.cache_write, tokens.input, tokens.output]} />
+      </NumberCard>
+      <NumberCard
+        name="Est. cost"
+        value={estimated_cost ? costText(estimated_cost) : 'No price'}
+        note={
+          estimated_cost
+            ? `list prices of ${estimated_cost.prices_from}, a plan does not charge this`
+            : 'Continua knows no price for the model'
+        }
+      />
+    </NumberCards>
+  );
+}
+
+/** What went wrong, with its proof and what to do about it. */
+function Problems({ detail }: { detail: CodingSessionDetail }) {
+  const { problems, session } = detail;
+  if (problemOf(session)) {
+    return session.facts.map((fact) =>
+      isProblemFact(fact.kind) ? (
+        <WhatWentWrong key={fact.kind} detail={detail} fact={fact} kind={fact.kind} />
+      ) : null
+    );
+  }
   // A step can go wrong and be the proof of a suggestion, also in a session that ended well.
   const wrong = problems.filter(({ kind }) => kind !== 'long_wait').length;
   return (
-    <Card labelledBy="asked" className="!pb-5 !pt-[18px] md:!px-5">
-      <h1 id="asked" className={HERO}>
-        {session.title ?? UNTITLED_SESSION}
-      </h1>
-      <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
-        <ProjectIcon name={repository.name} tint={tint} />
-        <span>
-          {[
-            fullName(repository),
-            ...(models.length > 0 ? models.map(modelName) : ['model not recorded']),
-            whenText(session.last_activity_at),
-          ].join(', ')}
-        </span>
-        {live ? <LiveMark /> : null}
-      </p>
-      {problemOf(session) ? (
-        session.facts.map((fact) =>
-          isProblemFact(fact.kind) ? (
-            <WhatWentWrong key={fact.kind} detail={detail} fact={fact} kind={fact.kind} />
-          ) : null
-        )
-      ) : (
-        <p className="m-0 mt-4 flex items-center gap-2">
-          <Dot color={wrong > 0 ? 'var(--fg-3)' : 'var(--ok)'} />
-          {wrong > 0
-            ? `The agent went on after ${plural(wrong, 'step')} that did not work.`
-            : 'Continua saw no problem in this session.'}
-        </p>
-      )}
+    <p className={`m-0 flex items-center gap-2 ${PART}`}>
+      <Dot color={wrong > 0 ? 'var(--fg-3)' : 'var(--ok)'} />
+      {wrong > 0
+        ? `The agent went on after ${plural(wrong, 'step')} that did not work.`
+        : 'Continua saw no problem in this session.'}
+    </p>
+  );
+}
+
+/** Each request with the time that the agent worked on it. A click opens its steps. */
+function Requests({
+  detail: { requests },
+  onShowSteps,
+}: {
+  detail: CodingSessionDetail;
+  onShowSteps: () => void;
+}) {
+  const own = requests.filter(({ inherited }) => !inherited);
+  const longest = Math.max(1, ...own.map(({ length_ms }) => length_ms));
+  return (
+    <Card labelledBy="requests" className="!pb-2">
+      <CardHead id="requests" title="What you asked" note={plural(own.length, 'request')}>
+        <button type="button" onClick={onShowSteps} className={SECOND_ACTION}>
+          Show every step
+        </button>
+      </CardHead>
+      <ol className="-mx-2 my-0 list-none p-0">
+        {own.map(({ facts, id, length_ms, number, prompt, step_count }) => {
+          const wrong = facts.find(({ kind }) => isProblemFact(kind));
+          return (
+            <li key={id} className="border-b border-line last:border-b-0">
+              <Link
+                to={`?request=${number}`}
+                className="flex items-start gap-3 rounded-[6px] px-2 py-3 hover:bg-hover"
+              >
+                <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] bg-sel text-xs font-medium text-fg-2">
+                  {number}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="line-clamp-3 block max-w-[90ch] leading-[1.55]">
+                    {prompt ?? `Request ${number}`}
+                  </span>
+                  {wrong ? (
+                    <span className="mt-1 block">
+                      <FactLine fact={wrong} />
+                    </span>
+                  ) : null}
+                </span>
+                <span className="w-[22%] min-w-[110px] shrink-0 text-xs">
+                  <span className="flex justify-between gap-2 text-fg-3">
+                    <span className="font-medium text-fg">{formatDuration(length_ms)}</span>
+                    {plural(step_count, 'step')}
+                  </span>
+                  <span className="mt-1.5 block">
+                    <Bar
+                      color={wrong ? 'var(--alarm)' : 'var(--series-1)'}
+                      share={length_ms / longest}
+                    />
+                  </span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
     </Card>
   );
 }
 
-/** What the log says for sure, in sentences. */
-function InShort({ detail: { requests, session } }: { detail: CodingSessionDetail }) {
+/** What else the log says for sure, in sentences. */
+function InShort({ detail: { session } }: { detail: CodingSessionDetail }) {
   const { continued_from } = session;
-  const own = requests.filter((request) => !request.inherited);
   const others = session.facts.filter(({ kind }) => !isProblemFact(kind));
+  if (others.length === 0 && !continued_from) return null;
   return (
-    <Card labelledBy="in-short">
-      <CardHead id="in-short" title="In short" note="Counted from the log" />
-      <ul className="m-0 list-none p-0 text-fg-2 [&>li]:border-b [&>li]:border-line [&>li]:py-1.5">
-        <li>
-          You wrote {plural(session.request_count, 'request')}, and the agent worked{' '}
-          {longDuration(session.length_ms)} on {session.request_count === 1 ? 'it' : 'them'}.
-        </li>
-        {own.length > 1 && own.at(-1)?.prompt ? (
-          <li>
-            <span className="line-clamp-2">The last request: “{own.at(-1)!.prompt}”</span>
-          </li>
-        ) : null}
+    <section aria-label="Good to know" className={PART}>
+      <Label as="h2">Good to know</Label>
+      <ul className="m-0 mt-1 list-none p-0 text-fg-2 [&>li]:py-0.5">
         {others.map((fact) => (
           <li key={fact.kind}>
             {factText(fact)}.{' '}
@@ -230,10 +363,7 @@ function InShort({ detail: { requests, session } }: { detail: CodingSessionDetai
           </li>
         ) : null}
       </ul>
-      <p className="m-0 mt-2.5 text-xs text-fg-3">
-        What the agent did, told by AI <Planned />
-      </p>
-    </Card>
+    </section>
   );
 }
 
@@ -260,7 +390,7 @@ function WhatWentWrong({
   // What was blocked can be any tool. The other problems are of shell commands.
   const prompt = kind === 'blocked_calls' ? '' : '$ ';
   return (
-    <section aria-label={PROBLEM_WORDS[kind].title} className="mt-[18px] border-t border-line pt-4">
+    <section aria-label={PROBLEM_WORDS[kind].title} className={PART}>
       <h2 className="m-0 flex items-center gap-2 text-[13px] font-semibold">
         <Dot /> {factText(fact)}
       </h2>
@@ -334,23 +464,17 @@ function proofsOf({ kind, label, step }: CodingFact, all: CodingSessionDetail['p
 }
 
 function Details({ session }: { session: CodingSession }) {
-  const { agent, branch, longest_wait_ms, repository, subagent_count } = session;
+  const { agent, branch, repository } = session;
   const rows: Array<readonly [string, ReactNode]> = [
     ...(repository.path ? [['Folder', <Path key="folder">{repository.path}</Path>] as const] : []),
     ...(branch ? [['Branch', <Path key="branch">{branch}</Path>] as const] : []),
     ['Agent', AGENT_NAMES[agent]],
     ['Started', whenText(session.started_at)],
-    ['Worked for', longDuration(session.length_ms)],
-    ...(longest_wait_ms === undefined
-      ? []
-      : [['Longest wait', longDuration(longest_wait_ms)] as const]),
-    ['Steps', session.step_count.toLocaleString('en-US')],
-    ...(subagent_count > 0 ? [['Subagents', subagent_count] as const] : []),
   ];
   return (
-    <Card labelledBy="details">
-      <CardHead id="details" title="Details" />
-      <dl className="m-0">
+    <section aria-label="Details" className={PART}>
+      <Label as="h2">Details</Label>
+      <dl className="m-0 mt-1">
         {rows.map(([label, value]) => (
           <div key={label} className="flex gap-3 border-b border-line py-1.5">
             <dt className="w-24 shrink-0 text-fg-3">{label}</dt>
@@ -368,49 +492,12 @@ function Details({ session }: { session: CodingSession }) {
         </p>
       ) : null}
       <DeleteSession session={session} />
-    </Card>
+    </section>
   );
 }
 
 function Path({ children }: { children: string }) {
   return <span className="font-mono text-xs">{children}</span>;
-}
-
-/** What the agent read and wrote, and what that is worth by list prices. */
-function Tokens({ session: { agent, estimated_cost, tokens } }: { session: CodingSession }) {
-  const parts = [
-    { name: 'New input', count: tokens.input + tokens.cache_write },
-    { name: 'Read from cache', count: tokens.cache_read },
-    { name: 'Output', count: tokens.output },
-  ];
-  const most = Math.max(1, ...parts.map(({ count }) => count));
-  return (
-    <Card labelledBy="tokens">
-      <CardHead id="tokens" title="Tokens and cost" />
-      <dl className="m-0">
-        {parts.map(({ count, name }) => (
-          <div key={name} className="flex flex-wrap items-baseline gap-x-3 pb-2.5">
-            <dt className="flex-1">{name}</dt>
-            <dd className="m-0 font-medium">{formatTokens(count)}</dd>
-            <dd aria-hidden="true" className="m-0 mt-1.5 w-full">
-              <Bar share={count / most} />
-            </dd>
-          </div>
-        ))}
-        <div className="flex items-baseline gap-3 border-t border-line pt-2.5">
-          <dt className="flex-1">Estimated cost</dt>
-          <dd className="m-0 font-semibold">{costText(estimated_cost)}</dd>
-        </div>
-      </dl>
-      <p className="m-0 mt-2.5 text-xs text-fg-3">
-        Only the tokens in the files of this session. {AGENT_NAMES[agent]} can show more.
-        {estimated_cost
-          ? ` Cost at the list prices of ${estimated_cost.prices_from}. A plan does not charge by token.`
-          : ''}
-        {estimated_cost?.partial ? ' Models without a known price are left out.' : ''}
-      </p>
-    </Card>
-  );
 }
 
 function DeleteSession({ session }: { session: CodingSession }) {

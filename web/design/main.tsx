@@ -14,7 +14,9 @@ keepStorageInMemory();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <CodingApiContext.Provider value={createSampleApi({ firstVisit: true, withCopy: true })}>
+    <CodingApiContext.Provider
+      value={createSampleApi({ firstVisit: true, withCopy: true, manySkills: true })}
+    >
       <ThemeProvider>
         <MemoryRouter initialEntries={['/agents']}>
           <HistoryBridge />

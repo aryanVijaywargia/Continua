@@ -9,7 +9,7 @@ import type {
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { formatDuration, formatTokens } from '../../../utils/format';
 import { isTypingTarget } from '../../traces/keyboard';
-import { Card, CardHead, QUIET_ACTION, TEXT_LINK } from '../kit';
+import { Card, QUIET_ACTION, TEXT_LINK } from '../kit';
 import { useCodingRequestText } from '../queries';
 import { SearchBox } from '../SearchBox';
 import { plural } from '../words';
@@ -32,7 +32,14 @@ const firstOrphans = 20;
  * Every request of a session with its steps. The open request, step and search are in the URL.
  * J and K go through the steps, N and P through what is worth a look.
  */
-export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
+export function SessionSteps({
+  about,
+  detail,
+}: {
+  /** Stands beside the steps while no step is open. */
+  about?: ReactNode;
+  detail: CodingSessionDetail;
+}) {
   const { problems, requests, session } = detail;
   const isWide = useMediaQuery(WIDE);
   const [search, setSearch] = useSearchParams();
@@ -172,12 +179,7 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
   );
 
   return (
-    <Card labelledBy="steps-title" className="!pb-0">
-      <CardHead
-        id="steps-title"
-        title="Step by step"
-        note="Each block is one of your requests, as wide as the work on it took. A mark is a step that is worth a look."
-      />
+    <Card label="Step by step" className="!pb-0 !pt-3">
       <SessionStrip
         detail={detail}
         onRequest={openRequest}
@@ -185,7 +187,7 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
         selectedRequestId={request?.id}
         step={step}
       />
-      <div className="-mx-3 mt-3.5 grid border-t border-line md:-mx-4 min-[1181px]:grid-cols-[248px_minmax(0,1fr)_minmax(300px,30%)]">
+      <div className="-mx-3 mt-3.5 grid border-t border-line md:-mx-4 min-[1181px]:grid-cols-[260px_minmax(0,1fr)_minmax(320px,30%)] min-[1800px]:grid-cols-[340px_minmax(0,1fr)_minmax(320px,33%)]">
         {isWide ? (
           <div className="border-r border-line">
             <div className="sticky top-[var(--top)] max-h-[calc(100vh-var(--top))] overflow-y-auto">
@@ -269,7 +271,19 @@ export function SessionSteps({ detail }: { detail: CodingSessionDetail }) {
         {isWide ? (
           <div className="border-l border-line">
             <div className="sticky top-[var(--top)] max-h-[calc(100vh-var(--top))] overflow-y-auto">
-              {inspector ?? problemList}
+              {inspector ?? (
+                <>
+                  {about}
+                  {problems.length > 0 ? (
+                    <details className="border-t border-line">
+                      <summary className="cursor-pointer px-4 py-3 text-xs font-medium text-fg-2 hover:text-fg">
+                        {detail.problem_total} to look at in this session
+                      </summary>
+                      {problemList}
+                    </details>
+                  ) : null}
+                </>
+              )}
             </div>
           </div>
         ) : inspector ? (

@@ -35,7 +35,7 @@ export function SessionStrip({
     <div
       role="group"
       aria-label={`Requests of ${detail.session.title ?? UNTITLED_SESSION}, as wide as they were long`}
-      className="flex h-8 gap-[3px] overflow-x-auto max-md:h-10"
+      className="flex h-[60px] gap-[3px] overflow-x-auto"
     >
       {requests.map((request, index) => {
         const start = Date.parse(request.started_at);
@@ -58,13 +58,21 @@ export function SessionStrip({
               aria-label={`Request ${request.number}, ${formatDuration(request.length_ms)}`}
               title={`Request ${request.number}: ${formatDuration(request.length_ms)}`}
               onClick={() => onRequest(request.number)}
-              className={`absolute inset-0 overflow-hidden rounded-[4px] pl-2 text-left text-xs tabular-nums ${
+              className={`absolute inset-0 overflow-hidden rounded-[6px] px-2.5 pb-5 pt-1.5 text-left text-xs leading-4 ${
                 selected
                   ? 'bg-bar font-medium text-fg shadow-[inset_0_0_0_1px_var(--fg-3)]'
                   : 'bg-sel text-fg-2 hover:bg-bar hover:text-fg'
               }`}
             >
-              {requests.length <= MAX_NUMBERED ? request.number : null}
+              {requests.length <= MAX_NUMBERED ? (
+                <>
+                  <span className="flex gap-2 whitespace-nowrap tabular-nums text-fg-3">
+                    <span className="font-medium text-fg-2">{request.number}</span>
+                    {formatDuration(request.length_ms)}
+                  </span>
+                  <span className="mt-0.5 block truncate">{request.prompt}</span>
+                </>
+              ) : null}
             </button>
             {problems.map((problem) => {
               const left =
@@ -83,7 +91,7 @@ export function SessionStrip({
                 >
                   <span
                     className={`absolute bottom-0 left-[3px] w-[3px] rounded-[1px] ${PROBLEM_TONES[problem.kind]} ${
-                      current ? 'h-full' : 'h-[17px] group-hover:h-full'
+                      current ? 'h-full' : 'h-[14px] group-hover:h-full'
                     }`}
                   />
                 </button>

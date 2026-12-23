@@ -4,17 +4,21 @@ import { CopyButton } from '../../../components/CopyButton';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import {
   Card,
+  CardHead,
   Code,
   HERO,
   MAIN_ACTION,
+  PAGE,
   PageTitle,
   Planned,
   QUIET_ACTION,
   Segmented,
+  Sentence,
+  STACK,
   TEXT_LINK,
 } from '../kit';
 import { useCodingStatus } from '../queries';
-import { Fold, Group, NARROW_PAGE, Row } from '../Row';
+import { COLUMNS, Fold, Group, Row } from '../Row';
 import { AGENT_NAMES, PATHS } from '../words';
 import { AGENTS, commandFor, type ConnectAgent } from './agents';
 
@@ -25,117 +29,157 @@ export function ConnectPage() {
   const { ask, name, prompts } = AGENTS[agent];
   const command = commandFor(agent, window.location);
   return (
-    <div className={NARROW_PAGE}>
+    <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Connect an agent</PageTitle>
-      <Card labelledBy="command">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
-          <h2 id="command" className={HERO}>
-            Let your agent ask Continua
-          </h2>
-          <Segmented
-            label="Your coding agent"
-            value={agent}
-            onChange={setAgent}
-            options={[
-              { value: 'claude_code', label: 'Claude Code' },
-              { value: 'codex', label: 'Codex' },
-            ]}
-          />
-        </div>
-        <p className="m-0 mb-3 mt-1.5 text-fg-2">
-          It can look up what went wrong before, which skills are really used and what to change.
-          Run this once in a terminal, for all your projects:
-        </p>
-        <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line-strong bg-code py-2 pl-3 pr-2">
-          <code className="min-w-0 flex-[1_1_220px] font-mono text-xs leading-[1.55] text-fg [overflow-wrap:anywhere]">
-            {command}
-          </code>
-          <Copy what="the command" text={command} className={`min-w-[72px] ${MAIN_ACTION}`} />
-        </div>
-        <div className="mt-1.5">
-          <Fold
-            summary={
-              <span>
-                If the terminal does not find <Code>continua</Code>, or you use your own{' '}
-                <Code>CONTINUA_HOME</Code>
-              </span>
-            }
-          >
-            <p className="m-0 text-fg-2">
-              Write the full path of the program after <Code>--</Code> in the place of{' '}
-              <Code>continua</Code>. If you start Continua with your own <Code>CONTINUA_HOME</Code>,
-              add <Code>--env CONTINUA_HOME=…</Code> before <Code>--</Code>, so that both use the
-              same data.
-            </p>
-          </Fold>
-        </div>
-      </Card>
+      <div className="grid items-stretch gap-3 min-[1181px]:grid-cols-2">
+        <Card labelledBy="command" className="!px-5 !pb-5 !pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
+            <h2 id="command" className={HERO}>
+              Let your agent ask Continua
+            </h2>
+            <Segmented
+              label="Your coding agent"
+              value={agent}
+              onChange={setAgent}
+              options={[
+                { value: 'claude_code', label: 'Claude Code' },
+                { value: 'codex', label: 'Codex' },
+              ]}
+            />
+          </div>
+          <p className="m-0 mb-3 mt-1.5 text-fg-2">
+            It can look up what went wrong before, which skills are really used and what to change.
+            Run this once in a terminal, for all your projects:
+          </p>
+          <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line-strong bg-code py-2 pl-3 pr-2">
+            <code className="min-w-0 flex-[1_1_220px] font-mono text-xs leading-[1.55] text-fg [overflow-wrap:anywhere]">
+              {command}
+            </code>
+            <Copy what="the command" text={command} className={`min-w-[72px] ${MAIN_ACTION}`} />
+          </div>
+          <div className="mt-1.5">
+            <Fold
+              summary={
+                <span>
+                  If the terminal does not find <Code>continua</Code>, or you use your own{' '}
+                  <Code>CONTINUA_HOME</Code>
+                </span>
+              }
+            >
+              <p className="m-0 text-fg-2">
+                Write the full path of the program after <Code>--</Code> in the place of{' '}
+                <Code>continua</Code>. If you start Continua with your own{' '}
+                <Code>CONTINUA_HOME</Code>, add <Code>--env CONTINUA_HOME=…</Code> before{' '}
+                <Code>--</Code>, so that both use the same data.
+              </p>
+            </Fold>
+          </div>
+        </Card>
 
-      <Group title="Then ask your agent" note={`Start ${name} again in the folder of a project.`}>
-        <Row
-          title={prompts ? <Code>{ask}</Code> : ask}
-          help="First, for a check-up: it says what came back most, and what you can ask next."
-        >
-          <Copy what={`“${ask}”`} text={ask} />
-        </Row>
-        {QUESTIONS.map(({ prompt, text }) => (
+        <Example name={name} ask={ask} />
+      </div>
+      <div className={COLUMNS}>
+        <Group title="Then ask your agent" note={`Start ${name} again in the folder of a project.`}>
           <Row
-            key={text}
-            title={text}
-            help={
-              prompts && prompt ? (
-                <>
-                  or <span className="font-mono">{`/mcp__continua__${prompt}`}</span>
-                </>
-              ) : null
-            }
+            title={prompts ? <Code>{ask}</Code> : ask}
+            help="First, for a check-up: it says what came back most, and what you can ask next."
           >
-            <Copy what={`“${text}”`} text={text} />
+            <Copy what={`“${ask}”`} text={ask} />
           </Row>
-        ))}
-      </Group>
+          {QUESTIONS.map(({ prompt, text }) => (
+            <Row
+              key={text}
+              title={text}
+              help={
+                prompts && prompt ? (
+                  <>
+                    or <span className="font-mono">{`/mcp__continua__${prompt}`}</span>
+                  </>
+                ) : null
+              }
+            >
+              <Copy what={`“${text}”`} text={text} />
+            </Row>
+          ))}
+        </Group>
 
-      <Permission name={name} />
-
-      <Group
-        title="When your agent asks Continua by itself"
-        note="Not at the start of every task. The agent decides."
-      >
-        <Row
-          title="A command failed twice"
-          help="It asks how that command went before, and what worked."
-        />
-        <Row
-          title="A command is costly or risky"
-          help="It asks first if you refused it, or if it failed."
-        />
-        <Row
-          title="Past work can help"
-          help="You ask about it, or the agent looks for how something was solved before."
-        />
-      </Group>
-
-      <Group title="What your agent can see and do">
-        <Row
-          title="Only the project it works in"
-          help="Of your other projects it gets numbers, models, and the skills and servers that this project has too."
-        />
-        <Row
-          title="What it looks up goes to its model"
-          help="Continua itself sends your sessions nowhere, and masks secrets that it knows."
-        />
-        <Row
-          title="It suggests, and you decide"
-          help="Continua changes a file only for Clean up: it asks you first, and can bring back what it switched off. For all else it tells your agent to wait for your yes, and the approvals of your agent stay as they are."
-        />
-        <Row
-          title="Test skills on your model, and say yes to a change here"
-          help="Your agent will say first how many runs a test takes."
+        <Group
+          title="When your agent asks Continua by itself"
+          note="Not at the start of every task. The agent decides."
         >
-          <Planned />
-        </Row>
-      </Group>
+          <Row
+            title="A command failed twice"
+            help="It asks how that command went before, and what worked."
+          />
+          <Row
+            title="A command is costly or risky"
+            help="It asks first if you refused it, or if it failed."
+          />
+          <Row
+            title="Past work can help"
+            help="You ask about it, or the agent looks for how something was solved before."
+          />
+        </Group>
+
+        <Permission name={name} />
+
+        <Group title="What your agent can see and do">
+          <Row
+            title="Only the project it works in"
+            help="Of your other projects it gets numbers, models, and the skills and servers that this project has too."
+          />
+          <Row
+            title="What it looks up goes to its model"
+            help="Continua itself sends your sessions nowhere, and masks secrets that it knows."
+          />
+          <Row
+            title="It suggests, and you decide"
+            help="Continua changes a file only for Clean up: it asks you first, and can bring back what it switched off. For all else it tells your agent to wait for your yes, and the approvals of your agent stay as they are."
+          />
+          <Row
+            title="Test skills on your model, and say yes to a change here"
+            help="Your agent will say first how many runs a test takes."
+          >
+            <Planned />
+          </Row>
+        </Group>
+      </div>
     </div>
+  );
+}
+
+const FOUND = [
+  '`go test ./...` failed 18 times, and in 11 of them you did not see it.',
+  'The same three commands start the database in 6 of 8 sessions.',
+  '34 skills were there in every session, and nobody opened them.',
+];
+
+/** What a check-up looks like in the terminal. */
+function Example({ ask, name }: { ask: string; name: string }) {
+  return (
+    <Card labelledBy="example" className="flex flex-col !px-5 !pb-5 !pt-4">
+      <CardHead id="example" title="What you get" note={`an example in ${name}`} />
+      <div className="flex-1 rounded-[8px] border border-line bg-code px-4 py-3 font-mono text-xs leading-[1.7]">
+        <p className="m-0 text-fg">
+          <span className="select-none text-accent">&gt; </span>
+          {ask}
+        </p>
+        <p className="m-0 mt-2.5 text-fg-2">Your last 44 sessions here. Three things came back:</p>
+        <ol className="m-0 mt-1 list-none p-0">
+          {FOUND.map((text, index) => (
+            <li key={text} className="flex gap-2.5 text-fg-2">
+              <span className="select-none text-warn">{index + 1}</span>
+              <span>
+                <Sentence>{text}</Sentence>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <p className="m-0 mt-2.5 text-fg-2">
+          Shall I add one line to CLAUDE.md for the first one, so a failed test always shows?
+        </p>
+      </div>
+    </Card>
   );
 }
 
