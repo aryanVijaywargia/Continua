@@ -1469,7 +1469,9 @@ type CallBeginResponse struct {
 	Diverged *bool      `json:"diverged,omitempty"`
 	Effect   StepEffect `json:"effect"`
 
-	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
+	// EffectiveArgs For `execute`. The arguments to send upstream. A human may have edited them at a gate, or
+	// they are those of an equal call before this one, with other values of what `ignore_args`
+	// names.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 	Gate          *Gate       `json:"gate,omitempty"`
 

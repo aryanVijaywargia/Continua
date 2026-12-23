@@ -774,6 +774,8 @@ export interface paths {
          *        while it is `pending`. When the run's policy marks the tool `idempotent` and the
          *        arguments are those that ran, the step runs again instead, with no gate, as a
          *        read does: `execute` with the same `idempotency_key` and the next `attempt`.
+         *        `effective_args` are then the arguments that may have run, also those that
+         *        `ignore_args` names.
          *        The call gets `deny` when another call of the pass got the outcome of this one
          *        by rule 5, and after the pass was denied for the same `step_name`.
          *     7. The policy of the run decides about the new step (`policy_version`). `allow` gives
@@ -4849,7 +4851,10 @@ export interface components {
             span_id: string;
             /** @description For `execute`. The caller sends it upstream in `_meta`. */
             idempotency_key?: string;
-            /** @description For `execute`. The arguments to send upstream; a human may have edited them at a gate. */
+            /** @description For `execute`. The arguments to send upstream. A human may have edited them at a gate, or
+             *     they are those of an equal call before this one, with other values of what `ignore_args`
+             *     names.
+             *      */
             effective_args?: unknown;
             /** @description For `replay`. The recorded result (any valid JSON). */
             result?: unknown;

@@ -176,7 +176,8 @@ servers:
 - **An approval is only for the arguments that the request shows, the ignored ones too.** When the
   agent makes the call again with another request ID after the hold, it asks again.
 - When you decide that a call that may have run runs again, it runs with the arguments that the
-  request shows. These are those of the first call, with its request ID.
+  request shows. These are those of the first call, with its request ID. So does a call of a tool
+  with `idempotent: true` that runs again without a decision.
 - Do not name an argument that changes what the tool does: the second call then gets the result of the
   first one, and does not run.
 - A run keeps the policy version that it started with, so this works in runs that start after you

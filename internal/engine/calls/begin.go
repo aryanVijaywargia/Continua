@@ -466,10 +466,25 @@ func (b *beginning) keepWhoseStep(ctx context.Context, st *journal.Step) error {
 // doubt (inDoubt). The step runs with the arguments and the effect of this call: those of a
 // read with a name can differ. It keeps its step key, so the idempotency key that goes upstream
 // is the same. It needs no new approval (coveredBy).
+//
+// A write runs with the arguments that may have run, also with the ignored ones: a tool can be
+// idempotent only because it knows the request id again.
 func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, error) {
 	if st.Effect != journal.StepEffectRead && st.Status != journal.StepStatusInDoubt {
 		// A gone executor has no running write: the supervisor marked it.
 		return Answer{}, fmt.Errorf("step %d of run %s runs without an executor", st.Seq, st.RunID)
+	}
+	if st.Status == journal.StepStatusInDoubt && b.call.ruling.ignores {
+		ran, err := b.tx.Value(ctx, *st.Input)
+		if err != nil {
+			return Answer{}, err
+		}
+		c := *b.call
+		if c.input, err = journal.PreparePayload(ran); err != nil {
+			return Answer{}, err
+		}
+		c.span = c.input.SpanPayload()
+		b.call = &c
 	}
 	input, err := b.tx.PutPayload(ctx, b.call.input)
 	if err != nil {

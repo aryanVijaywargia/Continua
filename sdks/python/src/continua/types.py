@@ -3426,7 +3426,7 @@ class CallBeginResponse(BaseModel):
     )
     effective_args: Any | None = Field(
         None,
-        description="For `execute`. The arguments to send upstream; a human may have edited them at a gate.",
+        description="For `execute`. The arguments to send upstream. A human may have edited them at a gate, or\nthey are those of an equal call before this one, with other values of what `ignore_args`\nnames.\n",
     )
     result: Any | None = Field(
         None, description="For `replay`. The recorded result (any valid JSON)."

@@ -379,6 +379,37 @@ func TestTheArgumentsOfAWriteThatRunsAgain(t *testing.T) {
 	assert.JSONEq(t, string(shown), string(input))
 }
 
+// A write in doubt of an idempotent tool runs again without a gate. It runs with the request id that may
+// have run: a tool can be idempotent only because it knows the id again, and a new one would run the
+// write twice.
+func TestAnIdempotentWriteRunsAgainWithItsRequestID(t *testing.T) {
+	t.Parallel()
+	const charge = `{"match": "merge", "idempotent": true, "ignore_args": ["$.request_id"]}`
+	for _, server := range []string{"github", "sdk"} {
+		t.Run(server, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			f.usePolicy(t, fmt.Sprintf(`{"servers": {%q: {"tools": [%s]}}}`, server, charge))
+			a := f.shim(t, "a")
+			begin := func(id string) (*calls.Call, calls.Answer) {
+				if server == "sdk" {
+					c := a.toolCall("merge", mergeArgs(id))
+					return c, f.begin(t, c)
+				}
+				return a.merge(mergeArgs(id))
+			}
+			c, first := begin("a")
+			lost := "the answer is lost"
+			a.end(c, &first, calls.Completion{Error: &lost, OutcomeUnknown: true})
+			_, again := begin("b")
+			require.Equal(t, calls.ActionExecute, again.Action)
+			assert.Equal(t, first.Step.Seq, again.Step.Seq)
+			assert.JSONEq(t, mergeArgs("a"), string(again.Value))
+			assert.Equal(t, first.Step.Input, again.Step.Input, "the step shows what runs")
+		})
+	}
+}
+
 // An approval is for the arguments that its gate shows, the ignored ones too: also from a run that
 // ignores others.
 func TestAnApprovalAndIgnoredArguments(t *testing.T) {
