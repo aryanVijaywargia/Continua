@@ -21,7 +21,12 @@ const ROUNDING = 1e-6;
 const AGENT_COLORS: Record<CodingAgentId, string> = {
   claude_code: 'var(--series-1)',
   codex: 'var(--series-2)',
-  gemini_cli: 'var(--series-3)',
+  antigravity: 'var(--series-3)',
+  opencode: 'var(--series-4)',
+  cursor: 'var(--series-5)',
+  pi: 'var(--series-6)',
+  grok: 'var(--series-7)',
+  gemini_cli: REST,
 };
 /** The place of a family is the color of its most used model. */
 const MODEL_FAMILIES = ['opus', 'sonnet', 'gpt', 'haiku'];

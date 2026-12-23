@@ -30,6 +30,11 @@ const INSTRUCTION_FILES: Record<CodingAgentId, string> = {
   claude_code: 'CLAUDE.md',
   codex: 'AGENTS.md',
   gemini_cli: 'GEMINI.md',
+  opencode: 'AGENTS.md',
+  antigravity: 'AGENTS.md',
+  pi: 'AGENTS.md',
+  grok: 'AGENTS.md',
+  cursor: 'AGENTS.md',
 };
 
 export interface FoundCase {

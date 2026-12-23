@@ -8,7 +8,7 @@ import { useModelColor } from '../home/useHomeChart';
 import { Bar, Card, Dot, Label, LoadError, MAIN_ACTION, Waiting } from '../kit';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useCodingSession } from '../queries';
+import { useCodingSession, useTitleOf } from '../queries';
 import { LiveMark } from '../SessionsTable';
 import {
   AGENT_NAMES,
@@ -23,7 +23,6 @@ import {
   PROBLEM_WORDS,
   sessionPath,
   stepPath,
-  UNTITLED_SESSION,
   whenText,
 } from '../words';
 
@@ -40,12 +39,13 @@ const TOKEN_PARTS = [
 export function SessionPeek({ q = '', session }: { q?: string; session: CodingSession }) {
   const { data, error, isError, refetch } = useCodingSession(session.id);
   const { tint } = useProjectLook()(session.repository.id);
+  const titleOf = useTitleOf();
   const colorOf = useModelColor();
   const { found, id } = session;
   // With a search, it opens at the place that was found, as a click on the row does.
   const path = found && q ? matchPath(id, found.best, q) : sessionPath(id);
   return (
-    <Card label={`The session ${session.title ?? UNTITLED_SESSION}`} className="!px-5 !pb-5 !pt-4">
+    <Card label={`The session ${titleOf(session)}`} className="!px-5 !pb-5 !pt-4">
       <div className="flex min-h-7 items-center gap-2 text-xs text-fg-3">
         <ProjectIcon name={session.repository.name} tint={tint} />
         <span className="truncate font-medium text-fg-2">{fullName(session.repository)}</span>
@@ -57,7 +57,7 @@ export function SessionPeek({ q = '', session }: { q?: string; session: CodingSe
         </Link>
       </div>
       <h2 className="m-0 mt-2.5 text-lg font-semibold leading-[1.3] tracking-[-0.01em] [overflow-wrap:anywhere]">
-        {session.title ?? UNTITLED_SESSION}
+        {titleOf(session)}
       </h2>
       <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-2">
         <span>{AGENT_NAMES[session.agent]}</span>

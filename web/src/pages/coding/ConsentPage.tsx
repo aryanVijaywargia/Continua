@@ -6,7 +6,7 @@ import { formatBytes } from '../../utils/format';
 import { Action, Card, PageTitle } from './kit';
 import { useGiveConsent } from './queries';
 import { ONE_CARD_PAGE, Problem } from './Row';
-import { AGENT_NAMES, plural } from './words';
+import { AGENT_NAMES, LIST, plural } from './words';
 
 /** The first visit. Continua counts the history files here, but opens none before the click. */
 export function ConsentPage({ status }: { status: CodingStatus }) {
@@ -17,7 +17,7 @@ export function ConsentPage({ status }: { status: CodingStatus }) {
   );
   const [hideText, setHideText] = useState(status.settings.hide_text);
   const consent = useGiveConsent();
-  const listOfAgents = status.agents.map(({ agent }) => AGENT_NAMES[agent]).join(' and ');
+  const listOfAgents = LIST.format(status.agents.map(({ agent }) => AGENT_NAMES[agent]));
 
   const toggle = (agent: CodingAgentId) => {
     const next = new Set(chosen);

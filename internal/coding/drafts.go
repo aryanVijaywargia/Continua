@@ -82,12 +82,10 @@ func (db *DB) Draft(ctx context.Context, id string, kind DraftKind) (*Draft, err
 
 func skillFolder(agent agentlog.Agent) string {
 	switch agent {
-	case "codex":
-		return ".agents/skills"
-	case "gemini_cli":
-		return ".gemini/skills"
-	default:
+	case agentlog.ClaudeCode:
 		return ".claude/skills"
+	default: // All others read this one, too.
+		return ".agents/skills"
 	}
 }
 

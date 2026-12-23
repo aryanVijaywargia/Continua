@@ -2680,6 +2680,11 @@ class CodingAgentId(Enum):
     claude_code = "claude_code"
     codex = "codex"
     gemini_cli = "gemini_cli"
+    opencode = "opencode"
+    antigravity = "antigravity"
+    pi = "pi"
+    grok = "grok"
+    cursor = "cursor"
 
 
 class State(Enum):
@@ -4752,6 +4757,10 @@ class CodingRequest(BaseModel):
     inherited: bool = Field(
         ...,
         description="True when the request is a copy from the session that this one continues",
+    )
+    automatic: bool | None = Field(
+        None,
+        description="True when nobody typed the request, such as one of a plugin or a script",
     )
     facts: list[CodingFact]
 

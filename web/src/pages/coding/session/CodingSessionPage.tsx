@@ -32,7 +32,7 @@ import { FactLine } from '../parts';
 import { findingFor } from '../problemFinding';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useCodingFindings, useCodingSession, useDeleteCodingSession } from '../queries';
+import { useCodingFindings, useCodingSession, useDeleteCodingSession, useTitleOf } from '../queries';
 import { TokenBar } from '../sessions/SessionPeek';
 import { LiveMark } from '../SessionsTable';
 import { useCameFrom, useCodingView } from '../view';
@@ -46,14 +46,16 @@ import {
   isProblemFact,
   longDuration,
   modelName,
+  NOT_KNOWN,
+  NOT_TYPED,
   PATHS,
   plural,
   problemOf,
   PROBLEM_WORDS,
   sessionPath,
   stepPath,
-  uncheckedText,
   UNTITLED_SESSION,
+  uncheckedText,
   whenText,
   type ProblemFact,
 } from '../words';
@@ -169,12 +171,13 @@ const PART = 'border-b border-line px-4 py-3.5 last:border-b-0';
 /** What the person asked for, and where. */
 function Head({ session }: { session: CodingSession }) {
   const { agent, branch, live, models, repository } = session;
+  const titleOf = useTitleOf();
   const { tint } = useProjectLook()(repository.id);
   const colorOf = useModelColor();
   return (
     <header className="pb-1 pt-0.5">
       <h1 className="m-0 text-[22px] font-semibold leading-[1.3] tracking-[-0.015em] [overflow-wrap:anywhere]">
-        {session.title ?? UNTITLED_SESSION}
+        {titleOf(session)}
       </h1>
       <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-2">
         <span className="inline-flex items-center gap-2 font-medium">
@@ -250,11 +253,13 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
       />
       <NumberCard
         name="Tokens"
-        value={formatTokens(all)}
+        value={all === 0 && step_count > 0 ? NOT_KNOWN : formatTokens(all)}
         note={
           all > 0
             ? `${Math.round((100 * tokens.cache_read) / all)}% is the chat, read again`
-            : undefined
+            : step_count > 0
+              ? `${AGENT_NAMES[session.agent]} kept no counts for it`
+              : undefined
         }
       >
         <PartsBar parts={[tokens.cache_read, tokens.cache_write, tokens.input, tokens.output]} />
@@ -265,7 +270,9 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
         note={
           estimated_cost
             ? `list prices of ${estimated_cost.prices_from}`
-            : 'Continua knows no price for the model'
+            : all === 0 && step_count > 0
+              ? 'without tokens there is no cost'
+              : 'Continua knows no price for the model'
         }
       />
     </NumberCards>
@@ -312,7 +319,7 @@ function Requests({
         </button>
       </CardHead>
       <ol className="-mx-2 my-0 list-none p-0">
-        {own.map(({ facts, id, length_ms, number, prompt, step_count }) => {
+        {own.map(({ automatic, facts, id, length_ms, number, prompt, step_count }) => {
           const wrong = facts.find(({ kind }) => isProblemFact(kind));
           return (
             <li key={id} className="border-b border-line last:border-b-0">
@@ -327,6 +334,9 @@ function Requests({
                   <span className="line-clamp-3 block max-w-[76ch] leading-[1.55]">
                     {prompt ?? `Request ${number}`}
                   </span>
+                  {automatic ? (
+                    <span className="mt-1 block text-xs text-fg-3">{NOT_TYPED}</span>
+                  ) : null}
                   {wrong ? (
                     <span className="mt-1 block">
                       <FactLine fact={wrong} />

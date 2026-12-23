@@ -9,7 +9,16 @@ import { TEXT_LINK } from '../kit';
 import { CheckResult } from '../parts';
 import { fullName } from '../projectLook';
 import { useCodingFindings, useCodingSteps, useCodingStepText } from '../queries';
-import { costText, findingPath, markText, plural, sessionPath, toolName } from '../words';
+import {
+  allTokens,
+  costText,
+  findingPath,
+  markText,
+  NOT_KNOWN,
+  plural,
+  sessionPath,
+  toolName,
+} from '../words';
 import { findInInput, findPlace } from './findPlace';
 import { FoundText } from './FoundText';
 import type { StepSelection } from './selection';
@@ -133,13 +142,15 @@ function StepBody({
     ...(step.latency_ms === 0 ? [] : [['Took', formatDuration(step.latency_ms)] as const]),
     ...(step.kind === 'TOOL' ? [['The log says', markText(step)] as const] : []),
     ...(step.model ? [['Model', step.model] as const] : []),
-    ...(tokens && !step.counted_in
-      ? [
+    ...(!tokens || step.counted_in
+      ? []
+      : allTokens(tokens) === 0
+        ? [['Tokens', NOT_KNOWN] as const]
+        : [
           ['New input', formatTokens(tokens.input + tokens.cache_write)] as const,
           ['Cache read', formatTokens(tokens.cache_read)] as const,
           ['Output', formatTokens(tokens.output)] as const,
-        ]
-      : []),
+        ]),
     ...(step.estimated_cost ? [['Est. cost', costText(step.estimated_cost)] as const] : []),
   ];
 

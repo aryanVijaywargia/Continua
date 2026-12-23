@@ -67,8 +67,6 @@ func InstructionFile(agent agentlog.Agent) string {
 	switch agent {
 	case agentlog.ClaudeCode:
 		return "CLAUDE.md"
-	case "gemini_cli":
-		return "GEMINI.md"
 	default:
 		return "AGENTS.md"
 	}

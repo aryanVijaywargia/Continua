@@ -42,6 +42,8 @@ type Request struct {
 	// FirstSeq is nil for a request without a step.
 	FirstSeq  *int64
 	Inherited bool
+	// Automatic is true when nobody typed the prompt.
+	Automatic bool
 	Facts     []Fact
 }
 
@@ -222,7 +224,7 @@ func (db *DB) addRequests(ctx context.Context, detail *SessionDetail, partOf fun
 		detail.Requests = append(detail.Requests, Request{
 			ID: publicID(source.ID, row.Number), Number: row.Number, Prompt: shown, PromptCut: shown != prompt,
 			StartedAt: timeOf(row.StartedAt), EndedAt: timeOf(row.EndedAt), Length: microseconds(times.ofRequest(row.Number)),
-			Tokens: sum.tokens, Steps: sum.steps, FirstSeq: row.FirstSeq, Inherited: row.CountedIn != nil, Facts: sum.facts(),
+			Tokens: sum.tokens, Steps: sum.steps, FirstSeq: row.FirstSeq, Inherited: row.CountedIn != nil, Automatic: row.Typed == 0, Facts: sum.facts(),
 		})
 	}
 	return nil

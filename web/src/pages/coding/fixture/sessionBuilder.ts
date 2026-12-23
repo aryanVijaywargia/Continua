@@ -67,6 +67,46 @@ export const AGENTS: Record<CodingAgentId, AgentPlan> = {
       shell: 'run_shell_command',
     },
   },
+  opencode: {
+    version: '2.6.7',
+    models: ['made-up-1'],
+    exploreModel: 'made-up-1',
+    tools: { read: 'read', edit: 'edit', search: 'grep', shell: 'shell' },
+  },
+  antigravity: {
+    version: '',
+    models: ['gemini-3-pro'],
+    exploreModel: 'gemini-3-pro',
+    tools: {
+      read: 'view_file',
+      edit: 'replace_file_content',
+      search: 'grep_search',
+      shell: 'run_command',
+    },
+  },
+  pi: {
+    version: '',
+    models: ['made-up-1'],
+    exploreModel: 'made-up-1',
+    tools: { read: 'read', edit: 'edit', search: 'grep', shell: 'bash' },
+  },
+  grok: {
+    version: '',
+    models: ['made-up-1'],
+    exploreModel: 'made-up-1',
+    tools: {
+      read: 'read_file',
+      edit: 'search_replace',
+      search: 'grep',
+      shell: 'run_terminal_command',
+    },
+  },
+  cursor: {
+    version: '',
+    models: ['made-up-1'],
+    exploreModel: 'made-up-1',
+    tools: { read: 'Read', edit: 'StrReplace', search: 'Grep', shell: 'Shell' },
+  },
 };
 
 const EDIT_TOOLS = new Set(Object.values(AGENTS).map(({ tools }) => tools.edit));

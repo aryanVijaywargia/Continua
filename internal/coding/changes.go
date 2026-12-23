@@ -1071,7 +1071,7 @@ func (f *changeFinder) models(ctx context.Context) error {
 }
 
 var (
-	ofHome = regexp.MustCompile(`^(?:/root|/(?:home|Users)/[^/]+)/\.(claude|codex|agents)/(.+)$`)
+	ofHome = regexp.MustCompile(`^(?:/root|/(?:home|Users)/[^/]+)/\.(?:(claude|codex|agents|gemini|cursor|grok|pi)|config/(opencode))/(.+)$`)
 	// A skill is in a folder of its own.
 	ofSkill = regexp.MustCompile(`^skills/([^/]+)/SKILL\.md$`)
 )
@@ -1140,6 +1140,11 @@ func (f *changeFinder) instructions(ctx context.Context) error {
 	return nil
 }
 
+// readShared are the agents that read AGENTS.md and the skills in .agents.
+var readShared = []agentlog.Agent{
+	agentlog.Codex, agentlog.OpenCode, agentlog.Antigravity, agentlog.Pi, agentlog.Grok, agentlog.Cursor,
+}
+
 // instructionFile says for which agents a file has instructions, and whether they are for all their
 // projects. It returns no agent for a file that only looks like one, such as an example deep in a
 // repository.
@@ -1151,7 +1156,7 @@ func instructionFile(file string, s *Session) (changed Changed, agents []agentlo
 	folder := ""
 	switch home := ofHome.FindStringSubmatch(file); {
 	case home != nil:
-		folder, file, everywhere = home[1], home[2], true
+		folder, file, everywhere = home[1]+home[2], home[3], true
 	case path.IsAbs(file):
 		inside, ok := strings.CutPrefix(worktree.ReplaceAllString(file, ""), s.own.Path+"/")
 		if !ok { // A worktree can be anywhere.
@@ -1162,17 +1167,26 @@ func instructionFile(file string, s *Session) (changed Changed, agents []agentlo
 		}
 		file = inside
 	}
+	if folder == "pi" { // It has its own files in a folder below.
+		file = strings.TrimPrefix(file, "agent/")
+	}
 	if folder == "" {
 		file = strings.TrimPrefix(file, "./")
-		if dot, inside, ok := strings.Cut(file, "/"); ok && slices.Contains([]string{".claude", ".codex", ".agents"}, dot) {
+		if dot, inside, ok := strings.Cut(file, "/"); ok && slices.Contains([]string{".claude", ".codex", ".agents", ".gemini", ".opencode", ".cursor", ".grok", ".pi"}, dot) {
 			folder, file = dot[1:], inside
 		}
 	}
 	switch folder {
 	case "claude":
 		agents = []agentlog.Agent{agentlog.ClaudeCode}
-	case "codex", "agents":
+	case "codex":
 		agents = []agentlog.Agent{agentlog.Codex}
+	case "agents":
+		agents = readShared
+	case "gemini":
+		agents = []agentlog.Agent{agentlog.Antigravity}
+	case "opencode", "cursor", "grok", "pi":
+		agents = []agentlog.Agent{agentlog.Agent(folder)}
 	}
 	if skill := ofSkill.FindStringSubmatch(file); skill != nil && folder != "" {
 		return Changed{string(agentlog.Skill), skill[1]}, agents, everywhere
@@ -1180,11 +1194,13 @@ func instructionFile(file string, s *Session) (changed Changed, agents []agentlo
 	switch file {
 	case "CLAUDE.md":
 		return Changed{"file", file}, []agentlog.Agent{agentlog.ClaudeCode}, everywhere
+	case "GEMINI.md":
+		return Changed{"file", file}, []agentlog.Agent{agentlog.Antigravity}, everywhere
 	case "AGENTS.md":
 		if agents == nil { // Claude Code reads it only when CLAUDE.md says so, which nobody knows here.
-			agents = []agentlog.Agent{agentlog.Codex}
-			if s.Agent != agentlog.Codex {
-				agents = append(agents, s.Agent)
+			agents = readShared
+			if s.Agent == agentlog.ClaudeCode {
+				agents = append(slices.Clone(readShared), s.Agent)
 			}
 		}
 		return Changed{"file", file}, agents, everywhere

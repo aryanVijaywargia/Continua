@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"github.com/continua-ai/continua/internal/agentlog"
 )
 
 // PackedSuffix is at the end of the name of a compressed file.
@@ -132,4 +134,25 @@ func (p *packed) unpack(end int64) error {
 		}
 	}
 	return nil
+}
+
+// Opener is a History that makes its files from something else, such as the rows of a database. The
+// Path of such a file means something only to the History.
+type Opener interface {
+	Open(path string) (File, error)
+}
+
+// OpenOf opens a file that the history listed.
+func OpenOf(history agentlog.History, path string) (File, error) {
+	if opener, ok := history.(Opener); ok {
+		return opener.Open(path)
+	}
+	return Open(path)
+}
+
+// IsMade reports whether the history makes its files. Then the size of a file says nothing about what
+// can be read of it, and each change can be anywhere.
+func IsMade(history agentlog.History) bool {
+	_, ok := history.(Opener)
+	return ok
 }

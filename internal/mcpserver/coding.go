@@ -122,7 +122,7 @@ var codingTools = []codingTool{
 		schema: `{"query":{"type":"string","description":"One to six words, such as an error or a file name"},
 			"match":{"enum":["all","any"],"default":"all"},
 			"days":{"type":"integer","minimum":1,"maximum":365,"description":"Only the last days"},
-			"agent":{"enum":["claude_code","codex"]}},"required":["query"]`,
+			"agent":{"enum":["claude_code","codex","opencode","antigravity","pi","grok","cursor"]}},"required":["query"]`,
 	},
 	{
 		name: "coding_open", limit: 6144, run: open,

@@ -10,14 +10,6 @@ import (
 // failedTimes is how many failures of one command make a fact.
 const failedTimes = 3
 
-// changeNothing are the tools that change no file of a project. Any other tool can.
-var changeNothing = []string{
-	"Read", "Grep", "Glob", "LS", "NotebookRead", "WebFetch", "WebSearch", "TodoRead", "TodoWrite", "ToolSearch", "Skill",
-	"Task", "Agent", "TaskCreate", "TaskGet", "TaskList", "TaskOutput", "TaskUpdate", "BashOutput",
-	"AskUserQuestion", "EnterPlanMode", "ExitPlanMode",
-	"spawn_agent", "tool_search", "update_plan", "view_image", "web_search",
-}
-
 // setProblems finds the two problems that need the order of the steps.
 func (u *Update) setProblems(session int64, row *codingsqlite.SetTotalsParams) error {
 	check, err := u.q.LastCheck(u.ctx, session)
