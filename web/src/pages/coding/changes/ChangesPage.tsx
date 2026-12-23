@@ -85,8 +85,7 @@ export function ChangesPage() {
         <>
           <Numbers changes={data.changes} />
           <Changes changes={known} title="What your sessions show" />
-          {/* Behind one line alone, the page would look empty. */}
-          <Changes changes={open} folds={known.length > 0} title="Too early or not clear" />
+          <Changes changes={open} folds title="Too early or not clear" />
         </>
       )}
     </div>
@@ -147,8 +146,7 @@ function Changes({
   title: string;
 }) {
   const [shown, setShown] = useState(STEP);
-  // A list that the person reads stays open when the first clear answer comes.
-  const [isOpen, setIsOpen] = useState(!folds);
+  const [isOpen, setIsOpen] = useState(false);
   const list = useRef<HTMLUListElement>(null);
   // The button can be gone after its click, so the first new one takes the focus.
   useEffect(() => {

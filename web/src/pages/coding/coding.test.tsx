@@ -185,31 +185,20 @@ describe('Did it help?', () => {
     expect(screen.queryByRole('region', { name: 'Too early or not clear' })).toBeNull();
   });
 
-  it('does not fold what nobody knows yet when there is nothing else', async () => {
+  it('gives a change without an answer no color that looks like one', async () => {
     const api = createSampleApi();
     const { changes, ...rest } = await createSampleApi().listEffects({});
     const known = changes.find(({ verdict }) => verdict === 'better')!;
-    const early = Array.from({ length: 12 }, (_, index) => ({
-      ...known,
-      id: `early-${index}`,
-      verdict: 'unknown' as const,
-    }));
-    const listEffects = vi.spyOn(api, 'listEffects');
-    listEffects.mockResolvedValue({ ...rest, changes: early });
-    const { client } = open(PATHS.changes, api);
-    const list = await screen.findByRole('region', { name: 'Too early or not clear' });
-    expect(within(list).getAllByRole('heading', { level: 3 })).toHaveLength(10);
-    expect(within(list).getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument();
-    expect(screen.getByText('no change looks worse')).toBeInTheDocument();
-    // Green or red would look like an answer.
-    expect(list.querySelector('[style*="--ok"], [style*="--alarm"]')).toBeNull();
-
-    // The first clear answer does not close what the person reads.
-    listEffects.mockResolvedValue({ ...rest, changes: [known, ...early] });
-    await act(() => client.invalidateQueries());
+    const early = { ...known, id: 'early', verdict: 'unknown' as const };
+    api.listEffects = async () => ({ ...rest, changes: [known, early] });
+    open(PATHS.changes, api);
+    const good = '[style*="--ok"]';
     const shown = await screen.findByRole('region', { name: 'What your sessions show' });
-    expect(shown.querySelector('[style*="--ok"]')).not.toBeNull();
-    expect(within(list).getAllByRole('heading', { level: 3 })).toHaveLength(10);
+    expect(shown.querySelector(good)).not.toBeNull();
+    const unclear = screen.getByRole('region', { name: 'Too early or not clear' });
+    expect(unclear).toHaveTextContent('Less than before');
+    expect(unclear.querySelector(good)).toBeNull();
+    expect(screen.getByText('no change looks worse')).toBeInTheDocument();
   });
 
   it('shows ten changes at a time, and folds many that nobody knows yet', async () => {
