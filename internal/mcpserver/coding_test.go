@@ -3,6 +3,7 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/mcpserver"
 )
@@ -63,7 +65,14 @@ type codingClient struct {
 
 func newCodingClient(t *testing.T, path, folder string) *codingClient {
 	t.Helper()
-	server, err := mcpserver.New(&mcpserver.Options{ConsoleURL: consoleURL, Coding: &mcpserver.Coding{Path: path, Folder: folder}})
+	// The setup of the user has what no session of the made-up history uses.
+	home := t.TempDir()
+	places := agentsetup.Places{ClaudeFolder: filepath.Join(home, ".claude"), ClaudeState: filepath.Join(home, ".claude.json")}
+	skill := filepath.Join(places.ClaudeFolder, "skills", "pdf-forms")
+	require.NoError(t, os.MkdirAll(skill, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\nname: pdf-forms\n---\n"), 0o600))
+	require.NoError(t, os.WriteFile(places.ClaudeState, []byte(`{"mcpServers": {"calendar": {"command": "npx"}}}`), 0o600))
+	server, err := mcpserver.New(&mcpserver.Options{ConsoleURL: consoleURL, Coding: &mcpserver.Coding{Path: path, Folder: folder, Places: places}})
 	require.NoError(t, err)
 	return &codingClient{ClientSession: connect(t, server)}
 }

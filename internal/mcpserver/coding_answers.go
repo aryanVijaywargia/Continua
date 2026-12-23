@@ -134,7 +134,7 @@ func proofID(proof *coding.Proof) string {
 
 // claims returns the claims about the project, and those about the whole setup that show in it.
 func (q *question) claims(ctx context.Context, from time.Time, kinds ...string) ([]answers.Claim, error) {
-	return answers.Claims(ctx, q.db, &coding.Filter{Projects: []string{q.project.ID}, From: from}, kinds...)
+	return answers.Claims(ctx, q.db, q.setup, &coding.Filter{Projects: []string{q.project.ID}, From: from}, kinds...)
 }
 
 // changed is true for a problem that needs nothing more from the user.
@@ -533,7 +533,7 @@ func overview(ctx context.Context, q *question, args json.RawMessage) (answer, e
 	if in.Scope == "project" {
 		filter.Projects = []string{q.project.ID}
 	}
-	o, err := answers.Summarize(ctx, q.db, filter)
+	o, err := answers.Summarize(ctx, q.db, q.setup, filter)
 	if err != nil {
 		return nil, err
 	}

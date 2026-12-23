@@ -36,6 +36,17 @@ func skill(name, about string) string {
 	return "---\nname: " + name + "\ndescription: " + about + "\n---\nDo it.\n"
 }
 
+// Each agent changes the name of a server in another way for the names of its tools.
+func TestItem_Is(t *testing.T) {
+	for _, agent := range []agentlog.Agent{agentlog.ClaudeCode, agentlog.Codex} {
+		server := Item{Agent: agent, Kind: agentlog.MCPServer, Name: "my-tracker.2"}
+		assert.True(t, server.Is(agent, agentlog.MCPServer, "my-tracker_2"))
+		assert.Equal(t, agent == agentlog.Codex, server.Is(agent, agentlog.MCPServer, "my_tracker_2"))
+		lint := Item{Agent: agent, Kind: agentlog.Skill, Name: "my-lint"}
+		assert.False(t, lint.Is(agent, agentlog.Skill, "my_lint"))
+	}
+}
+
 func TestRead_Items(t *testing.T) {
 	root := t.TempDir()
 	shop := filepath.Join(root, "shop")

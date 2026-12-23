@@ -130,7 +130,7 @@ func TestCleanUp_Plugins(t *testing.T) {
 	_, err = ChangeSetup(ctx, db, scope, BringBack, []string{kept[0].Change})
 	require.NoError(t, err)
 
-	claims, err := Claims(ctx, db, &coding.Filter{}, string(coding.HabitUnused))
+	claims, err := Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)
 	require.Len(t, claims, 1, "a suggestion is never about one part of a plugin, or about a name that nobody knows")
 	assert.Contains(t, claims[0].Says, "claude_ai_Calendar")

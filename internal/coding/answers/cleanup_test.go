@@ -156,7 +156,7 @@ func TestCleanUp(t *testing.T) {
 	assert.Equal(t, before[".claude.json"], s.read(t, ".claude.json"))
 
 	// The habit is answered, so it is no suggestion.
-	claims, err := Claims(ctx, db, &coding.Filter{}, string(coding.HabitUnused))
+	claims, err := Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)
 	assert.Empty(t, claims)
 	// What Continua keeps to undo it has nothing else of the files.
@@ -175,7 +175,7 @@ func TestCleanUp(t *testing.T) {
 		assert.Equal(t, before[file], s.read(t, file), file)
 	}
 	assert.NoFileExists(t, filepath.Join(s.project, ".claude", "settings.local.json"))
-	claims, err = Claims(ctx, db, &coding.Filter{}, string(coding.HabitUnused))
+	claims, err = Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
 	require.NoError(t, err)
 	assert.Len(t, claims, 2)
 
@@ -198,7 +198,11 @@ func TestCleanUp_SkillOfAHook(t *testing.T) {
 	hasSkill := func() bool {
 		c, err := CleanUp(context.Background(), db, scope)
 		require.NoError(t, err)
-		return slices.ContainsFunc(c.Items, func(item SetupItem) bool { return item.Name == "pdf-forms" })
+		has := slices.ContainsFunc(c.Items, func(item SetupItem) bool { return item.Name == "pdf-forms" })
+		claims, err := Claims(context.Background(), db, scope, &coding.Filter{}, string(coding.HabitUnused))
+		require.NoError(t, err)
+		assert.Equal(t, has, slices.ContainsFunc(claims, func(c Claim) bool { return c.Extension.Name == "pdf-forms" }))
+		return has
 	}
 	require.True(t, hasSkill())
 	s.write(t, "harbor/.claude/settings.json", `{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "node $CLAUDE_PROJECT_DIR/.claude/hooks/prompt.js"}]}]}}`)
@@ -469,4 +473,42 @@ func TestCleanUp_OneFails(t *testing.T) {
 	c, err = CleanUp(ctx, db, scope)
 	require.NoError(t, err)
 	assert.Len(t, c.Done, 4)
+}
+
+// What no session uses is a claim only when CleanUp suggests to switch it off, for the same projects.
+func TestClaims_UnusedIsWhatCanGo(t *testing.T) {
+	ctx := context.Background()
+	db, facts := openAllowed(t, true)
+	s := newMadeUpSetup(t)
+	about := func(setup *SetupScope, projects ...string) []string {
+		claims, err := Claims(ctx, db, setup, &coding.Filter{Projects: projects}, string(coding.HabitUnused))
+		require.NoError(t, err)
+		names := make([]string, 0, len(claims))
+		for i := range claims {
+			names = append(names, claims[i].About())
+			_, err := FindClaim(ctx, db, setup, claims[i].ID)
+			require.NoError(t, err)
+		}
+		slices.Sort(names)
+		return names
+	}
+	here := harborIn(s.project, facts.Folder)
+	assert.Equal(t, []string{"calendar", "pdf-forms"}, about(&SetupScope{Places: &s.places, Projects: here}))
+	assert.Equal(t, []string{"calendar"}, about(&SetupScope{Places: &s.places}), "the folder of the sessions is not on this machine")
+	assert.Equal(t, []string{"calendar"}, about(&SetupScope{Places: &s.places}, here[0].ID))
+	assert.Empty(t, about(nil), "nothing says what the user can switch off")
+	assert.Empty(t, about(&SetupScope{Places: &s.places, Projects: here, Reading: true}), "a session that is not read yet can use it")
+
+	// What the user keeps, also when they said so in a project that is not in the question.
+	found, err := CleanUp(ctx, db, &SetupScope{Places: &s.places, Projects: here})
+	require.NoError(t, err)
+	at := slices.IndexFunc(found.Items, func(item SetupItem) bool { return item.Name == "calendar" })
+	_, err = db.KeepSetup(ctx, &coding.SetupChange{Item: found.Items[at].ID, Agent: agentlog.ClaudeCode, Kind: found.Items[at].Kind, Name: "calendar", Project: "/home/dev/other"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pdf-forms"}, about(&SetupScope{Places: &s.places, Projects: here, Others: true}))
+
+	// A server that no file sets up, such as one of the Claude app, and one that is off already.
+	s.write(t, ".claude.json", "{}")
+	s.write(t, "harbor/.claude/settings.local.json", `{"skillOverrides": {"pdf-forms": "off"}}`)
+	assert.Empty(t, about(&SetupScope{Places: &s.places, Projects: here}))
 }
