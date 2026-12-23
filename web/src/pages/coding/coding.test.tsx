@@ -764,6 +764,29 @@ describe('Home', () => {
     await act(() => client.invalidateQueries());
     expect(await screen.findByText('You could switch off 1 MCP server')).toBeInTheDocument();
     expect(screen.getByText('No Claude Code or Codex session used it')).toBeInTheDocument();
+    // Claude Code can use the one that Codex never used.
+    items[1].name = 'tracker';
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('You could switch off 2 MCP servers')).toBeInTheDocument();
+    expect(screen.queryByText(/^No Claude Code or Codex/)).not.toBeInTheDocument();
+    items.splice(0, 2, { ...calendar, reason: 'missing' });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('You could switch off 1 thing')).toBeInTheDocument();
+  });
+
+  it('shows the suggestions without what could be switched off when that does not load', async () => {
+    const api = createSampleApi();
+    api.getCleanUp = async () => Promise.reject(new Error('Broken'));
+    const { client } = open('/agents', api);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(screen.queryByText(/^You could switch off/)).not.toBeInTheDocument();
+    api.listClaims = async () => ({ claims: [], total: 0, outdated: false });
+    api.getCleanUp = async () => ({ items: [], done: [], reading: true });
+    await act(() => client.invalidateQueries());
+    expect(
+      await screen.findByText(/^Continua is still reading your sessions\. What/)
+    ).toBeVisible();
+    expect(screen.queryByText(/Nothing to change right now/)).not.toBeInTheDocument();
   });
 
   it('says so when the numbers do not come', async () => {

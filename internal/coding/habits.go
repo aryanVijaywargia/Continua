@@ -653,6 +653,10 @@ func (db *DB) extensionUses(
 		h := Habit{
 			Kind: HabitFailingExtension, Agent: at.agent, Repository: runs[0].session.Repository, Name: at.name, Extension: at.kind,
 		}
+		// A temporary folder can be joined with a project, and what fails only there is nothing to repair.
+		if !slices.ContainsFunc(runs, func(r *run) bool { return !r.session.inTemporary }) {
+			h.Repository.Temporary = true
+		}
 		h.setAnswer(said, at.repository, string(at.kind), at.name)
 		h.setCases(runs)
 		h.OfTimes, h.OfSessions = times[at], len(sessionsOf(calls[at]))

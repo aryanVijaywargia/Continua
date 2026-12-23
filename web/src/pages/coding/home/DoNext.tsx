@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { CodingActivity } from '../../../api/coding';
+import type { CodingActivity, CodingSetupItem } from '../../../api/coding';
 import { Card, CardHead, LoadError, Planned, QUIET_ACTION, Waiting } from '../kit';
 import { placesOf, problemsOf } from '../suggestions/kinds';
 import { Updating } from '../suggestions/parts';
 import { extensionCounts, useSuggestions } from '../suggestions/useSuggestions';
 import { useCodingCleanUp } from '../queries';
 import { useAllTime } from '../view';
-import { AGENT_NAMES, modelName, PATHS } from '../words';
+import { AGENT_NAMES, modelName, PATHS, plural } from '../words';
 
 const SHOWN = 3;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
@@ -18,9 +18,9 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
   const { claimsQuery, findingsQuery, open, outdated } = useSuggestions();
   // The same list as on Tools and MCP, so that both say the same number.
   const cleanUp = useCodingCleanUp(useAllTime());
-  const failed = [findingsQuery, claimsQuery, cleanUp].find(
-    ({ data, isError }) => isError && !data
-  );
+  // What can be switched off is one line, and the others do not wait for it.
+  const needed = [findingsQuery, claimsQuery, ...(open.length > 0 ? [] : [cleanUp])];
+  const failed = needed.find(({ data, isError }) => isError && !data);
   const isNew = newest && Date.parse(newest.first_seen_at) > Date.now() - NEW_MODEL_MS;
 
   if (failed?.error) {
@@ -32,15 +32,11 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
       />
     );
   }
-  if (findingsQuery.isPending || claimsQuery.isPending || cleanUp.isPending) {
+  if (needed.some(({ isPending }) => isPending)) {
     return <Waiting className="h-[216px]" />;
   }
-  const unused = (cleanUp.data?.items ?? []).filter(({ reason }) => reason === 'unused');
-  const agents = [...new Set(unused.map(({ agent }) => AGENT_NAMES[agent]))].sort();
-  const isOne = unused.every(
-    ({ kind, name }) => kind === unused[0].kind && name === unused[0].name
-  );
   const problems = problemsOf(open);
+  const items = cleanUp.data?.items ?? [];
   return (
     <Card labelledBy="do-next">
       <CardHead id="do-next" title="Do next" note={outdated ? <Updating /> : null}>
@@ -63,19 +59,16 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
             </Row>
           </li>
         ))}
-        {unused.length > 0 ? (
+        {items.length > 0 ? (
           <li>
-            <Row to={PATHS.switchOff} title={`You could switch off ${extensionCounts(unused)}`}>
-              <span className="block text-xs text-fg-3">
-                {`No ${agents.join(' or ')} session used ${isOne ? 'it' : 'them'}`}
-              </span>
-            </Row>
+            <CanGo items={items} />
           </li>
         ) : null}
-        {open.length + unused.length === 0 ? (
+        {open.length + items.length === 0 ? (
           <li className="px-2 py-2 text-fg-2">
-            Nothing to change right now. A suggestion shows up here when something comes back in
-            several sessions.
+            {cleanUp.data?.reading
+              ? 'Continua is still reading your sessions. What you can do shows up here after that.'
+              : 'Nothing to change right now. A suggestion shows up here when something comes back in several sessions.'}
           </li>
         ) : null}
         {isNew ? (
@@ -90,6 +83,30 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
         ) : null}
       </ul>
     </Card>
+  );
+}
+
+/** What can be switched off, in one line. What no session used is most of it. */
+function CanGo({ items }: { items: readonly CodingSetupItem[] }) {
+  const unused = items.filter(({ reason }) => reason === 'unused');
+  const agentsOf = new Map<string, Set<string>>();
+  for (const { agent, kind, name } of unused) {
+    const key = `${kind} ${name}`;
+    agentsOf.set(key, (agentsOf.get(key) ?? new Set()).add(AGENT_NAMES[agent]));
+  }
+  const agents = new Set([...agentsOf.values()].map((names) => [...names].sort().join(' or ')));
+  const [same] = agents;
+  const note =
+    unused.length === 0
+      ? 'Broken, out of date, or there two times'
+      : agents.size === 1
+        ? `No ${same} session used ${agentsOf.size === 1 ? 'it' : 'them'}`
+        : 'For each of them, one of your agents loads it and never used it';
+  const what = unused.length > 0 ? extensionCounts(unused) : plural(items.length, 'thing');
+  return (
+    <Row to={PATHS.switchOff} title={`You could switch off ${what}`}>
+      <span className="block text-xs text-fg-3">{note}</span>
+    </Row>
   );
 }
 
