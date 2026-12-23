@@ -409,13 +409,6 @@ class SizeError(BaseModel):
     )
 
 
-class EngineProjectionState(Enum):
-    up_to_date = "up_to_date"
-    catching_up = "catching_up"
-    summary_only = "summary_only"
-    journal_expired = "journal_expired"
-
-
 class Status1(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
@@ -690,15 +683,6 @@ class FieldModel(Enum):
     model = "model"
     provider = "provider"
     engine_run_id = "engine_run_id"
-    engine_parent_run_id = "engine_parent_run_id"
-    engine_root_run_id = "engine_root_run_id"
-    engine_instance_key = "engine_instance_key"
-    engine_definition_name = "engine_definition_name"
-    engine_definition_version = "engine_definition_version"
-    engine_run_status = "engine_run_status"
-    engine_child_key = "engine_child_key"
-    engine_child_depth = "engine_child_depth"
-    engine_projection_state = "engine_projection_state"
 
 
 class Op(Enum):
@@ -714,11 +698,10 @@ class Op(Enum):
 class SearchFilter(BaseModel):
     """
     One condition: field op value. start_time takes gte and lte; tags takes contains
-    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-    engine_projection_state take eq, ne and in; session_id and engine_run_id,
-    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    (has the tag); numbers take eq, ne, gte and lte; status and kind take
+    eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
     are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
-    ne also keeps rows where the field has no value. A filter on an engine field keeps
+    ne also keeps rows where the field has no value. A filter on engine_run_id keeps
     engine runs only.
 
     """
@@ -736,7 +719,7 @@ class SearchFilter(BaseModel):
 
 class Field1(Enum):
     """
-    user_id, session_id, environment, release, tags, error_count, the engine fields
+    user_id, session_id, environment, release, tags, error_count, engine_run_id
     and the fields with the prefix trace_ test the span's trace; the others test the
     span. status and trace_status are running, completed or failed. kind is llm,
     tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
@@ -762,15 +745,6 @@ class Field1(Enum):
     model = "model"
     provider = "provider"
     engine_run_id = "engine_run_id"
-    engine_parent_run_id = "engine_parent_run_id"
-    engine_root_run_id = "engine_root_run_id"
-    engine_instance_key = "engine_instance_key"
-    engine_definition_name = "engine_definition_name"
-    engine_definition_version = "engine_definition_version"
-    engine_run_status = "engine_run_status"
-    engine_child_key = "engine_child_key"
-    engine_child_depth = "engine_child_depth"
-    engine_projection_state = "engine_projection_state"
     trace_status = "trace_status"
     trace_name = "trace_name"
     trace_start_time = "trace_start_time"
@@ -783,19 +757,17 @@ class Field1(Enum):
 class SpanSearchFilter(BaseModel):
     """
     One condition: field op value. start_time takes gte and lte; tags takes contains
-    (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-    engine_projection_state take eq, ne and in; session_id and engine_run_id,
-    engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+    (has the tag); numbers take eq, ne, gte and lte; status and kind take
+    eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
     are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
     field with the prefix trace_ takes the ops of the field without it. ne also keeps
-    rows where the field has no value. A filter on an engine field keeps engine runs
-    only.
+    rows where the field has no value. A filter on engine_run_id keeps engine runs only.
 
     """
 
     field: Field1 = Field(
         ...,
-        description="user_id, session_id, environment, release, tags, error_count, the engine fields\nand the fields with the prefix trace_ test the span's trace; the others test the\nspan. status and trace_status are running, completed or failed. kind is llm,\ntool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. session_id is the session's id (a UUID), not its external id.\nduration_ms and trace_duration_ms have no value before the end.\n",
+        description="user_id, session_id, environment, release, tags, error_count, engine_run_id\nand the fields with the prefix trace_ test the span's trace; the others test the\nspan. status and trace_status are running, completed or failed. kind is llm,\ntool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or\ncustom. session_id is the session's id (a UUID), not its external id.\nduration_ms and trace_duration_ms have no value before the end.\n",
     )
     op: Op
     value: Any | None = Field(

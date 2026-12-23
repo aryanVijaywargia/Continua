@@ -115,63 +115,9 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		argNum++
 	}
 
-	if filter.EngineInstanceKey != "" {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_instance_key = $%d", argNum))
-		args = append(args, filter.EngineInstanceKey)
-		argNum++
-	}
-
 	if filter.EngineRunID != nil {
 		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_run_id = $%d", argNum))
 		args = append(args, *filter.EngineRunID)
-		argNum++
-	}
-
-	if filter.EngineDefinitionName != "" {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_definition_name = $%d", argNum))
-		args = append(args, filter.EngineDefinitionName)
-		argNum++
-	}
-
-	if filter.EngineDefinitionVersion != "" {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_definition_version = $%d", argNum))
-		args = append(args, filter.EngineDefinitionVersion)
-		argNum++
-	}
-
-	if filter.EngineRunStatus != "" {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_run_status = $%d", argNum))
-		args = append(args, strings.ToLower(strings.TrimSpace(filter.EngineRunStatus)))
-		argNum++
-	}
-
-	if filter.EngineParentRunID != nil {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_parent_run_id = $%d", argNum))
-		args = append(args, *filter.EngineParentRunID)
-		argNum++
-	}
-
-	if filter.EngineRootRunID != nil {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_root_run_id = $%d", argNum))
-		args = append(args, *filter.EngineRootRunID)
-		argNum++
-	}
-
-	if filter.EngineChildKey != "" {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_child_key = $%d", argNum))
-		args = append(args, filter.EngineChildKey)
-		argNum++
-	}
-
-	if filter.EngineChildDepth != nil {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_child_depth = $%d", argNum))
-		args = append(args, *filter.EngineChildDepth)
-		argNum++
-	}
-
-	if filter.EngineProjectionState != "" {
-		whereClauses = append(whereClauses, fmt.Sprintf("t.engine_projection_state = $%d", argNum))
-		args = append(args, strings.TrimSpace(filter.EngineProjectionState))
 		argNum++
 	}
 
@@ -261,10 +207,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 		SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.user_id, t.tags, t.environment, t.release,
 		       t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.duration_ms, t.total_spans, t.total_cost,
 		       t.error_count, t.version, t.created_at, t.updated_at, t.search_vector, t.total_tokens_in, t.total_tokens_out,
-		       t.engine_run_id, t.engine_definition_name, t.engine_definition_version, t.engine_projection_state,
-		       t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.engine_instance_key,
-		       t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items,
-		       t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth,
+		       t.engine_run_id, t.engine_definition_name,
 		       t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason,
 		       t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason,
 		       sess.external_id AS session_external_id%s%s
@@ -295,10 +238,7 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 			&trace.Status, &trace.StartTime, &trace.EndTime, &trace.ServerReceivedAt, &trace.DurationMs,
 			&trace.TotalSpans, &trace.TotalCost, &trace.ErrorCount, &trace.Version, &trace.CreatedAt,
 			&trace.UpdatedAt, &trace.SearchVector, &trace.TotalTokensIn, &trace.TotalTokensOut,
-			&trace.EngineRunID, &trace.EngineDefinitionName, &trace.EngineDefinitionVersion, &trace.EngineProjectionState,
-			&trace.EngineLatestHistoryID, &trace.EngineLastProjectedHistoryID, &trace.EngineProjectionUpdatedAt, &trace.EngineInstanceKey,
-			&trace.EngineRunStatus, &trace.EngineCustomStatus, &trace.EngineWaitState, &trace.EnginePendingActivityTasks, &trace.EnginePendingInboxItems,
-			&trace.EngineParentRunID, &trace.EngineRootRunID, &trace.EngineChildKey, &trace.EngineChildDepth,
+			&trace.EngineRunID, &trace.EngineDefinitionName,
 			&trace.InputTruncated, &trace.InputOriginalSizeBytes, &trace.InputTruncationReason,
 			&trace.OutputTruncated, &trace.OutputOriginalSizeBytes, &trace.OutputTruncationReason,
 			&sessionExternalID,

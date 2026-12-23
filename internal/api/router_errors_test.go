@@ -30,8 +30,6 @@ func TestNewRouter_APIErrorsAreJSON(t *testing.T) {
 		{http.MethodGet, "/api/traces?status=bogus", http.StatusBadRequest, "invalid_request", `status "bogus"`, nil},
 		{http.MethodGet, "/api/traces?sort_dir=sideways", http.StatusBadRequest, "invalid_request", `sort_dir "sideways"`, nil},
 		{http.MethodGet, "/api/traces?sort_by=name", http.StatusBadRequest, "invalid_request", `sort_by "name"`, nil},
-		{http.MethodGet, "/api/traces?engine_run_status=asleep", http.StatusBadRequest, "invalid_request", `engine_run_status "asleep"`, nil},
-		{http.MethodGet, "/api/traces?engine_projection_state=stale", http.StatusBadRequest, "invalid_request", `engine_projection_state "stale"`, nil},
 		{http.MethodGet, "/api/sessions?sort_by=name", http.StatusBadRequest, "invalid_request", `sort_by "name"`, nil},
 		{http.MethodGet, "/api/sessions?sort_dir=sideways", http.StatusBadRequest, "invalid_request", `sort_dir "sideways"`, nil},
 		{http.MethodGet, "/api/nope", http.StatusNotFound, "not_found", "GET /api/nope", nil},
@@ -60,7 +58,6 @@ func TestNewRouter_ListParamsInTheContractPass(t *testing.T) {
 
 	for _, target := range []string{
 		"/api/traces?status=failed&sort_by=started_at&sort_dir=asc",
-		"/api/traces?engine_run_status=continued_as_new&engine_projection_state=up_to_date",
 		"/api/sessions?sort_by=trace_count&sort_dir=desc",
 	} {
 		rec := httptest.NewRecorder()

@@ -321,7 +321,7 @@ var searchTraces = []traceSeed{
 // The trace search: filters, and a query matched as an escaped substring and ranked
 // by where it matches (#381).
 func TestStores_ListTracesFiltered(t *testing.T) {
-	s := testutil.NewStore(t)
+	s, exec := testutil.NewStoreAndExec(t)
 	ctx := context.Background()
 	projectID := testutil.CreateProject(t, s).ID
 	scope := store.BoundScope(projectID)
@@ -358,6 +358,8 @@ func TestStores_ListTracesFiltered(t *testing.T) {
 		}
 		return nil
 	}))
+	runID := uuid.New()
+	exec("UPDATE traces SET engine_run_id = $1 WHERE trace_id = 'refund' AND project_id = $2", runID.String(), projectID.String())
 
 	tests := []struct {
 		name   string
@@ -386,7 +388,9 @@ func TestStores_ListTracesFiltered(t *testing.T) {
 		},
 		{"user filter", store.TraceFilter{UserID: "alice"}, []string{"checkout-flow"}},
 		{"session filter", store.TraceFilter{SessionID: &sessionID}, []string{"checkout-flow"}},
-		{"engine runs only", store.TraceFilter{EngineOnly: true}, []string{}},
+		{"engine runs only", store.TraceFilter{EngineOnly: true}, []string{"refund"}},
+		{"engine run", store.TraceFilter{EngineRunID: &runID}, []string{"refund"}},
+		{"another engine run", store.TraceFilter{EngineRunID: testutil.Ptr(uuid.New())}, []string{}},
 		{"query and filter", store.TraceFilter{Query: "checkout", Status: "completed"}, []string{"checkout-flow", "t5"}},
 	}
 	for _, tt := range tests {
@@ -401,10 +405,6 @@ func TestStores_ListTracesFiltered(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"xzy-search", "refund"}, traceExternalIDs(page.Traces))
 	assert.Equal(t, int64(5), page.Total)
-
-	_, err = s.ListTracesFiltered(ctx, store.TraceFilter{Scope: scope, EngineRunStatus: "bogus"})
-	var invalid *store.TraceFilterValidationError
-	require.ErrorAs(t, err, &invalid)
 }
 
 // The session search: sort orders, filters, and a query matched as an escaped

@@ -148,8 +148,7 @@ func (s *Server) searchTraces(ctx context.Context, filter *store.TraceFilter) (s
 	if err != nil {
 		return store.TraceSearchResult{}, err
 	}
-	rs, err := newRedactedSearch(filter.Query, conditions, filter.UserID, filter.EngineInstanceKey,
-		filter.EngineDefinitionName, filter.EngineDefinitionVersion, filter.EngineChildKey)
+	rs, err := newRedactedSearch(filter.Query, conditions, filter.UserID)
 	if err != nil {
 		return store.TraceSearchResult{}, err
 	}
@@ -471,14 +470,10 @@ func findWord(tokens []token, word []string) []int {
 // traceFilterText returns the text of a field of t that a contains filter reads.
 func traceFilterText(t *store.TraceRead, field store.FilterField) string {
 	return deref(map[store.FilterField]*string{
-		store.FieldName:                    t.Name,
-		store.FieldUserID:                  t.UserID,
-		store.FieldEnvironment:             t.Environment,
-		store.FieldRelease:                 t.Release,
-		store.FieldEngineInstanceKey:       t.EngineInstanceKey,
-		store.FieldEngineDefinitionName:    t.EngineDefinitionName,
-		store.FieldEngineDefinitionVersion: t.EngineDefinitionVersion,
-		store.FieldEngineChildKey:          t.EngineChildKey,
+		store.FieldName:        t.Name,
+		store.FieldUserID:      t.UserID,
+		store.FieldEnvironment: t.Environment,
+		store.FieldRelease:     t.Release,
 	}[field])
 }
 

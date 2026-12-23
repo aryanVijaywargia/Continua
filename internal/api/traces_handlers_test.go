@@ -19,7 +19,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -791,96 +790,6 @@ func TestListTraces_SearchOverridesSortParams(t *testing.T) {
 	resp := decodeJSONBody[TraceList](t, rec)
 	require.Len(t, resp.Traces, 2)
 	assert.Equal(t, []uuid.UUID{nameMatch.ID, spanOnlyMatch.ID}, apiTraceIDs(resp.Traces))
-}
-
-func TestListTraces_InvalidEngineFiltersReturn400(t *testing.T) {
-	s := testutil.NewStore(t)
-	server := NewServer(s, nil)
-
-	projectID := testutil.CreateProject(t, s).ID
-	invalidRunStatus := ListTracesParamsEngineRunStatus("not-a-status")
-	invalidProjectionState := EngineProjectionState("not-a-state")
-
-	runStatusRec := invokeListTraces(t, server, projectID, ListTracesParams{
-		EngineRunStatus: &invalidRunStatus,
-	})
-	require.Equal(t, http.StatusBadRequest, runStatusRec.Code)
-	assert.Equal(t, "invalid_request", decodeJSONBody[Error](t, runStatusRec).Code)
-
-	projectionStateRec := invokeListTraces(t, server, projectID, ListTracesParams{
-		EngineProjectionState: &invalidProjectionState,
-	})
-	require.Equal(t, http.StatusBadRequest, projectionStateRec.Code)
-	assert.Equal(t, "invalid_request", decodeJSONBody[Error](t, projectionStateRec).Code)
-}
-
-func TestListTraces_FilterByContinuedAsNewRunStatus(t *testing.T) {
-	// Only the Postgres engine projector writes the engine columns (#459).
-	pool := testutil.TestDB(t)
-	ctx := context.Background()
-	s := pg.New(pool)
-	server := NewServer(s, nil)
-
-	projectID := testutil.CreateProject(t, s).ID
-
-	continuedTrace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   "engine-trace-continued",
-		Name:      testutil.StrPtr("continued trace"),
-		Status:    "completed",
-		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 18, 0, 0, 0, time.UTC)),
-	})
-	waitingTrace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   "engine-trace-waiting",
-		Name:      testutil.StrPtr("waiting trace"),
-		Status:    "running",
-		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 19, 0, 0, 0, time.UTC)),
-	})
-	nonEngineTrace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{
-		ProjectID: projectID,
-		TraceID:   "non-engine-trace",
-		Name:      testutil.StrPtr("plain trace"),
-		Status:    "completed",
-		StartTime: testutil.Ptr(time.Date(2026, 3, 7, 20, 0, 0, 0, time.UTC)),
-	})
-
-	_, err := pool.Exec(ctx, `
-		UPDATE traces
-		SET engine_run_id = $2,
-		    engine_instance_key = 'instance-continued',
-		    engine_definition_name = 'checkout',
-		    engine_definition_version = 'v1',
-		    engine_run_status = 'continued_as_new',
-		    engine_projection_state = 'up_to_date',
-		    engine_projection_updated_at = NOW()
-		WHERE id = $1
-	`, continuedTrace.ID, uuid.New())
-	require.NoError(t, err)
-
-	_, err = pool.Exec(ctx, `
-		UPDATE traces
-		SET engine_run_id = $2,
-		    engine_instance_key = 'instance-waiting',
-		    engine_definition_name = 'checkout',
-		    engine_definition_version = 'v1',
-		    engine_run_status = 'waiting',
-		    engine_projection_state = 'up_to_date',
-		    engine_projection_updated_at = NOW()
-		WHERE id = $1
-	`, waitingTrace.ID, uuid.New())
-	require.NoError(t, err)
-
-	filter := ListTracesParamsEngineRunStatus("continued_as_new")
-	rec := invokeListTraces(t, server, projectID, ListTracesParams{
-		EngineRunStatus: &filter,
-	})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	resp := decodeJSONBody[TraceList](t, rec)
-	require.Len(t, resp.Traces, 1)
-	assert.Equal(t, continuedTrace.ID, resp.Traces[0].Id)
-	assert.NotEqual(t, nonEngineTrace.ID, resp.Traces[0].Id)
 }
 
 func TestGetTrace_ProjectScopingReturns404(t *testing.T) {

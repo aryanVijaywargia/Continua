@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,10 @@ func TestBaselineMatchesPostgres(t *testing.T) {
 		assert.Truef(t, ok, "pgOnly lists %q (%s), which the Postgres schema does not have", key, reason)
 		delete(want, key)
 	}
+	// Postgres keeps what the old engine wrote there; SQLite never had it (#611).
+	maps.DeleteFunc(want, func(key, _ string) bool {
+		return strings.Contains(key, " traces") && strings.Contains(strings.ReplaceAll(key, "engine_run_id", ""), "engine_")
+	})
 	got := sqliteSchema(t, newBaseline(t))
 	for key, reason := range sqliteOnly {
 		_, ok := got[key]
@@ -324,8 +329,6 @@ func TestBaselineRejectsInvalidValues(t *testing.T) {
 		{"metadata that is not JSON", "metadata", "{"},
 		{"tags that are not an array", "tags", `{"a":1}`},
 		{"tags in JSON5, which json_type parses", "tags", "[1,]"},
-		{"an unknown engine run status", "engine_run_status", "bogus"},
-		{"an unknown projection state", "engine_projection_state", "bogus"},
 		{"a name source out of range", "name_source", 3},
 	}
 	for _, tt := range tests {

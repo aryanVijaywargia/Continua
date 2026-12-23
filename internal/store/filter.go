@@ -75,19 +75,10 @@ const (
 	FieldErrorCount  FilterField = "error_count"
 	// FieldKind is the span's type (column spans.type) as the API reports it: SpanKind in
 	// lower case.
-	FieldKind                    FilterField = "kind"
-	FieldModel                   FilterField = "model"
-	FieldProvider                FilterField = "provider"
-	FieldEngineRunID             FilterField = "engine_run_id"
-	FieldEngineParentRunID       FilterField = "engine_parent_run_id"
-	FieldEngineRootRunID         FilterField = "engine_root_run_id"
-	FieldEngineInstanceKey       FilterField = "engine_instance_key"
-	FieldEngineDefinitionName    FilterField = "engine_definition_name"
-	FieldEngineDefinitionVersion FilterField = "engine_definition_version"
-	FieldEngineRunStatus         FilterField = "engine_run_status"
-	FieldEngineChildKey          FilterField = "engine_child_key"
-	FieldEngineChildDepth        FilterField = "engine_child_depth"
-	FieldEngineProjectionState   FilterField = "engine_projection_state"
+	FieldKind        FilterField = "kind"
+	FieldModel       FilterField = "model"
+	FieldProvider    FilterField = "provider"
+	FieldEngineRunID FilterField = "engine_run_id"
 )
 
 // FilterOp is the comparison of a Filter. The ops a field takes depend on its type.
@@ -147,13 +138,6 @@ type filterSpec struct {
 	values []string
 }
 
-var (
-	engineRunStatuses = []string{
-		"queued", "running", "waiting", "suspended", "quarantined", "completed", "failed", "cancelled", "terminated", "continued_as_new",
-	}
-	engineProjectionStates = []string{"up_to_date", "catching_up", "summary_only", "journal_expired"}
-)
-
 var filterSpecs = map[FilterField]filterSpec{
 	FieldStatus:      {typ: enumFilter, owner: traceAndSpan, values: []string{"running", "completed", "failed"}},
 	FieldName:        {typ: textFilter, owner: traceAndSpan},
@@ -174,16 +158,7 @@ var filterSpecs = map[FilterField]filterSpec{
 	FieldModel:    {typ: textFilter, owner: spanOnly},
 	FieldProvider: {typ: textFilter, owner: spanOnly},
 
-	FieldEngineRunID:             {typ: idFilter, engine: true},
-	FieldEngineParentRunID:       {typ: idFilter, engine: true},
-	FieldEngineRootRunID:         {typ: idFilter, engine: true},
-	FieldEngineInstanceKey:       {typ: textFilter, engine: true},
-	FieldEngineDefinitionName:    {typ: textFilter, engine: true},
-	FieldEngineDefinitionVersion: {typ: textFilter, engine: true},
-	FieldEngineRunStatus:         {typ: enumFilter, engine: true, values: engineRunStatuses},
-	FieldEngineChildKey:          {typ: textFilter, engine: true},
-	FieldEngineChildDepth:        {typ: intFilter, engine: true},
-	FieldEngineProjectionState:   {typ: enumFilter, engine: true, values: engineProjectionStates},
+	FieldEngineRunID: {typ: idFilter, engine: true},
 }
 
 // FilterError reports a Filter that names an unknown field, an op that its field does

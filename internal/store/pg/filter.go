@@ -25,16 +25,7 @@ var traceFilterColumns = map[store.FilterField]string{
 	store.FieldTokensOut:   "t.total_tokens_out",
 	store.FieldErrorCount:  "t.error_count",
 
-	store.FieldEngineRunID:             "t.engine_run_id",
-	store.FieldEngineParentRunID:       "t.engine_parent_run_id",
-	store.FieldEngineRootRunID:         "t.engine_root_run_id",
-	store.FieldEngineInstanceKey:       "t.engine_instance_key",
-	store.FieldEngineDefinitionName:    "t.engine_definition_name",
-	store.FieldEngineDefinitionVersion: "t.engine_definition_version",
-	store.FieldEngineRunStatus:         "t.engine_run_status",
-	store.FieldEngineChildKey:          "t.engine_child_key",
-	store.FieldEngineChildDepth:        "t.engine_child_depth",
-	store.FieldEngineProjectionState:   "t.engine_projection_state",
+	store.FieldEngineRunID: "t.engine_run_id",
 }
 
 // spanFilterColumns maps each filter field of a span to its column expression over the

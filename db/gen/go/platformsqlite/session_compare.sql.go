@@ -131,10 +131,6 @@ SELECT
     baseline.total_cost AS baseline_total_cost_usd,
     baseline.total_tokens_in AS baseline_total_tokens_in,
     baseline.total_tokens_out AS baseline_total_tokens_out,
-    baseline.engine_run_id AS baseline_engine_run_id,
-    baseline.engine_definition_name AS baseline_engine_definition_name,
-    baseline.engine_definition_version AS baseline_engine_definition_version,
-    baseline.engine_projection_state AS baseline_engine_projection_state,
     candidate.id AS candidate_id,
     candidate.trace_id AS candidate_trace_id,
     candidate.name AS candidate_name,
@@ -153,11 +149,7 @@ SELECT
     COALESCE(candidate.error_count, 0) AS candidate_error_count,
     candidate.total_cost AS candidate_total_cost_usd,
     candidate.total_tokens_in AS candidate_total_tokens_in,
-    candidate.total_tokens_out AS candidate_total_tokens_out,
-    candidate.engine_run_id AS candidate_engine_run_id,
-    candidate.engine_definition_name AS candidate_engine_definition_name,
-    candidate.engine_definition_version AS candidate_engine_definition_version,
-    candidate.engine_projection_state AS candidate_engine_projection_state
+    candidate.total_tokens_out AS candidate_total_tokens_out
 FROM sessions s
 JOIN traces baseline
     ON baseline.id = ?1
@@ -179,41 +171,33 @@ type GetCompareValidationParams struct {
 }
 
 type GetCompareValidationRow struct {
-	SessionID                        uuid.UUID
-	SessionExternalID                string
-	SessionName                      *string
-	BaselineID                       uuid.UUID
-	BaselineTraceID                  string
-	BaselineName                     *string
-	BaselineStatus                   string
-	BaselineUserID                   *string
-	BaselineStartedAt                int64
-	BaselineEndedAt                  *int64
-	BaselineDurationMs               *int64
-	BaselineErrorCount               int64
-	BaselineTotalCostUsd             *float64
-	BaselineTotalTokensIn            int64
-	BaselineTotalTokensOut           int64
-	BaselineEngineRunID              *uuid.UUID
-	BaselineEngineDefinitionName     *string
-	BaselineEngineDefinitionVersion  *string
-	BaselineEngineProjectionState    *string
-	CandidateID                      uuid.UUID
-	CandidateTraceID                 string
-	CandidateName                    *string
-	CandidateStatus                  string
-	CandidateUserID                  *string
-	CandidateStartedAt               int64
-	CandidateEndedAt                 *int64
-	CandidateDurationMs              *int64
-	CandidateErrorCount              int64
-	CandidateTotalCostUsd            *float64
-	CandidateTotalTokensIn           int64
-	CandidateTotalTokensOut          int64
-	CandidateEngineRunID             *uuid.UUID
-	CandidateEngineDefinitionName    *string
-	CandidateEngineDefinitionVersion *string
-	CandidateEngineProjectionState   *string
+	SessionID               uuid.UUID
+	SessionExternalID       string
+	SessionName             *string
+	BaselineID              uuid.UUID
+	BaselineTraceID         string
+	BaselineName            *string
+	BaselineStatus          string
+	BaselineUserID          *string
+	BaselineStartedAt       int64
+	BaselineEndedAt         *int64
+	BaselineDurationMs      *int64
+	BaselineErrorCount      int64
+	BaselineTotalCostUsd    *float64
+	BaselineTotalTokensIn   int64
+	BaselineTotalTokensOut  int64
+	CandidateID             uuid.UUID
+	CandidateTraceID        string
+	CandidateName           *string
+	CandidateStatus         string
+	CandidateUserID         *string
+	CandidateStartedAt      int64
+	CandidateEndedAt        *int64
+	CandidateDurationMs     *int64
+	CandidateErrorCount     int64
+	CandidateTotalCostUsd   *float64
+	CandidateTotalTokensIn  int64
+	CandidateTotalTokensOut int64
 }
 
 // Both traces must be in the session. A duration that the rollup has not written yet is
@@ -243,10 +227,6 @@ func (q *Queries) GetCompareValidation(ctx context.Context, arg GetCompareValida
 		&i.BaselineTotalCostUsd,
 		&i.BaselineTotalTokensIn,
 		&i.BaselineTotalTokensOut,
-		&i.BaselineEngineRunID,
-		&i.BaselineEngineDefinitionName,
-		&i.BaselineEngineDefinitionVersion,
-		&i.BaselineEngineProjectionState,
 		&i.CandidateID,
 		&i.CandidateTraceID,
 		&i.CandidateName,
@@ -259,10 +239,6 @@ func (q *Queries) GetCompareValidation(ctx context.Context, arg GetCompareValida
 		&i.CandidateTotalCostUsd,
 		&i.CandidateTotalTokensIn,
 		&i.CandidateTotalTokensOut,
-		&i.CandidateEngineRunID,
-		&i.CandidateEngineDefinitionName,
-		&i.CandidateEngineDefinitionVersion,
-		&i.CandidateEngineProjectionState,
 	)
 	return i, err
 }

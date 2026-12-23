@@ -139,6 +139,7 @@ func traceDetailToAPI(t *store.TraceRead) TraceDetail {
 		TotalCostUsd:      summary.TotalCostUsd,
 		ErrorCount:        summary.ErrorCount,
 		Metadata:          summary.Metadata,
+		RunId:             t.EngineRunID,
 
 		InputTruncated:          t.InputTruncated,
 		InputOriginalSizeBytes:  t.InputOriginalSizeBytes,
@@ -146,11 +147,6 @@ func traceDetailToAPI(t *store.TraceRead) TraceDetail {
 		OutputTruncated:         t.OutputTruncated,
 		OutputOriginalSizeBytes: t.OutputOriginalSizeBytes,
 		OutputTruncationReason:  t.OutputTruncationReason,
-	}
-	// A definition name marks a trace that the deleted Go engine wrote to Postgres. Its run
-	// is not one of the journal, so no /v1/runs request can read it.
-	if t.EngineDefinitionName == nil {
-		trace.RunId = t.EngineRunID
 	}
 
 	if t.TraceID != "" {

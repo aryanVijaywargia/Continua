@@ -332,8 +332,8 @@ describe('AppShell', () => {
       `/sessions?project_id=${SECONDARY_PROJECT_ID}&user_id=user-1&sort_by=last_activity`,
     ],
     [
-      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&engine_run_status=failed&engine_root_run_id=${RUN_UUID}&trace=trace-1`,
-      `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&engine_run_status=failed`,
+      `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&status=failed&engine_run_id=${RUN_UUID}&trace=trace-1`,
+      `/engine/runs?project_id=${SECONDARY_PROJECT_ID}&status=failed`,
     ],
     [
       `/engine/runs?project_id=${PRIMARY_PROJECT_ID}&status=completed&offset=20&run=${RUN_UUID}`,

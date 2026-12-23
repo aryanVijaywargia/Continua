@@ -198,14 +198,6 @@ const (
 	CompareTraceHeaderStatusRUNNING   CompareTraceHeaderStatus = "RUNNING"
 )
 
-// Defines values for EngineProjectionState.
-const (
-	CatchingUp     EngineProjectionState = "catching_up"
-	JournalExpired EngineProjectionState = "journal_expired"
-	SummaryOnly    EngineProjectionState = "summary_only"
-	UpToDate       EngineProjectionState = "up_to_date"
-)
-
 // Defines values for ExecutorKind.
 const (
 	ExecutorKindCli  ExecutorKind = "cli"
@@ -368,32 +360,23 @@ const (
 
 // Defines values for SearchFilterField.
 const (
-	SearchFieldDurationMs              SearchFilterField = "duration_ms"
-	SearchFieldEngineChildDepth        SearchFilterField = "engine_child_depth"
-	SearchFieldEngineChildKey          SearchFilterField = "engine_child_key"
-	SearchFieldEngineDefinitionName    SearchFilterField = "engine_definition_name"
-	SearchFieldEngineDefinitionVersion SearchFilterField = "engine_definition_version"
-	SearchFieldEngineInstanceKey       SearchFilterField = "engine_instance_key"
-	SearchFieldEngineParentRunID       SearchFilterField = "engine_parent_run_id"
-	SearchFieldEngineProjectionState   SearchFilterField = "engine_projection_state"
-	SearchFieldEngineRootRunID         SearchFilterField = "engine_root_run_id"
-	SearchFieldEngineRunID             SearchFilterField = "engine_run_id"
-	SearchFieldEngineRunStatus         SearchFilterField = "engine_run_status"
-	SearchFieldEnvironment             SearchFilterField = "environment"
-	SearchFieldErrorCount              SearchFilterField = "error_count"
-	SearchFieldKind                    SearchFilterField = "kind"
-	SearchFieldModel                   SearchFilterField = "model"
-	SearchFieldName                    SearchFilterField = "name"
-	SearchFieldProvider                SearchFilterField = "provider"
-	SearchFieldRelease                 SearchFilterField = "release"
-	SearchFieldSessionID               SearchFilterField = "session_id"
-	SearchFieldStartTime               SearchFilterField = "start_time"
-	SearchFieldStatus                  SearchFilterField = "status"
-	SearchFieldTags                    SearchFilterField = "tags"
-	SearchFieldTokensIn                SearchFilterField = "tokens_in"
-	SearchFieldTokensOut               SearchFilterField = "tokens_out"
-	SearchFieldTotalCost               SearchFilterField = "total_cost"
-	SearchFieldUserID                  SearchFilterField = "user_id"
+	SearchFieldDurationMs  SearchFilterField = "duration_ms"
+	SearchFieldEngineRunID SearchFilterField = "engine_run_id"
+	SearchFieldEnvironment SearchFilterField = "environment"
+	SearchFieldErrorCount  SearchFilterField = "error_count"
+	SearchFieldKind        SearchFilterField = "kind"
+	SearchFieldModel       SearchFilterField = "model"
+	SearchFieldName        SearchFilterField = "name"
+	SearchFieldProvider    SearchFilterField = "provider"
+	SearchFieldRelease     SearchFilterField = "release"
+	SearchFieldSessionID   SearchFilterField = "session_id"
+	SearchFieldStartTime   SearchFilterField = "start_time"
+	SearchFieldStatus      SearchFilterField = "status"
+	SearchFieldTags        SearchFilterField = "tags"
+	SearchFieldTokensIn    SearchFilterField = "tokens_in"
+	SearchFieldTokensOut   SearchFilterField = "tokens_out"
+	SearchFieldTotalCost   SearchFilterField = "total_cost"
+	SearchFieldUserID      SearchFilterField = "user_id"
 )
 
 // Defines values for SearchFilterOp.
@@ -696,20 +679,6 @@ const (
 	ListTracesParamsStatusCompleted ListTracesParamsStatus = "completed"
 	ListTracesParamsStatusFailed    ListTracesParamsStatus = "failed"
 	ListTracesParamsStatusRunning   ListTracesParamsStatus = "running"
-)
-
-// Defines values for ListTracesParamsEngineRunStatus.
-const (
-	ListTracesParamsEngineRunStatusCancelled      ListTracesParamsEngineRunStatus = "cancelled"
-	ListTracesParamsEngineRunStatusCompleted      ListTracesParamsEngineRunStatus = "completed"
-	ListTracesParamsEngineRunStatusContinuedAsNew ListTracesParamsEngineRunStatus = "continued_as_new"
-	ListTracesParamsEngineRunStatusFailed         ListTracesParamsEngineRunStatus = "failed"
-	ListTracesParamsEngineRunStatusQuarantined    ListTracesParamsEngineRunStatus = "quarantined"
-	ListTracesParamsEngineRunStatusQueued         ListTracesParamsEngineRunStatus = "queued"
-	ListTracesParamsEngineRunStatusRunning        ListTracesParamsEngineRunStatus = "running"
-	ListTracesParamsEngineRunStatusSuspended      ListTracesParamsEngineRunStatus = "suspended"
-	ListTracesParamsEngineRunStatusTerminated     ListTracesParamsEngineRunStatus = "terminated"
-	ListTracesParamsEngineRunStatusWaiting        ListTracesParamsEngineRunStatus = "waiting"
 )
 
 // AICapabilities defines model for AICapabilities.
@@ -1706,9 +1675,6 @@ type EngineConflictError struct {
 	// RunId For code `run_changed`. The run that the call belongs to.
 	RunId *openapi_types.UUID `json:"run_id,omitempty"`
 }
-
-// EngineProjectionState defines model for EngineProjectionState.
-type EngineProjectionState string
 
 // Error defines model for Error.
 type Error struct {
@@ -3138,11 +3104,10 @@ type RunStepCounts struct {
 }
 
 // SearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
-// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-// engine_projection_state take eq, ne and in; session_id and engine_run_id,
-// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// (has the tag); numbers take eq, ne, gte and lte; status and kind take
+// eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
 // are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
-// ne also keeps rows where the field has no value. A filter on an engine field keeps
+// ne also keeps rows where the field has no value. A filter on engine_run_id keeps
 // engine runs only.
 type SearchFilter struct {
 	// Field kind, model and provider test a span; the others test the trace. status is
@@ -3398,13 +3363,11 @@ type SpanPayload struct {
 }
 
 // SpanSearchFilter One condition: field op value. start_time takes gte and lte; tags takes contains
-// (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-// engine_projection_state take eq, ne and in; session_id and engine_run_id,
-// engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+// (has the tag); numbers take eq, ne, gte and lte; status and kind take
+// eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
 // are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
 // field with the prefix trace_ takes the ops of the field without it. ne also keeps
-// rows where the field has no value. A filter on an engine field keeps engine runs
-// only.
+// rows where the field has no value. A filter on engine_run_id keeps engine runs only.
 type SpanSearchFilter = SearchFilter
 
 // SpanSearchHit defines model for SpanSearchHit.
@@ -4280,17 +4243,8 @@ type ListTracesParams struct {
 	StartTimeTo *time.Time `form:"start_time_to,omitempty" json:"start_time_to,omitempty"`
 
 	// UserId Filter by user ID
-	UserId                  *string                          `form:"user_id,omitempty" json:"user_id,omitempty"`
-	EngineInstanceKey       *string                          `form:"engine_instance_key,omitempty" json:"engine_instance_key,omitempty"`
-	EngineRunId             *openapi_types.UUID              `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
-	EngineDefinitionName    *string                          `form:"engine_definition_name,omitempty" json:"engine_definition_name,omitempty"`
-	EngineDefinitionVersion *string                          `form:"engine_definition_version,omitempty" json:"engine_definition_version,omitempty"`
-	EngineRunStatus         *ListTracesParamsEngineRunStatus `form:"engine_run_status,omitempty" json:"engine_run_status,omitempty"`
-	EngineParentRunId       *openapi_types.UUID              `form:"engine_parent_run_id,omitempty" json:"engine_parent_run_id,omitempty"`
-	EngineRootRunId         *openapi_types.UUID              `form:"engine_root_run_id,omitempty" json:"engine_root_run_id,omitempty"`
-	EngineChildKey          *string                          `form:"engine_child_key,omitempty" json:"engine_child_key,omitempty"`
-	EngineChildDepth        *int                             `form:"engine_child_depth,omitempty" json:"engine_child_depth,omitempty"`
-	EngineProjectionState   *EngineProjectionState           `form:"engine_projection_state,omitempty" json:"engine_projection_state,omitempty"`
+	UserId      *string             `form:"user_id,omitempty" json:"user_id,omitempty"`
+	EngineRunId *openapi_types.UUID `form:"engine_run_id,omitempty" json:"engine_run_id,omitempty"`
 
 	// EngineOnly When true, return only traces backed by an engine run.
 	EngineOnly *bool `form:"engine_only,omitempty" json:"engine_only,omitempty"`
@@ -4310,9 +4264,6 @@ type ListTracesParamsSortDir string
 
 // ListTracesParamsStatus defines parameters for ListTraces.
 type ListTracesParamsStatus string
-
-// ListTracesParamsEngineRunStatus defines parameters for ListTraces.
-type ListTracesParamsEngineRunStatus string
 
 // SearchTracesParams defines parameters for SearchTraces.
 type SearchTracesParams struct {
@@ -6542,83 +6493,11 @@ func (siw *ServerInterfaceWrapper) ListTraces(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// ------------- Optional query parameter "engine_instance_key" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_instance_key", r.URL.Query(), &params.EngineInstanceKey)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_instance_key", Err: err})
-		return
-	}
-
 	// ------------- Optional query parameter "engine_run_id" -------------
 
 	err = runtime.BindQueryParameter("form", true, false, "engine_run_id", r.URL.Query(), &params.EngineRunId)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_run_id", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_definition_name" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_definition_name", r.URL.Query(), &params.EngineDefinitionName)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_definition_name", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_definition_version" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_definition_version", r.URL.Query(), &params.EngineDefinitionVersion)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_definition_version", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_run_status" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_run_status", r.URL.Query(), &params.EngineRunStatus)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_run_status", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_parent_run_id" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_parent_run_id", r.URL.Query(), &params.EngineParentRunId)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_parent_run_id", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_root_run_id" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_root_run_id", r.URL.Query(), &params.EngineRootRunId)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_root_run_id", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_child_key" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_child_key", r.URL.Query(), &params.EngineChildKey)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_child_key", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_child_depth" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_child_depth", r.URL.Query(), &params.EngineChildDepth)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_child_depth", Err: err})
-		return
-	}
-
-	// ------------- Optional query parameter "engine_projection_state" -------------
-
-	err = runtime.BindQueryParameter("form", true, false, "engine_projection_state", r.URL.Query(), &params.EngineProjectionState)
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "engine_projection_state", Err: err})
 		return
 	}
 

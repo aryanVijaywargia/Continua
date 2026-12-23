@@ -134,38 +134,6 @@ describe('tracesSearchParams', () => {
     });
   });
 
-  it('round-trips engine filter params with lowercase query values', () => {
-    const parsed = parseTracesParams(
-      new URLSearchParams({
-        engine_instance_key: '  order-123  ',
-        engine_definition_name: '  checkout  ',
-        engine_run_status: 'SUSPENDED',
-        engine_projection_state: 'SUMMARY_ONLY',
-      })
-    );
-
-    expect(parsed).toMatchObject({
-      limit: 20,
-      offset: 0,
-      engine_instance_key: 'order-123',
-      engine_definition_name: 'checkout',
-      engine_run_status: 'suspended',
-      engine_projection_state: 'summary_only',
-    });
-
-    expect(serializeTracesParams(parsed).toString()).toBe(
-      [
-        'engine_instance_key=order-123',
-        'engine_definition_name=checkout',
-        'engine_run_status=suspended',
-        'engine_projection_state=summary_only',
-      ].join('&')
-    );
-    expect(buildCanonicalQueryString(parsed)).toBe(
-      'limit=20&engine_instance_key=order-123&engine_definition_name=checkout&engine_run_status=suspended&engine_projection_state=summary_only'
-    );
-  });
-
   it('preserves engine-only fetch params in canonical query strings', () => {
     expect(buildCanonicalQueryString({ engine_only: true })).toBe(
       'engine_only=true'
@@ -202,127 +170,23 @@ describe('tracesSearchParams', () => {
     });
   });
 
-  it('derives human-readable engine filter chips and clears them individually', () => {
+  it('round-trips the engine run filter and clears its chip', () => {
     const state = parseTracesParams(
-      new URLSearchParams({
-        offset: '20',
-        engine_instance_key: 'order-123',
-        engine_definition_name: 'checkout',
-        engine_run_status: 'waiting',
-        engine_projection_state: 'summary_only',
-      })
+      new URLSearchParams({ engine_run_id: '123E4567-E89B-12D3-A456-426614174001' })
     );
 
-    expect(deriveActiveChips(state)).toEqual([
-      {
-        key: 'engine_instance_key',
-        label: 'Engine instance',
-        value: 'order-123',
-      },
-      {
-        key: 'engine_definition_name',
-        label: 'Engine definition',
-        value: 'checkout',
-      },
-      {
-        key: 'engine_run_status',
-        label: 'Engine status',
-        value: 'Waiting',
-      },
-      {
-        key: 'engine_projection_state',
-        label: 'Projection state',
-        value: 'Summary only',
-      },
-    ]);
-
-    expect(clearChip(state, 'engine_run_status')).toMatchObject({
-      limit: 20,
-      offset: 0,
-      engine_instance_key: 'order-123',
-      engine_definition_name: 'checkout',
-      engine_projection_state: 'summary_only',
-    });
-  });
-
-  it('round-trips lineage engine filters and clears individual lineage chips', () => {
-    const state = parseTracesParams(
-      new URLSearchParams({
-        engine_run_id: '123E4567-E89B-12D3-A456-426614174001',
-        engine_definition_version: '  v2  ',
-        engine_parent_run_id: '123E4567-E89B-12D3-A456-426614174002',
-        engine_root_run_id: '123E4567-E89B-12D3-A456-426614174003',
-        engine_child_key: '  charge-card  ',
-        engine_child_depth: '2',
-      })
+    expect(state.engine_run_id).toBe('123e4567-e89b-12d3-a456-426614174001');
+    expect(serializeTracesParams(state).toString()).toBe(
+      'engine_run_id=123e4567-e89b-12d3-a456-426614174001'
     );
-
-    expect(state).toMatchObject({
-      limit: 20,
-      offset: 0,
-      engine_run_id: '123e4567-e89b-12d3-a456-426614174001',
-      engine_definition_version: 'v2',
-      engine_parent_run_id: '123e4567-e89b-12d3-a456-426614174002',
-      engine_root_run_id: '123e4567-e89b-12d3-a456-426614174003',
-      engine_child_key: 'charge-card',
-      engine_child_depth: 2,
-    });
-
-    expect(buildCanonicalQueryString(state)).toBe(
-      [
-        'limit=20',
-        'engine_run_id=123e4567-e89b-12d3-a456-426614174001',
-        'engine_definition_version=v2',
-        'engine_parent_run_id=123e4567-e89b-12d3-a456-426614174002',
-        'engine_root_run_id=123e4567-e89b-12d3-a456-426614174003',
-        'engine_child_key=charge-card',
-        'engine_child_depth=2',
-      ].join('&')
-    );
-
     expect(deriveActiveChips(state)).toEqual([
       {
         key: 'engine_run_id',
         label: 'Engine run',
         value: '123e4567-e89b-12d3-a456-426614174001',
       },
-      {
-        key: 'engine_definition_version',
-        label: 'Engine version',
-        value: 'v2',
-      },
-      {
-        key: 'engine_parent_run_id',
-        label: 'Parent run',
-        value: '123e4567-e89b-12d3-a456-426614174002',
-      },
-      {
-        key: 'engine_root_run_id',
-        label: 'Root run',
-        value: '123e4567-e89b-12d3-a456-426614174003',
-      },
-      {
-        key: 'engine_child_key',
-        label: 'Child key',
-        value: 'charge-card',
-      },
-      {
-        key: 'engine_child_depth',
-        label: 'Child depth',
-        value: '2',
-      },
     ]);
-
-    expect(clearChip(state, 'engine_child_depth')).toMatchObject({
-      limit: 20,
-      offset: 0,
-      engine_run_id: '123e4567-e89b-12d3-a456-426614174001',
-      engine_definition_version: 'v2',
-      engine_parent_run_id: '123e4567-e89b-12d3-a456-426614174002',
-      engine_root_run_id: '123e4567-e89b-12d3-a456-426614174003',
-      engine_child_key: 'charge-card',
-      engine_child_depth: undefined,
-    });
+    expect(clearChip(state, 'engine_run_id').engine_run_id).toBeUndefined();
   });
 
   it('builds identical canonical strings for equivalent params', () => {

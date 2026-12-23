@@ -28,10 +28,6 @@ const traceColumns = `t.id, t.project_id, t.session_id, t.trace_id, t.name, t.na
 	t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time,
 	t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost,
 	t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id,
-	t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key,
-	t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status,
-	t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state,
-	t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at,
 	t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated,
 	t.output_original_size_bytes, t.output_truncation_reason`
 
@@ -145,10 +141,12 @@ func (s *Store) ListTracesFiltered(ctx context.Context, filter store.TraceFilter
 	if filter.SessionID != nil {
 		add("t.session_id = @session_id", sql.Named("session_id", *filter.SessionID))
 	}
-	if addEngineFilters(&filter, add) {
-		// Only engine runs have the engine columns. The indexes on them hold engine runs
-		// only, and SQLite uses such a partial index only when the query names its
-		// condition.
+	if filter.EngineRunID != nil {
+		add("t.engine_run_id = @engine_run_id", sql.Named("engine_run_id", *filter.EngineRunID))
+	}
+	if filter.EngineOnly || filter.EngineRunID != nil {
+		// SQLite uses the partial indexes on engine_run_id only when the query names
+		// their condition.
 		add("t.engine_run_id IS NOT NULL")
 	}
 	// A trace that failed has errors even before its rollup counts them.
@@ -382,47 +380,6 @@ func (s *Store) SearchSpans(ctx context.Context, search store.SpanSearch) ([]sto
 	return matches, nil
 }
 
-// addEngineFilters adds the filter's conditions on the engine columns, and reports
-// whether the filter selects engine runs only.
-func addEngineFilters(filter *store.TraceFilter, add func(clause string, named ...any)) bool {
-	engineOnly := filter.EngineOnly
-	equal := func(column string, value any) {
-		add("t."+column+" = @"+column, sql.Named(column, value))
-		engineOnly = true
-	}
-	if filter.EngineRunID != nil {
-		equal("engine_run_id", *filter.EngineRunID)
-	}
-	if filter.EngineInstanceKey != "" {
-		equal("engine_instance_key", filter.EngineInstanceKey)
-	}
-	if filter.EngineDefinitionName != "" {
-		equal("engine_definition_name", filter.EngineDefinitionName)
-	}
-	if filter.EngineDefinitionVersion != "" {
-		equal("engine_definition_version", filter.EngineDefinitionVersion)
-	}
-	if filter.EngineRunStatus != "" {
-		equal("engine_run_status", strings.ToLower(strings.TrimSpace(filter.EngineRunStatus)))
-	}
-	if filter.EngineParentRunID != nil {
-		equal("engine_parent_run_id", *filter.EngineParentRunID)
-	}
-	if filter.EngineRootRunID != nil {
-		equal("engine_root_run_id", *filter.EngineRootRunID)
-	}
-	if filter.EngineChildKey != "" {
-		equal("engine_child_key", filter.EngineChildKey)
-	}
-	if filter.EngineChildDepth != nil {
-		equal("engine_child_depth", *filter.EngineChildDepth)
-	}
-	if filter.EngineProjectionState != "" {
-		equal("engine_projection_state", strings.TrimSpace(filter.EngineProjectionState))
-	}
-	return engineOnly
-}
-
 // traceFields returns the scan destinations of traceColumns.
 func traceFields(row *platformsqlite.Trace) []any {
 	return []any{
@@ -430,10 +387,6 @@ func traceFields(row *platformsqlite.Trace) []any {
 		&row.Environment, &row.Release, &row.Metadata, &row.Input, &row.Output, &row.Status, &row.StartTime, &row.EndTime,
 		&row.ServerReceivedAt, &row.CreatedAt, &row.UpdatedAt, &row.Version, &row.DurationMs, &row.TotalSpans, &row.TotalCost,
 		&row.TotalTokensIn, &row.TotalTokensOut, &row.ErrorCount, &row.SpanCostSum, &row.FailedSpans, &row.EngineRunID,
-		&row.EngineParentRunID, &row.EngineRootRunID, &row.EngineChildKey, &row.EngineChildDepth, &row.EngineInstanceKey,
-		&row.EngineDefinitionName, &row.EngineDefinitionVersion, &row.EngineRunStatus, &row.EngineCustomStatus,
-		&row.EngineWaitState, &row.EnginePendingActivityTasks, &row.EnginePendingInboxItems, &row.EngineProjectionState,
-		&row.EngineLatestHistoryID, &row.EngineLastProjectedHistoryID, &row.EngineProjectionUpdatedAt,
 		&row.InputTruncated, &row.InputOriginalSizeBytes, &row.InputTruncationReason, &row.OutputTruncated,
 		&row.OutputOriginalSizeBytes, &row.OutputTruncationReason,
 	}

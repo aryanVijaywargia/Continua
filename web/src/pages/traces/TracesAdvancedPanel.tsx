@@ -3,12 +3,6 @@ import type {
   TraceStatusFilter,
   TracesFilterState,
 } from '../../utils/tracesSearchParams';
-import {
-  ENGINE_PROJECTION_STATE_FILTER_VALUES,
-  ENGINE_RUN_STATUS_FILTER_VALUES,
-  formatEngineProjectionStateLabel,
-  formatEngineRunStatusLabel,
-} from '../../utils/tracesSearchParams';
 
 type SetFilters = (patch: Partial<TracesFilterState>, mode: 'push' | 'replace') => void;
 
@@ -37,16 +31,12 @@ function Field({ children, label }: { children: ReactNode; label: string }) {
 }
 
 export function TracesAdvancedPanel({
-  engineDefinitions,
-  engineInstanceKey,
   filters,
   id,
   minDuration,
   setFilters,
   userId,
 }: {
-  engineDefinitions: string[];
-  engineInstanceKey: DraftField;
   filters: TracesFilterState;
   id: string;
   minDuration: DraftField;
@@ -56,11 +46,11 @@ export function TracesAdvancedPanel({
   return (
     <div
       id={id}
-      className="grid gap-x-6 gap-y-3 border-b border-line bg-panel px-5 py-3 md:grid-cols-2"
+      className="border-b border-line bg-panel px-5 py-3"
     >
       <fieldset className="min-w-0">
         <legend className="mb-2 text-xs font-semibold text-fg">Trace</legend>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <Field label="Status">
             <select
               aria-label="Status"
@@ -117,98 +107,6 @@ export function TracesAdvancedPanel({
           />
           Only traces with failed steps
         </label>
-      </fieldset>
-
-      <fieldset className="min-w-0">
-        <legend className="mb-2 text-xs font-semibold text-fg">
-          Engine and projection
-        </legend>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Definition">
-            <select
-              aria-label="Engine Definition"
-              value={filters.engine_definition_name ?? ''}
-              onChange={(event) =>
-                setFilters(
-                  { engine_definition_name: event.target.value || undefined },
-                  'push'
-                )
-              }
-              className={FIELD_CLASS}
-            >
-              <option value="">
-                {engineDefinitions.length > 0 ? 'All definitions' : 'No engine definitions'}
-              </option>
-              {engineDefinitions.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Instance">
-            <input
-              aria-label="Engine Instance Key"
-              value={engineInstanceKey.value}
-              onChange={(event) => engineInstanceKey.onChange(event.target.value)}
-              onKeyDown={engineInstanceKey.onKeyDown}
-              placeholder="Instance key"
-              className={FIELD_CLASS}
-            />
-          </Field>
-          <Field label="Run status">
-            <select
-              aria-label="Engine Status"
-              value={filters.engine_run_status ?? ''}
-              onChange={(event) =>
-                setFilters(
-                  {
-                    engine_run_status: event.target.value
-                      ? (event.target.value as (typeof ENGINE_RUN_STATUS_FILTER_VALUES)[number])
-                      : undefined,
-                  },
-                  'push'
-                )
-              }
-              className={FIELD_CLASS}
-            >
-              <option value="">All engine statuses</option>
-              {ENGINE_RUN_STATUS_FILTER_VALUES.map((value) => (
-                <option key={value} value={value}>
-                  {formatEngineRunStatusLabel(value)}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Projection">
-            <select
-              aria-label="Projection State"
-              value={filters.engine_projection_state ?? ''}
-              onChange={(event) =>
-                setFilters(
-                  {
-                    engine_projection_state: event.target.value
-                      ? (event.target
-                          .value as (typeof ENGINE_PROJECTION_STATE_FILTER_VALUES)[number])
-                      : undefined,
-                  },
-                  'push'
-                )
-              }
-              className={FIELD_CLASS}
-            >
-              <option value="">All projection states</option>
-              {ENGINE_PROJECTION_STATE_FILTER_VALUES.map((value) => (
-                <option key={value} value={value}>
-                  {formatEngineProjectionStateLabel(value)}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <p className="mt-2 text-[11px] leading-4 text-fg-3">
-          Advanced operator filter for inspecting projection health across engine traces.
-        </p>
       </fieldset>
     </div>
   );

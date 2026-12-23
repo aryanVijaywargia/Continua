@@ -1,5 +1,3 @@
-import type { operations } from '@continua/contracts/generated/typescript/api';
-
 import { DEFAULT_PAGE_SIZE, normalizeUiPageSize } from './pagination';
 import { UUID_PATTERN } from './projectSearchParams';
 
@@ -19,59 +17,6 @@ export const TRACE_TIME_RANGES = [
 
 export type TraceTimeRange = (typeof TRACE_TIME_RANGES)[number]['value'];
 
-type ListTracesQuery = NonNullable<
-  operations['listTraces']['parameters']['query']
->;
-
-export type EngineRunStatusFilter = NonNullable<
-  ListTracesQuery['engine_run_status']
->;
-export type EngineProjectionStateFilter = NonNullable<
-  ListTracesQuery['engine_projection_state']
->;
-
-function objectKeys<T extends object>(value: T): Array<Extract<keyof T, string>> {
-  return Object.keys(value) as Array<Extract<keyof T, string>>;
-}
-
-// OpenAPI generation emits type unions, not runtime enum arrays. These maps are
-// the runtime option source, while `satisfies` keeps them exhaustive.
-const ENGINE_RUN_STATUS_LABELS = {
-  queued: 'Queued',
-  running: 'Running',
-  waiting: 'Waiting',
-  suspended: 'Suspended',
-  quarantined: 'Quarantined',
-  completed: 'Completed',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-  terminated: 'Terminated',
-  continued_as_new: 'Continued as new',
-} satisfies Record<EngineRunStatusFilter, string>;
-
-export const ENGINE_RUN_STATUS_FILTER_VALUES = objectKeys(ENGINE_RUN_STATUS_LABELS);
-
-const ENGINE_PROJECTION_STATE_LABELS = {
-  up_to_date: 'Up to date',
-  catching_up: 'Catching up',
-  summary_only: 'Summary only',
-  journal_expired: 'Journal expired',
-} satisfies Record<EngineProjectionStateFilter, string>;
-
-export const ENGINE_PROJECTION_STATE_FILTER_VALUES = objectKeys(
-  ENGINE_PROJECTION_STATE_LABELS
-);
-
-export function formatEngineRunStatusLabel(value: EngineRunStatusFilter): string {
-  return ENGINE_RUN_STATUS_LABELS[value];
-}
-
-export function formatEngineProjectionStateLabel(
-  value: EngineProjectionStateFilter
-): string {
-  return ENGINE_PROJECTION_STATE_LABELS[value];
-}
-
 export interface FetchTracesParams {
   project_id?: string;
   limit?: number;
@@ -85,15 +30,6 @@ export interface FetchTracesParams {
   start_time_to?: string;
   user_id?: string;
   engine_run_id?: string;
-  engine_instance_key?: string;
-  engine_definition_name?: string;
-  engine_definition_version?: string;
-  engine_run_status?: EngineRunStatusFilter;
-  engine_parent_run_id?: string;
-  engine_root_run_id?: string;
-  engine_child_key?: string;
-  engine_child_depth?: number;
-  engine_projection_state?: EngineProjectionStateFilter;
   engine_only?: boolean;
   has_errors?: boolean;
   min_duration_ms?: number;
@@ -114,15 +50,6 @@ export interface TracesFilterState {
   start_time_to?: string;
   user_id?: string;
   engine_run_id?: string;
-  engine_instance_key?: string;
-  engine_definition_name?: string;
-  engine_definition_version?: string;
-  engine_run_status?: EngineRunStatusFilter;
-  engine_parent_run_id?: string;
-  engine_root_run_id?: string;
-  engine_child_key?: string;
-  engine_child_depth?: number;
-  engine_projection_state?: EngineProjectionStateFilter;
   engine_only?: boolean;
   has_errors?: boolean;
   min_duration_ms?: number;
@@ -147,12 +74,6 @@ type NormalizableTracesParams = {
 };
 
 const VALID_STATUSES = new Set<TraceStatusFilter>(['running', 'completed', 'failed']);
-const VALID_ENGINE_RUN_STATUSES = new Set<EngineRunStatusFilter>(
-  ENGINE_RUN_STATUS_FILTER_VALUES
-);
-const VALID_ENGINE_PROJECTION_STATES = new Set<EngineProjectionStateFilter>(
-  ENGINE_PROJECTION_STATE_FILTER_VALUES
-);
 const DATE_INPUT_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATE_TIME_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -170,15 +91,6 @@ const CANONICAL_PARAM_ORDER: Array<keyof FetchTracesParams> = [
   'start_time_to',
   'user_id',
   'engine_run_id',
-  'engine_instance_key',
-  'engine_definition_name',
-  'engine_definition_version',
-  'engine_run_status',
-  'engine_parent_run_id',
-  'engine_root_run_id',
-  'engine_child_key',
-  'engine_child_depth',
-  'engine_projection_state',
   'engine_only',
   'has_errors',
   'min_duration_ms',
@@ -198,34 +110,6 @@ function normalizeStatus(value: string | null | undefined): TraceStatusFilter | 
   const normalized = candidate === 'error' ? 'failed' : candidate;
   return VALID_STATUSES.has(normalized as TraceStatusFilter)
     ? (normalized as TraceStatusFilter)
-    : undefined;
-}
-
-function normalizeEngineRunStatus(
-  value: string | null | undefined
-): EngineRunStatusFilter | undefined {
-  const candidate = value?.trim().toLowerCase();
-  if (!candidate) {
-    return undefined;
-  }
-
-  return VALID_ENGINE_RUN_STATUSES.has(candidate as EngineRunStatusFilter)
-    ? (candidate as EngineRunStatusFilter)
-    : undefined;
-}
-
-function normalizeEngineProjectionState(
-  value: string | null | undefined
-): EngineProjectionStateFilter | undefined {
-  const candidate = value?.trim().toLowerCase();
-  if (!candidate) {
-    return undefined;
-  }
-
-  return VALID_ENGINE_PROJECTION_STATES.has(
-    candidate as EngineProjectionStateFilter
-  )
-    ? (candidate as EngineProjectionStateFilter)
     : undefined;
 }
 
@@ -316,19 +200,6 @@ function normalizeTracesParams(
     start_time_to: normalizeISODateTime(params.start_time_to),
     user_id: normalizeOptionalText(params.user_id),
     engine_run_id: normalizeUUID(params.engine_run_id),
-    engine_instance_key: normalizeOptionalText(params.engine_instance_key),
-    engine_definition_name: normalizeOptionalText(params.engine_definition_name),
-    engine_definition_version: normalizeOptionalText(
-      params.engine_definition_version
-    ),
-    engine_run_status: normalizeEngineRunStatus(params.engine_run_status),
-    engine_parent_run_id: normalizeUUID(params.engine_parent_run_id),
-    engine_root_run_id: normalizeUUID(params.engine_root_run_id),
-    engine_child_key: normalizeOptionalText(params.engine_child_key),
-    engine_child_depth: normalizeNonNegativeInteger(params.engine_child_depth),
-    engine_projection_state: normalizeEngineProjectionState(
-      params.engine_projection_state
-    ),
     engine_only: normalizeBooleanTrue(params.engine_only),
     has_errors: normalizeBooleanTrue(params.has_errors),
     min_duration_ms: normalizePositiveInteger(params.min_duration_ms),
@@ -381,33 +252,6 @@ function toQueryEntries(
   }
   if (params.engine_run_id) {
     entries.push(['engine_run_id', params.engine_run_id]);
-  }
-  if (params.engine_instance_key) {
-    entries.push(['engine_instance_key', params.engine_instance_key]);
-  }
-  if (params.engine_definition_name) {
-    entries.push(['engine_definition_name', params.engine_definition_name]);
-  }
-  if (params.engine_definition_version) {
-    entries.push(['engine_definition_version', params.engine_definition_version]);
-  }
-  if (params.engine_run_status) {
-    entries.push(['engine_run_status', params.engine_run_status]);
-  }
-  if (params.engine_parent_run_id) {
-    entries.push(['engine_parent_run_id', params.engine_parent_run_id]);
-  }
-  if (params.engine_root_run_id) {
-    entries.push(['engine_root_run_id', params.engine_root_run_id]);
-  }
-  if (params.engine_child_key) {
-    entries.push(['engine_child_key', params.engine_child_key]);
-  }
-  if (params.engine_child_depth !== undefined) {
-    entries.push(['engine_child_depth', String(params.engine_child_depth)]);
-  }
-  if (params.engine_projection_state) {
-    entries.push(['engine_projection_state', params.engine_projection_state]);
   }
   if (params.engine_only !== undefined) {
     entries.push(['engine_only', params.engine_only ? 'true' : 'false']);
@@ -465,19 +309,6 @@ export function parseTracesParams(searchParams: URLSearchParams): TracesFilterSt
     start_time_to: searchParams.get('start_time_to') ?? undefined,
     user_id: searchParams.get('user_id') ?? undefined,
     engine_run_id: searchParams.get('engine_run_id') ?? undefined,
-    engine_instance_key: searchParams.get('engine_instance_key') ?? undefined,
-    engine_definition_name:
-      searchParams.get('engine_definition_name') ?? undefined,
-    engine_definition_version:
-      searchParams.get('engine_definition_version') ?? undefined,
-    engine_run_status: searchParams.get('engine_run_status') ?? undefined,
-    engine_parent_run_id:
-      searchParams.get('engine_parent_run_id') ?? undefined,
-    engine_root_run_id: searchParams.get('engine_root_run_id') ?? undefined,
-    engine_child_key: searchParams.get('engine_child_key') ?? undefined,
-    engine_child_depth: searchParams.get('engine_child_depth') ?? undefined,
-    engine_projection_state:
-      searchParams.get('engine_projection_state') ?? undefined,
     engine_only: searchParams.get('engine_only') ?? undefined,
     has_errors: searchParams.get('has_errors') ?? undefined,
     min_duration_ms: searchParams.get('min_duration_ms') ?? undefined,
@@ -497,15 +328,6 @@ export function parseTracesParams(searchParams: URLSearchParams): TracesFilterSt
     start_time_to: range ? undefined : normalized.start_time_to,
     user_id: normalized.user_id,
     engine_run_id: normalized.engine_run_id,
-    engine_instance_key: normalized.engine_instance_key,
-    engine_definition_name: normalized.engine_definition_name,
-    engine_definition_version: normalized.engine_definition_version,
-    engine_run_status: normalized.engine_run_status,
-    engine_parent_run_id: normalized.engine_parent_run_id,
-    engine_root_run_id: normalized.engine_root_run_id,
-    engine_child_key: normalized.engine_child_key,
-    engine_child_depth: normalized.engine_child_depth,
-    engine_projection_state: normalized.engine_projection_state,
     engine_only: normalized.engine_only,
     has_errors: normalized.has_errors,
     min_duration_ms: normalized.min_duration_ms,
@@ -631,71 +453,6 @@ export function deriveActiveChips(state: TracesFilterState): Chip[] {
       value: normalized.engine_run_id,
     });
   }
-  if (normalized.engine_instance_key) {
-    chips.push({
-      key: 'engine_instance_key',
-      label: 'Engine instance',
-      value: normalized.engine_instance_key,
-    });
-  }
-  if (normalized.engine_definition_name) {
-    chips.push({
-      key: 'engine_definition_name',
-      label: 'Engine definition',
-      value: normalized.engine_definition_name,
-    });
-  }
-  if (normalized.engine_definition_version) {
-    chips.push({
-      key: 'engine_definition_version',
-      label: 'Engine version',
-      value: normalized.engine_definition_version,
-    });
-  }
-  if (normalized.engine_run_status) {
-    chips.push({
-      key: 'engine_run_status',
-      label: 'Engine status',
-      value: formatEngineRunStatusLabel(normalized.engine_run_status),
-    });
-  }
-  if (normalized.engine_parent_run_id) {
-    chips.push({
-      key: 'engine_parent_run_id',
-      label: 'Parent run',
-      value: normalized.engine_parent_run_id,
-    });
-  }
-  if (normalized.engine_root_run_id) {
-    chips.push({
-      key: 'engine_root_run_id',
-      label: 'Root run',
-      value: normalized.engine_root_run_id,
-    });
-  }
-  if (normalized.engine_child_key) {
-    chips.push({
-      key: 'engine_child_key',
-      label: 'Child key',
-      value: normalized.engine_child_key,
-    });
-  }
-  if (normalized.engine_child_depth !== undefined) {
-    chips.push({
-      key: 'engine_child_depth',
-      label: 'Child depth',
-      value: String(normalized.engine_child_depth),
-    });
-  }
-  if (normalized.engine_projection_state) {
-    chips.push({
-      key: 'engine_projection_state',
-      label: 'Projection state',
-      value: formatEngineProjectionStateLabel(
-        normalized.engine_projection_state
-      ),
-    });
-  }
   if (normalized.engine_only) {
     chips.push({
       key: 'engine_only',
@@ -741,30 +498,6 @@ export function clearChip(
       return resetOffset({ ...normalized, user_id: undefined });
     case 'engine_run_id':
       return resetOffset({ ...normalized, engine_run_id: undefined });
-    case 'engine_instance_key':
-      return resetOffset({ ...normalized, engine_instance_key: undefined });
-    case 'engine_definition_name':
-      return resetOffset({ ...normalized, engine_definition_name: undefined });
-    case 'engine_definition_version':
-      return resetOffset({
-        ...normalized,
-        engine_definition_version: undefined,
-      });
-    case 'engine_run_status':
-      return resetOffset({ ...normalized, engine_run_status: undefined });
-    case 'engine_parent_run_id':
-      return resetOffset({ ...normalized, engine_parent_run_id: undefined });
-    case 'engine_root_run_id':
-      return resetOffset({ ...normalized, engine_root_run_id: undefined });
-    case 'engine_child_key':
-      return resetOffset({ ...normalized, engine_child_key: undefined });
-    case 'engine_child_depth':
-      return resetOffset({ ...normalized, engine_child_depth: undefined });
-    case 'engine_projection_state':
-      return resetOffset({
-        ...normalized,
-        engine_projection_state: undefined,
-      });
     case 'engine_only':
       return resetOffset({ ...normalized, engine_only: undefined });
     case 'has_errors':

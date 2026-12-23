@@ -247,6 +247,31 @@ func TestEngineSpansMigration(t *testing.T) {
 	assert.Equal(t, [][4]any{{"trace", nil, nil, "t"}, {"span", "later", nil, "s-1"}}, ftsRows(t, db))
 }
 
+// The columns of the old engine go (#611), and the trace of a run keeps its payloads and
+// the run that it belongs to.
+func TestDropOldEngineColumnsMigration(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openFileBefore(t, "0015_drop_old_engine_columns.sql")
+	q := platformsqlite.New(db)
+	projectID, trace := newTrace(t, q)
+	runID := newID()
+	input := `{"text":"` + strings.Repeat("x", 100_000) + `"}`
+	_, err := db.ExecContext(ctx, "UPDATE traces SET engine_run_id = ?, input = ? WHERE id = ?", runID, input, trace.ID)
+	require.NoError(t, err)
+
+	require.NoError(t, sqlite.Migrate(ctx, db, "platform", schema.Platform))
+	row, err := q.GetTrace(ctx, platformsqlite.GetTraceParams{ID: trace.ID, ProjectID: projectID})
+	require.NoError(t, err)
+	want := trace
+	want.EngineRunID, want.Input = &runID, &input
+	assert.Equal(t, want, row.Trace)
+	var left int
+	require.NoError(t, db.QueryRowContext(ctx,
+		"SELECT count(*) FROM pragma_table_info('traces') WHERE name LIKE 'engine_%' AND name <> 'engine_run_id'").Scan(&left))
+	assert.Zero(t, left)
+}
+
 // A thread that a file had before its sources were known (#702) goes with the trace that it
 // is about.
 func TestAIThreadSourcesMigration(t *testing.T) {
