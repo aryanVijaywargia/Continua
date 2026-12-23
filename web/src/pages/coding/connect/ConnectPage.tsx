@@ -26,7 +26,7 @@ import { AGENTS, commandFor, type ConnectAgent } from './agents';
 export function ConnectPage() {
   useDocumentTitle('Connect an agent');
   const [agent, setAgent] = useState<ConnectAgent>('claude_code');
-  const { ask, name, prompts } = AGENTS[agent];
+  const { ask, file, name, prompts } = AGENTS[agent];
   const command = commandFor(agent, window.location);
   return (
     <div className={`${PAGE} ${STACK}`}>
@@ -76,7 +76,7 @@ export function ConnectPage() {
           </div>
         </Card>
 
-        <Example name={name} ask={ask} />
+        <Example name={name} ask={ask} file={file} />
       </div>
       <div className={COLUMNS}>
         <Group title="Then ask your agent" note={`Start ${name} again in the folder of a project.`}>
@@ -155,7 +155,7 @@ const FOUND = [
 ];
 
 /** What a check-up looks like in the terminal. */
-function Example({ ask, name }: { ask: string; name: string }) {
+function Example({ ask, file, name }: { ask: string; file: string; name: string }) {
   return (
     <Card labelledBy="example" className="flex flex-col !px-5 !pb-5 !pt-4">
       <CardHead id="example" title="What you get" note={`an example in ${name}`} />
@@ -176,7 +176,7 @@ function Example({ ask, name }: { ask: string; name: string }) {
           ))}
         </ol>
         <p className="m-0 mt-2.5 text-fg-2">
-          Shall I add one line to CLAUDE.md for the first one, so a failed test always shows?
+          Shall I add one line to {file} for the first one, so a failed test always shows?
         </p>
       </div>
     </Card>

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, type MouseEvent } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type MouseEvent } from 'react';
 import { ArrowDown } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { CodingSession, CodingSessionSort } from '../../../api/coding';
@@ -30,7 +30,11 @@ import {
 const KEYS: Record<string, number> = { j: 1, k: -1 };
 /** On a phone the row keeps the request, the outcome, the project and the length. */
 const WIDE = 'hidden md:table-cell';
-const WIDEST = 'hidden min-[1280px]:table-cell';
+/** The model and the cost need more room when a session stands beside the list. */
+const WIDEST = {
+  alone: 'hidden min-[1280px]:table-cell',
+  beside: 'hidden min-[1800px]:table-cell',
+};
 
 const dayOf = (session: CodingSession) => {
   const day = whenText(session.last_activity_at).split(',')[0];
@@ -65,9 +69,18 @@ export function SessionList({
   };
   // A line that spans columns that are not there would take their room.
   const isMiddle = useMediaQuery('(min-width: 768px)');
-  const isWide = useMediaQuery('(min-width: 1280px)');
+  const isWide = useMediaQuery(onPick ? '(min-width: 1800px)' : '(min-width: 1280px)');
+  const widest = onPick ? WIDEST.beside : WIDEST.alone;
   const columns = isWide ? 6 : isMiddle ? 4 : 1;
   const isByDay = !sort || sort === 'last_activity';
+
+  const days = useMemo(() => sessions.map(dayOf), [sessions]);
+  const colorOf = useModelColor();
+  const lookOf = useProjectLook();
+  // The same function each time, so that a pick draws only the two rows that change.
+  const latestPick = useRef(onPick);
+  latestPick.current = onPick;
+  const pick = useCallback((id: string) => latestPick.current?.(id), []);
 
   useEffect(() => {
     const move = (event: KeyboardEvent) => {
@@ -80,11 +93,13 @@ export function SessionList({
       event.preventDefault();
       const focused = rows.findIndex((row) => row.contains(document.activeElement));
       const at = focused === -1 ? rows.findIndex((row) => row.dataset.picked === 'true') : focused;
-      rows[Math.min(rows.length - 1, Math.max(0, at + step))].focus();
+      const next = rows[Math.min(rows.length - 1, Math.max(0, at + step))];
+      next.focus();
+      if (next.dataset.sessionRow) pick(next.dataset.sessionRow);
     };
     window.addEventListener('keydown', move);
     return () => window.removeEventListener('keydown', move);
-  }, []);
+  }, [pick]);
 
   return (
     <table aria-label="Sessions" className="w-full table-fixed border-separate border-spacing-0">
@@ -93,10 +108,13 @@ export function SessionList({
           <th scope="col" className={`${TH} !pl-2`}>
             You asked
           </th>
-          <th scope="col" className={`${TH} ${WIDE} w-[25%]`}>
+          <th
+            scope="col"
+            className={`${TH} ${WIDE} ${onPick ? 'w-[30%] min-[1800px]:w-[25%]' : 'w-[25%]'}`}
+          >
             What went wrong
           </th>
-          <th scope="col" className={`${TH} ${WIDEST} w-[136px]`}>
+          <th scope="col" className={`${TH} ${widest} w-[136px]`}>
             Model
           </th>
           <SortHead
@@ -111,7 +129,7 @@ export function SessionList({
             onSort={onSort}
             sort="estimated_cost"
             sorted={sort}
-            className={`${WIDEST} w-[96px]`}
+            className={`${widest} w-[96px]`}
           >
             Cost
           </SortHead>
@@ -122,8 +140,8 @@ export function SessionList({
       </thead>
       <tbody ref={body}>
         {sessions.map((session, index) => {
-          const day = dayOf(session);
-          const isNewDay = isByDay && (index === 0 || dayOf(sessions[index - 1]) !== day);
+          const day = days[index];
+          const isNewDay = isByDay && days[index - 1] !== day;
           return (
             <Fragment key={session.id}>
               {isNewDay ? (
@@ -138,9 +156,12 @@ export function SessionList({
                 </tr>
               ) : null}
               <SessionRow
-                most={most}
+                colorOf={colorOf}
+                costShare={(session.estimated_cost?.usd ?? 0) / most.usd}
+                lookOf={lookOf}
                 ms={msOf(session)}
-                onPick={onPick}
+                msShare={msOf(session) / most.ms}
+                onPick={onPick ? pick : undefined}
                 picked={session.id === picked}
                 q={q}
                 session={session}
@@ -191,17 +212,23 @@ function SortHead({
 
 const CELL = `${TD} !h-[50px]`;
 
-function SessionRow({
-  most,
+const SessionRow = memo(function SessionRow({
+  colorOf,
+  costShare,
+  lookOf,
   ms,
+  msShare,
   onPick,
   picked,
   q,
   session,
   showsDay,
 }: {
-  most: { ms: number; usd: number };
+  colorOf: (model: string) => string;
+  costShare: number;
+  lookOf: ReturnType<typeof useProjectLook>;
   ms: number;
+  msShare: number;
   onPick?: (id: string) => void;
   picked: boolean;
   q: string;
@@ -209,7 +236,7 @@ function SessionRow({
   showsDay: boolean;
 }) {
   const navigate = useNavigate();
-  const lookOf = useProjectLook();
+  const widest = onPick ? WIDEST.beside : WIDEST.alone;
   const { estimated_cost, found, id, models, repository, request_count } = session;
   const path = found && q ? matchPath(id, found.best, q) : sessionPath(id);
   const open = () => navigate(path);
@@ -223,12 +250,11 @@ function SessionRow({
   const cost = costText(estimated_cost);
   return (
     <tr
-      data-session-row
+      data-session-row={id}
       data-picked={picked}
       tabIndex={-1}
       onClick={onRow}
       onDoubleClick={open}
-      onFocus={() => onPick?.(id)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target === event.currentTarget) open();
       }}
@@ -243,8 +269,11 @@ function SessionRow({
             <Link
               to={path}
               title={session.title}
+              aria-current={picked ? 'true' : undefined}
               onClick={(event) => {
-                if (!onPick || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                // Enter opens the session. Only a click of the mouse shows it beside the list.
+                const isKey = event.detail === 0;
+                if (!onPick || isKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
                 event.preventDefault();
                 onPick(id);
               }}
@@ -288,17 +317,17 @@ function SessionRow({
           <span className="text-fg-3">Nothing seen</span>
         )}
       </td>
-      <td className={`${CELL} ${WIDEST} text-fg-2`}>
-        <Models models={models} agent={AGENT_NAMES[session.agent]} />
+      <td className={`${CELL} ${widest} text-fg-2`}>
+        <Models colorOf={colorOf} models={models} agent={AGENT_NAMES[session.agent]} />
       </td>
       <td className={`${CELL} ${NUMBER} ${WIDE} text-fg-2`}>
-        <Amount share={ms / most.ms}>{longDuration(ms)}</Amount>
+        <Amount share={msShare}>{longDuration(ms)}</Amount>
       </td>
-      <td className={`${CELL} ${NUMBER} ${WIDEST} ${cost === NO_COST ? 'text-fg-3' : 'text-fg-2'}`}>
+      <td className={`${CELL} ${NUMBER} ${widest} ${cost === NO_COST ? 'text-fg-3' : 'text-fg-2'}`}>
         {cost === NO_COST ? (
           <span title="Continua knows no list price for this model">no price</span>
         ) : (
-          <Amount share={(estimated_cost?.usd ?? 0) / most.usd}>{cost}</Amount>
+          <Amount share={costShare}>{cost}</Amount>
         )}
       </td>
       <td className={`${CELL} ${NUMBER} ${WIDE} rounded-r-[6px] !pr-2 text-fg-3`}>
@@ -314,7 +343,7 @@ function SessionRow({
       </td>
     </tr>
   );
-}
+});
 
 /** A number with a thin bar for its part of the largest one in the list. */
 function Amount({ children, share }: { children: string; share: number }) {
@@ -331,8 +360,15 @@ function Amount({ children, share }: { children: string; share: number }) {
   );
 }
 
-export function Models({ agent, models }: { agent: string; models: readonly string[] }) {
-  const colorOf = useModelColor();
+function Models({
+  agent,
+  colorOf,
+  models,
+}: {
+  agent: string;
+  colorOf: (model: string) => string;
+  models: readonly string[];
+}) {
   const names = models.map(modelName);
   return (
     <span
@@ -342,7 +378,12 @@ export function Models({ agent, models }: { agent: string; models: readonly stri
       <span className="sr-only">{agent}, </span>
       {models[0] ? <Dot color={colorOf(models[0])} /> : null}
       <span className="truncate">{names[0] ?? 'not recorded'}</span>
-      {names.length > 1 ? <span className="text-fg-3">+{names.length - 1}</span> : null}
+      {names.length > 1 ? (
+        <span className="text-fg-3">
+          <span aria-hidden="true">+{names.length - 1}</span>
+          <span className="sr-only">and {names.length - 1} more</span>
+        </span>
+      ) : null}
     </span>
   );
 }

@@ -29,6 +29,7 @@ import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
 import { useCodingDraft, useCodingExtensions } from '../queries';
 import { useAllTime } from '../view';
+import { useScrollToPicked } from '../scrollToPicked';
 import { Stats } from '../sessions/SessionPeek';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { draftPath, findingPath, findingTitle, plural, shortAge, skillPath } from '../words';
@@ -49,7 +50,9 @@ export function EvalsPage() {
     ({ drafts, drafts_off }) => !drafts_off && drafts.includes('eval')
   );
   const open = ready.find(({ id }) => id === picked) ?? ready[0];
-  const toTest = useCodingExtensions(useAllTime()).data?.extensions.filter(
+  const card = useScrollToPicked<HTMLDivElement>(picked, !isWide);
+  const used = useCodingExtensions(useAllTime());
+  const toTest = used.data?.extensions.filter(
     ({ kind, used_sessions }) => kind === 'skill' && used_sessions >= OFTEN
   );
 
@@ -79,7 +82,7 @@ export function EvalsPage() {
             />
             <NumberCard
               name="Skills worth a test"
-              value={toTest ? `${toTest.length}` : '…'}
+              value={toTest ? `${toTest.length}` : '–'}
               note="used often, and nobody knows if they help"
             />
             <NumberCard name="Skills tested" value="0" note="Continua cannot run tests yet">
@@ -99,8 +102,20 @@ export function EvalsPage() {
                   <Ready findings={ready} open={open?.id} onPick={setPicked} />
                 )}
               </Card>
-              {!isWide && open ? <EvalPeek key={open.id} finding={open} /> : null}
-              <SkillsToTest skills={toTest?.slice(0, SHOWN) ?? []} />
+              {!isWide && open ? (
+                <div ref={card} className="scroll-mt-[calc(var(--top)+12px)]">
+                  <EvalPeek key={open.id} finding={open} />
+                </div>
+              ) : null}
+              {used.isError && !toTest ? (
+                <LoadError
+                  title="Could not load the skills."
+                  error={used.error}
+                  onRetry={() => void used.refetch()}
+                />
+              ) : (
+                <SkillsToTest skills={toTest?.slice(0, SHOWN) ?? []} />
+              )}
               <Steps />
             </div>
             {isWide && open ? (

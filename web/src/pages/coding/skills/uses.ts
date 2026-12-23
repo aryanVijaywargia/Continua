@@ -1,10 +1,11 @@
 /** When skills were used, in the columns of a chart. */
 
 import type { CodingExtension } from '../../../api/coding';
+import type { RankedPart } from '../charts/RankedBars';
 import type { ChartSlot } from '../charts/StackedChart';
 import { timeText } from '../sessionsSearch';
 import type { Period } from '../view';
-import { dayText } from '../words';
+import { AGENT_NAMES, dayText, modelName } from '../words';
 
 const MOST_DAYS = 31;
 
@@ -58,6 +59,19 @@ export function slotsOf(
   });
   return { step, starts, end, slots };
 }
+
+/** The bars of the models that used it. Without a model, the agent tells them apart. */
+export const barsOfUsers = (
+  users: CodingExtension['used_by'],
+  colorOf: (model: string) => string
+): RankedPart[] =>
+  users.map(({ agent, model, uses }) => ({
+    id: `${agent} ${model}`,
+    name: modelName(model),
+    hint: AGENT_NAMES[agent],
+    color: model ? colorOf(model) : undefined,
+    value: uses,
+  }));
 
 /** Only the counts of a server that knows the times make a chart. */
 export const hasTimes = (extensions: readonly CodingExtension[]) =>

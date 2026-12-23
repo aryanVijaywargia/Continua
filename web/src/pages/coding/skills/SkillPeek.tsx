@@ -5,9 +5,9 @@ import { useModelColor } from '../home/useHomeChart';
 import { Card, Dot, Label, PlannedAction, SECOND_ACTION } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
 import { periodTitle, useCodingView } from '../view';
-import { modelName, PATHS, shortAge } from '../words';
+import { PATHS, shortAge } from '../words';
 import { Spark } from './UseList';
-import { hasTimes, usesIn, type UseSlots } from './uses';
+import { barsOfUsers, hasTimes, usesIn, type UseSlots } from './uses';
 import { verdictOf } from './verdict';
 
 /** All that Continua knows about one skill, beside the list. */
@@ -51,7 +51,7 @@ export function SkillPeek({
             'In sessions',
             `${skill.used_sessions} of ${Math.max(skill.listed_sessions, skill.used_sessions)}`,
           ],
-          ['Last use', lastUse ? shortAge(lastUse, new Date()) : 'never'],
+          ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
 
@@ -72,12 +72,7 @@ export function SkillPeek({
           <section aria-label="Opened by" className="mt-4">
             <Label as="h3">Opened by</Label>
             <RankedBars
-              parts={skill.used_by.map(({ agent, model, uses }) => ({
-                id: `${agent} ${model}`,
-                name: modelName(model),
-                color: model ? modelColor(model) : undefined,
-                value: uses,
-              }))}
+              parts={barsOfUsers(skill.used_by, modelColor)}
               total={skill.uses}
               write={(uses) => uses.toLocaleString('en-US')}
             />

@@ -1374,6 +1374,37 @@ describe('the session list', () => {
     expect(screen.queryByRole('region', { name: `The session ${link.textContent}` })).toBeNull();
   });
 
+  it('opens a session with Enter, also where a click only shows it', async () => {
+    const { router } = open(PATHS.sessions);
+    const list = await screen.findByRole('table', { name: 'Sessions' });
+    const [first, second] = within(list).getAllByRole('link');
+    expect(first).toHaveAttribute('aria-current', 'true');
+    second.focus();
+    // The focus alone changes nothing beside the list.
+    expect(first).toHaveAttribute('aria-current', 'true');
+    // As the browser does for the key.
+    fireEvent.click(second, { detail: 0 });
+    await waitFor(() => expect(router.state.location.pathname).not.toBe(PATHS.sessions));
+  });
+
+  it('keeps the session beside the list when a newer one comes in', async () => {
+    const api = createSampleApi();
+    const { sessions } = await api.listSessions({ limit: 5 });
+    let shown = sessions.slice(1);
+    vi.spyOn(api, 'listSessions').mockImplementation(async () => ({
+      sessions: shown,
+      total: shown.length,
+      facets: { agents: [], facts: [], models: [], repositories: [] } as never,
+    }));
+    const { client } = open(PATHS.sessions, api);
+    const name = { name: `The session ${sessions[1].title}` };
+    expect(await screen.findByRole('region', name)).toBeInTheDocument();
+    shown = sessions;
+    await act(() => client.refetchQueries({ queryKey: ['coding'] }));
+    expect(await screen.findByRole('link', { name: sessions[0].title })).toBeInTheDocument();
+    expect(screen.getByRole('region', name)).toBeInTheDocument();
+  });
+
   it('opens a session with one click where there is no room beside the list', async () => {
     setMatchMediaMatches(false);
     const { router, user } = open(PATHS.sessions);
@@ -1420,7 +1451,7 @@ describe('the models in a row', () => {
     });
     open(PATHS.sessions, api);
     const more = await screen.findByText('+3');
-    expect(more.closest('td')).toHaveTextContent(/Opus 5\.6.*\+3$/i);
+    expect(more.closest('td')).toHaveTextContent(/Opus 5\.6.*and 3 more$/i);
     expect(more.closest('[title]')).toHaveAttribute('title', expect.stringMatching(/Fable 5\.2/i));
   });
 });
@@ -1813,6 +1844,19 @@ describe('the suggestions', () => {
     expect(left[0]).toHaveAttribute('aria-current', 'true');
     await user.click(kinds.getByRole('button', { name: /^All/ }));
     expect(await toDecide()).toHaveLength(8);
+  });
+
+  it('shows all again after the last one of a kind is decided', async () => {
+    const { user } = open(PATHS.suggestions);
+    await toDecide();
+    const kinds = within(screen.getByRole('group', { name: 'What to show' }));
+    await user.click(kinds.getByRole('button', { name: 'Cost 1' }));
+    expect(await toDecide()).toHaveLength(1);
+    await user.click(
+      within(screen.getByRole('article')).getByRole('button', { name: 'I applied this' })
+    );
+    await waitFor(async () => expect(await toDecide()).toHaveLength(7));
+    expect(kinds.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('opens one at a time beside the list', async () => {
@@ -2314,6 +2358,30 @@ describe('the other pages', () => {
     await act(() => router.navigate(PATHS.tools));
     expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
     expect(screen.queryByText(/over time/)).not.toBeInTheDocument();
+  });
+
+  it('tells a skill that nobody ever opened from one that was opened before', async () => {
+    keepView({ period: '7d' });
+    const api = createSampleApi();
+    const listExtensions = api.listExtensions.bind(api);
+    const before = new Date(Date.now() - 9 * 86_400_000).toISOString();
+    api.listExtensions = async (query) => {
+      const list = await listExtensions(query);
+      return {
+        ...list,
+        extensions: list.extensions.map((each) =>
+          each.name === 'pdf-forms' && !query.from
+            ? { ...each, uses: 4, used_sessions: 2, last_used_at: before }
+            : each
+        ),
+      };
+    };
+    const { user } = open(PATHS.skills, api);
+    await user.click(
+      await screen.findByRole('button', { name: /nobody opened in the last 7 days/ })
+    );
+    const others = within(screen.getByRole('region', { name: 'Not opened' }));
+    expect(others.getByRole('link', { name: /pdf-forms/ })).toHaveTextContent('9d ago');
   });
 
   it('shows a skill that only older sessions name, with the numbers of all time', async () => {

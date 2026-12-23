@@ -252,6 +252,9 @@ function Numbers({ done, items }: { done: number; items: readonly CodingSetupIte
   );
 }
 
+/** With more names than this, the card is higher than the window. */
+const NAMES = 8;
+
 /** What the one click does, beside the list. */
 function Summary({
   busy,
@@ -276,13 +279,18 @@ function Summary({
       <p className="m-0 text-[28px] font-semibold leading-9 tracking-[-0.025em]">
         {items.length} <span className="text-lg text-fg-3">of {total}</span>
       </p>
+      <div className="mt-3">
+        <Action main busy={busy} disabled={items.length === 0} onClick={onGo}>
+          {items.length > 0 ? `Switch off ${items.length}` : 'Switch off'}
+        </Action>
+      </div>
       {kinds.map(({ group, kind }) => (
         <section key={kind} aria-label={KINDS[kind]} className="mt-3">
           <Label as="h3">
             {plural(group.length, KINDS[kind] === 'MCP server' ? 'MCP server' : kind)}
           </Label>
           <ul className="m-0 mt-1 flex list-none flex-wrap gap-1.5 p-0">
-            {group.map((item) => (
+            {group.slice(0, NAMES).map((item) => (
               <li
                 key={item.id}
                 className="max-w-full truncate rounded-[5px] bg-sel px-2 font-mono text-[11px] leading-[22px]"
@@ -290,14 +298,12 @@ function Summary({
                 {nameOf(item)}
               </li>
             ))}
+            {group.length > NAMES ? (
+              <li className="text-xs leading-[22px] text-fg-3">and {group.length - NAMES} more</li>
+            ) : null}
           </ul>
         </section>
       ))}
-      <div className="mt-4">
-        <Action main busy={busy} disabled={items.length === 0} onClick={onGo}>
-          {items.length > 0 ? `Switch off ${items.length}` : 'Switch off'}
-        </Action>
-      </div>
       <ul className="m-0 mt-4 list-none space-y-2 border-t border-line p-0 pt-3.5 text-xs leading-[1.5] text-fg-2">
         {[
           'Continua changes a setting of your agent, or takes a rule out of its file.',

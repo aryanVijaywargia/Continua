@@ -46,6 +46,8 @@ export function CodingSessionsPage() {
   const pages = sessionsQuery.data?.pages ?? [];
   const sessions = pages.flatMap((page) => page.sessions);
   const { facets, total } = pages.at(-1) ?? {};
+  // Until the answer comes, the number is that of the filter before.
+  const known = sessionsQuery.isPlaceholderData ? undefined : total;
   const facts = facets?.facts ?? [];
   // The chosen one stays in the list, also when no session has it now.
   const shownFacts =
@@ -70,7 +72,13 @@ export function CodingSessionsPage() {
   const isAllShown = !own.fact && !own.problem;
   const isWide = useMediaQuery(TWO_COLUMNS);
   const shown = search.get('show');
-  const picked = isWide ? (sessions.find(({ id }) => id === shown) ?? sessions[0]) : undefined;
+  // A session that comes in later does not take the place of the one that the person reads.
+  const filters = JSON.stringify(query);
+  const first = useRef<{ filters: string; id?: string }>({ filters });
+  const kept = first.current.filters === filters ? first.current.id : undefined;
+  const byId = (wanted?: string | null) => sessions.find(({ id }) => id === wanted);
+  const picked = isWide ? (byId(shown) ?? byId(kept) ?? sessions[0]) : undefined;
+  if (!sessionsQuery.isPlaceholderData) first.current = { filters, id: picked?.id };
 
   const shownPeriod = useRef(period);
   useEffect(() => {
@@ -104,14 +112,14 @@ export function CodingSessionsPage() {
       <DayStrip from={own.from} to={own.to} onPick={(from, to) => change({ from, to })} />
       <div role="group" aria-label="Show" className="flex flex-wrap items-center gap-1.5">
         <Pill
-          count={isAllShown ? total : undefined}
+          count={isAllShown ? known : undefined}
           isOn={isAllShown}
           onClick={() => change({ problem: undefined, fact: undefined })}
         >
           All
         </Pill>
         <Pill
-          count={own.problem ? total : undefined}
+          count={own.problem ? known : undefined}
           isOn={Boolean(own.problem)}
           onClick={() => change({ problem: own.problem ? undefined : '1', fact: undefined })}
         >

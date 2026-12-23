@@ -8,7 +8,8 @@ import { hasTimes, usesIn, type UseSlots } from './uses';
 import { lastUseText } from './verdict';
 
 const WIDE = 'max-md:hidden';
-const WIDEST = 'max-[1279px]:hidden';
+/** The models and the last use need more room when a card stands beside the list. */
+const WIDEST = { alone: 'max-[1279px]:hidden', beside: 'max-[1849px]:hidden' };
 interface Tag {
   text: string;
   tone: string;
@@ -16,6 +17,7 @@ interface Tag {
 
 /** Skills or servers, the most used one first, with their use over time. */
 export function UseList({
+  beside = false,
   colorOf,
   extensions,
   label,
@@ -28,6 +30,8 @@ export function UseList({
   toOf,
   usesTitle,
 }: {
+  /** Whether a card stands beside the list. */
+  beside?: boolean;
   colorOf: (name: string) => string;
   picked?: string;
   replace: boolean;
@@ -42,6 +46,7 @@ export function UseList({
 }) {
   const modelColor = useModelColor();
   const most = Math.max(1, ...extensions.map(({ uses }) => uses));
+  const widest = beside ? WIDEST.beside : WIDEST.alone;
   const showsTimes = hasTimes(extensions);
   return (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0">
@@ -61,10 +66,10 @@ export function UseList({
           <th scope="col" className={`${TH} ${WIDE} w-[17%]`}>
             In sessions
           </th>
-          <th scope="col" className={`${TH} ${WIDEST} w-[21%]`}>
+          <th scope="col" className={`${TH} ${widest} w-[21%]`}>
             Models
           </th>
-          <th scope="col" className={`${TH} ${WIDEST} w-[122px] !pr-2`}>
+          <th scope="col" className={`${TH} ${widest} w-[122px] !pr-2`}>
             Last use
           </th>
         </tr>
@@ -110,7 +115,7 @@ export function UseList({
               <td className={`${CELL} ${WIDE} text-fg-2`}>
                 {used_sessions} <span className="text-fg-3">of {all}</span>
               </td>
-              <td className={`${CELL} ${WIDEST} text-fg-2`}>
+              <td className={`${CELL} ${widest} text-fg-2`}>
                 <Shares
                   parts={used_by.map(({ model, uses: own }) => ({
                     name: modelName(model),
@@ -119,7 +124,7 @@ export function UseList({
                   }))}
                 />
               </td>
-              <td className={`${CELL} ${WIDEST} rounded-r-[6px] !pr-2 text-xs text-fg-2`}>
+              <td className={`${CELL} ${widest} rounded-r-[6px] !pr-2 text-xs text-fg-2`}>
                 {lastUseText(extension)}
               </td>
             </tr>
@@ -174,9 +179,9 @@ function Shares({
         <span className="sr-only">{text.join(', ')}</span>
       </span>
       <span aria-hidden="true" className="mt-1.5 flex h-1 gap-0.5">
-        {parts.map(({ color, name, value }) => (
+        {parts.map(({ color, value }, index) => (
           <span
-            key={name}
+            key={index}
             className="rounded-[2px]"
             style={{ background: color, flex: `${value} 1 0` }}
           />

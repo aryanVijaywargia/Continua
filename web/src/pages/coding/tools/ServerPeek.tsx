@@ -5,10 +5,10 @@ import { useModelColor } from '../home/useHomeChart';
 import { Bar, Card, Dot, Label, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
 import { Spark } from '../skills/UseList';
-import { hasTimes, usesIn, type UseSlots } from '../skills/uses';
+import { barsOfUsers, hasTimes, usesIn, type UseSlots } from '../skills/uses';
 import { verdictOf } from '../skills/verdict';
 import { periodTitle, useCodingView } from '../view';
-import { modelName, PATHS, plural, proofPath, serverName, shortAge } from '../words';
+import { PATHS, plural, proofPath, serverName, shortAge } from '../words';
 
 const DOTS = { good: 'var(--ok)', look: 'var(--warn)', plain: 'var(--series-rest)' };
 
@@ -49,7 +49,7 @@ export function ServerPeek({
         items={[
           ['Calls', write(uses)],
           ['Tools used', write(tools.filter(({ count }) => count > 0).length)],
-          ['Last use', lastUse ? shortAge(lastUse, new Date()) : 'never'],
+          ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
 
@@ -69,7 +69,7 @@ export function ServerPeek({
         </h3>
         {claim ? (
           <p className="m-0 mt-1 leading-[1.5]">
-            <Sentence>{claim.says}</Sentence>{' '}
+            Over all time: <Sentence>{claim.says}</Sentence>{' '}
             {claim.proof[0] ? (
               <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
                 Show the proof
@@ -119,16 +119,7 @@ export function ServerPeek({
       {used_by.length > 0 ? (
         <section aria-label="Called by" className="mt-4">
           <Label as="h3">Called by</Label>
-          <RankedBars
-            parts={used_by.map(({ agent, model, uses: own }) => ({
-              id: `${agent} ${model}`,
-              name: modelName(model),
-              color: model ? modelColor(model) : undefined,
-              value: own,
-            }))}
-            total={uses}
-            write={write}
-          />
+          <RankedBars parts={barsOfUsers(used_by, modelColor)} total={uses} write={write} />
         </section>
       ) : null}
     </Card>

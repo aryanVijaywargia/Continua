@@ -25,8 +25,8 @@ import {
 import { NotHere } from '../NotHere';
 import { SERIES } from '../projectLook';
 import { useCodingExtensions } from '../queries';
-import { periodTitle, useCodingView } from '../view';
-import { modelName, PATHS, plural, skillPath } from '../words';
+import { periodTitle, useCodingView, type Period } from '../view';
+import { modelName, PATHS, plural, shortAge, skillPath, whenInSentence } from '../words';
 import { UseList } from './UseList';
 import { SkillModels } from './SkillModels';
 import { SkillPeek } from './SkillPeek';
@@ -34,6 +34,11 @@ import { useEver } from './useEver';
 import { hasTimes, slotsOf, usesIn } from './uses';
 
 const TWO_COLUMNS = '(min-width: 1500px)';
+const NOT_IN: Record<Exclude<Period, 'all'>, string> = {
+  today: ' today',
+  '7d': ' in the last 7 days',
+  '30d': ' in the last 30 days',
+};
 const NOT_HERE =
   'No session that you are looking at names this skill. Choose a longer period at the top, or more projects.';
 
@@ -184,20 +189,27 @@ export function SkillsPage() {
                     None of them is tested yet, so Continua does not say which ones help
                   </span>
                 </CardHead>
-                <UseList
-                  extensions={used}
-                  label="Skills in use"
-                  nameTitle="Skill"
-                  usesTitle="Opened"
-                  toOf={skillPath}
-                  colorOf={colorOf}
-                  picked={isWide ? picked?.name : undefined}
-                  replace={isWide}
-                  slots={slots}
-                />
+                {used.length === 0 ? (
+                  <p className="m-0 pb-2 text-fg-2">No skill was opened in this time.</p>
+                ) : (
+                  <UseList
+                    beside={isWide}
+                    extensions={used}
+                    label="Skills in use"
+                    nameTitle="Skill"
+                    usesTitle="Opened"
+                    toOf={skillPath}
+                    colorOf={colorOf}
+                    picked={isWide ? picked?.name : undefined}
+                    replace={isWide}
+                    slots={slots}
+                  />
+                )}
               </Card>
-              <SkillModels skills={used} />
-              {unused.length > 0 ? <Unused skills={unused} replace={isWide} /> : null}
+              <SkillModels skills={used} replace={isWide} />
+              {unused.length > 0 ? (
+                <Unused everOf={everOf} period={period} skills={unused} replace={isWide} />
+              ) : null}
             </div>
             {aside}
           </div>
@@ -251,7 +263,7 @@ function Numbers({
       </NumberCard>
       <NumberCard
         name="Opened most by"
-        value={models[0] ? modelName(models[0][0]) : 'Not known'}
+        value={models[0] ? modelName(models[0][0]) : 'None'}
         note={
           models[0]
             ? `${Math.round((100 * models[0][1]) / uses)}% of the times, ${plural(models.length, 'model')} in all`
@@ -277,7 +289,18 @@ function Numbers({
 }
 
 /** What nobody opened, in one line until the person asks. */
-function Unused({ replace, skills }: { replace: boolean; skills: readonly CodingExtension[] }) {
+function Unused({
+  everOf,
+  period,
+  replace,
+  skills,
+}: {
+  everOf: (skill: CodingExtension) => CodingExtension | undefined;
+  period: Period;
+  replace: boolean;
+  skills: readonly CodingExtension[];
+}) {
+  const now = new Date();
   const [isOpen, setIsOpen] = useState(false);
   return (
     <Card label="Not opened" className="!py-2">
@@ -292,7 +315,10 @@ function Unused({ replace, skills }: { replace: boolean; skills: readonly Coding
             aria-hidden="true"
             className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
           />
-          <span className="font-medium">{plural(skills.length, 'skill')} nobody opened</span>
+          <span className="font-medium">
+            {plural(skills.length, 'skill')} nobody opened
+            {period === 'all' ? '' : NOT_IN[period]}
+          </span>
           <span className="truncate text-xs text-fg-3 max-md:hidden">
             {isOpen
               ? 'Their names still take room in each session'
@@ -308,23 +334,31 @@ function Unused({ replace, skills }: { replace: boolean; skills: readonly Coding
       </div>
       {isOpen ? (
         <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-x-4 border-t border-line p-0 pb-1.5 pt-1.5">
-          {skills.map(({ listed_sessions, name }) => (
-            <li key={name} className="min-w-0">
-              <Link
-                to={skillPath(name)}
-                replace={replace}
-                className="-mx-1.5 flex min-h-[30px] items-center justify-between gap-2 rounded-[6px] px-1.5 hover:bg-hover"
-              >
-                <span className="truncate font-mono text-xs">{name}</span>
-                <span
-                  className="shrink-0 text-xs text-fg-3"
-                  title={`It was there in ${plural(listed_sessions, 'session')}`}
+          {skills.map((skill) => {
+            const { listed_sessions, name } = skill;
+            const before = everOf(skill)?.last_used_at;
+            return (
+              <li key={name} className="min-w-0">
+                <Link
+                  to={skillPath(name)}
+                  replace={replace}
+                  className="-mx-1.5 flex min-h-[30px] items-center justify-between gap-2 rounded-[6px] px-1.5 hover:bg-hover"
                 >
-                  0 of {listed_sessions}
-                </span>
-              </Link>
-            </li>
-          ))}
+                  <span className="truncate font-mono text-xs">{name}</span>
+                  <span
+                    className="shrink-0 text-xs text-fg-3"
+                    title={
+                      before
+                        ? `Last opened ${whenInSentence(before)}`
+                        : `It was there in ${plural(listed_sessions, 'session')}, and nobody opened it`
+                    }
+                  >
+                    {before ? `${shortAge(before, now)} ago` : `0 of ${listed_sessions}`}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </Card>

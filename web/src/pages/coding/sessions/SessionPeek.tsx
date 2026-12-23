@@ -212,7 +212,8 @@ function Asking({
   );
 }
 
-function TokenBar({ session: { tokens } }: { session: CodingSession }) {
+/** What the tokens of a session were for. */
+export function TokenBar({ session: { tokens } }: { session: CodingSession }) {
   const all = allTokens(tokens);
   if (all === 0) return null;
   return (

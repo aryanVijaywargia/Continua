@@ -7,7 +7,13 @@ import { modelName, skillPath } from '../words';
 const SKILLS = 10;
 
 /** Which model opens which skill: the darker the field, the more often. */
-export function SkillModels({ skills }: { skills: readonly CodingExtension[] }) {
+export function SkillModels({
+  replace,
+  skills,
+}: {
+  replace: boolean;
+  skills: readonly CodingExtension[];
+}) {
   const colorOf = useModelColor();
   const totals = new Map<string, number>();
   for (const { model = '', uses } of skills.flatMap(({ used_by }) => used_by)) {
@@ -51,7 +57,7 @@ export function SkillModels({ skills }: { skills: readonly CodingExtension[] }) 
             {skills.slice(0, SKILLS).map((skill) => (
               <tr key={skill.name}>
                 <th scope="row" className="truncate text-left font-mono text-xs font-normal">
-                  <Link to={skillPath(skill.name)} replace className="hover:underline">
+                  <Link to={skillPath(skill.name)} replace={replace} className="hover:underline">
                     {skill.name}
                   </Link>
                 </th>

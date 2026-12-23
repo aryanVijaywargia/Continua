@@ -27,7 +27,7 @@ import { TypeAndPlace, TypeIcon, Updating } from './parts';
 import { SavedContext } from './saved';
 import { SuggestionDetail } from './SuggestionDetail';
 import { typeOf, TYPES, type SuggestionType } from './types';
-import { useSuggestions, type Suggestion } from './useSuggestions';
+import { useDecidedClaims, useSuggestions, type Suggestion } from './useSuggestions';
 
 /** From this width on, the open suggestion stands beside the list. */
 const WIDE = '(min-width: 1181px)';
@@ -48,7 +48,9 @@ export function SuggestionsPage() {
     <SavedContext.Provider value={setSaved}>
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Suggestions</PageTitle>
-        {findingsQuery.data ? <Numbers findings={findings} open={open} /> : null}
+        {findingsQuery.data && claimsQuery.data ? (
+          <Numbers findings={findings} open={open} />
+        ) : null}
         {failed?.error ? (
           <LoadError
             title="Could not load the suggestions."
@@ -56,10 +58,13 @@ export function SuggestionsPage() {
             onRetry={() => void failed.refetch()}
           />
         ) : findingsQuery.isPending || claimsQuery.isPending ? (
-          <div className={LIST_AND_ONE}>
-            <Waiting className="h-[430px]" />
-            <Waiting className="h-[360px]" />
-          </div>
+          <>
+            <Waiting className="h-[104px]" />
+            <div className={LIST_AND_ONE}>
+              <Waiting className="h-[430px]" />
+              <Waiting className="h-[360px]" />
+            </div>
+          </>
         ) : open.length === 0 ? (
           <Card labelledBy="to-decide">
             <CardHead id="to-decide" title="To decide" note={note} />
@@ -103,6 +108,11 @@ function Numbers({
     type,
     count: open.filter((one) => typeOf(one) === type).length,
   })).filter((one) => one.count > 0);
+  const others = useDecidedClaims();
+  const decided = (state: 'applied' | 'rejected') =>
+    findings.filter(({ decision }) => decision.state === state).length +
+    others.filter(({ claim }) => claim.decision?.state === state).length;
+  const changed = decided('applied');
   const made = findings.filter(({ decision }) => decision.state === 'applied');
   const results = made.flatMap(({ comparison }) => comparison?.result ?? []);
   const again = results.filter((result) => result === 'seen_again').length;
@@ -110,7 +120,7 @@ function Numbers({
     results.filter((result) => result === 'not_seen').length +
     findings.filter(({ decision, kind }) => decision.state === 'open' && kind === 'not_seen_again')
       .length;
-  const rejected = findings.filter(({ decision }) => decision.state === 'rejected').length;
+  const rejected = decided('rejected');
   const projects = new Set(open.flatMap(({ claim }) => claim.repository?.id ?? [])).size;
   return (
     <NumberCards label="Your suggestions in numbers">
@@ -134,8 +144,8 @@ function Numbers({
       />
       <NumberCard
         name="Changes you made"
-        value={count(made.length)}
-        note={`${again} came back, ${made.length - again} did not or cannot be told yet`}
+        value={count(changed)}
+        note={`${again} came back, ${changed - again} did not or cannot be told yet`}
         noteTone={again > 0 ? 'text-err' : 'text-fg-3'}
       >
         <PartsBar
@@ -143,7 +153,7 @@ function Numbers({
           parts={[
             results.filter((result) => result === 'not_seen').length,
             again,
-            made.length - again - results.filter((result) => result === 'not_seen').length,
+            changed - again - results.filter((result) => result === 'not_seen').length,
           ]}
         />
       </NumberCard>
@@ -164,8 +174,10 @@ const NONE = '';
 /** The list, and the open one: beside it, or below its title when there is no room. */
 function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonly Suggestion[] }) {
   const isWide = useMediaQuery(WIDE);
-  const [type, setType] = useState<SuggestionType>();
+  const [chosen, setType] = useState<SuggestionType>();
   const types = TYPE_ORDER.filter((one) => suggestions.some((each) => typeOf(each) === one));
+  // After the last one of a kind is decided, all the others show.
+  const type = chosen && types.includes(chosen) ? chosen : undefined;
   const listed = type ? suggestions.filter((each) => typeOf(each) === type) : suggestions;
   const { hash, search, state } = useLocation();
   const navigate = useNavigate();
@@ -224,7 +236,7 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
     <div className={LIST_AND_ONE}>
       <Card labelledBy="to-decide">
         <CardHead id="to-decide" title="To decide" note={note}>
-          <span className="text-xs text-fg-3">sessions with it</span>
+          <span className="text-xs text-fg-3 max-md:hidden">sessions with it</span>
         </CardHead>
         {types.length > 1 ? (
           <div role="group" aria-label="What to show" className="mb-1.5 flex flex-wrap gap-1.5">

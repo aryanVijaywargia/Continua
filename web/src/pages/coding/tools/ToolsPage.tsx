@@ -14,9 +14,12 @@ import { verdictOf } from '../skills/verdict';
 import { hasTimes, slotsOf, usesIn } from '../skills/uses';
 import { periodTitle, useAllTime, useCodingView } from '../view';
 import { plural, serverName } from '../words';
+import { useScrollToPicked } from '../scrollToPicked';
 import { ServerPeek } from './ServerPeek';
 
-const TWO_COLUMNS = '(min-width: 1500px)';
+/** For what is scrolled to, below the bar. */
+const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
+const TWO_COLUMNS = '(min-width: 1181px)';
 const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
 const write = (value: number) => value.toLocaleString('en-US');
 
@@ -27,6 +30,8 @@ export function ToolsPage() {
   const { period, query } = useCodingView();
   const { everOf } = useEver();
   const [search] = useSearchParams();
+  const wanted = search.get('server');
+  const card = useScrollToPicked<HTMLDivElement>(wanted ?? undefined, !isWide);
   const serversQuery = useCodingExtensions(query);
   const { data: seen } = useCodingClaims(useAllTime());
   const failing = (name: string): CodingClaim | undefined =>
@@ -67,7 +72,6 @@ export function ToolsPage() {
     const { text, tone } = verdictOf(server, period, everOf(server));
     return tone === 'look' ? { text, tone: 'bg-warn-bg text-warn' } : undefined;
   };
-  const wanted = search.get('server');
   const open = servers.find(({ name }) => name === wanted) ?? servers[0];
   const peek = open ? (
     <ServerPeek
@@ -115,7 +119,7 @@ export function ToolsPage() {
           />
         </Card>
       ) : null}
-      <div className="grid items-start gap-3 min-[1500px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
+      <div className="grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
         <div className={STACK}>
           <Card labelledBy="servers" className="!pb-1.5">
             <CardHead id="servers" title="MCP servers" note={periodTitle(period)}>
@@ -129,6 +133,7 @@ export function ToolsPage() {
               </p>
             ) : (
               <UseList
+                beside={isWide}
                 colorOf={colorOf}
                 extensions={servers}
                 label="MCP servers"
@@ -143,7 +148,11 @@ export function ToolsPage() {
               />
             )}
           </Card>
-          {isWide ? null : peek}
+          {isWide ? null : (
+            <div ref={card} className={BELOW_BAR}>
+              {peek}
+            </div>
+          )}
         </div>
         {isWide ? <div className={`rounded-[10px] ${PICKED_CARD}`}>{peek}</div> : null}
       </div>

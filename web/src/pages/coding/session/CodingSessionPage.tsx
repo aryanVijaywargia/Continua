@@ -33,6 +33,7 @@ import { findingFor } from '../problemFinding';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
 import { useCodingFindings, useCodingSession, useDeleteCodingSession } from '../queries';
+import { TokenBar } from '../sessions/SessionPeek';
 import { LiveMark } from '../SessionsTable';
 import { useCameFrom, useCodingView } from '../view';
 import {
@@ -127,6 +128,7 @@ function SessionContent({ detail }: { detail: CodingSessionDetail }) {
     <>
       <Problems detail={detail} />
       <InShort detail={detail} />
+      <Tokens session={session} />
       <Details session={session} />
     </>
   );
@@ -198,10 +200,30 @@ function Head({ session }: { session: CodingSession }) {
   );
 }
 
+/** The bar has room for so many parts. */
+const PARTS = 30;
+
+/** The requests as parts of the bar. In a long session, some that follow each other are one part. */
+function partsOf(requests: CodingSessionDetail['requests']) {
+  const each = Math.ceil(requests.length / PARTS);
+  const parts: Array<{ isBad: boolean; ms: number }> = [];
+  requests.forEach(({ facts, length_ms }, index) => {
+    const isBad = facts.some(({ kind }) => isProblemFact(kind));
+    if (index % each === 0) parts.push({ isBad, ms: length_ms });
+    else {
+      const last = parts[parts.length - 1];
+      last.ms += length_ms;
+      last.isBad ||= isBad;
+    }
+  });
+  return parts;
+}
+
 function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetail }) {
   const { estimated_cost, longest_wait_ms, step_count, subagent_count, tokens } = session;
   const own = requests.filter(({ inherited }) => !inherited);
   const all = allTokens(tokens);
+  const parts = partsOf(own);
   return (
     <NumberCards label="This session in numbers">
       <NumberCard
@@ -214,10 +236,8 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
         }
       >
         <PartsBar
-          colors={own.map(({ facts }) =>
-            facts.some(({ kind }) => isProblemFact(kind)) ? 'var(--alarm)' : 'var(--series-1)'
-          )}
-          parts={own.map(({ length_ms }) => length_ms)}
+          colors={parts.map(({ isBad }) => (isBad ? 'var(--alarm)' : 'var(--series-1)'))}
+          parts={parts.map(({ ms }) => ms)}
         />
       </NumberCard>
       <NumberCard
@@ -244,7 +264,7 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
         value={estimated_cost ? costText(estimated_cost) : 'No price'}
         note={
           estimated_cost
-            ? `list prices of ${estimated_cost.prices_from}, a plan does not charge this`
+            ? `list prices of ${estimated_cost.prices_from}`
             : 'Continua knows no price for the model'
         }
       />
@@ -461,6 +481,24 @@ function proofsOf({ kind, label, step }: CodingFact, all: CodingSessionDetail['p
     return problem.step.step_id === step?.step_id;
   });
   return steps.slice(0, PROOFS_SHOWN);
+}
+
+/** What the tokens were for, and what the cost leaves out. */
+function Tokens({ session }: { session: CodingSession }) {
+  const { agent, estimated_cost, tokens } = session;
+  if (allTokens(tokens) === 0) return null;
+  return (
+    <div className={`${PART} [&>section]:mt-0`}>
+      <TokenBar session={session} />
+      <p className="m-0 mt-2.5 text-xs text-fg-3">
+        Only the tokens in the files of this session. {AGENT_NAMES[agent]} can show more.
+        {estimated_cost
+          ? ` Cost at the list prices of ${estimated_cost.prices_from}. A plan does not charge by token.`
+          : ''}
+        {estimated_cost?.partial ? ' Models without a known price are left out.' : ''}
+      </p>
+    </div>
+  );
 }
 
 function Details({ session }: { session: CodingSession }) {
