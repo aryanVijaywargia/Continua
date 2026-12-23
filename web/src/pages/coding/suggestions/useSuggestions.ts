@@ -1,6 +1,7 @@
 import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
 import { fullName } from '../projectLook';
 import { useCodingClaims, useCodingFindings } from '../queries';
+import { failsNow } from '../tools/serverWords';
 import { useAllTime } from '../view';
 import { AGENT_NAMES, findingTitle, isOpen, plural } from '../words';
 
@@ -122,7 +123,12 @@ export function useSuggestions() {
     outdated: Boolean(findingsQuery.data?.outdated || claimsQuery.data?.outdated),
     /** What came back, and has no change that Continua can name. */
     noted: claims.filter(
-      ({ change, finding_id, still_true }) => !change && !finding_id && still_true !== 'no'
+      (claim) =>
+        !claim.change &&
+        !claim.finding_id &&
+        (claim.kind === 'failing_extension'
+          ? failsNow(claim, scope.project)
+          : claim.still_true !== 'no')
     ),
   };
 }

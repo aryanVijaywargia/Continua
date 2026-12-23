@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Sentence, TEXT_LINK } from '../kit';
 import { proofPath } from '../words';
-import { failureText, isInSetup, type Server } from './serverWords';
+import { failureText, isOwn, type Server } from './serverWords';
 
 /** How a server fails, for each project, with the proof. */
 export const Failures = ({ server }: { server: Server }) => (
@@ -16,9 +16,9 @@ export const Failures = ({ server }: { server: Server }) => (
         ) : null}
       </span>
     ))}
-    {isInSetup(server) ? null : (
+    {isOwn(server) ? null : (
       <span className="block">
-        It comes from your account or from an app, so you can’t repair it in your setup.
+        Your account or an app manages it, so a repair in your setup may not last.
       </span>
     )}
   </>

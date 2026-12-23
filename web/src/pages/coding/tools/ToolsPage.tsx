@@ -25,9 +25,9 @@ import { Failures } from './Failures';
 import { ServerCharts } from './ServerCharts';
 import { ServerPeek } from './ServerPeek';
 import {
-  agentsText,
   faultsIn,
-  isInSetup,
+  idleText,
+  isOwn,
   markOf,
   namesOf,
   ORIGINS,
@@ -60,10 +60,15 @@ export function ToolsPage() {
   const claimsQuery = useCodingClaims(scope);
   const cleanUp = useCodingCleanUp(scope);
   const leftFor = useRef<string>();
+  /** The server that was open last. What is folded stays open around it. */
+  const [last, setLast] = useState(wanted);
   // Back on the list without room for both, the Tab key goes on from the server that was open.
   useEffect(() => {
-    if (wanted) leftFor.current = isWide ? undefined : wanted;
-    else if (leftFor.current) {
+    if (wanted) {
+      leftFor.current = isWide ? undefined : wanted;
+      setLast(wanted);
+    }
+    if (!wanted && leftFor.current) {
       const link = document.getElementById(idOf(leftFor.current));
       if (link) link.focus();
       else focusPage();
@@ -90,17 +95,21 @@ export function ToolsPage() {
   const servers = serversOf(
     serversQuery.data.extensions,
     claimsQuery.data?.claims ?? [],
-    cleanUp.data?.items ?? []
+    cleanUp.data?.items ?? [],
+    scope.project
   );
   const isKnown = claimsQuery.data && cleanUp.data && !reading;
   const failing = servers.filter(({ claims }) => claims.length > 0);
   const others = servers.filter(({ claims, idleFor }) => claims.length === 0 && idleFor.length > 0);
-  const idle = others.filter(({ isIdle }) => isIdle);
-  /** One agent uses them, and another one only loads them. */
-  const half = others.filter(({ isIdle }) => !isIdle);
-  const temporary = servers.filter(({ row }) => row.only_temporary);
-  const nameless = servers.filter(({ row }) => !row.only_temporary && hasNoName(row.name));
-  const named = servers.filter(({ row }) => !row.only_temporary && !hasNoName(row.name));
+  /** Those that the same agents never used are one thing to do. */
+  const idle = [...new Set(others.map((server) => idleText(server)))].map((text) =>
+    others.filter((server) => idleText(server) === text)
+  );
+  // The person who chose a project wants to see what is there, also when it is a temporary one.
+  const isTemporary = ({ row }: Server) => Boolean(row.only_temporary && !scope.project?.length);
+  const temporary = servers.filter(isTemporary);
+  const nameless = servers.filter((one) => !isTemporary(one) && hasNoName(one.row.name));
+  const named = servers.filter((one) => !isTemporary(one) && !hasNoName(one.row.name));
   const picked = servers.find(({ row }) => row.name === wanted);
   const peek = picked ? (
     <ServerPeek key={picked.row.name} isBeside={isWide} server={picked} />
@@ -115,6 +124,7 @@ export function ToolsPage() {
       </div>
     );
   }
+  const hasOpened = (list: readonly Server[]) => list.some(({ row }) => row.name === last);
   const row = (server: Server) => (
     <Item
       key={server.row.name}
@@ -191,31 +201,25 @@ export function ToolsPage() {
                   why={<Failures server={server} />}
                   action={
                     <CopyForAgent
-                      label={isInSetup(server) ? 'Copy repair prompt' : 'Copy prompt'}
+                      label={isOwn(server) ? 'Copy repair prompt' : 'Copy prompt'}
                       text={repairPrompt(server)}
                       what={serverName(server.row.name)}
                     />
                   }
                 />
               ))}
-              {idle.length > 0 ? (
+              {idle.map((group) => (
                 <Item
+                  key={group[0].row.name}
                   mark="decide"
-                  title={namesOf(idle)}
-                  why={`Never used. Your agent loads ${idle.length === 1 ? 'it' : 'them'} all the same.`}
-                  action={
-                    <Link to={PATHS.switchOff} className={SECOND_ACTION}>
-                      Choose which to switch off
-                    </Link>
+                  title={
+                    group.length === 1 ? (
+                      <ServerLink server={group[0]} isPicked={group[0] === picked} />
+                    ) : (
+                      namesOf(group)
+                    )
                   }
-                />
-              ) : null}
-              {half.map((server) => (
-                <Item
-                  key={server.row.name}
-                  mark="decide"
-                  title={<ServerLink server={server} isPicked={server === picked} />}
-                  why={`No ${agentsText(server.idleFor)} session used it, but another agent did.`}
+                  why={`${idleText(group[0], group.length === 1 ? 'it' : 'them')}. Your agent loads ${group.length === 1 ? 'it' : 'them'} all the same.`}
                   action={
                     <Link to={PATHS.switchOff} className={SECOND_ACTION}>
                       Choose which to switch off
@@ -231,12 +235,14 @@ export function ToolsPage() {
               title={title}
               note={note}
               servers={named.filter((server) => has(server.row.origin))}
+              hasOpened={hasOpened}
             >
               {row}
             </Group>
           ))}
           {nameless.length > 0 ? (
             <Fold
+              isOpen={hasOpened(nameless)}
               title={`${plural(nameless.length, 'connector')} without a name`}
               note="The sessions have only an id of them"
             >
@@ -245,8 +251,9 @@ export function ToolsPage() {
           ) : null}
           {temporary.length > 0 ? (
             <Fold
+              isOpen={hasOpened(temporary)}
               title={`${plural(temporary.length, 'server')} of temporary folders`}
-              note="No session of a real project had them"
+              note="Only sessions in temporary folders had them"
             >
               <ul className={LIST}>{temporary.map(row)}</ul>
             </Fold>
@@ -282,16 +289,18 @@ const ServerLink = ({
 
 function Group({
   children,
+  hasOpened,
   note,
   servers,
   title,
 }: {
   children: (server: Server) => ReactNode;
+  hasOpened: (list: readonly Server[]) => boolean;
   note: string;
   servers: readonly Server[];
   title: string;
 }) {
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState(() => hasOpened(servers.slice(FIRST)));
   if (servers.length === 0) return null;
   return (
     <Block title={`${title} (${servers.length})`} note={note}>

@@ -10,9 +10,9 @@ import { barsOfUsers, slotsOf, usesIn } from '../skills/uses';
 import { ageText, PATHS, plural, serverName } from '../words';
 import { Failures } from './Failures';
 import {
-  agentsText,
   failsText,
-  isInSetup,
+  idleText,
+  isOwn,
   ORIGIN_TEXT,
   repairPrompt,
   usedText,
@@ -32,7 +32,7 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
     title.current?.focus({ preventScroll: true });
   }, [isBeside]);
   const modelColor = useModelColor();
-  const { claims, idleFor, isIdle, row } = server;
+  const { claims, idleFor, row } = server;
   const fails = claims.length > 0;
   const {
     last_used_at,
@@ -57,17 +57,15 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
         {serverName(name)}
       </Title>
       <p className="m-0 mt-1.5 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em]">
-        {fails ? failsText(server) : isIdle ? 'It was never used' : usedText(server)}
+        {fails ? failsText(server) : usedText(server)}
       </p>
       <div className="mt-1.5 max-w-[70ch] space-y-1 leading-[1.5] text-fg-2">
         {fails ? <Failures server={server} /> : null}
-        {isIdle ? (
-          <p className="m-0">{`Your agent loaded it in ${plural(idle, 'session')} for nothing.`}</p>
-        ) : idle > 0 && used_sessions > 0 ? (
+        {idle > 0 && used_sessions > 0 ? (
           <p className="m-0">{`In the other ${plural(idle, 'session')}, your agent loaded it and did not need it.`}</p>
         ) : null}
-        {idleFor.length > 0 && !isIdle ? (
-          <p className="m-0">{`No ${agentsText(idleFor)} session used it, but another agent did.`}</p>
+        {idleFor.length > 0 ? (
+          <p className="m-0">{`${idleText(server)}, and it is loaded all the same.`}</p>
         ) : null}
         <p className="m-0">
           {origin ? ORIGIN_TEXT[origin] : 'Continua did not find who added it.'}
@@ -78,7 +76,7 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
         <div className="mt-3.5">
           <CopyForAgent
             main
-            label={isInSetup(server) ? 'Copy repair prompt' : 'Copy prompt'}
+            label={isOwn(server) ? 'Copy repair prompt' : 'Copy prompt'}
             text={repairPrompt(server)}
           />
         </div>

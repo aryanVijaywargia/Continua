@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingClaim, CodingExtension, CodingSetupItem } from '../../../api/coding';
-import { faultsIn, failureText, repairPrompt, serversOf, usedText } from './serverWords';
+import { faultsIn, failureText, idleText, repairPrompt, serversOf, usedText } from './serverWords';
 
 const DAY = 24 * 3_600_000;
 const row = (more: Partial<CodingExtension> = {}): CodingExtension => ({
@@ -50,8 +50,10 @@ describe('a server that fails', () => {
   it('names the project, because it can work in the others', () => {
     const server = serverOf([claim('shop')]);
     expect(usedText(server)).toBe('Fails in shop. Used in 12 of 40 sessions');
-    expect(failureText(server.claims[0])).toMatch(/^In shop: The MCP server/);
-    expect(repairPrompt(server)).toContain('In my project shop (~/code/shop): The MCP server');
+    expect(failureText(server.claims[0])).toMatch(/^In shop, with Claude Code: The MCP server/);
+    expect(repairPrompt(server)).toContain(
+      'In my project shop (~/code/shop), with Claude Code: The MCP server'
+    );
     expect(usedText(serverOf([claim('shop'), claim('blog')]))).toMatch(/^Fails in 2 projects\. /);
   });
 
@@ -63,6 +65,17 @@ describe('a server that fails', () => {
     }
   });
 
+  it('names each agent when two fail in one project', () => {
+    const both = serverOf([claim('shop'), claim('shop', { agent: 'codex' })]);
+    expect(usedText(both)).toMatch(/^Fails in shop\. /);
+    expect(repairPrompt(both)).toMatch(/with Claude Code: .+ with Codex: /);
+  });
+
+  it('is there in a test folder that the person chose', () => {
+    const inTry = claim('try', { repository: { id: 'try', name: 'try', temporary: true } });
+    expect(serversOf([row()], [inTry], [], ['try'])[0].claims).toHaveLength(1);
+  });
+
   it('asks for no repair of the setup when it is a connector', () => {
     expect(repairPrompt(serverOf([claim('shop')]))).toContain('correct what is wrong in the setup');
     const connector = repairPrompt(serverOf([claim('shop')], [], { origin: 'provider' }));
@@ -72,17 +85,13 @@ describe('a server that fails', () => {
 });
 
 describe('a server that is not used', () => {
-  it('says which agent never used it when another one did', () => {
+  it('says which agent never used it, because another one can use it', () => {
     const server = serverOf([], [unused('codex')]);
-    expect(server.isIdle).toBe(false);
-    expect(usedText(server)).toBe('Used in 12 of 40 sessions, none of Codex');
-  });
-
-  it('was never used when no agent did', () => {
-    const none = { uses: 0, used_sessions: 0 };
-    const server = serverOf([], [unused('codex'), unused('claude_code')], none);
-    expect(server.isIdle).toBe(true);
-    expect(usedText(server)).toBe('Never used in 40 sessions');
+    expect(idleText(server)).toBe('No Codex session used it');
+    expect(usedText(server)).toBe('Used in 12 of 40 sessions');
+    expect(idleText(serverOf([], [unused('codex'), unused('claude_code')]), 'them')).toBe(
+      'No Claude Code or Codex session used them'
+    );
   });
 
   it('is counted beside those that fail', () => {

@@ -1,6 +1,7 @@
 package answers
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,10 +25,10 @@ var (
 	// appServers are the servers that the Claude apps, Claude Code and Codex bring themselves.
 	appServers = []string{
 		"Claude_Browser", "Claude_Code_iOS_Simulator", "Claude_Preview", "Claude_in_Chrome", "claude-artifacts", "claude-code-remote", "claude-in-chrome",
-		"codex_app", "codex_tui", "computer-use", "cua_repl", "ide", "mcp-registry", "scheduled-tasks", "terminal", "visualize",
+		"codex_app", "codex_tui", "computer-use", "cua_repl", "hearthbot", "ide", "mcp-registry", "scheduled-tasks", "terminal", "visualize",
 	}
 	// inProviderApp is a program in an app of a provider. The app writes such a server into the setup itself.
-	inProviderApp = regexp.MustCompile(`/(ChatGPT|Claude|Codex)( [^/]+)?\.app/`)
+	inProviderApp = regexp.MustCompile(`/(ChatGPT|Claude|Codex|Codex Computer Use)\.app/`)
 	// ofOtherApp are the names of the servers of T3 Code, which hands them to the agents that it starts.
 	ofOtherApp = regexp.MustCompile(`^t3[-_]code([-_]|$)`)
 )
@@ -52,7 +53,7 @@ func ServerOrigins(scope *SetupScope) func(name string) Origin {
 			switch server := &servers[i]; {
 			case !server.IsNamed(name):
 			case inProviderApp.MatchString(server.Program):
-				return FromProvider
+				origin = cmp.Or(origin, FromProvider) // Another entry with the name says more.
 			case server.InProject:
 				origin = FromProject
 			default:

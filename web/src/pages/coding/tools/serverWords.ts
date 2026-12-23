@@ -17,8 +17,6 @@ export interface Server {
   claims: readonly CodingClaim[];
   /** The agents that load it and never used it. The person can switch it off for them. */
   idleFor: readonly CodingAgentId[];
-  /** All agents that load it never used it. */
-  isIdle: boolean;
 }
 
 export const ORIGINS: ReadonlyArray<{
@@ -59,11 +57,13 @@ export const ORIGIN_TEXT: Record<NonNullable<CodingExtension['origin']>, string>
 
 const RECENT_MS = 30 * 24 * 3_600_000;
 
-/** What failed long ago, or only in a test folder, is nothing to repair now. */
-const failsNow = ({ kind, last_seen_at, repository, still_true }: CodingClaim) =>
-  kind === 'failing_extension' &&
+/** What failed long ago, or in a test folder that nobody chose, is nothing to repair now. */
+export const failsNow = (
+  { last_seen_at, repository, still_true }: CodingClaim,
+  projects: readonly string[] = []
+) =>
   still_true !== 'no' &&
-  !repository?.temporary &&
+  (!repository?.temporary || projects.includes(repository.id)) &&
   Date.parse(last_seen_at) > Date.now() - RECENT_MS;
 
 /** An unused plugin is one thing to switch off, with all its servers. */
@@ -76,7 +76,9 @@ const isAbout = ({ kind, name }: CodingSetupItem, server: string) =>
 export function serversOf(
   extensions: readonly CodingExtension[],
   claims: readonly CodingClaim[],
-  unused: readonly CodingSetupItem[]
+  unused: readonly CodingSetupItem[],
+  /** Those that the person chose. */
+  projects?: readonly string[]
 ): Server[] {
   return extensions
     .filter(({ kind }) => kind === 'mcp_server')
@@ -88,12 +90,12 @@ export function serversOf(
         row,
         claims: claims.filter(
           (claim) =>
-            failsNow(claim) &&
+            claim.kind === 'failing_extension' &&
+            failsNow(claim, projects) &&
             claim.extension?.kind === 'mcp_server' &&
             claim.extension.name === row.name
         ),
-        idleFor: [...new Set(idleFor)],
-        isIdle: row.uses === 0 && idleFor.length > 0,
+        idleFor: [...new Set(idleFor)].sort(),
       };
     })
     .sort((a, b) => b.row.uses - a.row.uses || a.row.name.localeCompare(b.row.name));
@@ -102,9 +104,9 @@ export function serversOf(
 export const markOf = ({ claims, idleFor }: Server): Mark =>
   claims.length > 0 ? 'repair' : idleFor.length > 0 ? 'decide' : 'plain';
 
-/** "Codex", or "Claude Code and Codex" */
-export const agentsText = (agents: readonly CodingAgentId[]) =>
-  agents.map((agent) => AGENT_NAMES[agent]).join(' and ');
+/** "No Codex session used it". Another agent can use it, also when the filter leaves that one out. */
+export const idleText = ({ idleFor }: Server, it = 'it') =>
+  `No ${idleFor.map((agent) => AGENT_NAMES[agent]).join(' or ')} session used ${it}`;
 
 /** "Fails in harbor-api", because in the other projects it can work. */
 export function failsText({ claims }: Server): string {
@@ -116,18 +118,17 @@ export function failsText({ claims }: Server): string {
   return only ? `Fails in ${only}` : 'Fails often';
 }
 
-/** What the sessions of one project show about its failures. */
-export const failureText = ({ repository, says }: CodingClaim) =>
-  repository ? `In ${fullName(repository)}: ${says}` : says;
+/** What the sessions of one agent in one project show about its failures. */
+export const failureText = ({ agent, repository, says }: CodingClaim) =>
+  `${repository ? `In ${fullName(repository)}, with` : 'With'} ${AGENT_NAMES[agent]}: ${says}`;
 
 export function usedText(server: Server): string {
-  const { claims, idleFor, isIdle, row } = server;
+  const { claims, row } = server;
   const all = Math.max(row.listed_sessions, row.used_sessions);
-  const used = isIdle
-    ? `Never used in ${plural(all, 'session')}`
-    : row.used_sessions === 0
+  const used =
+    row.used_sessions === 0
       ? `Not used in ${plural(all, 'session')}`
-      : `Used in ${row.used_sessions} of ${plural(all, 'session')}${idleFor.length > 0 ? `, none of ${agentsText(idleFor)}` : ''}`;
+      : `Used in ${row.used_sessions} of ${plural(all, 'session')}`;
   return `${claims.length > 0 ? `${failsText(server)}. ` : ''}${used}`;
 }
 
@@ -138,21 +139,20 @@ export function faultsIn(failing: number, idle: number): string | undefined {
   return idle > 0 ? `${fails}, and you could switch off ${idle}` : fails;
 }
 
-/** A connector or a server of an app is not in the setup, so nobody can correct it there. */
-export const isInSetup = ({ row: { origin } }: Server) =>
+/** A connector is not in the setup, and an app can write its server there again. */
+export const isOwn = ({ row: { origin } }: Server) =>
   origin !== 'provider' && origin !== 'other_app';
 
 export function repairPrompt(server: Server): string {
   const { claims, row } = server;
-  const says = claims.map(({ repository, says }) => {
+  const says = claims.map(({ agent, repository, says }) => {
     const path = repository?.path ? ` (${repository.path})` : '';
-    return repository
-      ? `In my project ${fullName(repository)}${path}: ${plainSentence(says)}`
-      : plainSentence(says);
+    const where = repository ? `In my project ${fullName(repository)}${path}, with` : 'With';
+    return `${where} ${AGENT_NAMES[agent]}: ${plainSentence(says)}`;
   });
-  const ask = isInSetup(server)
+  const ask = isOwn(server)
     ? 'Find out why its calls fail and correct what is wrong in the setup. If the fault is in the server itself, tell me what I can do. Then call it one time to check it.'
-    : 'It comes from my account or from an app, so it is not in a setup file that you can correct. Read the errors of its last calls, call it one time, and tell me why it fails and what I can do, such as to sign in again.';
+    : 'My account or an app manages it, so change no setup file. Read the errors of its last calls, call it one time, and tell me why it fails and what I can do, such as to sign in again.';
   return [`This is about my MCP server ${row.name}.`, ...says, ask].join(' ');
 }
 

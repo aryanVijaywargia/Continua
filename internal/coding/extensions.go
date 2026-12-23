@@ -30,7 +30,7 @@ type UsesAt struct {
 type Extension struct {
 	Kind agentlog.ExtensionKind
 	Name string
-	// OnlyTemporary is true when only sessions in temporary folders had it.
+	// OnlyTemporary is true when only sessions in temporary folders had it, of all sessions.
 	OnlyTemporary bool
 	// ListedSessions could use it, and UsedSessions did.
 	ListedSessions, UsedSessions int
@@ -141,20 +141,31 @@ func (db *DB) Extensions(ctx context.Context, filter *Filter) (extensions []Exte
 	rowOf := func(key extensionKey) *extensionRow {
 		if rows[key] == nil {
 			rows[key] = &extensionRow{
-				Extension: Extension{Kind: key.kind, Name: key.name, OnlyTemporary: true}, listed: map[int64]bool{}, used: map[int64]bool{}, quarters: map[int64]int64{},
+				Extension: Extension{Kind: key.kind, Name: key.name}, listed: map[int64]bool{}, used: map[int64]bool{}, quarters: map[int64]int64{},
 			}
 		}
 		return rows[key]
 	}
+	temporary := make(map[int64]bool, len(all))
+	for i := range all {
+		temporary[all[i].row.ID] = all[i].Repository.Temporary
+	}
+	lasting := map[extensionKey]bool{}
 	for _, row := range listed {
-		if s := picked[row.Session]; s != nil {
-			rowOf(extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}).addSession(s, row.Session)
+		key := extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}
+		if isTemporary, isKnown := temporary[row.Session]; isKnown && !isTemporary {
+			lasting[key] = true
+		}
+		if picked[row.Session] != nil {
+			rowOf(key).listed[row.Session] = true
 		}
 	}
 	for i := range uses {
+		lasting[uses[i].key] = lasting[uses[i].key] || !uses[i].session.Repository.Temporary
 		rowOf(uses[i].key).addUse(&uses[i])
 	}
-	for _, row := range rows {
+	for key, row := range rows {
+		row.OnlyTemporary = !lasting[key]
 		extensions = append(extensions, row.finish())
 	}
 	slices.SortFunc(extensions, func(a, b Extension) int {
@@ -309,16 +320,10 @@ func inCode(name string) string {
 	}, name)
 }
 
-func (r *extensionRow) addSession(s *Session, row int64) {
-	r.listed[row] = true
-	r.OnlyTemporary = r.OnlyTemporary && s.Repository.Temporary
-}
-
 func (r *extensionRow) addUse(row *extensionUse) {
 	agent, tool := row.session.Agent, row.tool
 	// What was used was there, also when the history does not list it.
-	r.addSession(row.session, row.Session)
-	r.used[row.Session] = true
+	r.listed[row.Session], r.used[row.Session] = true, true
 	r.Uses += row.Uses
 	r.Failed += row.Failed
 	r.quarters[row.Quarter] += row.Uses

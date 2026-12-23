@@ -552,7 +552,8 @@ func (db *DB) extensionHabits(ctx context.Context, all []Session, said *answers)
 
 // isStillListed reports whether one of the last sessions that could list it still had it. Those of a
 // project that never had it say nothing. A session that lists only skills has no server: when the last
-// server is gone, no session lists one. last is when a session of these had it the last time.
+// server is gone, no session lists one. For a failing server it says nothing, because not every version of
+// an agent lists servers. last is when a session of these had it the last time.
 func isStillListed(listing map[*Session][]agentlog.ExtensionKind, h *Habit, last time.Time) bool {
 	where := map[string]bool{}
 	for _, r := range h.cases {
@@ -560,7 +561,7 @@ func isStillListed(listing map[*Session][]agentlog.ExtensionKind, h *Habit, last
 	}
 	newer := 0
 	for s, kinds := range listing {
-		could := h.Extension == agentlog.MCPServer || slices.Contains(kinds, h.Extension)
+		could := h.Extension == agentlog.MCPServer && h.Kind == HabitUnused || slices.Contains(kinds, h.Extension)
 		newer += int(flag(could && where[s.Repository.ID] && s.StartedAt.After(last)))
 	}
 	return newer < quietUses

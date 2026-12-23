@@ -456,13 +456,16 @@ func TestExtensions_OnlyInTemporaryFolders(t *testing.T) {
 		}
 		store(t, db, mainFile(fmt.Sprint(i)), &h.Batch)
 	}
-	extensions, _, err := db.Extensions(context.Background(), &Filter{})
-	require.NoError(t, err)
-	only := map[string]bool{}
-	for i := range extensions {
-		only[extensions[i].Name] = extensions[i].OnlyTemporary
+	// A filter does not change what other sessions had.
+	for _, filter := range []Filter{{}, {Projects: []string{repositoryID("/tmp/try")}}} {
+		extensions, _, err := db.Extensions(context.Background(), &filter)
+		require.NoError(t, err)
+		only := map[string]bool{}
+		for i := range extensions {
+			only[extensions[i].Name] = extensions[i].OnlyTemporary
+		}
+		assert.Equal(t, map[string]bool{"fake": true, "tracker": false}, only)
 	}
-	assert.Equal(t, map[string]bool{"fake": true, "tracker": false}, only)
 }
 
 // Codex gives each app of the user a server name with two underscores in it, and it has more

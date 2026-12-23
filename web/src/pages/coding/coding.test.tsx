@@ -3415,6 +3415,24 @@ describe('the other pages', () => {
     expect(again.getByRole('link', { name: 'tracker' })).toHaveFocus();
   });
 
+  it('is back at a server without a name, whose line is still open', async () => {
+    keepView({ advanced: false });
+    setMatchMediaMatches(false);
+    const api = createSampleApi();
+    const { listExtensions } = api;
+    api.listExtensions = async (query) => {
+      const list = await listExtensions.call(api, query);
+      const row = list.extensions.find(({ name }) => name === 'browser')!;
+      const name = '3f0c2a91-5b7d-4e18-9a46-d2c8e1b07f35';
+      return { ...list, extensions: [...list.extensions, { ...row, name }] };
+    };
+    const { user } = open(PATHS.tools, api);
+    await user.click(await screen.findByRole('button', { name: /^1 connector without a name/ }));
+    await user.click(screen.getByRole('link', { name: /3f0c2a91/ }));
+    await user.click(await screen.findByRole('link', { name: 'All servers' }));
+    expect(await screen.findByRole('link', { name: /3f0c2a91/ })).toHaveFocus();
+  });
+
   it('marks a server that fails often, and links to the proof', async () => {
     const api = createSampleApi();
     const [claim] = (await api.listClaims({})).claims;
@@ -3435,7 +3453,7 @@ describe('the other pages', () => {
     open(`${PATHS.tools}?server=tracker`, api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
-    expect(server).toHaveTextContent(`In ${claim.repository!.name}: 4 of 9`);
+    expect(server).toHaveTextContent(`In ${claim.repository!.name}, with Claude Code: 4 of 9`);
     expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
       'href',
       sessionPath('one')
