@@ -59,7 +59,7 @@ func (d *Document) Evaluate(c *Call) (Decision, error) {
 	defaults = s.defaults.over(defaults)
 	certain := decide(nil, defaults, effect)
 	// The tool can read another value of a repeated key than the policy (decodeOnce).
-	repeatsKey := countKeys(args) != countColons(c.Args)
+	repeatsKey := RepeatsKey(c.Args, args)
 	var possible []Decision
 rules:
 	for _, rule := range s.rules {

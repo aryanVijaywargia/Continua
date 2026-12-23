@@ -3369,7 +3369,9 @@ type RunStep struct {
 	// ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
 	// double cannot hold keeps all its digits, so two large ids are two calls, and
 	// `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
-	// can therefore differ: use the hash in the server's answers.
+	// can therefore differ: use the hash in the server's answers. Arguments that have a
+	// key twice in one object hash as their text, because tools do not agree on which value
+	// counts.
 	ArgsHash     *string `json:"args_hash,omitempty"`
 	Attempt      int32   `json:"attempt"`
 	ClientCallId *string `json:"client_call_id,omitempty"`

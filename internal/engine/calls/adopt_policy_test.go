@@ -243,6 +243,19 @@ func TestAnApprovalIsForTheArgumentsThatItShows(t *testing.T) {
 	assert.Equal(t, calls.ActionExecute, f.claim(t, &same, c).Action)
 }
 
+// A tool can read the first value of a repeated key, and a user sees one of them.
+func TestAnApprovalIsNotForARepeatedKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	f.usePolicy(t, mergePolicy(askPolicy))
+	held := f.asked(t, "first") // {"pr": 1}
+	decideGate(t, f, f.project, held.Gate.ID, gates.Decision{Verdict: journal.GateVerdictApprove})
+
+	_, twice := f.connect(t, &journal.Executor{ID: "second"}).call(`{"pr": 7, "pr": 1}`, nil)
+	require.Equal(t, calls.ActionWait, twice.Action)
+	assert.NotEqual(t, held.Gate.ID, twice.Gate.ID)
+}
+
 // An approval on the divergence gate of a replay stands for the one that the policy asks for, also
 // when the replay went live before the call came again.
 func TestADivergenceApprovalCountsAfterTheRelease(t *testing.T) {

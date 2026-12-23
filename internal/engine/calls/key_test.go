@@ -50,6 +50,10 @@ func TestHashArgs(t *testing.T) {
 	assert.Equal(t, none, hash(`null`))
 	assert.Equal(t, hash(`{"path":"/tmp/x","n":2.0}`), hash(`{ "n": 2, "path": "/tmp/x" }`))
 	assert.NotEqual(t, hash(`{"id":9007199254740992}`), hash(`{"id":9007199254740993}`))
+	// The tool can read the first or the second value of a repeated key.
+	assert.NotEqual(t, hash(`{"id":2}`), hash(`{"id":1,"id":2}`))
+	assert.NotEqual(t, hash(`{"a":{"id":2}}`), hash(`{"a":{"id":2,"id":1}}`))
+	assert.Equal(t, hash(`{"id":1,"id":2}`), hash(`{ "id": 1, "id": 2 }`))
 }
 
 func TestCallKey(t *testing.T) {

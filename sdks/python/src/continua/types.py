@@ -2136,7 +2136,7 @@ class RunStep(BaseModel):
     step_name: str | None = None
     args_hash: str | None = Field(
         None,
-        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers.\n",
+        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers. Arguments that have a\nkey twice in one object hash as their text, because tools do not agree on which value\ncounts.\n",
     )
     effect: StepEffect
     status: StepStatus
