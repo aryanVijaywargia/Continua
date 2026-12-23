@@ -237,7 +237,11 @@ func TestProjects_Moved(t *testing.T) {
 
 	// A folder that is there was not moved, also when its path is not stored any more.
 	db = openTestDB(t)
-	root := t.TempDir()
+	root, err := os.MkdirTemp(".", "folder-") // The folder of t.TempDir is a temporary one.
+	require.NoError(t, err)
+	defer func() { require.NoError(t, os.RemoveAll(root)) }()
+	root, err = filepath.Abs(root)
+	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "one", "shop"), 0o700))
 	goesOn(t, db, filepath.Join(root, "one", "shop"), "/home/dev/new/shop", 9)
 	_, alike, err = db.Projects(ctx)
@@ -260,6 +264,7 @@ func TestProjects_NotMoved(t *testing.T) {
 		"to a temporary one":    {"/home/dev/work", "/var/folders/x1/T/work"},
 		"in a scratch folder":   {"/home/dev/scratchpad/001", "/home/dev/tests/001"},
 		"between two temporary": {"/tmp/a/agent", "/tmp/b/agent"},
+		"of mktemp":             {"/home/dev/tmp.Ab12/work", "/home/dev/work"},
 	} {
 		db := openTestDB(t)
 		goesOn(t, db, folders[0], folders[1], 9)
@@ -281,18 +286,49 @@ func TestProjects_AskAboutCopiesFirst(t *testing.T) {
 	goesOn(t, db, "/home/dev/old/docs", "/home/dev/new/docs", 5)
 	inFolder(t, db, "/home/dev/a/shop", 9, "a")
 	inFolder(t, db, "/home/dev/b/shop", 8, "b")
-	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
-		for _, folder := range []string{"/home/dev/a/shop", "/home/dev/b/shop"} {
-			if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{ID: repositoryID(folder), Remote: ptr("x")}); err != nil {
-				return err
+	setRemote := func(folders ...string) {
+		require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
+			for _, folder := range folders {
+				if err := q.SetRemote(ctx, codingsqlite.SetRemoteParams{ID: repositoryID(folder), Remote: ptr("x")}); err != nil {
+					return err
+				}
 			}
-		}
-		return nil
-	}))
+			return nil
+		}))
+	}
+	setRemote("/home/dev/a/shop", "/home/dev/b/shop")
 	_, alike, err := db.Projects(ctx)
 	require.NoError(t, err)
-	require.Len(t, alike, 2)
-	assert.Equal(t, []Because{SameAddress, Moved}, []Because{alike[0].Because, alike[1].Because})
+	docs := Alike{repositoryID("/home/dev/old/docs"), repositoryID("/home/dev/new/docs"), Moved}
+	assert.Equal(t, []Alike{{repositoryID("/home/dev/a/shop"), repositoryID("/home/dev/b/shop"), SameAddress}, docs}, alike)
+
+	inFolder(t, db, "/home/dev/copy/docs", 4, "c") // Used before the new one, which comes first in the list.
+	setRemote("/home/dev/old/docs", "/home/dev/copy/docs")
+	_, alike, err = db.Projects(ctx)
+	require.NoError(t, err)
+	docs.Into, docs.Because = repositoryID("/home/dev/copy/docs"), SameAddress
+	assert.Contains(t, alike, docs)
+}
+
+// Neither the session of a joined folder nor a new name of the other project brings a wrong question.
+func TestProjects_MovedAndJoined(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	goesOn(t, db, "/home/dev/keep/shop", "/home/dev/new/shop", 9)
+	inFolder(t, db, "/home/dev/gone/shop", 8, "a")
+	require.NoError(t, db.AnswerSame(ctx, repositoryID("/home/dev/keep/shop"), repositoryID("/home/dev/gone/shop"), true))
+	_, alike, err := db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, alike)
+
+	db = openTestDB(t)
+	goesOn(t, db, "/home/dev/old/shop", "/home/dev/new/shop", 9)
+	inFolder(t, db, "/home/dev/c/shop", 5, "a")
+	old, target := repositoryID("/home/dev/old/shop"), repositoryID("/home/dev/new/shop")
+	require.NoError(t, db.AnswerSame(ctx, old, target, false))
+	require.NoError(t, db.AnswerSame(ctx, target, repositoryID("/home/dev/c/shop"), true))
+	_, alike, err = db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, alike, "the user said no")
 }
 
 // The other project can become a part of a repository, or have no session for a time.

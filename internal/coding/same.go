@@ -229,7 +229,7 @@ func (db *DB) alike(ctx context.Context, projects []Project) ([]Alike, error) {
 		for j := range projects[:i] {
 			newer := &projects[j]
 			because := db.looksLike(older, newer, remote, continued)
-			if because != "" && into[because] == "" && !apart[codingsqlite.ListApartRow{Project: older.Repository.ID, Other: newer.Repository.ID}] {
+			if because != "" && into[because] == "" && !areApart(older, newer, apart) {
 				into[because] = newer.Repository.ID
 			}
 		}
@@ -251,13 +251,25 @@ func (db *DB) looksLike(older, newer *Project, remote map[string]string, continu
 		isTemporary(older.Repository.Path), isTemporary(newer.Repository.Path):
 		return ""
 	case !slices.ContainsFunc(continued, func(row codingsqlite.ListContinuedProjectsRow) bool {
-		return older.has(row.Older) && newer.has(row.Newer)
+		return row.Older == older.Repository.ID && newer.has(row.Newer) // A joined folder can be there still.
 	}):
 		return ""
 	case older.Repository.Path != "" && db.folders.isGone(older.Repository.Path):
 		return Moved
 	}
 	return "" // Nobody knows whether a folder is gone whose path is too old to be stored.
+}
+
+// areApart reports whether the user said that a folder of one project is not one of the other.
+func areApart(one, two *Project, apart map[codingsqlite.ListApartRow]bool) bool {
+	for _, a := range append([]Repository{one.Repository}, one.Joined...) {
+		for _, b := range append([]Repository{two.Repository}, two.Joined...) {
+			if apart[codingsqlite.ListApartRow{Project: a.ID, Other: b.ID}] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // has reports whether a folder is this project or joined with it.
@@ -267,11 +279,12 @@ func (p *Project) has(id string) bool {
 
 // isTemporary reports whether a path is in a folder that a program or a person made for a short time.
 func isTemporary(folder string) bool {
-	if within := strings.TrimPrefix(folder, "/private"); strings.HasPrefix(within, "/var/folders/") {
+	within := strings.TrimPrefix(folder, "/private")
+	if slices.ContainsFunc([]string{"/var/folders/", "/dev/shm/", "/run/"}, func(start string) bool { return strings.HasPrefix(within, start) }) {
 		return true
 	}
-	return slices.ContainsFunc(strings.Split(folder, "/"), func(part string) bool {
-		return slices.Contains([]string{"tmp", ".tmp", "temp", "scratch", "scratchpad"}, strings.ToLower(part))
+	return slices.ContainsFunc(strings.Split(strings.ToLower(folder), "/"), func(part string) bool {
+		return strings.HasPrefix(part, "tmp.") || slices.Contains([]string{"tmp", ".tmp", "temp", "scratch", "scratchpad"}, part)
 	})
 }
 
