@@ -334,11 +334,13 @@ func unsettledRun(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, c *n
 			} else if err != nil {
 				return journal.Run{}, err
 			}
-			if argsHash, found, err := c.hashInOther(ctx, tx, run.Keying()); err != nil {
+			// The pass began a call of the tool there, so a policy that cannot be read now is damaged. An
+			// error keeps the call from running beside an equal one.
+			argsHash, _, err := c.hashIn(ctx, tx, run.Keying())
+			if err != nil {
 				return journal.Run{}, err
-			} else if found {
-				key = c.callKey(argsHash)
 			}
+			key = c.callKey(argsHash)
 		}
 		if key != "" && unsettled[i].HasKey(key) {
 			return run, nil

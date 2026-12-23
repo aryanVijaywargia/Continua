@@ -346,6 +346,29 @@ func TestALostAnswerInARunWithAnotherPolicy(t *testing.T) {
 	}
 }
 
+// The policy of the run with the lost answer cannot be read any more. Then nothing tells whether the retry
+// in another run is an equal call, so it does not run.
+func TestALostAnswerInARunWithADamagedPolicy(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	f.usePolicy(t, ignoreRequestID)
+	group, undelivered := "agent", true
+	begin := func(id string, trace int) (*shimAgent, *calls.Call, calls.Answer, error) {
+		a := f.unfixed(t, &journal.Executor{ID: id, CaptureGroup: &group})
+		c := a.mergeCall(mergeArgs(id))
+		c.PassID, c.Trace, c.IgnoreArgs = group, traced(trace), []string{"$.request_id"}
+		answer, err := calls.Resolve(context.Background(), f.engine, f.project, c)
+		return a, c, answer, err
+	}
+	one, c, answer, err := begin("one", 1)
+	require.NoError(t, err)
+	one.end(c, &answer, calls.Completion{Result: json.RawMessage(`{"merged": 1}`), Undelivered: &undelivered})
+	f.usePolicy(t, ignoreRequestID)
+	f.exec(t, `UPDATE engine_policy SET doc = '{"servers": {"github": {"tools": [{"match": "merge", "ignore_args": ["$..x"]}]}}}' WHERE version = 1`)
+	_, _, _, err = begin("two", 2)
+	assert.ErrorIs(t, err, calls.ErrInvalidPolicy)
+}
+
 // A user decides that a write in doubt runs again. It runs with the arguments that the gate
 // shows, also with the ignored ones of the first call, and the answer says so to the caller.
 func TestTheArgumentsOfAWriteThatRunsAgain(t *testing.T) {

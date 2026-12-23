@@ -722,11 +722,11 @@ func (b *beginning) otherRunsOfCall(ctx context.Context) ([]uuid.UUID, error) {
 	searched := map[string]bool{}
 	for _, keying := range keyings {
 		lookup := *b.lookup
-		var found bool
-		if lookup.ArgsHash, found, err = b.call.hashInOther(ctx, b.tx, keying); err != nil {
+		// The pass began a call of the tool there, so the policy could be read then (unsettledRun).
+		if lookup.ArgsHash, _, err = b.call.hashIn(ctx, b.tx, keying); err != nil {
 			return nil, err
 		}
-		if !found || searched[lookup.ArgsHash] {
+		if searched[lookup.ArgsHash] {
 			continue
 		}
 		searched[lookup.ArgsHash] = true
