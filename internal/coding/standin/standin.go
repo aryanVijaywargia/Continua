@@ -11,8 +11,11 @@ import (
 	"testing"
 )
 
-// Model is the name of the model, and Key an API key that nobody has.
-const Model, Key = "claude-opus-5-6", "stand-in-key-4711"
+// Model is the name of the model.
+const Model = "claude-opus-5-6"
+
+// Key is an API key that nobody has.
+const Key = "stand-in-key-4711"
 
 // Step is one call of a tool.
 type Step struct {

@@ -1,6 +1,7 @@
 package repair
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -140,7 +141,7 @@ func (c *skillCopy) changed() (files []coding.RepairFile, err error) {
 			return err
 		}
 		before, wasThere := c.before[name]
-		if wasThere && string(before) == string(data) || !utf8.Valid(data) || !utf8.Valid(before) {
+		if wasThere && bytes.Equal(before, data) || !utf8.Valid(data) || !utf8.Valid(before) {
 			return nil
 		}
 		after := string(data)

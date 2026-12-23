@@ -63,6 +63,16 @@ func TestAddAdvice(t *testing.T) {
 	assert.Contains(t, cleaning.Done[0].Says, "Continua added it to CLAUDE.md on ")
 	assert.Equal(t, []string{SubjectID(claim.ID)}, cleaning.Done[0].Answers)
 
+	// The changes have it as the suggestion that the user took, and as nothing that is off.
+	changes, err := db.Changes(ctx, &coding.Filter{})
+	require.NoError(t, err)
+	kinds := map[coding.ChangeKind]int{}
+	for _, change := range changes {
+		kinds[change.Kind]++
+	}
+	assert.Equal(t, 1, kinds[coding.ChangeSuggestion])
+	assert.Zero(t, kinds[coding.ChangeSwitchedOff])
+
 	assert.Empty(t, do(t, db, scope, BringBack, results[0].Change)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))
 	assert.Empty(t, state())
