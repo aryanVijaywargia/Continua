@@ -295,7 +295,10 @@ function SkillsToTest({ skills }: { skills: readonly CodingExtension[] }) {
             className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line py-2 first:border-t-0"
           >
             <span className="min-w-0 flex-[1_1_240px]">
-              <Link to={skillPath(name)} className="font-mono text-xs font-medium hover:underline">
+              <Link
+                to={skillPath(name)}
+                className="font-mono text-xs font-medium hover:underline max-md:inline-block max-md:py-1"
+              >
                 {name}
               </Link>
               <span className="block text-xs text-fg-3">

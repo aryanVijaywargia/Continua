@@ -185,6 +185,28 @@ describe('Did it help?', () => {
     expect(screen.queryByRole('region', { name: 'Too early or not clear' })).toBeNull();
   });
 
+  it('shows ten changes at a time, and folds many that nobody knows yet', async () => {
+    const api = createSampleApi();
+    const { changes, ...rest } = await createSampleApi().listEffects({});
+    const known = changes.find(({ verdict }) => verdict === 'better')!;
+    const early = changes.find(({ verdict }) => verdict === 'unknown')!;
+    const many = (one: typeof known, count: number) =>
+      Array.from({ length: count }, (_, index) => ({ ...one, id: `${one.id}-${index}` }));
+    api.listEffects = async () => ({ ...rest, changes: [...many(known, 12), ...many(early, 25)] });
+    const { user } = open(PATHS.changes, api);
+    const shown = within(await screen.findByRole('region', { name: 'What your sessions show' }));
+    const titles = { level: 3 };
+    expect(shown.getAllByRole('heading', titles)).toHaveLength(10);
+    await user.click(shown.getByRole('button', { name: 'Show 2 more' }));
+    expect(shown.getAllByRole('heading', titles)).toHaveLength(12);
+    const folded = within(screen.getByRole('region', { name: 'Too early or not clear' }));
+    expect(folded.queryByRole('heading', titles)).not.toBeInTheDocument();
+    await user.click(folded.getByRole('button', { name: /^Too early or not clear/ }));
+    expect(folded.getAllByRole('heading', titles)).toHaveLength(10);
+    await user.click(folded.getByRole('button', { name: 'Show 10 more' }));
+    expect(folded.getAllByRole('heading', titles)).toHaveLength(20);
+  });
+
   it('says what makes a change show up when there is none', async () => {
     const api = createSampleApi();
     api.listEffects = async () => ({ outdated: false, changes: [] });

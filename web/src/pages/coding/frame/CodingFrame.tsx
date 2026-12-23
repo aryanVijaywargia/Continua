@@ -260,7 +260,7 @@ function Brand() {
     <Link
       to="/agents"
       aria-label="Continua, coding agents"
-      className="flex items-center gap-2 rounded-[6px] text-sm font-semibold text-fg [&_svg]:h-5 [&_svg]:w-5"
+      className="flex min-h-[28px] items-center gap-2 rounded-[6px] text-sm font-semibold text-fg [&_svg]:h-5 [&_svg]:w-5"
     >
       <BrandMark />
       Continua

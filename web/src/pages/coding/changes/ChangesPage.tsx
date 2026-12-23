@@ -1,8 +1,11 @@
+import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import type { CodingEffect, CodingEffectNumber } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
 import {
+  Action,
   Bar,
   Card,
   CardHead,
@@ -18,7 +21,7 @@ import {
 import { fullName } from '../projectLook';
 import { useCodingEffects } from '../queries';
 import { useAllTime } from '../view';
-import { AGENT_NAMES } from '../words';
+import { AGENT_NAMES, plural } from '../words';
 
 /** The verdict `unknown` has no chip. Each but `same` has a sentence that says why it is so. */
 const VERDICTS: Record<
@@ -82,7 +85,7 @@ export function ChangesPage() {
         <>
           <Numbers changes={data.changes} />
           <Changes changes={known} title="What your sessions show" />
-          <Changes changes={open} title="Too early or not clear" />
+          <Changes changes={open} folds title="Too early or not clear" />
         </>
       )}
     </div>
@@ -127,17 +130,61 @@ function Numbers({ changes }: { changes: readonly CodingEffect[] }) {
   );
 }
 
-function Changes({ changes, title }: { changes: readonly CodingEffect[]; title: string }) {
-  return changes.length > 0 ? (
-    <Card label={title}>
-      <CardHead title={title} />
-      <ul className="m-0 list-none p-0">
-        {changes.map((change) => (
-          <Change key={change.id} change={change} />
-        ))}
-      </ul>
+/** How many show at first, and how many more with each click. */
+const STEP = 10;
+/** So few of the folded ones need no fold. */
+const FEW = 5;
+
+function Changes({
+  changes,
+  folds = false,
+  title,
+}: {
+  changes: readonly CodingEffect[];
+  /** Whether many of them wait behind one line. */
+  folds?: boolean;
+  title: string;
+}) {
+  const [shown, setShown] = useState(STEP);
+  const [isOpen, setIsOpen] = useState(false);
+  const isFolded = folds && changes.length > FEW;
+  const left = changes.length - shown;
+  if (changes.length === 0) return null;
+  return (
+    <Card label={title} className={isFolded ? '!py-2' : ''}>
+      {isFolded ? (
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          onClick={() => setIsOpen(!isOpen)}
+          className="-mx-1.5 flex min-h-9 w-[calc(100%+12px)] items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-hover max-md:min-h-[40px]"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+          />
+          <span className="font-medium">{title}</span>
+          <span className="text-xs text-fg-3">{plural(changes.length, 'change')}</span>
+        </button>
+      ) : (
+        <CardHead title={title} note={left > 0 ? plural(changes.length, 'change') : undefined} />
+      )}
+      {isFolded && !isOpen ? null : (
+        <>
+          <ul className={`m-0 list-none p-0 ${isFolded ? 'pt-2' : ''}`}>
+            {changes.slice(0, shown).map((change) => (
+              <Change key={change.id} change={change} />
+            ))}
+          </ul>
+          {left > 0 ? (
+            <Action className="mt-1" onClick={() => setShown(shown + STEP)}>
+              Show {Math.min(STEP, left)} more
+            </Action>
+          ) : null}
+        </>
+      )}
     </Card>
-  ) : null;
+  );
 }
 
 function Change({ change }: { change: CodingEffect }) {
