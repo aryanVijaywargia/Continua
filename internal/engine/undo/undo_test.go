@@ -404,6 +404,78 @@ func TestASkippedStepCanBeUndoneLater(t *testing.T) {
 	assert.Equal(t, journal.UndoStateQueued, f.detail(t).Steps[1].UndoState)
 }
 
+// A fork after the undo of the later writes starts only when that undo ended, or the user skipped
+// it (#605).
+func TestAForkAfterTheUndoOfTheLaterSteps(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for _, tool := range []string{"merge", "merge", "invite", "delete", "merge"} {
+		f.write(t, tool)
+	}
+	fork := func(through int64) error {
+		run, err := calls.ForkRun(context.Background(), f.engine, f.project, f.run.ID,
+			&calls.Fork{ThroughSeq: &through, UndoAfter: true})
+		if err == nil {
+			assert.Equal(t, journal.RunStatusArmed, run.Status)
+		}
+		return err
+	}
+	refused := func(why string) {
+		t.Helper()
+		require.ErrorIs(t, fork(1), undo.ErrNotEnded, why)
+	}
+	refused("nobody asked for the undo")
+	require.NoError(t, fork(5), "no step is after the fork")
+	_, err := calls.ForkRun(context.Background(), f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: ptr[int64](1)})
+	require.NoError(t, err, "without undo_after nothing waits")
+
+	assertStates(t, f.start(t, from(2), true), "5:queued", "4:cannot_undo", "3:manual", "2:queued")
+	refused("the undo waits for an executor")
+	f.end(t, 5, journal.StepStatusFailed)
+	refused("one undo failed")
+	f.settled(t, 5, undo.OutcomeSkipped)
+	refused("step 3 waits for the user")
+	f.settled(t, 3, undo.OutcomeDone)
+	refused("step 2 is not undone")
+	f.end(t, 2, journal.StepStatusCompleted)
+	require.NoError(t, fork(1), "step 1 is not after the fork")
+	require.ErrorIs(t, fork(0), undo.ErrNotEnded, "step 1 is after it")
+
+	f.start(t, &undo.Selection{Seqs: []int64{5}}, false)
+	refused("a new undo of the skipped step started")
+}
+
+// A write whose call may still change something holds up the fork, and one that nothing can undo
+// does not.
+func TestAForkAfterAWriteThatNobodyUndid(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	fork := func() error {
+		_, err := calls.ForkRun(context.Background(), f.engine, f.project, f.run.ID,
+			&calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+		return err
+	}
+	f.write(t, "delete")
+	require.NoError(t, fork(), "nothing can undo it")
+	f.write(t, "merge")
+	plan := f.start(t, from(2), false)
+	assert.False(t, plan.Items[0].Settled)
+	plan = f.settled(t, 2, undo.OutcomeSkipped)
+	assert.True(t, plan.Items[0].Settled)
+	f.write(t, "merge")
+	f.start(t, from(4), false)
+	f.settled(t, 4, undo.OutcomeDone)
+	plan = f.preview(t, from(1))
+	assertStates(t, plan, "4:done", "2:planned", "1:cannot_undo")
+	assert.True(t, plan.Items[1].Settled, "the user skipped it in an earlier undo")
+	require.NoError(t, fork())
+
+	c, step := f.begin(t, "delete")
+	require.ErrorIs(t, fork(), undo.ErrNotEnded, "the call runs")
+	f.complete(t, c, step.Seq)
+	require.NoError(t, fork())
+}
+
 // More steps join a plan that is in progress.
 func TestARequestJoinsThePlanInProgress(t *testing.T) {
 	t.Parallel()
@@ -525,6 +597,7 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 		plan := f.current(t)
 		assertStates(t, plan, "1:done")
 		assert.NotEmpty(t, plan.Items[0].Reason)
+		assert.False(t, plan.Items[0].Settled, "it has an effect again")
 		assert.Equal(t, journal.UndoStateAvailable, plan.Items[0].Step.UndoState)
 		assertStates(t, f.preview(t, from(1)), "1:planned")
 		plan = f.start(t, from(1), false)
@@ -555,6 +628,47 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 		assert.Nil(t, f.preview(t, from(1)).Items[0].Gate, "the gate decided already")
 		undoAgain(t, f, again, seq)
 	})
+}
+
+// A skip is about the run of the call that the user knew of. The same call, made again, holds up
+// a fork until somebody decides on it.
+func TestAWriteThatRanAgainAfterItsUndoWasSkipped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	assertSettled := func(want bool) {
+		t.Helper()
+		_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+		if want {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, undo.ErrNotEnded)
+		}
+		assert.Equal(t, want, f.preview(t, from(1)).Items[0].Settled)
+	}
+	c, st := f.begin(t, "label")
+	message := "the connection broke"
+	_, err := calls.Complete(ctx, f.engine, f.project, f.run.ID, st.Seq,
+		&calls.Completion{ClientCallID: c.ClientCallID, Error: &message, OutcomeUnknown: true})
+	require.NoError(t, err)
+	f.start(t, from(1), false)
+	assertSettled(false)
+	f.settled(t, st.Seq, undo.OutcomeSkipped)
+	assertSettled(true)
+
+	again := *c
+	again.ClientCallID, again.PassID = "again", "pass-2"
+	answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, &again)
+	require.NoError(t, err)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	assertStates(t, f.preview(t, from(1)), "1:in_doubt")
+	assertSettled(false)
+	f.complete(t, &again, st.Seq)
+	assertStates(t, f.preview(t, from(1)), "1:planned")
+	assertSettled(false)
+	f.start(t, from(1), false)
+	f.settled(t, st.Seq, undo.OutcomeSkipped)
+	assertSettled(true)
 }
 
 // An attempt that did not go upstream is none: the one before it is still the last that ran.
@@ -743,6 +857,29 @@ func TestTheUndoOfAReplay(t *testing.T) {
 	require.Equal(t, calls.ActionReplay, answer.Action)
 	f.write(t, "merge")
 	assertStates(t, f.preview(t, from(1)), "2:planned")
+}
+
+// A write of a replay that waits on its gate did not run. It never ends when somebody cancels the
+// run, so it does not hold up a fork.
+func TestAForkAfterAWriteThatNeverRan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	f.write(t, "merge")
+	replay, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{})
+	require.NoError(t, err)
+	f.attach(t, bound(shim("agent", "github", "/work", "a"), replay.ID))
+	server, tool := "github", "merge"
+	answer, err := calls.Begin(ctx, f.engine, f.project, replay.ID, &calls.Call{
+		ClientCallID: "other", ExecutorID: "agent", PassID: "pass-2", Occurrence: 1, Kind: journal.StepKindMCP,
+		Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":99}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, calls.ActionWait, answer.Action)
+	_, err = calls.EndRun(ctx, f.engine, f.project, replay.ID, &calls.RunEnd{Status: journal.RunStatusCancelled})
+	require.NoError(t, err)
+	_, err = calls.ForkRun(ctx, f.engine, f.project, replay.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+	require.NoError(t, err)
 }
 
 func bound(e *journal.Executor, run uuid.UUID) *journal.Executor {

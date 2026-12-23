@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, type To } from 'react-router-dom';
-import { GitFork, PencilLine } from 'lucide-react';
+import { GitFork, PencilLine, Undo2 } from 'lucide-react';
 import { isRecordNotFoundError, type RunDetail, type RunStep } from '../../api/client';
 import { ClampedContent } from '../../components/trace/ClampedContent';
 import { DateTime } from '../../components/ui/DateTime';
@@ -12,10 +12,12 @@ import { CloseButton, SelectedRunFrame } from '../engineRuns/SelectedRunFrame';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ForkDialog } from './ForkDialog';
 import { InDoubtNotice } from './InDoubtNotice';
-import { RUN_ORIGIN_LABELS, stepHasOutcome } from './journalRunsView';
+import { RUN_ORIGIN_LABELS, isUndoableStep, stepHasOutcome } from './journalRunsView';
 import { ArmedForks, ForkLineage, StartedForks } from './RunForks';
 import { RunGates } from './RunGates';
 import { RunStepSummary } from './RunStepParts';
+import { RunUndo } from './RunUndo';
+import { UndoDialog } from './UndoDialog';
 import { useJournalRun } from './useJournalRun';
 
 /**
@@ -112,6 +114,9 @@ function RunDetails({
   const tracePath = `/traces/${run.trace_id}`;
   const [forking, setForking] = useState<{ seq: number; editOutput: boolean } | null>(null);
   const forkStep = forking && run.steps.find((step) => step.seq === forking.seq);
+  const [undoing, setUndoing] = useState<number | null>(null);
+  const undoStep = run.steps.find((step) => step.seq === undoing);
+  const lastWrite = run.steps.filter(isUndoableStep).at(-1)?.seq ?? 0;
   // An armed run has no step of its own to fork from: the server refuses it.
   const canFork = run.status !== 'armed';
 
@@ -157,6 +162,7 @@ function RunDetails({
         <ArmedForks run={run} runTo={runTo} />
         <StartedForks projectId={projectId} run={run} runTo={runTo} />
         <RunGates run={run} runTo={runTo} />
+        <RunUndo run={run} />
         <InDoubtNotice className="rounded-[3px] border px-3" steps={run.steps} />
       </section>
 
@@ -185,9 +191,11 @@ function RunDetails({
                 >
                   <RunStepSummary nowMs={nowMs} step={step} />
                 </Link>
-                {canFork ? (
+                {canFork && step.kind !== 'undo' ? (
                   <StepActions
+                    canUndo={step.seq <= lastWrite}
                     step={step}
+                    onUndo={() => setUndoing(step.seq)}
                     onFork={(editOutput) => setForking({ seq: step.seq, editOutput })}
                   />
                 ) : null}
@@ -205,16 +213,26 @@ function RunDetails({
           onClose={() => setForking(null)}
         />
       ) : null}
+      {undoStep ? (
+        <UndoDialog run={run} step={undoStep} onClose={() => setUndoing(null)} />
+      ) : null}
     </>
   );
 }
 
-/** Fork from here, and Edit output and fork for a step with a result. */
+/**
+ * Fork from here, Edit output and fork for a step with a result, and Undo when the step or a later
+ * one is a write.
+ */
 function StepActions({
+  canUndo,
   onFork,
+  onUndo,
   step,
 }: {
+  canUndo: boolean;
   onFork: (editOutput: boolean) => void;
+  onUndo: () => void;
   step: RunStep;
 }) {
   const button =
@@ -239,6 +257,17 @@ function StepActions({
           onClick={() => onFork(true)}
         >
           <PencilLine aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+      {canUndo ? (
+        <button
+          type="button"
+          aria-label={isUndoableStep(step) ? `Undo step ${step.seq}` : `Undo from step ${step.seq}`}
+          className={button}
+          title={isUndoableStep(step) ? 'Undo this step, or from here' : 'Undo from here'}
+          onClick={onUndo}
+        >
+          <Undo2 aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
       ) : null}
     </span>

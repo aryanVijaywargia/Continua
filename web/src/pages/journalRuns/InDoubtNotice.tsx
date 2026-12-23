@@ -4,8 +4,8 @@ import { plural } from '../engineRuns/engineRunsView';
 import { runStepName } from './journalRunsView';
 
 /**
- * Names the steps in doubt and says what that means for the user. Renders nothing when
- * the run has none.
+ * Names the calls of the agent in doubt and says what that means for the user. Renders nothing
+ * when the run has none. An undo in doubt is in the undo of the run (RunUndo).
  */
 export function InDoubtNotice({
   className = '',
@@ -17,7 +17,7 @@ export function InDoubtNotice({
   onOpenStep?: (spanId: string) => void;
   steps: RunStep[];
 }) {
-  const inDoubt = steps.filter((step) => step.status === 'in_doubt');
+  const inDoubt = steps.filter((step) => step.status === 'in_doubt' && step.kind !== 'undo');
   if (inDoubt.length === 0) {
     return null;
   }

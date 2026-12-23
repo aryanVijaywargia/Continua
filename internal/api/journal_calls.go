@@ -437,11 +437,10 @@ func (s *Server) ForkRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	if !decodeEngineRequest(w, r, &req) {
 		return
 	}
-	if req.UndoAfter != nil && *req.UndoAfter {
-		writeError(w, http.StatusNotImplemented, errNotImplemented, "Engine v2 does not implement undo_after yet.")
-		return
+	fork := &calls.Fork{
+		ThroughSeq: req.ThroughSeq, UndoAfter: req.UndoAfter != nil && *req.UndoAfter,
+		CaptureGroup: req.CaptureGroup, Launch: launchFromAPI(req.Launch),
 	}
-	fork := &calls.Fork{ThroughSeq: req.ThroughSeq, CaptureGroup: req.CaptureGroup, Launch: launchFromAPI(req.Launch)}
 	for _, o := range req.Overrides {
 		fork.Overrides = append(fork.Overrides, calls.Override{Seq: o.Seq, Output: o.Output})
 	}
