@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CodingTool } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { Bar, Card, CardHead, NUMBER, QUIET_ACTION, TD, TH } from '../kit';
+import { shareText } from '../words';
 
 const SHOWN = 10;
 /** More than this part of the calls is a lot. */
@@ -63,8 +64,8 @@ export function BuiltInTools({ tools }: { tools: readonly CodingTool[] }) {
                     className={`${TD} ${NUMBER} ${failed / calls > MANY_FAILED ? 'text-err' : 'text-fg-2'}`}
                   >
                     {failed.toLocaleString('en-US')}
-                    <span className="ml-2 inline-block w-9 text-xs text-fg-3">
-                      {Math.round((100 * failed) / calls)}%
+                    <span className="ml-2 inline-block w-9 text-xs text-fg-3 max-md:hidden">
+                      {shareText(failed, calls)}
                     </span>
                   </td>
                   <td className={`${TD} ${NUMBER} text-fg-2 max-md:hidden`}>

@@ -412,3 +412,9 @@ export function costText(cost: CodingCost | null | undefined): string {
       : `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return partial ? `${amount} or more` : amount;
 }
+
+/** A part of all in percent. A small part is not "0%". */
+export function shareText(part: number, all: number): string {
+  const share = (100 * part) / all;
+  return share > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`;
+}

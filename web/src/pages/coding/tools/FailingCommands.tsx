@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { CodingFailingCommand } from '../../../api/coding';
 import { Card, CardHead } from '../kit';
-import { proofPath, whenInSentence } from '../words';
+import { proofPath, shareText, whenInSentence } from '../words';
 
 const SHOWN = 7;
 
@@ -28,12 +28,12 @@ export function FailingCommands({ commands }: { commands: readonly CodingFailing
                   <span className="font-normal text-fg-3">of {runs.toLocaleString('en-US')}</span>
                 </span>
                 <span className="w-[34px] text-right text-xs text-fg-3">
-                  {Math.round((100 * failed) / runs)}%
+                  {shareText(failed, runs)}
                 </span>
               </span>
               <span aria-hidden="true" className="flex h-1.5 gap-0.5">
                 <span
-                  className="rounded-[2px] bg-alarm"
+                  className="min-w-[2px] rounded-[2px] bg-alarm"
                   style={{ width: `${(100 * failed) / most}%` }}
                 />
                 <span

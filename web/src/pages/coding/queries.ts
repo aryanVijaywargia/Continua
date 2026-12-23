@@ -318,6 +318,7 @@ export function useCodingExtensions(query: CodingFilter) {
     queryKey: [...CODING_KEY, 'extensions', query],
     queryFn: ({ signal }) => api.listExtensions(query, signal),
     staleTime: FRESH_MS,
+    refetchInterval: LIST_POLL_MS,
   });
 }
 
@@ -327,6 +328,7 @@ export function useCodingTools(query: CodingFilter) {
     queryKey: [...CODING_KEY, 'tools', query],
     queryFn: ({ signal }) => api.listTools(query, signal),
     staleTime: FRESH_MS,
+    refetchInterval: LIST_POLL_MS,
   });
 }
 

@@ -11,7 +11,7 @@ import { useCodingClaims, useCodingExtensions, useCodingTools } from '../queries
 import { UseList } from '../skills/UseList';
 import { useEver } from '../skills/useEver';
 import { verdictOf } from '../skills/verdict';
-import { slotsOf, usesIn } from '../skills/uses';
+import { allUsesIn, slotsOf, usesIn } from '../skills/uses';
 import { periodTitle, useAllTime, useCodingView } from '../view';
 import { plural, serverName } from '../words';
 import { useScrollToPicked } from '../scrollToPicked';
@@ -95,7 +95,7 @@ export function ToolsPage() {
         builtIn={toolsQuery.data?.built_in}
         servers={servers}
         failing={servers.filter(({ name }) => failing(name)).length}
-        trend={slots.starts.map((_, slot) => sum(used.map((one) => usesIn(one, slots)[slot])))}
+        trend={allUsesIn(used, slots)}
         step={slots.step}
       />
       <div className={WITH_SIDE}>
@@ -118,9 +118,7 @@ export function ToolsPage() {
                   id: 'others',
                   name: 'Others',
                   color: REST,
-                  values: slots.starts.map((_, slot) =>
-                    sum(used.slice(SERIES).map((server) => usesIn(server, slots)[slot]))
-                  ),
+                  values: allUsesIn(used.slice(SERIES), slots),
                 },
               ]}
               slots={slots.slots}
@@ -130,7 +128,14 @@ export function ToolsPage() {
         </Card>
         {toolsQuery.data ? (
           <FailingCommands commands={toolsQuery.data.commands} />
-        ) : toolsQuery.isError ? null : (
+        ) : toolsQuery.isError ? (
+          <LoadError
+            title="Could not load the built-in tools and the commands."
+            error={toolsQuery.error}
+            onRetry={() => void toolsQuery.refetch()}
+            retrying={toolsQuery.isFetching}
+          />
+        ) : (
           <Waiting className="h-full min-h-[320px]" />
         )}
       </div>
@@ -170,14 +175,7 @@ export function ToolsPage() {
           )}
           {toolsQuery.data ? (
             <BuiltInTools tools={toolsQuery.data.built_in} />
-          ) : toolsQuery.isError ? (
-            <LoadError
-              title="Could not load the built-in tools and the commands."
-              error={toolsQuery.error}
-              onRetry={() => void toolsQuery.refetch()}
-              retrying={toolsQuery.isFetching}
-            />
-          ) : (
+          ) : toolsQuery.isError ? null : (
             <Waiting className="h-[320px]" />
           )}
         </div>

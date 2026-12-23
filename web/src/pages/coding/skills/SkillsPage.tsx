@@ -33,7 +33,7 @@ import { SkillModels } from './SkillModels';
 import { SkillPeek } from './SkillPeek';
 import { SkillToDo } from './SkillToDo';
 import { useEver } from './useEver';
-import { slotsOf, usesIn } from './uses';
+import { allUsesIn, slotsOf, usesIn } from './uses';
 
 const TWO_COLUMNS = '(min-width: 1500px)';
 const NOT_IN: Record<Exclude<Period, 'all'>, string> = {
@@ -141,13 +141,7 @@ export function SkillsPage() {
         </>
       ) : (
         <>
-          <Numbers
-            skills={skills}
-            step={slots.step}
-            trend={slots.starts.map((_, slot) =>
-              sum(used.map((skill) => usesIn(skill, slots)[slot]))
-            )}
-          />
+          <Numbers skills={skills} step={slots.step} trend={allUsesIn(used, slots)} />
           {toDo}
           {used.length > 0 ? (
             <Card labelledBy="uses">
@@ -171,9 +165,7 @@ export function SkillsPage() {
                       id: 'others',
                       name: 'Others',
                       color: REST,
-                      values: slots.starts.map((_, slot) =>
-                        sum(used.slice(SERIES).map((skill) => usesIn(skill, slots)[slot]))
-                      ),
+                      values: allUsesIn(used.slice(SERIES), slots),
                     },
                   ]}
                   slots={slots.slots}

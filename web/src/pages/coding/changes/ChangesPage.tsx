@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { CodingEffect, CodingEffectNumber } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
@@ -147,31 +147,40 @@ function Changes({
 }) {
   const [shown, setShown] = useState(STEP);
   const [isOpen, setIsOpen] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  // The button can be gone after its click, so the first new one takes the focus.
+  useEffect(() => {
+    if (shown > STEP) {
+      list.current?.children[shown - STEP]?.querySelector('h3')?.focus({ preventScroll: true });
+    }
+  }, [shown]);
   const isFolded = folds && changes.length > FEW;
   const left = changes.length - shown;
   if (changes.length === 0) return null;
   return (
     <Card label={title} className={isFolded ? '!py-2' : ''}>
       {isFolded ? (
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          onClick={() => setIsOpen(!isOpen)}
-          className="-mx-1.5 flex min-h-9 w-[calc(100%+12px)] items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-hover max-md:min-h-[40px]"
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
-          />
-          <span className="font-medium">{title}</span>
-          <span className="text-xs text-fg-3">{plural(changes.length, 'change')}</span>
-        </button>
+        <h2 className="m-0 text-[length:inherit] font-[inherit]">
+          <button
+            type="button"
+            aria-expanded={isOpen}
+            onClick={() => setIsOpen(!isOpen)}
+            className="-mx-1.5 flex min-h-9 w-[calc(100%+12px)] items-center gap-2 rounded-[6px] px-1.5 text-left hover:bg-hover max-md:min-h-[40px]"
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className={`h-3.5 w-3.5 shrink-0 text-fg-3 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+            />
+            <span className="font-medium">{title}</span>
+            <span className="text-xs text-fg-3">{plural(changes.length, 'change')}</span>
+          </button>
+        </h2>
       ) : (
         <CardHead title={title} note={left > 0 ? plural(changes.length, 'change') : undefined} />
       )}
       {isFolded && !isOpen ? null : (
         <>
-          <ul className={`m-0 list-none p-0 ${isFolded ? 'pt-2' : ''}`}>
+          <ul ref={list} className={`m-0 list-none p-0 ${isFolded ? 'pt-2' : ''}`}>
             {changes.slice(0, shown).map((change) => (
               <Change key={change.id} change={change} />
             ))}
@@ -192,7 +201,10 @@ function Change({ change }: { change: CodingEffect }) {
   return (
     <li className="grid gap-x-8 gap-y-3 border-t border-line py-3.5 first:border-t-0 first:pt-1 min-[1181px]:grid-cols-2">
       <div className="min-w-0">
-        <h3 className="m-0 text-[length:inherit] font-medium leading-[1.4] [overflow-wrap:anywhere]">
+        <h3
+          tabIndex={-1}
+          className="m-0 text-[length:inherit] font-medium leading-[1.4] [overflow-wrap:anywhere]"
+        >
           <Sentence>{title}</Sentence>
         </h3>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">

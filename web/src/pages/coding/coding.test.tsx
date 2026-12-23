@@ -199,6 +199,7 @@ describe('Did it help?', () => {
     expect(shown.getAllByRole('heading', titles)).toHaveLength(10);
     await user.click(shown.getByRole('button', { name: 'Show 2 more' }));
     expect(shown.getAllByRole('heading', titles)).toHaveLength(12);
+    expect(shown.getAllByRole('heading', titles)[10]).toHaveFocus();
     const folded = within(screen.getByRole('region', { name: 'Too early or not clear' }));
     expect(folded.queryByRole('heading', titles)).not.toBeInTheDocument();
     await user.click(folded.getByRole('button', { name: /^Too early or not clear/ }));

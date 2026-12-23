@@ -374,14 +374,21 @@ class SampleApi implements CodingApi {
   }
 
   /** The sessions that used a skill or a server, or all of them. */
-  private usersOf({ extension: name, extension_kind: kind }: CodingSessionsQuery) {
+  private usersOf(query: CodingSessionsQuery) {
+    const { extension: name, extension_kind: kind } = query;
     const sessions = this.visible();
     if (!name || !kind) return sessions;
     const users = sessions.filter(({ steps }) =>
       steps.some((step) => !step.inherited && isUseOf({ kind, name }, step))
     );
     // The skills and servers of `moreSkills` are in no session.
-    return this.manySkills && users.length === 0 ? sessions : users;
+    if (!this.manySkills || users.length > 0) return users;
+    const added = [...moreSkills(query.from), ...moreServers(query.from)];
+    const count = added.find((one) => one.kind === kind && one.name === name)?.used_sessions;
+    return sessions
+      .filter(({ session }) => matches(session, query))
+      .sort((a, b) => b.session.last_activity_at.localeCompare(a.session.last_activity_at))
+      .slice(0, count);
   }
 
   async listLatestSessions({ per_project = 3, ...query }: CodingFilter & { per_project?: number }) {
