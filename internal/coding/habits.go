@@ -384,8 +384,7 @@ func mostlyAllowed(tried, refused []*run) bool {
 }
 
 // refusedCommands finds the commands that the user, a rule or a hook refused again and again: what a
-// hook says, and for the rest each program. Of a program that mostly runs, it is about the one line
-// that was refused most often. That has the id of the program, so an answer of the user stays.
+// hook says, for the rest each program, and the lines of a program that mostly runs.
 func (g *group) refusedCommands() (habits []Habit) {
 	refused, tried := map[string]bool{}, map[string][]*run{}
 	for _, lane := range g.lanes {
@@ -408,54 +407,57 @@ func (g *group) refusedCommands() (habits []Habit) {
 		if !cameBack(cases) {
 			continue
 		}
-		h := g.habit(HabitRefused, what, cases)
-		h.measured = h.Decision.measure(cases, sessionsOf(uses))
-		h.Name = g.does(cases)
+		program := g.refusedHabit(what, g.does(cases), cases, uses)
 		isHabit := !mostlyAllowed(uses, cases)
-		if !isHabit {
-			if line := lineRefused(uses, cases); line != "" {
-				other := func(r *run) bool { return lineOf(r) != line }
-				uses, isHabit = slices.DeleteFunc(slices.Clone(uses), other), true
-				h.setCases(slices.DeleteFunc(cases, other))
-				h.Name = oneLine(line)
+		if program.keep(isHabit) {
+			habits = append(habits, program)
+		}
+		refusedOnes, all := byLine(cases), byLine(uses)
+		for _, line := range sortedKeys(refusedOnes) {
+			// A script of several lines has no name to show.
+			if line == "" || strings.Contains(line, "\n") || !cameBack(refusedOnes[line]) {
+				continue
+			}
+			h := g.refusedHabit("line\x00"+line, oneLine(line), refusedOnes[line], all[line])
+			if h.keep(!isHabit && !program.answers(&h) && !mostlyAllowed(all[line], refusedOnes[line])) {
+				habits = append(habits, h)
 			}
 		}
-		if !h.keep(isHabit) {
-			continue
-		}
-		h.OfTimes, h.OfSessions = len(uses), len(sessionsOf(uses))
-		h.Last = g.lastRefused(&h)
-		h.StillTrue = g.truth(h.cases, uses)
-		g.setHook(&h)
-		habits = append(habits, h)
 	}
 	return habits
 }
 
-// lineRefused is the line that was refused again and again and does not mostly run, or "". Of several,
-// it is the one with the most refusals. A script of several lines has no name to show, so it is none.
-func lineRefused(uses, cases []*run) (found string) {
-	refused, tried := map[string][]*run{}, map[string][]*run{}
-	for _, r := range cases {
-		refused[lineOf(r)] = append(refused[lineOf(r)], r)
-	}
-	for _, r := range uses {
-		if line := lineOf(r); refused[line] != nil {
-			tried[line] = append(tried[line], r)
-		}
-	}
-	for _, line := range sortedKeys(refused) {
-		if line != "" && !strings.Contains(line, "\n") && len(refused[line]) > len(refused[found]) &&
-			cameBack(refused[line]) && !mostlyAllowed(tried[line], refused[line]) {
-			found = line
-		}
-	}
-	return found
+// refusedHabit is the one about the refused ones of these uses of a program or of a line.
+func (g *group) refusedHabit(key, name string, cases, uses []*run) Habit {
+	h := g.habit(HabitRefused, key, cases)
+	h.Name, h.OfTimes, h.OfSessions = name, len(uses), len(sessionsOf(uses))
+	h.Last = g.lastRefused(&h)
+	h.StillTrue = g.truth(cases, uses)
+	g.setHook(&h)
+	h.measured = h.Decision.measure(cases, sessionsOf(uses))
+	return h
 }
 
-// lineOf is the line of a command without the folder in which it ran.
-func lineOf(r *run) string {
-	return strings.TrimSpace(withoutFolder(strings.ReplaceAll(r.text, "\\\n", " ")))
+// answers reports whether what the user said about a refused program is also about a line of it: it
+// was refused before, and after a change not again.
+func (h *Habit) answers(line *Habit) bool {
+	switch h.Decision.State {
+	case DecisionRejected:
+		return !line.FirstSeen.After(h.Decision.At)
+	case DecisionApplied:
+		return !line.LastSeen.After(h.Decision.At)
+	default:
+		return false
+	}
+}
+
+func byLine(runs []*run) map[string][]*run {
+	lines := map[string][]*run{}
+	for _, r := range runs {
+		line := lineOf(r.text)
+		lines[line] = append(lines[line], r)
+	}
+	return lines
 }
 
 // does is what() of these commands, with more words when all of them had the same ones.

@@ -117,43 +117,40 @@ func (g *group) lastRefused(h *Habit) string {
 	if i < 0 {
 		return ""
 	}
-	return oneLine(withoutFolder(h.cases[i].text))
+	return oneLine(lineOf(h.cases[i].text))
 }
 
-var changesFolder = regexp.MustCompile(`^\s*cd\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|"'\\])+)\s*(?:&&|;|\n)\s*`)
+var beforeWork = regexp.MustCompile(`^\s*(?:(?:#[^\n]*\n|cd\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|"'\\])+)\s*(?:&&|;|\n))\s*)*`)
 
-// withoutFolder leaves out the `cd` with which a line starts. A long folder can hide all the rest.
-func withoutFolder(line string) string {
-	return line[len(changesFolder.FindString(line)):]
+// lineOf leaves out the `cd` and the comments with which a command starts. A long folder can hide all
+// the rest.
+func lineOf(command string) string {
+	command = strings.ReplaceAll(command, "\\\n", " ")
+	return strings.TrimSpace(command[len(beforeWork.FindString(command)):])
 }
 
 // hookBlock is what a hook said when it blocked a command.
 type hookBlock struct {
 	says string
-	// rule is equal for two messages that differ only in paths and numbers. No other block
+	// rule is equal for two messages that differ only in a file, a time or their end. No other block
 	// counts for it, so that the id of a habit stays when blocks come or go.
 	rule string
 }
 
-const (
-	// ownWords is how many words a message needs to stand for a rule whichever hook said it. Two
-	// hooks can say "not allowed" about different things.
-	ownWords = 4
-	// maxShown is how many characters of a message a suggestion shows. Two that are equal so far look
-	// like one rule to the reader.
-	maxShown = 120
-)
+// maxRule is how many characters of a message tell its rule. That is less than a suggestion shows, so
+// that two suggestions do not look equal.
+const maxRule = 100
 
 // saysNothing is what Claude Code writes for a hook that gave no reason.
 const saysNothing = "No stderr output"
 
 // blockOf takes what a hook said about a command out of the text that the agent makes of it.
 func blockOf(output string) hookBlock {
-	hook, says := "", strings.TrimSpace(output)
+	says := strings.TrimSpace(output)
 	if _, rest, ok := strings.Cut(says, "hook error: "); ok && strings.HasPrefix(says, "PreToolUse:") { // Claude Code.
 		says = rest
 		if name, rest, named := strings.Cut(says, "]: "); named && strings.HasPrefix(name, "[") {
-			hook, says = name[1:], rest
+			says = rest
 		}
 	} else if _, rest, ok := strings.Cut(says, "blocked by PreToolUse hook: "); ok { // Codex adds the command.
 		says, _, _ = strings.Cut(rest, ". Command: ")
@@ -162,16 +159,9 @@ func blockOf(output string) hookBlock {
 	if says == "" || says == saysNothing {
 		return hookBlock{}
 	}
-	words := strings.Fields(shorten(says, maxShown))
-	if len(words) >= ownWords {
-		hook = ""
-	}
-	for i, word := range words {
-		if strings.Contains(word, "/") {
-			words[i] = "<path>"
-		}
-	}
-	return hookBlock{says: shorten(says, maxTitle), rule: hook + "\x00" + digits.ReplaceAllString(strings.Join(words, " "), "0")}
+	return hookBlock{says: shorten(says, maxTitle), rule: shorten(changing.ReplaceAllString(says, "$1<…>"), maxRule)}
 }
 
-var digits = regexp.MustCompile(`\d+`)
+// changing is a file with its whole path, a time or a long number. A short number can be the name of
+// a rule, and a word with a slash that of a program.
+var changing = regexp.MustCompile(`(^|[\s"'` + "`" + `(=:>])(?:~?/[^\s"'` + "`" + `),;:]+|\d+(?:[:.-]\d+){2,}\S*|\d+:\d\d|\d{4,})`)
