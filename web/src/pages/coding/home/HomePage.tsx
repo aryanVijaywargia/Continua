@@ -3,7 +3,7 @@ import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingActivitySplit, CodingStatus } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useCodingActivity } from '../activity';
-import { Card, DUO, LoadError, PAGE, PageTitle, Planned, STACK, TEXT_LINK, Waiting } from '../kit';
+import { Card, LoadError, PAGE, PageTitle, Planned, STACK, TEXT_LINK, Waiting } from '../kit';
 import { useCodingOverview } from '../queries';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useAllTime, useCodingView } from '../view';
@@ -23,6 +23,15 @@ import { WhenTheyWorked } from './WhenTheyWorked';
 
 const MAP_WEEKS = 26;
 
+/**
+ * The cards below the numbers. A wide window has the suggestions beside the chart, and a smaller
+ * one has them beside the line of the weeks.
+ */
+const GRID =
+  'grid gap-3 [&>*]:min-w-0 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[1800px]:grid-cols-12';
+const WHOLE = 'min-[1181px]:col-span-full';
+const HALF = 'flex flex-col [&>*]:flex-1 min-[1800px]:col-span-6';
+
 /** What the agents did, how well it went, and what to do next. No part waits for another. */
 export function HomePage() {
   useDocumentTitle('Coding agents');
@@ -37,6 +46,7 @@ export function HomePage() {
 
   const overviewQuery = useCodingOverview(view.query);
   const overview = overviewQuery.data;
+  const isEmpty = overview?.done.total.sessions === 0;
   const chart = useHomeChart(split);
   const days = useCodingActivity({ ...scope, from: mondayAgo(MAP_WEEKS) }, 'day');
   const { findings } = useSuggestions();
@@ -64,7 +74,7 @@ export function HomePage() {
             </Link>
           </p>
         ))}
-      {overview?.done.total.sessions === 0 ? (
+      {isEmpty ? (
         <Card label="What the agents did">
           <p className="m-0 text-fg-2">
             No sessions here. Choose a longer period at the top, or more projects.
@@ -92,41 +102,63 @@ export function HomePage() {
               </p>
             </>
           )}
-          {chart.data ? (
-            chart.data.slots.length > 0 ? (
-              <MainChart
-                activity={chart.data}
-                happenings={happenings}
-                isOld={chart.isPlaceholderData}
-                onSplit={setPicked}
-                overview={overview}
-                question={question}
-                split={split}
-                splits={splits}
-              />
-            ) : null
-          ) : chart.isError ? (
-            <LoadError
-              title="Could not load the chart."
-              error={chart.error}
-              onRetry={() => void chart.refetch()}
-              retrying={chart.isFetching}
-            />
-          ) : (
-            <Waiting className="h-[376px]" />
-          )}
-          {overview && question === 'wrong' ? <Problems overview={overview} /> : null}
-          {overview && (question === 'cost' || question === 'tokens') ? (
-            <Cost overview={overview} onlyTokens={question === 'tokens'} />
-          ) : null}
         </>
       )}
-      <div className={`${DUO} !items-stretch`}>
-        <Better findings={findings} happenings={happenings} />
-        <DoNext newest={newModels(days.data).at(-1)} />
+      <div className={GRID}>
+        {isEmpty ? null : (
+          <div className={`${WHOLE} flex flex-col [&>*]:flex-1 min-[1800px]:!col-span-9`}>
+            {chart.data ? (
+              chart.data.slots.length > 0 ? (
+                <MainChart
+                  activity={chart.data}
+                  happenings={happenings}
+                  isOld={chart.isPlaceholderData}
+                  onSplit={setPicked}
+                  overview={overview}
+                  question={question}
+                  split={split}
+                  splits={splits}
+                />
+              ) : null
+            ) : chart.isError ? (
+              <LoadError
+                title="Could not load the chart."
+                error={chart.error}
+                onRetry={() => void chart.refetch()}
+                retrying={chart.isFetching}
+              />
+            ) : (
+              <Waiting className="h-[376px]" />
+            )}
+          </div>
+        )}
+        <div
+          className={`order-1 flex flex-col [&>*]:flex-1 min-[1800px]:order-none ${isEmpty ? 'min-[1800px]:col-span-12' : 'min-[1800px]:col-span-3'}`}
+        >
+          <DoNext newest={newModels(days.data).at(-1)} />
+        </div>
+        {overview && !isEmpty && question === 'wrong' ? (
+          <div className={WHOLE}>
+            <Problems overview={overview} />
+          </div>
+        ) : null}
+        {overview && !isEmpty && (question === 'cost' || question === 'tokens') ? (
+          <div className={`${WHOLE} ${STACK}`}>
+            <Cost overview={overview} onlyTokens={question === 'tokens'} />
+          </div>
+        ) : null}
+        <div className={HALF}>
+          <Better findings={findings} happenings={happenings} />
+        </div>
+        <div className={`order-1 min-[1800px]:order-none ${WHOLE} ${HALF}`}>
+          <WhenTheyWorked days={days} />
+        </div>
+        {isEmpty ? null : (
+          <div className={`order-1 min-[1800px]:order-none ${WHOLE}`}>
+            <NeedLook />
+          </div>
+        )}
       </div>
-      <WhenTheyWorked days={days} />
-      {overview?.done.total.sessions === 0 ? null : <NeedLook />}
       <div className="mt-1 max-w-[110ch] space-y-1 px-0.5 text-xs text-fg-3">
         {overview && overview.not_covered.length > 0 ? (
           <p className="m-0">What these numbers leave out: {overview.not_covered.join(' ')}</p>

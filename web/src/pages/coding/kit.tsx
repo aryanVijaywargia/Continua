@@ -39,14 +39,14 @@ export function Action({
   );
 }
 
-/** The space around a page, and how wide its text and tables get. */
-export const PAGE = 'w-full max-w-[1360px] px-3 pb-10 pt-3 md:px-6 md:pb-12 md:pt-4';
+/** A page has the whole width beside the menu. Only text and forms stay as wide as they read well. */
+export const PAGE = 'w-full px-3 pb-10 pt-3 md:px-6 md:pb-12 md:pt-4';
 
 /** The cards of a page or a column, one below the other. */
 export const STACK = 'flex min-w-0 flex-col gap-3';
 /** A wide column of cards beside a narrow one. */
 export const DUO =
-  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)]';
+  'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[1800px]:grid-cols-[minmax(0,1fr)_600px]';
 
 /** A part of a page on its own surface. */
 export function Card({

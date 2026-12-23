@@ -4,8 +4,8 @@ import { useLatestSessions } from './activity';
 import { useCodingFacets } from './queries';
 import { whenInSentence, whenText } from './words';
 
-/** The projects with the most sessions have the colors of the charts. */
-const SERIES = 4;
+/** How many colors the charts have. The projects with the most sessions have them. */
+export const SERIES = 6;
 const TINTS = [
   '#d9578b',
   '#4aa3d9',

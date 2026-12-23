@@ -89,10 +89,25 @@ describe('the series of the large chart', () => {
     ]);
   });
 
-  it('give the color of a family only to its most used model', () => {
-    expect(
-      ['claude-opus-5-6', 'claude-opus-4-8', 'gpt-6.2-sol', 'other'].map(colors.model)
-    ).toEqual(['var(--series-1)', REST, 'var(--series-3)', REST]);
+  it('give the color of a family to its most used model, and the free ones to the next models', () => {
+    const [opus, gpt, older, ...more] = [
+      'claude-opus-5-6',
+      'gpt-6.2-sol',
+      'claude-opus-4-8',
+      'gemini-3-pro',
+      'gemini-3-flash',
+      'o5',
+      'one too many',
+    ];
+    const color = modelColors([opus, gpt, older, ...more]);
+    expect([opus, gpt].map(color)).toEqual(['var(--series-1)', 'var(--series-3)']);
+    expect([older, ...more].map(color)).toEqual([
+      'var(--series-2)',
+      'var(--series-4)',
+      'var(--series-5)',
+      'var(--series-6)',
+      REST,
+    ]);
   });
 });
 

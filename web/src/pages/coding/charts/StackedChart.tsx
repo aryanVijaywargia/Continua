@@ -74,11 +74,11 @@ export function StackedChart({
   };
 
   return (
-    <div className="min-w-0 pt-3.5">
+    <div className="flex min-w-0 flex-col pt-3.5">
       <div
         role="group"
         aria-label={label}
-        className="relative mb-[22px] ml-[34px] h-[200px] md:ml-[42px] md:h-[236px]"
+        className="relative mb-[22px] ml-[34px] h-[200px] md:ml-[42px] md:h-[236px] min-[1800px]:h-auto min-[1800px]:min-h-[288px] min-[1800px]:flex-1"
         onMouseLeave={() => setHot(undefined)}
       >
         {ticks.map((tick) => (
@@ -111,6 +111,9 @@ export function StackedChart({
                   onPick && totals[index] > 0 ? 'cursor-pointer' : 'cursor-default'
                 }`}
               >
+                {shown === index ? (
+                  <span aria-hidden="true" className="absolute inset-0 rounded-[4px] bg-hover" />
+                ) : null}
                 {own.length > 0 ? (
                   <span className="absolute inset-y-0 flex w-0 justify-center border-l border-dashed border-fg-3">
                     <span className="absolute left-[-4px] top-[-5px] leading-none">
@@ -161,10 +164,11 @@ export function StackedChart({
         {shown === undefined ? null : (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-1.5 z-10 min-w-[190px] max-w-[280px] rounded-[8px] border border-line-strong bg-tip px-[11px] py-[9px] text-xs text-tip-on shadow-[0_8px_24px_rgba(0,0,0,0.28)]"
+            className="pointer-events-none absolute z-10 w-[220px] -translate-x-1/2 rounded-[8px] border border-line-strong bg-tip px-[11px] py-[9px] text-xs text-tip-on shadow-[0_8px_24px_rgba(0,0,0,0.28)]"
+            // Right over its column, but not over the edge of the chart.
             style={{
-              left: `${(100 * (shown + 0.5)) / slots.length}%`,
-              transform: `translateX(${shown > slots.length * 0.6 ? 'calc(-100% - 14px)' : '14px'})`,
+              bottom: `calc(${(100 * totals[shown]) / top}% + 10px)`,
+              left: `clamp(110px, ${(100 * (shown + 0.5)) / slots.length}%, calc(100% - 110px))`,
             }}
           >
             <div className="flex min-h-5 items-center justify-between gap-4">

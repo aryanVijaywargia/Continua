@@ -8,6 +8,8 @@ import { suggestionPath, useSuggestions } from '../suggestions/useSuggestions';
 import { modelName, PATHS, plainSentence } from '../words';
 
 const SHOWN = 4;
+/** The card is higher beside the chart of a wide window. */
+const SHOWN_WIDE = 6;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
 /** The first suggestions, which make the setup of the person better. */
@@ -37,8 +39,11 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
         ) : null}
       </CardHead>
       <ul className="-mx-2 my-0 list-none divide-y divide-line p-0">
-        {open.slice(0, SHOWN).map((suggestion) => (
-          <li key={suggestion.id}>
+        {open.slice(0, SHOWN_WIDE).map((suggestion, index) => (
+          <li
+            key={suggestion.id}
+            className={index < SHOWN ? undefined : 'hidden min-[1800px]:block'}
+          >
             <Row
               to={suggestionPath(suggestion)}
               label={`Open: ${plainSentence(suggestion.title)}`}

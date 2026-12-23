@@ -36,7 +36,9 @@ export function RankedBars({
           <>
             <span className="mb-[5px] flex items-baseline gap-2">
               <span className="min-w-0 truncate">{name}</span>
-              {hint ? <span className="shrink-0 text-xs text-fg-3">{hint}</span> : null}
+              {hint ? (
+                <span className="max-w-[40%] shrink-0 truncate text-xs text-fg-3">{hint}</span>
+              ) : null}
               <span className="ml-auto pl-2 font-medium">{write(value)}</span>
               {total ? (
                 <span className="w-[34px] text-right text-xs text-fg-3">

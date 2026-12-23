@@ -66,7 +66,7 @@ func (db *DB) Quarters(ctx context.Context, filter *Filter) ([]Quarter, error) {
 			continue
 		}
 		quarters = append(quarters, Quarter{
-			Session: s, At: timeOf(row.Quarter * QuarterLength.Microseconds()), Model: row.Model,
+			Session: s, At: timeOf(row.Quarter * QuarterLength.Microseconds()), Model: modelOf(row.Model),
 			Tokens: agentlog.Tokens{
 				Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 			},
@@ -74,6 +74,18 @@ func (db *DB) Quarters(ctx context.Context, filter *Filter) ([]Quarter, error) {
 		})
 	}
 	return quarters, nil
+}
+
+// noModel is what Claude Code writes as the model of a message that it made itself, such as one
+// about an error of the API.
+const noModel = "<synthetic>"
+
+// modelOf returns the model of an answer, or "" when no model made it.
+func modelOf(name string) string {
+	if name == noModel {
+		return ""
+	}
+	return name
 }
 
 // FirstUses says when each model first answered in the projects of the filter, with its agents and
@@ -89,6 +101,9 @@ func (db *DB) FirstUses(ctx context.Context, filter *Filter) (map[string]time.Ti
 	}
 	uses := map[string]time.Time{}
 	for _, row := range rows {
+		if modelOf(row.Model) == "" {
+			continue
+		}
 		if first, ok := uses[row.Model]; picked[row.Session] != nil && (!ok || timeOf(row.FirstAt).Before(first)) {
 			uses[row.Model] = timeOf(row.FirstAt)
 		}

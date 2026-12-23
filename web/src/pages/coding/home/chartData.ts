@@ -8,7 +8,7 @@ import type {
 } from '../../../api/coding';
 import type { ChartSeries, ChartSlot } from '../charts/StackedChart';
 import type { RankedPart } from '../charts/RankedBars';
-import { fullName, hintOf } from '../projectLook';
+import { fullName, hintOf, SERIES } from '../projectLook';
 import { timeText } from '../sessionsSearch';
 import { AGENT_NAMES, dayText, isProblemFact, modelName, PROBLEM_WORDS } from '../words';
 import type { Question } from './question';
@@ -23,14 +23,19 @@ const AGENT_COLORS: Record<CodingAgentId, string> = {
   codex: 'var(--series-2)',
   gemini_cli: 'var(--series-3)',
 };
-/** The place of a family is its color. The others have the color of the rest. */
+/** The place of a family is the color of its most used model. */
 const MODEL_FAMILIES = ['opus', 'sonnet', 'gpt', 'haiku'];
 
-/** Of each family only the first model has the color. `models` has the most used one first. */
+/**
+ * The other models have the colors that are left, and then the color of the rest. `models` has the
+ * most used one first.
+ */
 export function modelColors(models: readonly string[]): (model: string) => string {
   const first = MODEL_FAMILIES.map((family) => models.find((model) => model.includes(family)));
+  const others = models.filter((model) => !first.includes(model));
+  const places = Array.from({ length: SERIES }, (_, place) => first[place] ?? others.shift());
   return (model) => {
-    const place = first.indexOf(model);
+    const place = places.indexOf(model);
     return place === -1 ? REST : `var(--series-${place + 1})`;
   };
 }

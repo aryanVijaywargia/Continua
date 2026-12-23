@@ -16,7 +16,7 @@ export function ProjectIcon({
       className="inline-flex shrink-0 items-center justify-center rounded-[25%] font-mono text-[8px] font-bold leading-none tracking-[-0.02em]"
       style={{
         background: `color-mix(in srgb, ${tint} 17%, transparent)`,
-        color: tint,
+        color: `color-mix(in srgb, ${tint}, var(--letters))`,
         height: size,
         width: size,
       }}

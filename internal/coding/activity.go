@@ -86,7 +86,7 @@ func (db *DB) Activity(ctx context.Context, filter *Filter) (*Activity, error) {
 		did[row.Session] = append(did[row.Session], span{row.StartedAt, row.EndedAt})
 		if row.InPeriod == 1 {
 			activity.Slots = append(activity.Slots, Slot{
-				Session: s, At: timeOf(row.StartedAt), Model: row.Model,
+				Session: s, At: timeOf(row.StartedAt), Model: modelOf(row.Model),
 				Tokens: agentlog.Tokens{
 					Input: row.InputTokens, CacheWrite: row.CacheWriteTokens, CacheRead: row.CacheReadTokens, Output: row.OutputTokens,
 				},

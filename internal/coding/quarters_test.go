@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"io/fs"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -54,6 +56,32 @@ func assertActivity(t *testing.T, db *DB) {
 		return err
 	}))
 	assert.Equal(t, kept, activityRows(t, db), "the same as after an update")
+}
+
+func TestNoModel(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	h := newHistory("/home/dev/shop", start).prompt("a").step(agentlog.Answer, noModel, time.Minute, nil).answer(2)
+	store(t, db, mainFile("main"), &h.Batch)
+
+	quarters, err := db.Quarters(ctx, &Filter{})
+	require.NoError(t, err)
+	for i := range quarters {
+		assert.NotEqual(t, noModel, quarters[i].Model)
+	}
+	uses, err := db.FirstUses(ctx, &Filter{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"model"}, slices.Collect(maps.Keys(uses)))
+	activity, err := db.Activity(ctx, &Filter{})
+	require.NoError(t, err)
+	for i := range activity.Slots {
+		assert.NotEqual(t, noModel, activity.Slots[i].Model)
+	}
+	page, err := db.Sessions(ctx, &SessionQuery{Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"model"}, page.Sessions[0].Models)
+	steps, err := db.Steps(ctx, &StepQuery{SessionID: "main", Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, steps.Steps[0].Name, "the step stays, without a model")
 }
 
 func TestQuarters(t *testing.T) {

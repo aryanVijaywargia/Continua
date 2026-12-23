@@ -261,9 +261,10 @@ func (r *extensionRow) addUse(row *codingsqlite.ListExtensionUsesRow, agent agen
 	if at := timeOf(row.LastAt); at.After(r.LastUsed) {
 		r.LastUsed = at
 	}
-	i := slices.IndexFunc(r.UsedBy, func(by ExtensionUse) bool { return by.Agent == agent && by.Model == row.Model })
+	model := modelOf(row.Model)
+	i := slices.IndexFunc(r.UsedBy, func(by ExtensionUse) bool { return by.Agent == agent && by.Model == model })
 	if i < 0 {
-		r.UsedBy = append(r.UsedBy, ExtensionUse{Agent: agent, Model: row.Model})
+		r.UsedBy = append(r.UsedBy, ExtensionUse{Agent: agent, Model: model})
 		i = len(r.UsedBy) - 1
 	}
 	r.UsedBy[i].Uses += row.Uses
