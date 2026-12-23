@@ -74,7 +74,8 @@ func Launch(cfg *LaunchConfig) (exitCode int, err error) {
 			signal.Notify(signals, sig)
 		}
 	}
-	defer signal.Stop(signals)
+	// There is no signal.Stop: the program exits after Launch, and a signal until then, such as one more
+	// Ctrl-C, would kill it and lose the exit code of the command.
 	l := &launch{cfg: cfg, client: newClient(&cfg.Continua), signals: signals}
 	sig, err := l.create()
 	if sig != 0 {
