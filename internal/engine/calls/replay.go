@@ -34,7 +34,9 @@ const gateTimeout = policy.DefaultGateTimeout
 //     frontier.
 //  3. Miss: a write waits on a divergence gate, whose candidates are the steps of the set that
 //     it can use: the same tool or step name with other arguments (changed arguments), or none
-//     (an unknown call). A read and a model call run live, as diverged steps.
+//     (an unknown call). A call that was made before takes over the gate that it waited on
+//     (gated). A read and a model call run live, as diverged steps, when the policy allows them
+//     (ruled). A write that the policy denies gets no gate.
 //
 // A replay run whose source run was deleted does not know its set: each call misses. A run
 // that went live (release, or the decision go_live) matches nothing. A step of the set that
@@ -84,6 +86,12 @@ func (b *beginning) serve(ctx context.Context, recorded *journal.Step) (Answer, 
 	b.serves(st, recorded)
 	st.EndedAt = st.StartedAt
 	st.SourceRunID, st.SourceSeq = &recorded.RunID, &recorded.Seq
+	return b.insertEnded(ctx, st)
+}
+
+// insertEnded inserts a step that has its outcome already, because its call does not run, and
+// answers with that.
+func (b *beginning) insertEnded(ctx context.Context, st *journal.Step) (Answer, error) {
 	inserted, err := b.tx.InsertStep(ctx, st)
 	if err != nil {
 		return Answer{}, err
@@ -131,9 +139,17 @@ func (b *beginning) closeSpan(ctx context.Context, st *journal.Step) error {
 	return b.tx.UpdateStepSpan(ctx, b.run.TraceID, st.SpanID, &span)
 }
 
-// gated makes a step for the call that waits on a new gate of this kind, which the run origin
-// opened. The call does not run before a user decides.
+// gated makes a step for the call that waits on a gate of this kind: the one of an equal call whose
+// caller is gone (adoptedOf), else a new one, which the run origin opened. The call does not run
+// before a user decides. A call that the policy denies gets no gate, also when a user approved an
+// equal one: that was before the policy of this run.
 func (b *beginning) gated(ctx context.Context, kind journal.GateKind, candidates []int64, origin uuid.UUID) (Answer, error) {
+	if b.call.ruling.Verdict == policy.VerdictDeny {
+		return b.denied(ctx)
+	}
+	if a, found, err := b.adoptedOf(ctx, kind, false, origin); found || err != nil {
+		return a, err
+	}
 	st, err := b.newStep(ctx)
 	if err != nil {
 		return Answer{}, err

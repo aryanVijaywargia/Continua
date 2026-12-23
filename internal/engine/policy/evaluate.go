@@ -15,7 +15,8 @@ type Call struct {
 	Tool   string
 	Args   json.RawMessage
 	// ReadOnlyHint is the MCP annotation of the tool. It counts only for a server with
-	// trust_annotations.
+	// trust_annotations. For the server sdk it says that the program declared the tool as a read,
+	// and always counts: that is the user's own code.
 	ReadOnlyHint bool
 }
 
@@ -27,6 +28,10 @@ type Decision struct {
 	// another verdict, which waits for nobody.
 	GateTimeout time.Duration
 	OnTimeout   journal.GateTimeoutAction
+	// HoldFor is how long the agent's call waits for a decision on its gate, of any kind, before
+	// the agent hears that it has to make the call again. It is zero when the document does not
+	// say it.
+	HoldFor time.Duration
 	// Rule is the rule that decided, or nil when a default did.
 	Rule *Rule
 }
@@ -41,19 +46,20 @@ func (d *Document) Evaluate(c *Call) (Decision, error) {
 	}
 	defaults := d.defaults.over(builtIn)
 	s := d.server(c.Server)
+	effect := journal.StepEffectWrite
+	if c.ReadOnlyHint && (c.Server == SDKServer || s != nil && s.trusted) {
+		effect = journal.StepEffectRead
+	}
 	if s == nil {
-		return decide(nil, defaults, journal.StepEffectWrite), nil
+		return decide(nil, defaults, effect), nil
 	}
 	if s.err != nil {
 		return Decision{}, s.err
 	}
 	defaults = s.defaults.over(defaults)
-	effect := journal.StepEffectWrite
-	if s.trusted && c.ReadOnlyHint {
-		effect = journal.StepEffectRead
-	}
-
 	certain := decide(nil, defaults, effect)
+	// The tool can read another value of a repeated key than the policy (decodeOnce).
+	repeatsKey := RepeatsKey(c.Args, args)
 	var possible []Decision
 rules:
 	for _, rule := range s.rules {
@@ -65,7 +71,11 @@ rules:
 			continue
 		}
 		applies := yes
-		if rule.when != nil {
+		switch {
+		case rule.when == nil:
+		case repeatsKey:
+			applies = unknown
+		default:
 			applies = rule.when.holds(args)
 		}
 		switch applies {
@@ -88,7 +98,7 @@ func decide(rule *Rule, defaults settings, effect journal.StepEffect) Decision {
 			effect = rule.effect
 		}
 	}
-	decision := Decision{Verdict: defaults.verdict, Effect: effect, Rule: rule}
+	decision := Decision{Verdict: defaults.verdict, Effect: effect, HoldFor: defaults.holdFor, Rule: rule}
 	if decision.Verdict == VerdictRequireApproval {
 		decision.GateTimeout, decision.OnTimeout = defaults.gateTimeout, defaults.onTimeout
 	}
@@ -105,7 +115,8 @@ var strictness = map[Verdict]int{VerdictAllow: 0, VerdictRequireApproval: 1, Ver
 // The wait combines the decisions that wait, all of them together. When some of them deny after
 // their wait, the result does too, after the shortest wait of these: the others do not stop an
 // approval that comes later. When all of them allow, the call would run after the wait without
-// an approval, so the longest wait is the strictest.
+// an approval, so the longest wait is the strictest. How long an agent waits allows nothing, so
+// HoldFor is the one of certain.
 func strictest(certain Decision, possible []Decision) Decision {
 	result := certain
 	for i := range possible {

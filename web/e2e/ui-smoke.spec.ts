@@ -941,6 +941,7 @@ test('covers the engine runs console smoke flows', async ({ page }, testInfo) =>
     'Traces',
     'Sessions',
     'Runs',
+    'Approvals',
     'Policy',
     /^Engine lagging\s*lag 7$/,
     'Settings',

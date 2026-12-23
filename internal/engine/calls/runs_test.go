@@ -1,6 +1,7 @@
 package calls_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,11 +46,11 @@ type connection struct {
 	old bool
 }
 
-// connect registers e and attaches it.
+// connect registers e and attaches it. Its directory is /work unless it has one.
 func (f *fixture) connect(t *testing.T, e *journal.Executor) *connection {
 	t.Helper()
 	ctx := context.Background()
-	e.Kind, e.Cwd = journal.ExecutorKindShim, "/work"
+	e.Kind, e.Cwd = journal.ExecutorKindShim, cmp.Or(e.Cwd, "/work")
 	_, err := calls.RegisterExecutor(ctx, f.engine, f.project, e)
 	require.NoError(t, err)
 	detach, err := f.engine.Attach(ctx, e.ID)
@@ -339,6 +340,37 @@ func TestRunsThatACallCannotJoin(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A run owns a trace that it took in like its own (#741): another agent process that sends the
+// trace joins the run, and its equal write does not run again. That goes before the fixed run of the
+// other agent, also after the run ended: else a restart under `continua run` ran the write twice.
+func TestARunOwnsATraceThatItTookIn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	owner := f.connect(t, &journal.Executor{ID: "owner"})
+	owner.call(`"first"`, traced(1))
+	call, write := owner.call(`{}`, traced(2))
+	owner.end(call, &write, calls.Completion{Result: json.RawMessage(`{"merged":true}`)})
+	owner.die()
+
+	fixed := f.newRunOn(t, f.project, nil, nil)
+	other := f.connect(t, &journal.Executor{ID: "other", RunID: &fixed.ID})
+	_, again := other.call(`{}`, traced(2))
+	assert.Equal(t, calls.ActionReplay, again.Action)
+	assert.Equal(t, write.Step.RunID, again.Step.RunID)
+	_, untraced := other.call(`{}`, nil)
+	assert.Equal(t, calls.ActionExecute, untraced.Action)
+	assert.Equal(t, fixed.ID, untraced.Step.RunID)
+
+	f.endRun(t, f.project, write.Step.RunID)
+	for _, agent := range []*connection{other, f.connect(t, &journal.Executor{ID: "plain"})} {
+		_, _, err := agent.try(`"next"`, traced(2))
+		require.ErrorIs(t, err, calls.ErrRunEnded)
+		assert.ErrorContains(t, err, "the trace of this call belongs to run "+write.Step.RunID.String()+", which is cancelled")
+	}
+	_, untraced = other.call(`"next"`, nil)
+	assert.Equal(t, fixed.ID, untraced.Step.RunID)
 }
 
 // The connection of an executor belongs to one project too.

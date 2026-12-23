@@ -45,3 +45,33 @@ SET status = sqlc.arg(status),
     updated_at = max(updated_at, CAST(sqlc.arg(now) AS INTEGER)),
     version = version + 1
 WHERE trace_id = sqlc.arg(trace_id) AND span_id = sqlc.arg(span_id);
+
+-- name: PutGateSpan :exec
+-- Writes the span of a gate as the gate is now (journal/gate_spans.go): it opens with the gate, and
+-- the decision or the end of its time closes it. The span keeps the start that it opened with. Its
+-- parent is the span of the gate's step, which can open later in the same transaction.
+INSERT INTO spans (
+    id, project_id, trace_id, span_id, parent_span_id, name, type, status, status_message,
+    level, start_time, end_time, duration_ms, input, output, output_truncated,
+    output_original_size_bytes, output_truncation_reason, metadata, engine_owned,
+    server_received_at, created_at, updated_at
+) VALUES (
+    sqlc.arg(id), sqlc.arg(project_id), sqlc.arg(trace_id), sqlc.arg(span_id),
+    sqlc.arg(parent_span_id), sqlc.arg(name), 'default', sqlc.arg(status),
+    sqlc.narg(status_message), 'default', sqlc.arg(start_time), sqlc.narg(end_time),
+    (CAST(sqlc.narg(end_time) AS INTEGER) - sqlc.arg(start_time) + 500) / 1000,
+    sqlc.arg(input), sqlc.narg(output), sqlc.arg(output_truncated),
+    sqlc.narg(output_original_size_bytes), sqlc.narg(output_truncation_reason),
+    sqlc.arg(metadata), 1, sqlc.arg(now), sqlc.arg(now), sqlc.arg(now)
+)
+ON CONFLICT (trace_id, span_id) DO UPDATE
+SET status = excluded.status,
+    status_message = excluded.status_message,
+    end_time = excluded.end_time,
+    duration_ms = (excluded.end_time - spans.start_time + 500) / 1000,
+    output = excluded.output,
+    output_truncated = excluded.output_truncated,
+    output_original_size_bytes = excluded.output_original_size_bytes,
+    output_truncation_reason = excluded.output_truncation_reason,
+    updated_at = max(spans.updated_at, excluded.updated_at),
+    version = spans.version + 1;

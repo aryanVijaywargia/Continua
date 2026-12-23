@@ -125,13 +125,14 @@ Continua during a call; the front does not (see the table below).
 A run keeps the result of each call. When Claude Code starts again **in the same run**, each
 call first gets the result that the earlier process left for it, and the server does not see
 the call again. A call that may have run, but whose result is lost, does not run again. Each
-equal call waits on a gate of kind `in_doubt` in the inbox, and the model gets this text as
-the result of the tool:
+equal call waits on a gate of kind `in_doubt` in the inbox. When you decide within 50 seconds,
+the model gets the outcome. The policy can set [another time](/guides/agents/policy#how-long-a-call-waits).
+After that the model gets this text as the result of the tool:
 
 ```text
 An equal call may have run before, and its result was lost. This call did not run: it waits
-for a decision in Continua. Check whether it took effect, and do not do it another way. Do not
-call the tool again. Ask the user what to do.
+for a decision in Continua. Check whether it took effect, and do not do it another way. After
+the decision, repeat this exact call, with the same arguments.
 ```
 
 How to stay in the same run:
@@ -163,12 +164,13 @@ What we measured with Claude Code 2.1.350 and a toy server that counts its write
 
 Know these limits:
 
-- **Every tool is a write.** Continua does not trust `readOnlyHint` yet, so a read gets its
-  recorded result too. In our test, a `count_lines` call in the second process returned the
-  old count of 1 line when the file had 2.
-- **A changed call runs.** A call with other arguments is a new call. It runs, and nothing
-  stops it. Only a fork gates a changed write: start Claude Code with
-  `continua run --fork <run> -- claude`.
+- **A tool is a write until the policy says that it reads.** So a read gets its recorded result
+  too. In our test, a `count_lines` call in the second process returned the old count of 1 line
+  when the file had 2. A rule with `effect: read`, or `trust_annotations` for its server, does not
+  change that for a read with equal arguments: a new process gets the recorded result of each.
+- **A changed call runs.** A call with other arguments is a new call. It runs, unless the
+  [policy](/guides/agents/policy) denies it or asks for your approval. A fork also gates a changed
+  write: start Claude Code with `continua run --fork <run> -- claude`.
 - **A run that ended takes no calls.** After `continua run` exits, start a new run.
 - **After `kill -9` of the shim**, the MCP server gets a SIGTERM on Linux. On macOS and
   Windows only its input closes, so a server that does not end then stays alive, until it

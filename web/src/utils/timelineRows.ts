@@ -102,6 +102,16 @@ export function timelineRowMeta(event: TimelineEvent): string | undefined {
   return compact.length > 0 ? compact.join(' · ') : undefined;
 }
 
+/**
+ * What the end of a span says beside its name: the error of a failed step, or the decision, the
+ * actor and the comment of an approval (#599). The synthetic event has no message of its own.
+ */
+function spanEndMessage(event: TimelineEvent, spanIndex: ReadonlyMap<string, Span>): string | undefined {
+  if (event.event_type !== 'span_completed' && event.event_type !== 'span_failed') return undefined;
+  const message = event.span_id ? spanIndex.get(event.span_id)?.error_message : undefined;
+  return message?.trim().split('\n')[0] || undefined;
+}
+
 export function formatOffset(ms: number): string {
   if (ms < 1000) return `+${ms}ms`;
   return `+${(ms / 1000).toFixed(2)}s`;
@@ -115,7 +125,8 @@ export function buildTimelineRows(
   events: TimelineEvent[],
   rootSpanId: string | undefined,
   traceStartMs: number,
-  isEngineTrace: boolean
+  isEngineTrace: boolean,
+  spanIndex: ReadonlyMap<string, Span>
 ): TimelineRow[] {
   return events
     .map((event) => {
@@ -128,7 +139,7 @@ export function buildTimelineRows(
         spanId: event.span_id,
         spanName: event.span_name ?? event.span_id ?? '—',
         message: timelineRowMessage(event),
-        meta: timelineRowMeta(event),
+        meta: timelineRowMeta(event) ?? spanEndMessage(event, spanIndex),
         rawEvent: event,
       };
     })

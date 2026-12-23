@@ -948,6 +948,9 @@ class Call:
         self._answered = True
         self.seq = answer["seq"]
         self.is_new = self.owner.is_new(self.seq)
+        # A rule of the policy can say another effect than the tool. It decides what a call that
+        # breaks off reports: a write may have run, and only a read simply runs again.
+        self.effect = answer.get("effect", self.effect)
         if answer["action"] == "execute":
             self._executes = True
             if self.effect == "write":

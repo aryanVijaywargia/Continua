@@ -60,6 +60,8 @@ func TestGateReadsOnAFreshHome(t *testing.T) {
 	rec = call(router, http.MethodGet, "/v1/gates", "")
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.JSONEq(t, `{"gates":[],"total":0}`, rec.Body.String())
+	rec = call(router, http.MethodGet, "/v1/gates?status=pending&order=expiry", "")
+	assert.JSONEq(t, `{"gates":[],"total":0}`, rec.Body.String())
 	for _, path := range []string{"/v1/gates/" + uuid.NewString(), "/v1/gates/" + uuid.NewString() + "/wait?wait_ms=0"} {
 		assert.Equal(t, http.StatusNotFound, call(router, http.MethodGet, path, "").Code, path)
 	}
@@ -101,6 +103,19 @@ func TestDecideGate(t *testing.T) {
 	assert.Equal(t, GateList{Gates: []Gate{decided}, Total: 1}, getOK[GateList](t, f, "/v1/gates?run_id="+run.Id.String()))
 }
 
+// The inbox lists the gate that expires first at the top.
+func TestListGatesByExpiry(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	soon := openGate(t, f, &run, time.Hour)
+	last := openGate(t, f, &run, 3*time.Hour)
+	next := openGate(t, f, &run, 2*time.Hour)
+	assert.Equal(t, []Gate{soon, next, last}, getOK[GateList](t, f, "/v1/gates?order=expiry").Gates)
+	assert.Equal(t, []Gate{next, last, soon}, getOK[GateList](t, f, "/v1/gates?order=newest").Gates)
+	assert.Equal(t, GateList{Gates: []Gate{next}, Total: 3}, getOK[GateList](t, f, "/v1/gates?order=expiry&limit=1&offset=1"))
+}
+
 // A client that writes each field of a decision sends null for the ones without a
 // value. With supply_result, null is the result.
 func TestDecisionsWithNullFields(t *testing.T) {
@@ -137,6 +152,7 @@ func TestGateRequestsThatAreRefused(t *testing.T) {
 	}{
 		{"an unknown status", http.MethodGet, "/v1/gates?status=open", "", http.StatusBadRequest, "invalid_request"},
 		{"an unknown kind", http.MethodGet, "/v1/gates/count?kind=policy", "", http.StatusBadRequest, "invalid_request"},
+		{"an unknown order", http.MethodGet, "/v1/gates?order=oldest", "", http.StatusBadRequest, "invalid_request"},
 		{"an id that is no UUID", http.MethodGet, "/v1/gates/g_1", "", http.StatusNotFound, "not_found"},
 		{"a wait over the limit", http.MethodGet, gatePath + "/wait?wait_ms=55001", "", http.StatusBadRequest, "invalid_request"},
 		{"no decision id", http.MethodPost, gatePath + "/decision", `{"verdict":"approve"}`, http.StatusBadRequest, "invalid_request"},
@@ -199,6 +215,7 @@ func TestClaimCall(t *testing.T) {
 	postOK[RunStep](t, f, calls+"/1:complete", `{"client_call_id":"c1","error":"connection reset","outcome_unknown":true}`)
 	waiting := postOK[CallBeginResponse](t, f, calls+":begin", beginBody("c2", `{"pr":1}`))
 	require.Equal(t, CallActionWait, waiting.Action)
+	assert.Equal(t, int64(50_000), *waiting.HoldForMs)
 
 	claim := calls + "/1:claim"
 	body := `{"client_call_id":"c2","executor_id":"shim-1","wait_ms":0}`
@@ -208,6 +225,12 @@ func TestClaimCall(t *testing.T) {
 	refused = call(f.router, http.MethodPost, claim, `{"client_call_id":"c9","executor_id":"shim-1","wait_ms":0}`)
 	assert.Equal(t, http.StatusConflict, refused.Code)
 	assert.Equal(t, "call_not_held", decodeJSONBody[Error](t, refused).Code)
+	assert.Equal(t, CallActionWait, postOK[CallBeginResponse](t, f, calls+":begin", beginBody("c3", `{"pr":1}`)).Action)
+	withdrawn := call(f.router, http.MethodPost, "/v1/calls:withdraw", `{"executor_id":"shim-1","client_call_id":"c3"}`)
+	require.Equal(t, http.StatusNoContent, withdrawn.Code)
+	refused = call(f.router, http.MethodPost, claim, `{"client_call_id":"c3","executor_id":"shim-1","wait_ms":0}`)
+	assert.Equal(t, http.StatusConflict, refused.Code)
+	assert.Equal(t, "call_withdrawn", decodeJSONBody[Error](t, refused).Code)
 
 	postOK[Gate](t, f, "/v1/gates/"+waiting.Gate.Id+"/decision", `{"decision_id":"d1","verdict":"reject","comment":"no"}`)
 	denied := postOK[CallBeginResponse](t, f, claim, body)

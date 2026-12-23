@@ -174,10 +174,15 @@ func sameUndo(a, b *Rule) bool {
 // calls the value name.
 func decodeOnce(text json.RawMessage, name string) (any, error) {
 	v, err := decode(text)
-	if err == nil && countKeys(v) != countColons(text) {
+	if err == nil && RepeatsKey(text, v) {
 		err = fmt.Errorf("an object in %s has a key twice", name)
 	}
 	return v, err
+}
+
+// RepeatsKey reports whether an object in the JSON text has a key twice. decoded is its value.
+func RepeatsKey(text json.RawMessage, decoded any) bool {
+	return countKeys(decoded) != countColons(text)
 }
 
 // countKeys returns the number of keys in all objects of a decoded value.

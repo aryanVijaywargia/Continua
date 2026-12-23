@@ -51,6 +51,9 @@ func sentToGroup(sig syscall.Signal) bool {
 //
 // Ctrl-Z can also stop both. Then this process goes on with the command, and finds only the
 // old news that the command stopped.
+//
+// `fg` sends a SIGCONT to both, and this process passes its own on a moment later. So a command
+// that stops itself right after `fg` can go on at once, and the user has to stop it again.
 func stopWith(pid int) bool {
 	for range 2 {
 		if p, err := proc.Read(pid); err != nil || !p.Stopped {

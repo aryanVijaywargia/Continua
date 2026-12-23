@@ -36,7 +36,8 @@
 // resume as those of any run.
 //
 // A caller that does not send a call upstream abandons it (Abandon). Then the call did not
-// run, and the next equal one is answered as if it was never made.
+// run, and the next equal one is answered as if it was never made. A decision that the call
+// waited for, or claimed, is then for the next equal one (adoptedOf).
 package calls
 
 import (
@@ -61,7 +62,8 @@ var (
 	ErrOtherProject = errors.New("the run of this process is in another project")
 	// ErrNotAttached reports a call by an executor that holds no attachment.
 	ErrNotAttached = errors.New("the executor holds no attachment")
-	// ErrWithdrawn reports the begin of a call that its executor withdrew before (Withdraw).
+	// ErrWithdrawn reports the begin or the claim of a call that its executor withdrew before
+	// (Withdraw).
 	ErrWithdrawn = errors.New("the caller withdrew this call")
 	// ErrAnswerUnread reports a write while another session of its agent has an equal one, and did
 	// not say yet how it ended for the agent: it has the recorded outcome on its way to the agent,
@@ -102,7 +104,8 @@ type Call struct {
 	StepName        *string
 	// Args is any JSON value.
 	Args json.RawMessage
-	// EffectHint is the effect that the caller knows, or nil.
+	// EffectHint is the effect that the caller knows, or nil: of the SDK tool, or the readOnlyHint
+	// of the MCP tool. The policy decides whether it counts (ruleOn).
 	EffectHint *journal.StepEffect
 	Trace      *TraceContext
 	// ConfirmsErrors is true when the caller says later whether its agent got a recorded error
@@ -137,16 +140,6 @@ func (c *Call) validate() error {
 
 func isBlank(s *string) bool { return s == nil || *s == "" }
 
-// effect returns whether the call can change the world. It is the hint, or write without
-// one. An MCP server gives the hint for its own tools, and no policy can trust a server
-// for it yet (#595): until then each of its tools counts as a write.
-func (c *Call) effect() journal.StepEffect {
-	if c.EffectHint != nil && c.Kind != journal.StepKindMCP {
-		return *c.EffectHint
-	}
-	return journal.StepEffectWrite
-}
-
 // Action is what the caller does with its call.
 type Action string
 
@@ -169,6 +162,9 @@ type Answer struct {
 	Action Action
 	Value  json.RawMessage
 	Gate   *journal.Gate
+	// HoldFor is, with ActionWait, how long the caller holds the agent's call. After that it tells
+	// the agent to make the call again. A claim does not say it.
+	HoldFor time.Duration
 	// Reason is why the call is denied. With ActionReplay it is empty, or what the agent must
 	// know about the result.
 	Reason string
@@ -189,10 +185,14 @@ type newCall struct {
 	*Call
 	argsHash string
 	key      string
-	input    *journal.PreparedPayload
-	span     journal.SpanPayload
+	// ruling is what the policy of the run says about the call. inRun sets it.
+	ruling ruling
+	input  *journal.PreparedPayload
+	span   journal.SpanPayload
 	// unsettled is true when resolveRun found the run by an unsettled equal call.
 	unsettled bool
+	// traced is true when resolveRun found the run by the trace of the call.
+	traced bool
 	// named is true when the caller named the run of the call: it is no other one.
 	named bool
 	// unbound is true when nothing named the run of the call: resolveRun found it by the
@@ -215,21 +215,29 @@ func prepareCall(c *Call) (*newCall, error) {
 	return &newCall{Call: c, argsHash: argsHash, key: c.callKey(argsHash), input: input, span: input.SpanPayload()}, nil
 }
 
-// inRun returns the call as the run keys it: without the arguments that the run's policy
-// ignores (ignoredArgs). It returns c when the policy ignores none.
+// inRun returns the call as the policy of the run sees it: with its verdict and effect (ruleOn),
+// and keyed without the arguments that the policy ignores (ignoredArgs).
 func (c *newCall) inRun(ctx context.Context, tx *journal.Tx, run *journal.Run) (*newCall, error) {
-	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
-	if err != nil || len(ignored) == 0 {
-		return c, err
+	inRun := *c
+	var err error
+	if inRun.ruling, err = ruleOn(ctx, tx, run, c.Call); err != nil {
+		return nil, err
 	}
-	argsHash, err := hashArgs(c.input.Value(), ignored)
+	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
 	if err != nil {
 		return nil, err
 	}
-	keyed := *c
-	keyed.argsHash, keyed.key = argsHash, c.callKey(argsHash)
-	return &keyed, nil
+	if len(ignored) > 0 {
+		if inRun.argsHash, err = hashArgs(c.input.Value(), ignored); err != nil {
+			return nil, err
+		}
+		inRun.key, inRun.ruling.ignores = c.callKey(inRun.argsHash), true
+	}
+	return &inRun, nil
 }
+
+// effect returns whether the call can change the world.
+func (c *newCall) effect() journal.StepEffect { return c.ruling.Effect }
 
 // Begin journals a call of the project's run and answers what the caller does with it.
 func Begin(
@@ -352,10 +360,8 @@ func begin(
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
 				return notAttached(ctx, tx, c.ExecutorID)
 			}
-			if withdrawn, err := tx.Withdrawn(ctx, c.ExecutorID, c.ClientCallID); err != nil {
+			if err := notWithdrawn(ctx, tx, c.ExecutorID, c.ClientCallID); err != nil {
 				return err
-			} else if withdrawn {
-				return fmt.Errorf("call %q: %w", c.ClientCallID, ErrWithdrawn)
 			}
 			run, err := findRun(ctx, tx, prepared)
 			if err != nil {
@@ -365,6 +371,9 @@ func begin(
 				return err
 			}
 			if ended(&run) {
+				if prepared.traced {
+					return tracedRunEnded(&run)
+				}
 				return runEnded(&run)
 			}
 			if c.OccurrenceRunID == nil && prepared.unsettled || c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {
@@ -393,6 +402,11 @@ func begin(
 			// find the result handed over, and a write would run again.
 			if answer.Value, err = value(ctx, tx, &answer, prepared.input); err != nil {
 				return err
+			}
+			if answer.Action == ActionWait {
+				if answer.HoldFor, err = holdFor(ctx, tx, keyed); err != nil {
+					return err
+				}
 			}
 			// A begin that comes again, maybe late, tells nothing new about what the agent has.
 			if b.again || !b.tellsRead(&answer) {
@@ -440,6 +454,15 @@ func begin(
 		}
 		return answer, nil
 	}
+}
+
+// notWithdrawn fails for a call that its executor withdrew before.
+func notWithdrawn(ctx context.Context, tx *journal.Tx, executorID, clientCallID string) error {
+	withdrawn, err := tx.Withdrawn(ctx, executorID, clientCallID)
+	if err == nil && withdrawn {
+		err = fmt.Errorf("call %q: %w", clientCallID, ErrWithdrawn)
+	}
+	return err
 }
 
 // value returns the value that the caller needs: the arguments to send, or the recorded

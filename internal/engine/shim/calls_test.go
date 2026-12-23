@@ -680,7 +680,7 @@ func TestAnEqualCallBeforeTheAnswer(t *testing.T) {
 		for name, tt := range map[string]struct{ server, begin, want string }{
 			"it does not reach the server": {down.URL, `{"run_id":%q,"seq":1,"action":"execute"}`, "it did not reach the MCP server"},
 			"continua denies it":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"deny","reason":"Not now."}`, "Not now."},
-			"it waits on a gate":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"wait"}`, "It waits for a decision"},
+			"it waits on a gate":           {newDoneServer(t).URL, `{"run_id":%q,"seq":1,"action":"wait","hold_for_ms":0,"gate":{"kind":"approval"}}`, "Paused for human approval"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -1473,57 +1473,6 @@ func TestAResolvedReplayListsTheRecordedTools(t *testing.T) {
 	sent := f.sent("recorded tools")
 	require.Len(t, sent, 1)
 	assert.Equal(t, "/v1/runs/"+f.run.String()+"/tool-catalogs/toy", sent[0].path)
-}
-
-// A call that waits on a gate, such as a write of a replay that its recording does not have,
-// does not go upstream: the shim cannot wait for a decision yet (#589). The error says why the
-// call waits, by the kind of the gate.
-func TestACallThatWaitsDoesNotRun(t *testing.T) {
-	for _, tt := range []struct {
-		kind string
-		want []string
-	}{
-		{kind: "approval", want: []string{"It waits for a decision in Continua"}},
-		{kind: "divergence", want: []string{"It differs from the recorded run", "waits for a decision in Continua"}},
-		// The write may have run: the agent must not make it another way (#591).
-		{kind: "in_doubt", want: []string{"may have run before", "do not do it another way", calls.AskTheUser}},
-	} {
-		t.Run(tt.kind, func(t *testing.T) {
-			f := newFakeContinua(t)
-			f.answer = func(op string, _ int, w http.ResponseWriter) bool {
-				if op != "begin" {
-					return false
-				}
-				_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":1,"action":"wait","gate":{"id":%q,"kind":%q}}`, f.run, uuid.New(), tt.kind)
-				return true
-			}
-			var upstream atomic.Int64
-			server := newMCPServer(t, func(w http.ResponseWriter, _ *http.Request, m *message) {
-				if m.method == methodToolsCall {
-					upstream.Add(1)
-				}
-				answerJSON(w, m, doneResult)
-			}, nil)
-			s := startShim(t, f, server.URL)
-			s.call(1)
-			text := s.nextToolError(1)
-			for _, want := range tt.want {
-				assert.Contains(t, strings.ToLower(text), strings.ToLower(want))
-			}
-			assert.Zero(t, upstream.Load())
-			assert.Empty(t, f.sent("complete"))
-		})
-	}
-}
-
-// A write that an armed replay holds names the replay, so that the user knows what to release.
-func TestTheWaitOfAHeldWriteNamesTheReplay(t *testing.T) {
-	t.Parallel()
-	replay := uuid.New()
-	held := waitReason(&contract.Gate{Kind: contract.GateKindApproval, RunId: uuid.New(), OriginRunId: replay})
-	assert.Contains(t, held, replay.String())
-	own := uuid.New()
-	assert.NotContains(t, waitReason(&contract.Gate{Kind: contract.GateKindApproval, RunId: own, OriginRunId: own}), "replay")
 }
 
 // The shim forgets each call after its end: also one that the agent cancelled and whose result

@@ -1,7 +1,6 @@
 import { useId, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  decideGate,
+  closedGateOf,
   type Gate,
   type GateDecisionRequest,
   type GateVerdict,
@@ -11,43 +10,26 @@ import { JsonViewer } from '../../components/JsonViewer';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
 import { ArgumentDiffTable } from './ArgumentDiffTable';
-import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
+import {
+  GATE_CHOICES,
+  GATE_KIND_LABELS,
+  gateDescription,
+  gateOutcome,
+  gateToolName,
+} from './gateChoices';
 import { parseJson } from './jsonText';
 import { runStepName } from './journalRunsView';
+import { newDecisionId, useGateDecision } from './useGateDecision';
 import { useJournalRun } from './useJournalRun';
 import { useGateInput } from './usePayloadValue';
-
-const GATE_DESCRIPTIONS: Record<Gate['kind'], string> = {
-  approval: 'The policy asks for your approval before this call goes upstream.',
-  divergence:
-    'The replay set has no recorded result for this write call. Nothing went upstream. Pick what the call gets.',
-  in_doubt:
-    'This call may have run, but Continua did not get its result. Look in the system that the tool writes to before you decide.',
-};
-
-function newDecisionId(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID();
-  }
-  return `decision-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
 
 /**
  * The decision on a pending gate. It offers only the verdicts that the server takes for the
  * gate's kind. For a divergence gate it shows how the call's arguments differ from those of the
- * recorded step that is picked.
+ * recorded step that is picked. A gate that got a decision meanwhile, or expired, takes no other
+ * one: the dialog says what happened to it.
  */
-export function GateDialog({
-  gate,
-  onClose,
-  sourceRunId,
-}: {
-  gate: Gate;
-  onClose: () => void;
-  /** The source run of the gate's run, whose steps are the candidates. */
-  sourceRunId: string | undefined;
-}) {
-  const queryClient = useQueryClient();
+export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void }) {
   const choices = GATE_CHOICES[gate.kind];
   const candidates = gate.candidates ?? [];
   const [verdict, setVerdict] = useState<GateVerdict>(
@@ -65,13 +47,15 @@ export function GateDialog({
   const [decisionId] = useState(newDecisionId);
   const commentId = useId();
   const callArgs = useGateInput(gate);
-  const mutation = useMutation({
-    mutationFn: (request: GateDecisionRequest) => decideGate(gate.id, request),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['journal-run'] }),
-    onSuccess: onClose,
-  });
+  const mutation = useGateDecision(gate, onClose);
+  const refusedBy = closedGateOf(mutation.error);
+  // After its own decision the dialog closes: until then a poll can show the gate decided.
+  const closed = refusedBy ?? (gate.status === 'pending' || mutation.isPending ? undefined : gate);
 
   const submit = () => {
+    if (closed) {
+      return;
+    }
     const request: GateDecisionRequest = { decision_id: decisionId, verdict };
     if (verdict === 'use_recorded') {
       if (candidateSeq === undefined) {
@@ -103,15 +87,17 @@ export function GateDialog({
       footer={
         <>
           <Btn kind="secondary" type="button" onClick={onClose}>
-            Cancel
+            {closed ? 'Close' : 'Cancel'}
           </Btn>
-          <Btn kind="primary" type="submit" disabled={mutation.isPending}>
-            {mutation.isPending ? 'Deciding…' : 'Decide'}
-          </Btn>
+          {closed ? null : (
+            <Btn kind="primary" type="submit" disabled={mutation.isPending}>
+              {mutation.isPending ? 'Deciding…' : 'Decide'}
+            </Btn>
+          )}
         </>
       }
     >
-      <p className="m-0">{GATE_DESCRIPTIONS[gate.kind]}</p>
+      <p className="m-0">{gateDescription(gate)}</p>
 
       {callArgs.error ? (
         <p className="m-0 text-xs text-err">
@@ -123,7 +109,7 @@ export function GateDialog({
           callArgs={callArgs}
           candidateSeq={candidateSeq}
           candidates={candidates}
-          sourceRunId={sourceRunId}
+          runId={gate.run_id}
           onPick={setCandidateSeq}
         />
       ) : callArgs.error ? null : (
@@ -194,7 +180,12 @@ export function GateDialog({
         ) : null}
       </div>
 
-      {mutation.error ? (
+      {closed ? (
+        <p role="alert" className="m-0 text-err">
+          {refusedBy ? 'Your decision was not stored. ' : ''}This gate takes no decision any more.{' '}
+          {gateOutcome(closed)}
+        </p>
+      ) : mutation.error ? (
         <p role="alert" className="m-0 text-err">
           Could not decide the gate: {queryErrorMessage(mutation.error)}
         </p>
@@ -213,15 +204,18 @@ function CandidateDiff({
   candidateSeq,
   candidates,
   onPick,
-  sourceRunId,
+  runId,
 }: {
   callArgs: ReturnType<typeof useGateInput>;
   candidateSeq: number | undefined;
   candidates: number[];
   onPick: (seq: number) => void;
-  sourceRunId: string | undefined;
+  /** The replay run of the gate. */
+  runId: string;
 }) {
-  const source = useJournalRun(sourceRunId);
+  const replay = useJournalRun(runId);
+  const source = useJournalRun(replay.data?.source_run_id);
+  const error = replay.error ?? source.error;
   const steps = new Map((source.data?.steps ?? []).map((step) => [step.seq, step]));
   const picked = candidateSeq === undefined ? undefined : steps.get(candidateSeq);
 
@@ -253,9 +247,9 @@ function CandidateDiff({
           );
         })}
       </fieldset>
-      {source.error ? (
+      {error ? (
         <p className="m-0 text-xs text-err">
-          Could not load the recording: {queryErrorMessage(source.error)}
+          Could not load the recording: {queryErrorMessage(error)}
         </p>
       ) : picked ? (
         callArgs.error ? null : <ArgumentDiffTable callArgs={callArgs.value} step={picked} />
