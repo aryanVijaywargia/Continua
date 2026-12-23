@@ -28,6 +28,12 @@ var (
 	ErrTooMany = errors.New("three repairs are running already")
 )
 
+const (
+	// aliveEvery is how often a server says that its agent works, and deadAfter when another one stops to believe it.
+	aliveEvery = 10 * time.Second
+	deadAfter  = time.Minute
+)
+
 // maxRunning is how many agents work at the same time: each one uses the same limit.
 const maxRunning = 3
 
@@ -41,6 +47,8 @@ type Agent interface {
 type Service struct {
 	section *coding.Service
 	agent   Agent
+	// alive and dead are aliveEvery and deadAfter, and shorter in a test.
+	alive, dead time.Duration
 
 	mu sync.Mutex
 	// running has the repairs of this process by their id.
@@ -56,7 +64,7 @@ type run struct {
 
 // New returns the repairs for the skills in this section.
 func New(section *coding.Service, agent Agent) *Service {
-	return &Service{section: section, agent: agent, running: map[string]*run{}}
+	return &Service{section: section, agent: agent, alive: aliveEvery, dead: deadAfter, running: map[string]*run{}}
 }
 
 // List returns the repairs that work, wait or are saved, and the others of the last day, without their files.
@@ -68,21 +76,17 @@ func (s *Service) List(ctx context.Context) (repairs []coding.Repair, err error)
 
 func (s *Service) list(ctx context.Context) (repairs []coding.Repair, err error) {
 	err = s.section.View(func(db *coding.DB) error {
-		if repairs, err = db.Repairs(ctx, time.Now().Add(-24*time.Hour)); err != nil {
+		repairs, err = db.Repairs(ctx, time.Now().Add(-24*time.Hour))
+		isOfOther := func(r coding.Repair) bool { return r.State == coding.RepairWorking && s.running[r.ID()] == nil } //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		if err != nil || !slices.ContainsFunc(repairs, isOfOther) {
 			return err
 		}
-		for i := range repairs {
-			r := &repairs[i]
-			if r.State != coding.RepairWorking || s.running[r.ID()] != nil {
-				continue
-			}
-			// Its server ended while the agent worked.
-			if err := db.StopRepair(ctx, r.ID()); err != nil && !errors.Is(err, coding.ErrRepairState) {
-				return err
-			}
-			r.State = coding.RepairStopped
+		// Another server can work on it. When it does not say so any more, it ended while the agent worked.
+		if err := db.StopDeadRepairs(ctx, s.dead); err != nil {
+			return err
 		}
-		return nil
+		repairs, err = db.Repairs(ctx, time.Now().Add(-24*time.Hour))
+		return err
 	})
 	return repairs, err
 }
@@ -149,14 +153,39 @@ func (s *Service) Start(ctx context.Context, kind string, targets []answers.Repa
 	go func() {
 		defer s.ended.Done()
 		defer stop()
+		go s.keepAlive(working, repair.ID(), stop)
 		s.work(working, repair.ID(), folder, copies)
 	}()
 	return repair, nil
 }
 
+// keepAlive says that the agent works until ctx ends, and stops it when the user did so in another server.
+func (s *Service) keepAlive(ctx context.Context, id string, stop func()) {
+	tick := time.NewTicker(s.alive)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		isAlive := true
+		err := s.section.View(func(db *coding.DB) (err error) {
+			isAlive, err = db.RepairIsAlive(ctx, id)
+			return err
+		})
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("coding_repair_not_noted", "id", id, "err", err)
+		} else if !isAlive {
+			stop()
+			return
+		}
+	}
+}
+
 // newFolder makes a folder for one run. Its path has no link in it, because the rules of the agent compare paths.
 func (s *Service) newFolder() (string, error) {
-	parent := filepath.Join(s.section.Folder(), "repairs")
+	parent := filepath.Join(s.section.Folder(), coding.RepairsFolder)
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return "", fmt.Errorf("make a folder for the repair: %w", err)
 	}

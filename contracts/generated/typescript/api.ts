@@ -7195,7 +7195,7 @@ export interface components {
              * @enum {string}
              */
             key_source?: "continua" | "agent";
-            /** @description The end of the key that Continua has stored */
+            /** @description The end of the key that Continua has stored, also when the agent does not use it */
             key_last4?: string;
         };
         CodingHelperKey: {

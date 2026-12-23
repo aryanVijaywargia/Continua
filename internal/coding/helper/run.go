@@ -33,12 +33,12 @@ var tools = []string{"Edit", "Glob", "Grep", "Read", "Write"}
 // secret are files that a project can have beside its code, as patterns for the rules: those of skilltest.IsSecret.
 // The config of Git can have a token in an address. The rules for private places of the user come on top.
 var secret = func() []string {
-	names := []string{
+	names := append(make([]string, 0, 80),
 		".git/**", ".env", ".env.*", ".envrc", ".envrc.*", "*.env", "*.env.local", ".envs/**", ".aws/**", ".kube/**", ".docker/config.json",
 		"*.pem", "*.key", "*.p12", "*.pfx", "*.keystore", "*.jks", "*.kdbx", "*.tfvars", "*.tfstate", "*.tfstate.backup",
 		"id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "kubeconfig*", ".netrc", "_netrc", ".npmrc", "npmrc", ".pypirc", ".pgpass", ".condarc",
 		"pip.conf", "pip.ini", ".git-credentials", ".htpasswd", "htpasswd", "auth.json", "token.json", "tokens.json", "settings.local.json", ".mcp.json",
-	}
+	)
 	for _, about := range []string{"credential", "secret", "service-account", "service_account", "serviceaccount"} {
 		for _, kind := range []string{"json", "yml", "yaml", "toml", "ini", "txt"} {
 			names = append(names, "*"+about+"*."+kind)

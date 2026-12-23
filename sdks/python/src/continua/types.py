@@ -3730,7 +3730,8 @@ class CodingHelper(BaseModel):
         None, description="Who has the API key. Only with `api_key`."
     )
     key_last4: str | None = Field(
-        None, description="The end of the key that Continua has stored"
+        None,
+        description="The end of the key that Continua has stored, also when the agent does not use it",
     )
 
 

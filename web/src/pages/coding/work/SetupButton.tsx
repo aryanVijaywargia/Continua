@@ -44,7 +44,11 @@ export function SetupButton({
                 const changes = results.flatMap(({ change, done: isDone }) =>
                   isDone && change ? [change] : []
                 );
-                if (changes.length > 0) notify({ text: done, changes });
+                if (changes.length === 0) return;
+                const problems = results.flatMap(({ problem: why }) => why ?? []);
+                // The button can be gone after it, so the notice has the reason too.
+                const text = problems.length > 0 ? `Done in part. ${problems[0]}` : done;
+                notify({ text, changes });
               },
             }
           )

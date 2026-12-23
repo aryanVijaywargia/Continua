@@ -149,7 +149,7 @@ function AllSkills({ picked }: { picked?: string }) {
       {canGo.length > 0 ? (
         <Block
           title="Consider removing"
-          note="Switched off, a skill stays in its folder, and you can bring it back."
+          note="Switched off, a skill is off in all your projects. Its files stay, and you can bring it back."
         >
           {canGo.map((task) => (
             <Task key={task.kind} task={task} />

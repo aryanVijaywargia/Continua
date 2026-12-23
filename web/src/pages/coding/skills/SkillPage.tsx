@@ -223,7 +223,7 @@ const SwitchOff = ({
   text: string;
 }) => (
   <Do
-    note="It stays in its folder, new sessions start without it, and you can bring it back."
+    note="New sessions start without it, in all your projects. Its files stay, and you can bring it back."
     text={text}
   >
     <SetupButton

@@ -1,6 +1,7 @@
 package answers
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -29,6 +30,16 @@ func TestRepairTargets(t *testing.T) {
 	assert.Contains(t, release.Faults[0]+release.Faults[1], "references/rules.md")
 	assert.Contains(t, release.Faults[0]+release.Faults[1], "make notes")
 	assert.Len(t, byName["bare"].Faults, 1)
+
+	// A link in a project can lead to a private file of the user, or to a secret of the project.
+	bare := filepath.Join(s.project, ".claude/skills/bare/SKILL.md")
+	require.NoError(t, os.Remove(bare))
+	for _, target := range []string{".aws/credentials", "other/SKILL.md", "harbor/.env"} {
+		s.write(t, target, "Private.\n")
+		require.NoError(t, os.Symlink(filepath.Join(s.root, target), bare))
+		assert.Empty(t, targetsOf("bare"), target)
+		require.NoError(t, os.Remove(bare))
+	}
 
 	// A skill that shows only its name is as the user set it, and one that is off has no fault to repair.
 	assert.Empty(t, targetsOf("wanted-short"))

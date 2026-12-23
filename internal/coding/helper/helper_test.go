@@ -70,8 +70,8 @@ func TestStatus(t *testing.T) {
 	t.Setenv("PATH", home)
 	status, err := NewClaude(&agentsetup.Places{Home: home, ClaudeFolder: filepath.Join(home, ".claude")}, noKey).Status(t.Context())
 	require.NoError(t, err)
-	if status.State != Missing { // This machine can have one in a usual place.
-		assert.NotEmpty(t, status.State)
+	if _, err := os.Stat("/usr/local/bin/claude"); err != nil {
+		assert.Equal(t, Status{Agent: "claude_code", State: Missing}, status)
 	}
 }
 
@@ -106,6 +106,16 @@ func TestRun(t *testing.T) {
 			require.ErrorAs(t, err, &problem)
 			assert.Contains(t, string(problem), tt.problem)
 		})
+	}
+
+	// Only a plan has no limit in dollars: a cloud can cost money too.
+	for says, isLimited := range map[string]bool{onPlan: false, `{"loggedIn": true, "authMethod": "third_party"}`: true} {
+		home := newHome(t)
+		_, err := fakeClaude(t, home, says, `echo "$@" > got; echo '`+done+"'").Run(t.Context(), &Task{Folder: home})
+		require.NoError(t, err)
+		got, err := os.ReadFile(filepath.Join(home, "got"))
+		require.NoError(t, err)
+		assert.Equal(t, isLimited, strings.Contains(string(got), "--max-budget-usd 5"), says)
 	}
 
 	home := newHome(t)

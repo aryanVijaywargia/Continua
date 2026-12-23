@@ -11,6 +11,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/semantic"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/helper"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"

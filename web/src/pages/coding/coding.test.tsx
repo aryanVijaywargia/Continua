@@ -2955,7 +2955,7 @@ describe('the other pages', () => {
 
     await act(() => router.navigate('/agents/skills/review-diff'));
     expect(await card('review-diff')).toHaveTextContent('You may not need this skill.');
-    expect(await card('review-diff')).toHaveTextContent('It stays in its folder');
+    expect(await card('review-diff')).toHaveTextContent('in all your projects');
     await user.click(screen.getByRole('button', { name: /^The test/ }));
     expect(page).toHaveTextContent('Before you delete a skill that you like');
     expect(page).toHaveTextContent('test review-diff --model claude-opus-5-6 --thorough');
@@ -3509,6 +3509,15 @@ describe('the buttons that do it here', () => {
     });
     await user.click(await screen.findByRole('button', { name: 'Switch it off' }));
     expect(await screen.findByText('The file was changed.')).toBeVisible();
+    change.mockResolvedValueOnce({
+      results: [
+        { id: 'review-diff', done: true, change: 'skill-review-diff' },
+        { id: 'review-diff', done: false, problem: 'It came with a plugin.' },
+      ],
+    });
+    await user.click(screen.getByRole('button', { name: 'Switch it off' }));
+    expect(await screen.findByText('Done in part. It came with a plugin.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: 'Switch it off' }));
     expect(await screen.findByText('review-diff is switched off.')).toBeVisible();
     expect(change).toHaveBeenLastCalledWith({ action: 'switch_off_skills', ids: ['review-diff'] });
@@ -3538,6 +3547,24 @@ describe('the buttons that do it here', () => {
     expect(others).not.toHaveTextContent(text);
     await user.click(within(added).getByRole('button', { name: /^Undo: / }));
     await waitFor(() => expect(added).not.toBeInTheDocument());
+  });
+
+  it('shows a key that the agent does not use, and what stays after all is deleted', async () => {
+    const api = createSampleApi();
+    const { claims } = await api.listClaims({});
+    await api.changeSetup({ action: 'add_advice', ids: [claims.find(({ where }) => where)!.id] });
+    api.listHelpers = async () => ({
+      helpers: [{ agent: 'claude_code', state: 'ready', pays: 'plan', key_last4: '9876' }],
+    });
+    const { user } = open(PATHS.settings, api);
+    expect(await screen.findByText(/does not use the API key .* ends with 9876/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Delete the key' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Delete all sessions' }));
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent('What Continua repaired or added in your files stays')
+    );
+    expect(dialog).not.toHaveTextContent('You switched off');
   });
 
   it('has the agent in the settings, and deletes the key', async () => {

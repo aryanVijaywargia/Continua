@@ -16,6 +16,10 @@ import (
 	"github.com/continua-ai/continua/internal/agentsetup"
 )
 
+// RepairsFolder has the copies in which agents work, beside coding.db. Each is gone after its repair, except after a
+// crash.
+const RepairsFolder = "repairs"
+
 // RepairState is how far a repair is.
 type RepairState string
 
@@ -96,7 +100,7 @@ func (db *DB) StartRepair(ctx context.Context, kind string, skills []string, age
 		return "", err
 	}
 	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
-		row, err := q.AddRepair(ctx, codingsqlite.AddRepairParams{Kind: kind, Skills: string(names), Agent: string(agent), StartedAt: time.Now().UnixMicro()})
+		row, err := q.AddRepair(ctx, codingsqlite.AddRepairParams{Kind: kind, Skills: string(names), Agent: string(agent), Now: time.Now().UnixMicro()})
 		id = repairID(row)
 		return err
 	})
@@ -104,6 +108,31 @@ func (db *DB) StartRepair(ctx context.Context, kind string, skills []string, age
 		return "", fmt.Errorf("store a repair: %w", err)
 	}
 	return id, nil
+}
+
+// RepairIsAlive notes that the agent of a repair still works. It returns false when the repair is over, such as when
+// the user stopped it in another server.
+func (db *DB) RepairIsAlive(ctx context.Context, id string) (alive bool, err error) {
+	number, err := repairRow(id)
+	if err != nil {
+		return false, err
+	}
+	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
+		n, err := q.RepairIsAlive(ctx, codingsqlite.RepairIsAliveParams{Now: time.Now().UnixMicro(), ID: number})
+		alive = n > 0
+		return err
+	})
+	return alive, err
+}
+
+// StopDeadRepairs ends the repairs whose server did not say for so long that the agent works.
+func (db *DB) StopDeadRepairs(ctx context.Context, silent time.Duration) error {
+	return db.inTx(ctx, func(q *codingsqlite.Queries) error {
+		now := time.Now()
+		micro := now.UnixMicro()
+		_, err := q.StopDeadRepairs(ctx, codingsqlite.StopDeadRepairsParams{Now: &micro, Before: now.Add(-silent).UnixMicro()})
+		return err
+	})
 }
 
 // Repairs returns the repairs that work, wait or are saved, and the others since then, the last first.
@@ -166,7 +195,18 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 	}
 	now := time.Now().UnixMicro()
 	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
-		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(end.State), Says: orNull(end.Says), Problem: orNull(end.Problem), Now: &now, ID: number})
+		settings, err := q.GetSettings(ctx)
+		if err != nil {
+			return err
+		}
+		// The words of the agent are its own, and can have anything from the files in them.
+		words := func(text string) *string {
+			if settings.HideText == 1 {
+				return nil
+			}
+			return orNull(cleanAnswer(text).text)
+		}
+		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(end.State), Says: words(end.Says), Problem: words(end.Problem), Now: &now, ID: number})
 		if err != nil || n == 0 {
 			return err
 		}
@@ -186,47 +226,102 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 	return nil
 }
 
-// SaveRepair writes the files of these skills, or of all when skills is empty.
+// SaveRepair writes the files of these skills, or of all when skills is empty. Which ones it writes is stored before
+// the first one changes, so that DiscardRepair and another SaveRepair can bring them back after a crash.
 func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error {
-	return db.decideRepair(ctx, id, RepairReady, RepairSaved, func(q *codingsqlite.Queries, r *Repair) error {
-		var files []agentsetup.Replacement
-		for i := range r.Files {
-			file := &r.Files[i]
-			if len(skills) > 0 && !slices.Contains(skills, file.Skill) {
-				continue
-			}
-			files = append(files, file.Replacement)
-			if err := q.SetRepairFileSaved(ctx, codingsqlite.SetRepairFileSavedParams{Saved: 1, Repair: r.id, Place: int64(i)}); err != nil {
-				return err
-			}
-		}
-		if len(files) == 0 {
+	ctx = context.WithoutCancel(ctx)
+	isChosen := func(file *RepairFile) bool { return len(skills) == 0 || slices.Contains(skills, file.Skill) }
+	mark := func(r *Repair) error {
+		if !slices.ContainsFunc(r.Files, func(file RepairFile) bool { return isChosen(&file) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 			return ErrNotFound
 		}
-		return agentsetup.ReplaceAll(files)
+		return nil
+	}
+	if err := db.markRepair(ctx, id, isChosen, mark); err != nil {
+		return err
+	}
+	err := db.decideRepair(ctx, id, RepairReady, RepairSaved, func(_ *codingsqlite.Queries, r *Repair) error {
+		return agentsetup.ReplaceAll(r.saved())
 	})
+	if err != nil && !errors.Is(err, ErrRepairState) {
+		none := func(*RepairFile) bool { return false }
+		err = errors.Join(err, db.markRepair(ctx, id, none, func(*Repair) error { return nil }))
+	}
+	return err
 }
 
-// UndoRepair writes the text that was there before.
-func (db *DB) UndoRepair(ctx context.Context, id string) error {
-	return db.decideRepair(ctx, id, RepairSaved, RepairUndone, func(q *codingsqlite.Queries, r *Repair) error {
-		var files []agentsetup.Replacement
+// markRepair stores which files of a ready repair are about to change, and brings those back that a SaveRepair before
+// a crash left with the new text.
+func (db *DB) markRepair(ctx context.Context, id string, isChosen func(*RepairFile) bool, check func(*Repair) error) error {
+	return db.inTx(ctx, func(q *codingsqlite.Queries) error {
+		r, err := getRepair(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if r.State != RepairReady {
+			return fmt.Errorf("%w: it is %s", ErrRepairState, r.State)
+		}
+		if err := check(r); err != nil {
+			return err
+		}
+		if err := r.bringBack(); err != nil {
+			return err
+		}
 		for i := range r.Files {
-			if r.Files[i].Saved {
-				files = append(files, r.Files[i].Back())
-			}
-			if err := q.SetRepairFileSaved(ctx, codingsqlite.SetRepairFileSavedParams{Saved: 0, Repair: r.id, Place: int64(i)}); err != nil {
+			if err := q.SetRepairFileSaved(ctx, codingsqlite.SetRepairFileSavedParams{Saved: flag(isChosen(&r.Files[i])), Repair: r.id, Place: int64(i)}); err != nil {
 				return err
 			}
 		}
-		return agentsetup.ReplaceAll(files)
+		return nil
 	})
 }
 
-// DiscardRepair forgets the changes, which are in no skill.
+func (r *Repair) saved() (files []agentsetup.Replacement) {
+	for i := range r.Files {
+		if r.Files[i].Saved {
+			files = append(files, r.Files[i].Replacement)
+		}
+	}
+	return files
+}
+
+// bringBack undoes what is done of the marked files, and leaves alone what the user changed since.
+func (r *Repair) bringBack() error {
+	var files []agentsetup.Replacement
+	for _, file := range r.saved() { //nolint:gocritic // rangeValCopy: a few files.
+		if file.IsDone() {
+			files = append(files, file.Back())
+		}
+	}
+	return agentsetup.ReplaceAll(files)
+}
+
+// UndoRepair writes the text that was there before, and forgets the changes.
+func (db *DB) UndoRepair(ctx context.Context, id string) error {
+	return db.decideRepair(ctx, id, RepairSaved, RepairUndone, func(q *codingsqlite.Queries, r *Repair) error {
+		files := r.saved()
+		for i := range files {
+			files[i] = files[i].Back()
+		}
+		if err := agentsetup.ReplaceAll(files); err != nil {
+			return err
+		}
+		return forgetFiles(ctx, q, r)
+	})
+}
+
+// forgetFiles takes away the text of the user's files, which nobody needs any more, and what the agent said of it.
+func forgetFiles(ctx context.Context, q *codingsqlite.Queries, r *Repair) error {
+	return errors.Join(q.DeleteRepairFiles(ctx, r.id), q.ForgetWordsOfRepair(ctx, r.id))
+}
+
+// DiscardRepair forgets the changes, which are in no skill, except for some after a crash: those come back.
 func (db *DB) DiscardRepair(ctx context.Context, id string) error {
 	return db.decideRepair(ctx, id, RepairReady, RepairDiscarded, func(q *codingsqlite.Queries, r *Repair) error {
-		return q.DeleteRepairFiles(ctx, r.id)
+		if err := r.bringBack(); err != nil {
+			return err
+		}
+		return forgetFiles(ctx, q, r)
 	})
 }
 

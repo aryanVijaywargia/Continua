@@ -13907,7 +13907,7 @@ components:
           description: Who has the API key. Only with `api_key`.
         key_last4:
           type: string
-          description: The end of the key that Continua has stored
+          description: The end of the key that Continua has stored, also when the agent does not use it
     CodingHelperKey:
       type: object
       required:

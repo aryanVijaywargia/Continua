@@ -111,11 +111,12 @@ The coding agents section can repair a skill with the Claude Code that is instal
 computer. This does not use the provider of the AI model.
 
 - Continua asks Claude Code who is signed in, and does not open its sign-in files. A repair then
-  uses a part of your plan's limit. It stops before it would use extra usage that costs money.
+  uses a part of your plan's limit, or costs money when you use a cloud account. It stops before it would use extra usage that costs money.
 - Without a sign-in, you can give an Anthropic API key in **Settings** of the coding agents
   section, or on the page of a skill. Each repair then costs money, at most 5 US dollars. The
   key is kept apart from the ones above, in the keychain or in `credentials.json`.
 - Claude Code works on a copy of the skill. It can read the project of the skill, except its
   secret files, and it has no shell and no network tool. You see each change, and nothing in
   your setup changes before you save it. You can undo it afterwards.
-- `CONTINUA_AI_DISABLED=1` switches this off. The pages then have only prompts to copy.
+- `CONTINUA_AI_DISABLED=1` switches this off. The pages then have only prompts to copy, as they
+  do on Windows, where Continua does not start Claude Code yet.

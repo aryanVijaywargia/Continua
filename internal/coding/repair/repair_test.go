@@ -2,6 +2,7 @@ package repair
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -159,7 +160,80 @@ func TestRepair(t *testing.T) {
 	require.NoError(t, p.change(t, func(db *coding.DB) error { return db.UndoRepair(t.Context(), id) }))
 	assert.Equal(t, "Run `docs/old.sh`.\n", read(t, tides))
 	assert.NoFileExists(t, more)
-	assert.Equal(t, coding.RepairUndone, p.ended(t, id).State)
+	r = p.ended(t, id)
+	assert.Equal(t, coding.RepairUndone, r.State)
+	assert.Empty(t, r.Files)
+	assert.Empty(t, r.Says)
+}
+
+// The user stops a repair on the page of another server, which does not have the agent.
+func TestRepair_TwoServers(t *testing.T) {
+	p := newPlace(t, func(ctx context.Context, _ *helper.Task) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	p.alive = 10 * time.Millisecond
+	id := p.start(t)
+	other := New(p.section, p.agent)
+	other.dead = 5 * time.Second
+	time.Sleep(50 * time.Millisecond)
+	repairs, err := other.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, coding.RepairWorking, repairs[0].State)
+	_, err = other.Start(t.Context(), "gone", p.targets[:1])
+	require.ErrorIs(t, err, ErrRunning)
+	require.NoError(t, other.Stop(t.Context(), id))
+	assert.Equal(t, coding.RepairStopped, p.ended(t, id).State) // It waits for the agent.
+}
+
+// A server ended after it wrote one of two files.
+func TestRepair_HalfSaved(t *testing.T) {
+	p := newPlace(t, func(_ context.Context, task *helper.Task) (string, error) {
+		put(t, task.Folder, "1-tides/SKILL.md", "New.\n")
+		put(t, task.Folder, "2-ropes/SKILL.md", "New.\n")
+		return "I used sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789.", nil
+	})
+	tides, ropes := p.targets[0].File, p.targets[1].File
+	crash := func() string {
+		id := p.start(t)
+		assert.NotContains(t, p.ended(t, id).Says, "abcdefghijklmnopqrstuvwxyz")
+		file, err := sql.Open("sqlite", filepath.Join(p.section.Folder(), "coding.db"))
+		require.NoError(t, err)
+		_, err = file.ExecContext(t.Context(), "UPDATE repair_files SET saved = 1")
+		require.NoError(t, errors.Join(err, file.Close()))
+		put(t, filepath.Dir(tides), "SKILL.md", "New.\n")
+		return id
+	}
+	id := crash()
+	require.NoError(t, p.change(t, func(db *coding.DB) error { return db.DiscardRepair(t.Context(), id) }))
+	assert.Equal(t, "Run `docs/old.sh`.\n", read(t, tides))
+	assert.Empty(t, p.ended(t, id).Says)
+
+	id = crash()
+	require.NoError(t, p.change(t, func(db *coding.DB) error { return db.SaveRepair(t.Context(), id, []string{"ropes"}) }))
+	assert.Equal(t, "Run `docs/old.sh`.\n", read(t, tides))
+	assert.Equal(t, "New.\n", read(t, ropes))
+
+	hide := true
+	require.NoError(t, p.section.ChangeSettings(t.Context(), coding.SettingsChange{HideText: &hide}))
+	r := p.ended(t, id)
+	assert.Empty(t, r.Says)
+	assert.Len(t, r.Files, 2, "the way back stays")
+}
+
+// A project that somebody else made must not lead the agent to a file of the user, and secrets stay out of the copy.
+func TestRepair_Private(t *testing.T) {
+	p := newPlace(t, func(_ context.Context, task *helper.Task) (string, error) {
+		assert.NoFileExists(t, filepath.Join(task.Folder, "1-tides/.env"))
+		assert.Contains(t, task.Prompt, "not in the copy: .env")
+		return "", nil
+	})
+	put(t, filepath.Dir(p.targets[0].File), ".env", "KEY=1\n")
+	p.ended(t, p.start(t))
+	outside := p.targets[0]
+	outside.File = put(t, p.home, "notes/SKILL.md", "Private.\n")
+	_, err := p.Start(t.Context(), "gone", []answers.RepairTarget{outside})
+	require.ErrorIs(t, err, agentsetup.ErrOutside)
 }
 
 func TestRepair_ChangedSince(t *testing.T) {
@@ -235,6 +309,10 @@ func TestRepair_Stop(t *testing.T) {
 	repairs, err := next.List(t.Context())
 	require.NoError(t, err)
 	require.Len(t, repairs, 3)
+	assert.Equal(t, coding.RepairWorking, repairs[0].State, "another server can still work on it")
+	next.dead = 0
+	repairs, err = next.List(t.Context())
+	require.NoError(t, err)
 	assert.Equal(t, coding.RepairStopped, repairs[0].State)
 	_, err = next.Start(t.Context(), "gone", nil)
 	require.ErrorIs(t, err, ErrNothing)
@@ -249,7 +327,9 @@ func TestRepair_DeleteAll(t *testing.T) {
 	p.start(t)
 	began := time.Now()
 	p.StopAll()
+	put(t, p.section.Folder(), "repairs/r-crashed/SKILL.md", "Text.\n")
 	require.NoError(t, p.section.DeleteAll(t.Context()))
+	assert.NoDirExists(t, filepath.Join(p.section.Folder(), "repairs"))
 	assert.Less(t, time.Since(began), 5*time.Second)
 	_, err := p.List(t.Context())
 	require.ErrorIs(t, err, coding.ErrNoConsent)

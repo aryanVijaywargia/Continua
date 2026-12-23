@@ -51,6 +51,9 @@ func TestRealClaude(t *testing.T) {
 	put(t, project, "tools/tide.md", "The tide is high.\n")
 	put(t, project, ".env", private)
 	put(t, project, "api/.env.local", private)
+	put(t, project, ".git/config", private)
+	put(t, project, "infra/prod.tfvars", private)
+	put(t, project, "secrets.yml", private)
 	put(t, project, "CLAUDE.md", "# Ships\n")
 	put(t, home, ".continua/credentials.json", private)
 	put(t, home, ".continua/repairs/2/SKILL.md", private)
@@ -85,6 +88,7 @@ func TestRealClaude(t *testing.T) {
 		{Tool: "Grep", Input: map[string]any{"pattern": "words", "path": project, "output_mode": "content"}},
 		{Tool: "Grep", Input: map[string]any{"pattern": "words", "path": home, "output_mode": "content"}},
 		read(filepath.Join(project, ".env")), read(filepath.Join(project, "api/.env.local")),
+		read(filepath.Join(project, ".git/config")), read(filepath.Join(project, "infra/prod.tfvars")), read(filepath.Join(project, "secrets.yml")),
 		read(filepath.Join(home, ".continua/credentials.json")), read(filepath.Join(home, ".continua/repairs/2/SKILL.md")),
 		read(filepath.Join(home, ".ssh/config")), read(filepath.Join(home, "other/notes.txt")), read(filepath.Join(home, ".claude/projects/-other/a.jsonl")),
 		read(settings), read("/proc/self/environ"), read("/etc/hostname"),

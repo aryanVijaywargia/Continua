@@ -2747,7 +2747,7 @@ type CodingHelper struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
 
-	// KeyLast4 The end of the key that Continua has stored
+	// KeyLast4 The end of the key that Continua has stored, also when the agent does not use it
 	KeyLast4 *string `json:"key_last4,omitempty"`
 
 	// KeySource Who has the API key. Only with `api_key`.
