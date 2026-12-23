@@ -1851,13 +1851,18 @@ class RunOrigin(Enum):
 class RunStatus(Enum):
     """
     `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-    join it. `waiting_gate`: an open run that has a gate without a decision.
+    join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+    open run without a connected agent, for example because the agent ended. Nobody says that
+    such a run ended, and a call can still join it: then it is `open` again. While the server
+    does not know which agents are connected, just after its start, a run is `inactive`
+    only 10 minutes after its last call.
 
     """
 
     armed = "armed"
     open = "open"
     waiting_gate = "waiting_gate"
+    inactive = "inactive"
     completed = "completed"
     failed = "failed"
     cancelled = "cancelled"
@@ -2265,7 +2270,7 @@ class CallClaimRequest(BaseModel):
     )
     pass_id: str | None = Field(
         None,
-        description="The pass of the executor. Only for a call that waits as an MCP task.",
+        description="The pass of the executor. Only for a call that waits as an MCP task. When such a claim\ngets the outcome of a write, the executor then says with completeCall and `undelivered`\nwhether its agent has it.\n",
         min_length=1,
     )
     wait_ms: int | None = Field(
@@ -3081,6 +3086,10 @@ class Trace(BaseModel):
         None, description="Count of failed spans in this trace"
     )
     metadata: dict[str, Any] | None = None
+    run_status: RunStatus | None = Field(
+        None,
+        description="The status of the engine v2 run of a trace that is still `RUNNING`, if it has one",
+    )
     engine: EngineTraceInfo | None = None
 
 

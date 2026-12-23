@@ -114,7 +114,7 @@ func (s *Server) ListRuns(w http.ResponseWriter, r *http.Request, params ListRun
 		return
 	}
 	for _, err := range []error{
-		enumParamError("status", params.Status, RunStatusArmed, RunStatusOpen, RunStatusWaitingGate,
+		enumParamError("status", params.Status, RunStatusArmed, RunStatusOpen, RunStatusWaitingGate, RunStatusInactive,
 			RunStatusCompleted, RunStatusFailed, RunStatusCancelled),
 		enumParamError("origin", params.Origin, RunOriginGateway, RunOriginSdk),
 	} {

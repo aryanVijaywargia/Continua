@@ -17,6 +17,7 @@ import {
   formatCost,
   formatDerivedDuration,
   getTraceTiming,
+  shownTraceStatus,
   sessionLabel,
 } from '../../utils/format';
 import { appendProjectToPath } from '../../utils/projectSearchParams';
@@ -212,7 +213,7 @@ export function TraceDetailHeader({
           </HeaderButton>
         </>
       }
-      status={<StatusPill boxed status={status} />}
+      status={<StatusPill boxed status={shownTraceStatus({ ...trace, status })} />}
       title={<TraceName name={trace.name} />}
       description={
         <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px]">

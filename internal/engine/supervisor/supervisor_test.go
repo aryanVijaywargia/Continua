@@ -177,6 +177,41 @@ func TestStartGrace(t *testing.T) {
 	})
 }
 
+// A run is inactive while none of its agents is attached (#910). Until the end of the start grace the
+// agents of the last server can come back, so only a run that was silent for long is.
+func TestARunIsInactiveWithoutItsAgent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFixture(t)
+		f.exec(t, "DELETE FROM engine_steps")
+		f.write(t, func(tx *journal.Tx) {
+			_, err := tx.RegisterExecutor(ctx, &journal.Executor{
+				ID: "shim-a", Kind: journal.ExecutorKindShim, Cwd: "/work", RunID: &f.run, RunBinding: journal.RunBindingConnection,
+			})
+			require.NoError(t, err)
+		})
+		s := supervise(t, f.db)
+		status := func() journal.RunStatus {
+			reads, err := s.Journal(ctx)
+			require.NoError(t, err)
+			run, err := reads.GetRun(ctx, f.project, f.run)
+			require.NoError(t, err)
+			return run.Status
+		}
+		assert.Equal(t, journal.RunStatusOpen, status(), "no agent of this server is known yet")
+		attach(t, s, "shim-b")
+		assert.Equal(t, journal.RunStatusOpen, status(), "shim-a can still come back")
+		time.Sleep(grace)
+		synctest.Wait()
+		assert.Equal(t, journal.RunStatusInactive, status())
+		detach := attach(t, s, "shim-a")
+		time.Sleep(time.Hour)
+		assert.Equal(t, journal.RunStatusOpen, status(), "an agent that thinks for an hour")
+		detach()
+		assert.Equal(t, journal.RunStatusInactive, status())
+	})
+}
+
 // After the start grace, the end of an executor's last attachment marks its write steps
 // before detach returns.
 func TestDropAfterTheGraceMarksAtOnce(t *testing.T) {

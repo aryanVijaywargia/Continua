@@ -1475,15 +1475,15 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 			t.Parallel()
 			proxy, one, two, args, path, release := sessions(t)
 			release()
-			require.Eventually(t, func() bool { return proxy.endsAnswered() == 1 }, 30*time.Second, time.Millisecond)
-			time.Sleep(20 * time.Millisecond)
+			// The result, and that the shim wrote it.
+			require.Eventually(t, func() bool { return proxy.endsAnswered() == 2 }, 30*time.Second, time.Millisecond)
 			one.send(cancelled)
 			next := two
 			if same {
 				next = one
 			} else {
 				// The two sessions are two processes: on a busy machine the call can overtake the cancel.
-				require.Eventually(t, func() bool { return proxy.endsAnswered() == 2 }, 30*time.Second, time.Millisecond)
+				require.Eventually(t, func() bool { return proxy.endsAnswered() == 3 }, 30*time.Second, time.Millisecond)
 			}
 			next.call(2, "append_line", args)
 			if same {

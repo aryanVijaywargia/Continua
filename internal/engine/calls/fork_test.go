@@ -85,7 +85,7 @@ func TestAForkServesNRecordedResultsThenRunsLive(t *testing.T) {
 		assert.False(t, answer.Step.Diverged, pr)
 	}
 	assert.Equal(t, int64(2), upstream.writes.Load())
-	assert.Equal(t, journal.RunStatusOpen, f.detail(t).Status, "the first call bound the fork")
+	assert.NotEqual(t, journal.RunStatusArmed, f.detail(t).Status, "the first call bound the fork")
 }
 
 // A fork through step 0 replays nothing: its first call runs live.

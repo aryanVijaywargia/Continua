@@ -6,6 +6,7 @@ import {
   fetchTrace,
   isRecordNotFoundError,
   type Span,
+  type TimelineEvent,
   type Trace,
 } from '../api/client';
 import { CopilotDock } from '../components/ai/CopilotDock';
@@ -20,6 +21,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
 import { getTraceTiming, traceLabel } from '../utils/format';
+import { deriveWaterfallWindow } from '../utils/waterfallTime';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -28,7 +30,7 @@ import {
 } from './useTraceTimeline';
 import { useEnginePendingWork } from './useEnginePendingWork';
 import { InDoubtNotice } from './journalRuns/InDoubtNotice';
-import { isStepUnsettled } from './journalRuns/journalRunsView';
+import { isStepUnsettled, lastActivityMs } from './journalRuns/journalRunsView';
 import { useJournalRun } from './journalRuns/useJournalRun';
 import {
   DefinitionVersionMismatchBanner,
@@ -125,14 +127,20 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const trace = traceQuery.data ?? null;
+  const run = useJournalRun(traceQuery.data?.run_id).data;
+  // The run polls, so its status is newer than the one of the trace.
+  const trace = useMemo(
+    () =>
+      traceQuery.data && run ? { ...traceQuery.data, run_status: run.status } : (traceQuery.data ?? null),
+    [run, traceQuery.data]
+  );
   useDocumentTitle(trace ? `${traceLabel(trace.name)} · Trace` : 'Trace');
 
   // A finished trace does not poll, but a late result can still end a step of its run.
   // The run polls for that, and a change there loads the trace again.
   const queryClient = useQueryClient();
-  const unsettledSteps = useJournalRun(trace?.run_id)
-    .data?.steps.filter(isStepUnsettled)
+  const unsettledSteps = run?.steps
+    .filter(isStepUnsettled)
     .map((step) => step.seq)
     .join();
   const seenUnsettledSteps = useRef(unsettledSteps);
@@ -269,7 +277,12 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       pendingWork={pendingWork}
       projectId={currentProjectId}
       returnTo={returnTo}
-      nowMs={spansQuery.dataUpdatedAt || Date.now()}
+      nowMs={
+        run?.status === 'inactive'
+          ? // The trace can have spans of the agent after the last call of the run.
+            latestActivityMs(lastActivityMs(run), spans, timeline.events)
+          : spansQuery.dataUpdatedAt || Date.now()
+      }
     >
       <TraceDetailBody
         childTraces={childTraces}
@@ -280,6 +293,11 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       />
     </TraceDetailWorkspaceProvider>
   );
+}
+
+/** The latest time of the spans and events, and not before `sinceMs`. */
+function latestActivityMs(sinceMs: number, spans: Span[], events: TimelineEvent[]): number {
+  return deriveWaterfallWindow({ spans, events, runningUntilMs: sinceMs })?.endMs ?? sinceMs;
 }
 
 const EVENTS_VIEW_OPTIONS = [

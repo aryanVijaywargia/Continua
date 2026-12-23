@@ -346,14 +346,19 @@ func TestAnUnreadResultHoldsUpTheOtherSession(t *testing.T) {
 	}{
 		{"the agent has it", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
 			one.got(call, answer)
-		}, calls.ActionExecute, 100 * time.Millisecond},
+		}, calls.ActionExecute, 350 * time.Millisecond},
+		{"the session wrote it, and the agent cancelled the call before", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
+			one.got(call, answer)
+			time.Sleep(200 * time.Millisecond)
+			one.end(call, answer, calls.Completion{Result: answer.Value, Undelivered: &undelivered})
+		}, calls.ActionReplay, 350 * time.Millisecond},
 		{"the agent has it, and the begin comes again late", func(f *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
 			one.got(call, answer)
 			again, err := calls.Resolve(context.Background(), f.engine, one.project, call)
 			if err != nil || again.Action != calls.ActionReplay {
 				panic(fmt.Sprint(again.Action, err))
 			}
-		}, calls.ActionExecute, 100 * time.Millisecond},
+		}, calls.ActionExecute, 350 * time.Millisecond},
 		{"the agent does not get it", func(_ *fixture, one *connection, call *calls.Call, answer *calls.Answer) {
 			one.end(call, answer, calls.Completion{Result: answer.Value, Undelivered: &undelivered})
 		}, calls.ActionReplay, 100 * time.Millisecond},
@@ -689,7 +694,11 @@ func TestARecordedErrorHoldsUpTheOtherSession(t *testing.T) {
 				})
 				start := time.Now()
 				_, again := two.call(`{}`, nil)
-				assert.InDelta(t, 100*time.Millisecond, time.Since(start), float64(40*time.Millisecond))
+				wait := 100 * time.Millisecond
+				if !undelivered {
+					wait += 250 * time.Millisecond // the cancel can be on its way
+				}
+				assert.InDelta(t, wait, time.Since(start), float64(40*time.Millisecond))
 				assert.Equal(t, undelivered, again.Recorded)
 				if !undelivered {
 					assert.Equal(t, calls.ActionExecute, again.Action, "the agent has the error, and wants a new write")
@@ -810,6 +819,74 @@ func TestALostAnswerInAnotherRun(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A session wrote a recorded result for the agent, which cancelled the call before it read that. The
+// same call in another session comes before the word of the cancel, and gets the result (#801). After
+// CrossingWait it is a new write.
+func TestARecordedResultThatCrossesTheCancel(t *testing.T) {
+	t.Parallel()
+	yes := true
+	for _, runs := range []int{1, 2} {
+		for _, age := range []time.Duration{0, 2100 * time.Millisecond, 2400 * time.Millisecond} {
+			t.Run(fmt.Sprintf("%d runs, written %s ago", runs, age), func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					f := newFixture(t, shortGrace)
+					time.Sleep(time.Second)
+					agent := f.agentLife("agent")
+					agent.unfixed = true
+					zero, one, two := agent.connect(t), agent.connect(t), agent.connect(t)
+					two.call(`{"other":1}`, traced(runs))
+					call, answer := zero.call(`{}`, traced(1))
+					zero.end(call, &answer, calls.Completion{Result: json.RawMessage(`"once"`), Undelivered: &yes})
+					time.Sleep(5 * time.Second)
+					call, answer = one.call(`{}`, traced(1))
+					require.Equal(t, calls.ActionReplay, answer.Action)
+					one.got(call, &answer)
+					time.Sleep(age)
+					time.AfterFunc(200*time.Millisecond, func() {
+						one.end(call, &answer, calls.Completion{Result: answer.Value, Undelivered: &yes})
+					})
+					start := time.Now()
+					_, again := two.call(`{}`, traced(runs))
+					if age > calls.CrossingWait+250*time.Millisecond {
+						assert.Equal(t, calls.ActionExecute, again.Action)
+						assert.Zero(t, time.Since(start))
+					} else {
+						assert.Equal(t, calls.ActionReplay, again.Action)
+						assert.Equal(t, answer.Step.Seq, again.Step.Seq)
+					}
+					time.Sleep(time.Second)
+				})
+			})
+		}
+	}
+}
+
+// Three sessions make the same write one after the other. A write that began after the third call came is
+// no cancelled one that the third repeats, so its end holds nothing up.
+func TestAWriteThatBeganLaterHoldsNothingUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, shortGrace)
+		time.Sleep(time.Second)
+		agent := f.agentLife("agent")
+		one, two, three := agent.connect(t), agent.connect(t), agent.connect(t)
+		write := func(c *connection) {
+			call, answer := c.call(`{}`, nil)
+			assert.Equal(t, calls.ActionExecute, answer.Action)
+			c.end(call, &answer, calls.Completion{Result: json.RawMessage(`"ran"`), AnswerFollows: true})
+			c.got(call, &answer)
+		}
+		write(one)
+		go write(two) // waits for the word about the first one
+		time.Sleep(100 * time.Millisecond)
+		start := time.Now()
+		write(three)
+		assert.Equal(t, 250*time.Millisecond, time.Since(start).Round(10*time.Millisecond))
+		synctest.Wait()
+	})
 }
 
 // A session cancels its write, and the agent makes it again in a session with another run. The many

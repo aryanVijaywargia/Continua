@@ -262,30 +262,38 @@ func TestARunWithAPendingGateWaits(t *testing.T) {
 		expired.ID: journal.RunStatusOpen, ended.ID: journal.RunStatusCompleted,
 	}
 
+	assertRunStatuses(t, f.j, f.project, want)
+	stored, err := f.j.Run(ctx, waits.ID)
+	require.NoError(t, err)
+	assert.Equal(t, journal.RunStatusOpen, stored.Status)
+}
+
+// assertRunStatuses checks the status of each run of the project, in the list, under each filter and in
+// the run itself.
+func assertRunStatuses(t *testing.T, j *journal.Store, project uuid.UUID, want map[uuid.UUID]journal.RunStatus, msg ...any) {
+	t.Helper()
+	ctx := context.Background()
 	list := func(status *journal.RunStatus) map[uuid.UUID]journal.RunStatus {
-		page, err := f.j.ListRuns(ctx, journal.RunFilter{ProjectID: f.project, Status: status, Limit: 10})
+		page, err := j.ListRuns(ctx, journal.RunFilter{ProjectID: project, Status: status, Limit: 20})
 		require.NoError(t, err)
 		got := map[uuid.UUID]journal.RunStatus{}
 		for i := range page.Runs {
 			got[page.Runs[i].ID] = page.Runs[i].Status
 		}
-		assert.Equal(t, len(got), page.Total)
+		assert.Equal(t, len(got), page.Total, msg...)
 		return got
 	}
-	assert.Equal(t, want, list(nil))
-	for _, status := range []journal.RunStatus{journal.RunStatusOpen, journal.RunStatusWaitingGate, journal.RunStatusCompleted} {
+	assert.Equal(t, want, list(nil), msg...)
+	for _, status := range want {
 		of := maps.Clone(want)
 		maps.DeleteFunc(of, func(_ uuid.UUID, s journal.RunStatus) bool { return s != status })
-		assert.Equal(t, of, list(&status), status)
+		assert.Equal(t, of, list(&status), msg...)
 	}
 	for id, status := range want {
-		detail, err := f.j.GetRun(ctx, f.project, id)
+		detail, err := j.GetRun(ctx, project, id)
 		require.NoError(t, err)
-		assert.Equal(t, status, detail.Status)
+		assert.Equal(t, status, detail.Status, msg...)
 	}
-	stored, err := f.j.Run(ctx, waits.ID)
-	require.NoError(t, err)
-	assert.Equal(t, journal.RunStatusOpen, stored.Status)
 }
 
 // The list has the step counts of the runs on its page. A step whose result is an error

@@ -428,27 +428,44 @@ SELECT count(*) FROM engine_withdrawn_calls WHERE executor_id = ? AND client_cal
 SELECT count(*) FROM engine_withdrawn_calls WHERE client_call_id = ?;
 
 -- name: UpsertUnreadAnswer :exec
-INSERT INTO engine_unread_answers (run_id, seq, client_call_id)
-VALUES (sqlc.arg(run_id), sqlc.arg(seq), sqlc.arg(client_call_id))
-ON CONFLICT (run_id, seq) DO UPDATE SET client_call_id = excluded.client_call_id;
+INSERT INTO engine_unread_answers (run_id, seq, client_call_id, executor_id)
+VALUES (sqlc.arg(run_id), sqlc.arg(seq), sqlc.arg(client_call_id), sqlc.arg(executor_id))
+ON CONFLICT (run_id, seq) DO UPDATE
+SET client_call_id = excluded.client_call_id, executor_id = excluded.executor_id, read_at = NULL;
+
+-- name: SetAnswerRead :exec
+UPDATE engine_unread_answers SET read_at = sqlc.arg(read_at)
+WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq) AND client_call_id = sqlc.arg(client_call_id) AND read_at IS NULL;
+
+-- name: DeleteReadAnswers :exec
+DELETE FROM engine_unread_answers WHERE read_at <= sqlc.arg(read_until);
+
+-- name: ListReadSteps :many
+-- The steps whose result a call of the pass got, and whose agent has it since a time after this one.
+SELECT sqlc.embed(engine_steps), engine_unread_answers.executor_id, engine_unread_answers.read_at FROM engine_unread_answers
+JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+  AND engine_unread_answers.read_at > sqlc.arg(read_after)
+ORDER BY engine_steps.seq;
 
 -- name: DeleteUnreadAnswer :exec
 DELETE FROM engine_unread_answers WHERE run_id = ? AND seq = ? AND client_call_id = ?;
 
 -- name: ListUnreadSteps :many
 -- The steps whose result a call of the pass got, when its agent may not have it yet.
-SELECT engine_steps.* FROM engine_unread_answers
+SELECT sqlc.embed(engine_steps), engine_unread_answers.executor_id FROM engine_unread_answers
 JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
-  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id AND engine_unread_answers.read_at IS NULL
 ORDER BY engine_steps.seq;
 
 -- name: ListUnreadStepsOfOtherRuns :many
 -- ListUnreadSteps in the other runs. The table has few rows: one for each
--- result that is on its way to an agent. The CROSS JOIN makes SQLite start with it.
-SELECT engine_steps.* FROM engine_unread_answers
+-- result that is on its way to an agent, or just came there. The CROSS JOIN makes SQLite start with it.
+SELECT sqlc.embed(engine_steps), engine_unread_answers.executor_id FROM engine_unread_answers
 CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id <> sqlc.arg(run_id)
   AND engine_steps.pass_id = sqlc.arg(pass_id)
-  AND engine_steps.client_call_id = engine_unread_answers.client_call_id
+  AND engine_steps.client_call_id = engine_unread_answers.client_call_id AND engine_unread_answers.read_at IS NULL
 ORDER BY engine_steps.run_id, engine_steps.seq;

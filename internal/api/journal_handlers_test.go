@@ -46,11 +46,16 @@ func TestEngineV2CallSeqMustBeANumber(t *testing.T) {
 // grace never ends in a test.
 func newEngineServer(t *testing.T, path string) (*Server, http.Handler) {
 	t.Helper()
+	return newEngineServerWithGrace(t, path, time.Hour)
+}
+
+func newEngineServerWithGrace(t *testing.T, path string, grace time.Duration) (*Server, http.Handler) {
+	t.Helper()
 	db, err := sqlite.Open(context.Background(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	server := NewServer(db, nil)
-	server.engine = supervisor.New(db, time.Hour)
+	server.engine = supervisor.New(db, grace)
 	t.Cleanup(server.engine.Close)
 	return server, newProjectRouter(server, db)
 }

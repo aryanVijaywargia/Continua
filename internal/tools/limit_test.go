@@ -132,7 +132,7 @@ func TestOnlyTracesNarrowsRuns(t *testing.T) {
 		{tools.TraceFilter{StartTimeFrom: from, Status: "failed"}, `{"status":"failed","created_from":"2020-01-01T00:00:00Z"}`, []string{"wanted"}},
 		{tools.TraceFilter{StartTimeFrom: from}, `{"created_from":"2026-12-01T09:01:30Z"}`, []string{"live"}},
 		{tools.TraceFilter{Status: "running"}, `{}`, []string{"live"}},
-		{tools.TraceFilter{Status: "running"}, `{"status":"open","ended":false}`, []string{"live"}},
+		{tools.TraceFilter{Status: "running"}, `{"status":"inactive","ended":false}`, []string{"live"}},
 		{tools.TraceFilter{Status: "completed"}, `{}`, []string{"done"}},
 	} {
 		raw, err := tools.NewDispatcher(router, tools.OnlyTraces(tt.filter)).Call(context.Background(), project.ID, "list_runs", json.RawMessage(tt.args))

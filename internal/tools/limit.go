@@ -113,7 +113,7 @@ func (f *TraceFilter) narrowList(input map[string]json.RawMessage) error {
 // runStatuses are the statuses of the engine runs whose trace has each status. A run that
 // has not ended has a running trace.
 var runStatuses = map[string][]string{
-	"running":   {"armed", "open", "waiting_gate"},
+	"running":   {"armed", "open", "waiting_gate", "inactive"},
 	"completed": {"completed"},
 	"failed":    {"failed"},
 }
