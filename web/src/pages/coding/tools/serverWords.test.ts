@@ -29,6 +29,7 @@ const claim = (project: string, more: Partial<CodingClaim> = {}): CodingClaim =>
   still_true: 'yes',
   proof: [],
   next: '',
+  can_add: false,
   extension: { kind: 'mcp_server', name: 'boards' },
   ...more,
 });
