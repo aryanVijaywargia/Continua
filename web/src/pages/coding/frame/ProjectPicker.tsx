@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ChevronsUpDown, Folder } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { focusPage } from '../focusPage';
 import { Waiting } from '../kit';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, useProjectLook, useProjects } from '../projectLook';
@@ -14,6 +15,7 @@ import { useKept } from './useKept';
 const isIds = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string');
 const NO_PINS: string[] = [];
+const keyOf = (ids: readonly string[]) => [...ids].sort().join();
 /** The icons of more projects than this say nothing. */
 const ICONS = 3;
 
@@ -28,7 +30,8 @@ export function ProjectPicker() {
   const [pins, setPins] = useKept('continua_coding_pins', isIds, NO_PINS);
   const [isOpen, setIsOpen] = useState(false);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
-  const hasChanged = useRef(false);
+  /** What was chosen when the list opened, and what is now. */
+  const choice = useRef({ before: '', now: '' });
 
   if (!known) {
     if (!isError) return <Waiting className="h-[34px] max-[1103px]:h-10" />;
@@ -41,7 +44,7 @@ export function ProjectPicker() {
   const picked = projects.filter(({ id }) => chosen.includes(id));
   const [only] = picked;
   const choose = (ids: string[]) => {
-    hasChanged.current = true;
+    choice.current.now = keyOf(ids);
     setProjects(ids);
   };
   /** All of them, one by one, is the same as no filter. */
@@ -51,10 +54,12 @@ export function ProjectPicker() {
   };
   const close = (backToButton: boolean) => {
     setIsOpen(false);
-    if (backToButton) button?.focus();
-    // The page of one session is about that session, so there the choice would change nothing.
-    if (hasChanged.current && pathname.startsWith(`${PATHS.sessions}/`)) navigate(PATHS.sessions);
-    hasChanged.current = false;
+    const { before, now } = choice.current;
+    if (now !== before && pathname.startsWith(`${PATHS.sessions}/`)) {
+      // The page of one session is about that session, so there the choice would change nothing.
+      navigate(PATHS.sessions);
+      focusPage();
+    } else if (backToButton) button?.focus();
   };
 
   return (
@@ -65,7 +70,10 @@ export function ProjectPicker() {
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-label={`Projects: ${picked.length === 1 ? fullName(only) : scopeName}`}
-        onClick={() => setIsOpen(true)}
+        onClick={() => {
+          choice.current = { before: keyOf(chosen), now: keyOf(chosen) };
+          setIsOpen(true);
+        }}
         className="flex min-h-[34px] w-full items-center gap-[9px] rounded-[6px] border border-line bg-raised px-[7px] text-left text-[13px] font-medium text-fg hover:bg-hover aria-expanded:bg-hover max-[1103px]:min-h-[40px]"
       >
         {picked.length === 0 ? (

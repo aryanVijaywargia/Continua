@@ -1037,12 +1037,18 @@ describe('the projects in the side menu', () => {
     await user.keyboard('{Escape}');
     expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
     picker = await openPicker(user);
+    await user.click(picker.getByRole('button', { name: 'Also show harbor-api' }));
+    await user.click(picker.getByRole('button', { name: 'Leave out harbor-api' }));
+    await user.keyboard('{Escape}');
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
+    picker = await openPicker(user);
     // The list stays open for one more project.
     await user.click(picker.getByRole('button', { name: 'Also show harbor-api' }));
     await user.click(picker.getByRole('button', { name: 'Also show ferry-maps' }));
     expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
     await user.keyboard('{Escape}');
     expect(router.state.location.pathname).toBe(PATHS.sessions);
+    expect(screen.getByRole('main')).toHaveFocus();
     expect(await trigger()).toHaveAccessibleName('Projects: 2 projects');
     expect(await screen.findByText('15 sessions')).toBeInTheDocument();
   });
@@ -1133,7 +1139,7 @@ describe('the projects in the side menu', () => {
     });
     const { user } = open('/agents', api);
     const picker = await openPicker(user);
-    const problem = 'The last session had a problem';
+    const problem = 'the last session had a problem';
     const line = (name: string) => picker.getByRole('button', { name });
     expect(line('harbor-api')).toHaveAttribute('aria-description', problem);
     expect(line('ferry-maps')).not.toHaveAttribute('aria-description');
@@ -1220,6 +1226,29 @@ describe('the projects in the side menu', () => {
     const projects = await screen.findByRole('group', { name: 'Projects' });
     const sections = screen.getByRole('navigation', { name: 'Sections' });
     expect(projects.compareDocumentPosition(sections)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('has every project, also one without a session in the chosen time', async () => {
+    const api = createSampleApi();
+    const listLatestSessions = api.listLatestSessions.bind(api);
+    api.listLatestSessions = async (query, signal) =>
+      query.from ? { projects: [] } : listLatestSessions(query, signal);
+    keepView({ period: '7d' });
+    open('/agents', api);
+    expect(await names()).toHaveLength(5);
+  });
+
+  it('keeps the focus in the open list', async () => {
+    const { user } = open('/agents');
+    const picker = await openPicker(user);
+    const search = picker.getByRole('searchbox');
+    await user.tab({ shift: true });
+    expect(picker.getAllByRole('button').at(-1)).toHaveFocus();
+    await user.tab();
+    expect(search).toHaveFocus();
+    // Of the key that opened the list.
+    fireEvent.keyDown(search, { key: 'Enter', repeat: true });
+    expect(screen.getByRole('dialog', { name: 'Choose projects' })).toBeInTheDocument();
   });
 
   it('tells two projects of one name apart, also in the bar', async () => {
