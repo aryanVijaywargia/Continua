@@ -18,7 +18,7 @@ import { SavedContext } from './saved';
 import { SetupResult } from './SetupResult';
 import { SuggestionDetail } from './SuggestionDetail';
 import { SwitchOff } from './SwitchOff';
-import { useSetupChange } from './useSetupChange';
+import { useSetupChange, type SetupChange } from './useSetupChange';
 import { placeOf, useSuggestions, type Suggestion } from './useSuggestions';
 
 /** From this width on, the open suggestion stands beside the list. */
@@ -33,13 +33,26 @@ export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
   const { hash, pathname } = useLocation();
   const suggestions = useSuggestions();
-  const setup = useSetupChange();
+  const change = useSetupChange();
   const [saved, setSaved] = useState<CodingDecisionRequest>();
+  /** Only one message at a time, because both stand at the bottom of the window. */
+  const setup: SetupChange = {
+    ...change,
+    save: (action, ids) => {
+      setSaved(undefined);
+      change.save(action, ids);
+    },
+  };
   const isDone = pathname === PATHS.done;
   const isSwitchOff = hash === SWITCH_OFF || suggestions.unused.some((id) => hash === `#${id}`);
 
   return (
-    <SavedContext.Provider value={setSaved}>
+    <SavedContext.Provider
+      value={(decision) => {
+        change.forget();
+        setSaved(decision);
+      }}
+    >
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Suggestions</PageTitle>
         <nav aria-label="Suggestions" className="flex gap-1">
@@ -47,13 +60,10 @@ export function SuggestionsPage() {
           <Tab to={PATHS.done}>Done</Tab>
         </nav>
         {isDone ? (
-          <Done findings={suggestions.findings} setup={setup} />
+          <Done findingsQuery={suggestions.findingsQuery} setup={setup} />
         ) : (
           <>
-            <ToDo
-              suggestions={suggestions}
-              canSwitchOff={Boolean(setup.cleanUp.data?.items.length)}
-            />
+            <ToDo cleanUp={setup.cleanUp} suggestions={suggestions} />
             <Linked isHere={isSwitchOff && !setup.cleanUp.isPending}>
               <SwitchOff isLinked={isSwitchOff} setup={setup} />
             </Linked>
@@ -105,10 +115,10 @@ function Linked({ children, isHere }: { children: ReactNode; isHere: boolean }) 
 }
 
 function ToDo({
-  canSwitchOff,
+  cleanUp,
   suggestions: { claimsQuery, findingsQuery, open, outdated },
 }: {
-  canSwitchOff: boolean;
+  cleanUp: SetupChange['cleanUp'];
   suggestions: ReturnType<typeof useSuggestions>;
 }) {
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
@@ -131,15 +141,20 @@ function ToDo({
     );
   }
   if (problems.length === 0) {
+    if (cleanUp.isPending) return <Waiting className="h-[72px]" />;
+    const canSwitchOff = Boolean(cleanUp.data?.items.length);
+    const isNothing = cleanUp.data && !cleanUp.data.reading && !canSwitchOff;
     return (
       <Answer
         more={
           canSwitchOff
-            ? 'No problem came back in several sessions of a project. There is only something that you may not need.'
-            : 'A suggestion shows up here when a problem comes back in several sessions of a project.'
+            ? 'There is only something in your setup that you could switch off.'
+            : cleanUp.data?.reading
+              ? 'Continua is still reading your sessions. What no session used shows up here after that.'
+              : 'A suggestion shows up here when a problem happens in several sessions of a project.'
         }
       >
-        {canSwitchOff ? 'Nothing to repair right now' : 'Nothing to change right now'}
+        {isNothing ? 'Nothing to change right now' : 'No repeated problem so far'}
       </Answer>
     );
   }

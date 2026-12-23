@@ -88,7 +88,7 @@ func openSkills(t *testing.T) (*coding.DB, *SetupScope, *madeUpSetup) {
 	s.write(t, "harbor/.claude/skills/lost-too/SKILL.md", about("Checks"))
 	s.write(t, "harbor/.claude/skills/bare/SKILL.md", "Text.\n")
 	s.write(t, "harbor/.claude/commands/plan/apply.md", "<!-- made by a tool -->\nApply the plan.\n")
-	s.write(t, "harbor/.claude/skills/hidden/SKILL.md", "<!-- made by a tool -->\n---\ndescription: Hides the plan\n---\nHide it.\n")
+	s.write(t, "harbor/.claude/skills/hidden/SKILL.md", "<!-- made by a tool -->\n<!-- twice -->\n---\ndescription: Hides the plan\n---\nHide it.\n")
 	s.write(t, ".claude/commands/plan/good.md", about("Says when"))
 	out, err := exec.Command("git", "-C", s.project, "add", ".").CombinedOutput()
 	require.NoError(t, err, string(out))

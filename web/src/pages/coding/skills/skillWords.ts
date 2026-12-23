@@ -107,7 +107,8 @@ const WORDS = new Map(TO_DO);
 
 /** Claude Code lists the files of the user's slash commands as skills, but nobody calls them so. */
 export const isCommand = ({ files }: CodingSkillAdvice) =>
-  files.length > 0 && files.every((file) => /[\\/]commands[\\/]/.test(file));
+  files.length > 0 &&
+  files.every((file) => /[\\/]commands[\\/]/.test(file) && !file.endsWith('SKILL.md'));
 
 /** "3 skills", "1 command" or "4 skills and commands" */
 export function countSkills(skills: readonly CodingSkillAdvice[]): string {

@@ -1,7 +1,7 @@
 import type { CodingEffect, CodingFinding, CodingSetupItem } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { Label, LoadError, QUIET_ACTION, Sentence, Waiting } from '../kit';
-import { useCodingEffects } from '../queries';
+import { useCodingClaims, useCodingEffects, type useCodingFindings } from '../queries';
 import { Answer, Fold } from '../simple';
 import { useAllTime } from '../view';
 import { plural } from '../words';
@@ -26,13 +26,18 @@ function headlineOf(changes: readonly CodingEffect[]): string {
 
 /** What came of the changes, and the way to take each decision back. */
 export function Done({
-  findings,
+  findingsQuery,
   setup,
 }: {
-  findings: readonly CodingFinding[];
+  findingsQuery: ReturnType<typeof useCodingFindings>;
   setup: SetupChange;
 }) {
-  const effects = useCodingEffects(useAllTime());
+  const scope = useAllTime();
+  const effects = useCodingEffects(scope);
+  const claimsQuery = useCodingClaims(scope, true);
+  const decided = [findingsQuery, claimsQuery, setup.cleanUp];
+  const failed = decided.filter(({ data, isError }) => isError && !data);
+  const findings = findingsQuery.data?.findings ?? [];
   const changes = effects.data?.changes ?? [];
   return (
     <>
@@ -61,7 +66,18 @@ export function Done({
         </>
       )}
       <NotSeenAgain findings={findings} />
-      <TakeBack findings={findings} setup={setup} />
+      {failed[0]?.error ? (
+        <LoadError
+          title="Could not load all that you decided."
+          error={failed[0].error}
+          onRetry={() => failed.forEach((query) => void query.refetch())}
+        />
+      ) : null}
+      {decided.some(({ isPending }) => isPending) ? (
+        <Waiting className="h-[42px]" />
+      ) : (
+        <TakeBack findings={findings} setup={setup} />
+      )}
     </>
   );
 }

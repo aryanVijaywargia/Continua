@@ -110,9 +110,12 @@ export function useSuggestions() {
             claim.kind !== 'unused_extension'
       )
     ),
-    /** The ids of what no session used, which old links and the answers of the MCP tools name. */
+    /** The ids of what no session used, which old links name. */
     unused: claims
-      .filter(({ kind }) => kind === 'unused_extension')
+      .filter(
+        ({ change, kind, still_true }) =>
+          kind === 'unused_extension' && change !== undefined && still_true !== 'no'
+      )
       .flatMap(({ id, same_change = [] }) => [id, ...same_change.map((one) => one.id)]),
     openFindings: findings.filter(asksForSomething),
     /** The agents did something since the last search, and the next answer comes soon. */

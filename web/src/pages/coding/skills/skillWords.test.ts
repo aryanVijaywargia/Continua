@@ -59,6 +59,8 @@ describe('what to do with the skills', () => {
     expect(requestFor('no_description', [command('plan')])).toMatch(
       /^This is about my command plan \(~\/shop\/\.claude\/commands\/plan\.md\)\. /
     );
+    const inFolder = { ...skill('one', 'no_description'), files: ['~/commands/a/SKILL.md'] };
+    expect(tasksOf([inFolder, inFolder])[0].title).toBe('2 skills have no description');
     const mixed = [...both, skill('one', 'no_description')];
     expect(tasksOf(mixed)[0].title).toBe('3 skills and commands have no description');
   });

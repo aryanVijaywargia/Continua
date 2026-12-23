@@ -132,9 +132,11 @@ function WaitingFrame() {
   );
 }
 
-/** Each address is a page that starts anew, but a picked skill only changes a part of its page. */
-const pageKey = (pathname: string) =>
-  pathname.startsWith(`${PATHS.skills}/`) ? PATHS.skills : pathname;
+/** Each address is a page that starts anew, but a picked skill or a tab only changes a part of it. */
+function pageKey(pathname: string): string {
+  if (pathname.startsWith(`${PATHS.skills}/`)) return PATHS.skills;
+  return pathname === PATHS.done ? PATHS.suggestions : pathname;
+}
 
 /**
  * A link opens a page at its top, and so does the answer to the first question. Back and Forward

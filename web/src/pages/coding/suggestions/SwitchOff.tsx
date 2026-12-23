@@ -18,6 +18,9 @@ const REASONS: ReadonlyArray<{ reason: Reason; why: string }> = [
   },
 ];
 
+const STILL_READING =
+  'Continua is still reading your sessions. What no session used shows up here after that.';
+
 /** What the person can switch off in their setup with one click. */
 export function SwitchOff({
   isLinked,
@@ -45,7 +48,7 @@ export function SwitchOff({
       <Fold isOpen title="Nothing to switch off right now">
         <p role={data.reading ? 'status' : undefined} className="m-0 max-w-[76ch] text-fg-2">
           {data.reading
-            ? 'Continua is still reading your sessions. What no session used shows up here after that.'
+            ? STILL_READING
             : 'Something shows up here when no session used it for some weeks, when it is there two times, or when it does not work any more.'}
         </p>
       </Fold>
@@ -64,10 +67,17 @@ export function SwitchOff({
   const ticked = canGo.filter(({ item }) => isTicked(item)).map(({ item }) => item.id);
   return (
     <Fold
+      // A link can be known only after the list is there.
+      key={String(isLinked)}
       isOpen={isLinked}
       title={`${plural(items.length, 'thing')} you could switch off`}
       note="Unused, broken, or there two times"
     >
+      {data.reading ? (
+        <p role="status" className="m-0 max-w-[76ch] pb-2 text-fg-2">
+          {STILL_READING}
+        </p>
+      ) : null}
       {canGo.length > 0 ? (
         <>
           <ul className="m-0 list-none divide-y divide-line p-0">

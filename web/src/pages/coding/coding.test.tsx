@@ -2383,6 +2383,48 @@ describe('the suggestions', () => {
     expect((await toDecide()).filter((row) => /never used/.test(row.textContent!))).toHaveLength(0);
   });
 
+  it('says only what is known when no problem is left', async () => {
+    const api = createSampleApi();
+    vi.spyOn(api, 'listClaims').mockResolvedValue({ claims: [], total: 0, outdated: false });
+    const cleanUp = await api.getCleanUp({});
+    const getCleanUp = vi.spyOn(api, 'getCleanUp').mockResolvedValue({ ...cleanUp, items: [] });
+    const { client } = open(PATHS.suggestions, api);
+    expect(await screen.findByText('Nothing to change right now')).toBeInTheDocument();
+
+    getCleanUp.mockResolvedValue({ ...cleanUp, items: [], reading: true });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('No repeated problem so far')).toBeInTheDocument();
+    expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
+  });
+
+  it('says so when it cannot load what the person decided', async () => {
+    const api = createSampleApi();
+    const { getCleanUp } = api;
+    api.getCleanUp = async () => Promise.reject(new Error('Broken'));
+    const { user } = open(PATHS.done, api);
+    expect(await screen.findByText('Could not load all that you decided.')).toBeInTheDocument();
+    api.getCleanUp = getCleanUp;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(/^Could not load/)).not.toBeInTheDocument());
+  });
+
+  it('keeps the focus on the tab, and shows one message at a time', async () => {
+    const { user } = open(PATHS.suggestions);
+    await toDecide();
+    await user.click(await screen.findByRole('button', { name: /could switch off/ }));
+    await user.click(screen.getByRole('button', { name: 'Keep calendar' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved.');
+    await user.click(
+      within(screen.getByRole('article')).getByRole('button', { name: 'I did this' })
+    );
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Undo'));
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    const tab = screen.getByRole('link', { name: 'Done' });
+    await user.click(tab);
+    expect(await screen.findByRole('region', { name: 'Did it help?' })).toBeInTheDocument();
+    expect(tab).toHaveFocus();
+  });
+
   it('says of one problem that it happened, and names a second case of a project in short', async () => {
     const api = createSampleApi();
     const list = await api.listClaims({ grouped: true });
@@ -2459,7 +2501,7 @@ describe('the suggestions', () => {
       const item = within(await screen.findByRole('article', { name: title }));
       await user.click(item.getByRole('button', { name: 'I did this' }));
       await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
-      expect(screen.getByText(/^Nothing to /)).toBeInTheDocument();
+      expect(await screen.findByText('No repeated problem so far')).toBeInTheDocument();
       await user.click(screen.getByRole('link', { name: 'Done' }));
       await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
       const done = screen.getByRole('region', { name: 'You made the change' });

@@ -420,10 +420,14 @@ func readSkill(text []byte) (name string, skill Skill) {
 		Description: strings.TrimSpace(about.Description + " " + about.WhenToUse), OnlyUser: about.OnlyUser,
 		bytes: len(about.Description), text: string(text),
 	}
-	comment, behind, _ := bytes.Cut(bytes.TrimSpace(body), []byte("-->"))
-	skill.OnlyComment = skill.Description == "" && bytes.HasPrefix(comment, []byte("<!--"))
+	rest := bytes.TrimSpace(body)
+	skill.OnlyComment = skill.Description == "" && bytes.HasPrefix(rest, []byte("<!--"))
 	if skill.OnlyComment {
-		hidden, _ := readAbout(bytes.TrimSpace(behind))
+		for bytes.HasPrefix(rest, []byte("<!--")) {
+			_, rest, _ = bytes.Cut(rest, []byte("-->"))
+			rest = bytes.TrimSpace(rest)
+		}
+		hidden, _ := readAbout(rest)
 		skill.BehindComment = hidden.Description != ""
 	}
 	return about.Name, skill
