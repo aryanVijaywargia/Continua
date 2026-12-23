@@ -41,8 +41,8 @@ that changes from pass to pass, such as the time, in a tool. For the answers of 
 | --- | --- |
 | The block ended | The run is completed. The key raises `RunEndedError`: use a new key for new work. |
 | The process died | The run stays open, and the key goes on with it. |
-| The block raised | The run stays open, and the key goes on with it. When the cause was a write that raised, the key gets the same error again: see [Errors](#errors). |
-| The run ended as failed or cancelled | The key raises `RunEndedError`. To go on, fork the run: `continua run --fork RUN_ID -- python agent.py`. |
+| The block raised | The run stays open, and the key goes on with it. When the cause was a write that raised, the key gets the same error again: see [Errors](#errors). With `on_failure="undo"`, see [Undo when the program fails](#undo-when-the-program-fails). |
+| The run ended as failed or cancelled | The key raises `RunEndedError`. To go on, fork the run: `continua run --fork RUN_ID -- python agent.py`. Do not fork a run whose steps were undone: the fork gets their recorded results. |
 | Retention deleted the run | The key starts a new run, and all steps run again. |
 
 One pass at a time works on a run. The server refuses a second one: it waits for up to 5
@@ -249,6 +249,65 @@ call that your code repeats is a new step, so a retry loop works. In a later pas
 
 The journal stores the type and the text of the exception, so they must not contain a secret.
 
+## Undo when the program fails
+
+With `on_failure="undo"`, a block that raises an exception undoes the writes of the run, the one that
+finished last first. Then the run ends as failed, and your code gets its exception:
+
+```python
+@continua.tool
+def book(room: str) -> dict:
+    return hotel.book(room)
+
+
+@continua.tool
+def cancel(booking: str) -> None:
+    hotel.cancel(booking)
+
+
+with continua.run("travel-agent", key="trip-17", on_failure="undo"):
+    booking = book("double")
+    find_flight()  # raises: the booking is cancelled
+```
+
+The policy says how to undo a tool: which other tool of the program to call, with which arguments.
+
+```yaml
+servers:
+  sdk:
+    tools:
+      - match: book
+        undo:
+          tool: cancel
+          args: { booking: "{{result.id}}" }
+          idempotent: true
+```
+
+- A write without an `undo` rule stays as it is, and the SDK logs its name. See
+  [Undo](/guides/agents/policy#undo) for the rules. A write keeps the rule that it finished with.
+- **What counts as a failure:** each exception that leaves the block, also a rejected decision. Ctrl+C,
+  a cancellation, `sys.exit`, a server that does not answer and another pass that has the run do not
+  count: the run stays open, and the same key goes on with it.
+- **Calls that wait or start when the block raises** do not run any more, also when you approve them.
+- **A program that dies during the undo:** start it again with the same key, in the same directory.
+  It goes on with the undo, and raises `RunEndedError` in place of running the block. With
+  `idempotent: true`, an undo that may have run runs again, up to three times. Any other one waits
+  for your decision.
+- **An undo that needs you:** one that fails, a rule with `manual`, or a write that may have run stops
+  the undo. The SDK logs what to do, and the run stays open. After that, start the program again
+  to undo the rest. Until then it raises `UndoWaitsError`. For a write that may have run, a
+  decision at its gate does not help here, because the program does not call it again: say with
+  `POST /v1/runs/{id}/undo/{seq}:done` that nothing of it is left.
+- The tool that undoes a write must be a function, not a method, and an async one needs
+  `async with`. It gets its arguments by name. The tools that it calls run as plain functions. When
+  the program makes several tools with one name, for example one for each account, the undo stops,
+  because it cannot know which one is right: give each its own `name`.
+- The SDK cannot undo a call of an MCP client from [`continua.mcp.wrap`](#mcp-tools). The undo stops
+  there, and you undo that call by hand.
+
+You can also start an undo yourself, with `POST /v1/runs/{id}/undo`. The next start of the program
+with the same key and `on_failure="undo"` then runs it, also when the run has ended.
+
 ## Without a server
 
 `continua.run` raises `NetworkError` when no server answers for `timeout` seconds, 30 by default.
@@ -263,5 +322,5 @@ and `continua run` ends it. One run has one name and one key. A second block wit
 raises `RunBusyError`, also in another program that the same `continua run` started. Start
 `continua run` once for each key, or start the programs without it.
 
-`undo=` and `approval=` raise `NotImplementedError`. They come with
-[#609](https://github.com/aryanVijaywargia/Continua/issues/609).
+An undo that waits for you goes on only in its own run, and a new `continua run` starts another one.
+So start the program with `CONTINUA_RUN_ID=RUN_ID python agent.py`. The log has the id.

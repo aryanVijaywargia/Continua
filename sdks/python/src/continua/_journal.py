@@ -216,6 +216,38 @@ def encode(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def text_of(error: Exception) -> str:
+    return str(error).encode("utf-8", "replace").decode()
+
+
+def check_json(value: Any, where: str) -> None:
+    """Raise TypeError when the value has no stable JSON form. ``where`` names it."""
+    if value is None or isinstance(value, bool | int):
+        return
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            raise TypeError(f"{where} is {value}, which JSON does not have")
+    elif isinstance(value, str):
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise TypeError(f"{where} has a character that UTF-8 does not have") from None
+    elif isinstance(value, list | tuple):
+        for i, item in enumerate(value):
+            check_json(item, f"{where}[{i}]")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(f"{where} has the key {key!r}, which is not a string")
+            check_json(key, f"a key of {where}")
+            check_json(item, f"{where}[{key!r}]")
+    else:
+        raise TypeError(
+            f"{where} is a {type(value).__name__}, which has no JSON form. Use strings, numbers, "
+            "booleans, None, lists and dicts"
+        )
+
+
 class Attachment(threading.Thread):
     """Holds the attachment of an executor in a thread, and attaches again when it breaks.
 

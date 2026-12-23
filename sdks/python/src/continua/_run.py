@@ -23,7 +23,8 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from ._connection import resolve_connection
-from ._journal import Attachment, Flow, Journal, encode, logger
+from ._journal import Attachment, Flow, Journal, check_json, encode, logger, text_of
+from ._undo import OnFailure, Undo, is_failure, is_open, undoing
 from .client import _get_client_if_initialized
 from .exceptions import (
     CallDeniedError,
@@ -36,6 +37,7 @@ from .exceptions import (
     RunEndedError,
     StepNameError,
     ToolError,
+    UndoWaitsError,
 )
 
 Effect = Literal["read", "write"]
@@ -81,6 +83,7 @@ def run(
     project: str | None = None,
     token: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
+    on_failure: OnFailure | None = None,
 ) -> RunContext:
     """Make the ``@continua.tool`` calls in a ``with`` or ``async with`` block durable.
 
@@ -92,7 +95,9 @@ def run(
             refund(order["id"], order["amount"])
 
     The run ends as completed when the block ends. When the block raises, the run stays open,
-    so the same key goes on with it.
+    so the same key goes on with it. With ``on_failure="undo"``, the writes of the run are undone
+    instead, the last one first, and the run ends as failed. The policy in Continua says how to
+    undo each tool.
 
     Under ``continua run``, the environment variable CONTINUA_RUN_ID names the run: the block
     joins it, and ``name`` and ``key`` do not choose the run. ``continua run`` ends it.
@@ -108,15 +113,21 @@ def run(
             CONTINUA_AUTH_TOKEN
         timeout: Seconds that a call waits for a server that does not answer. Then it raises
             NetworkError, and the tool does not run
+        on_failure: "undo" to undo the writes of the run when the block raises an exception.
+            Ctrl+C, a cancellation, an exit and an error of the connection to Continua are no
+            failure: the run stays open
 
     Raises:
         NetworkError: The server does not answer. No tool runs without the journal
         RunEndedError: The run with this name and key ended
         RunBusyError: Another pass works on the run, or the run has another name or key
+        UndoWaitsError: The undo of the run began before, and waits for you
     """
     if not name or not key:
         raise ValueError("continua.run needs a name and a key that are not empty")
-    return RunContext(name, key, endpoint, project, token, timeout)
+    if on_failure not in (None, "undo"):
+        raise ValueError(f'on_failure is "undo" or None, not {on_failure!r}')
+    return RunContext(name, key, endpoint, project, token, timeout, on_failure)
 
 
 class RunContext:
@@ -130,9 +141,11 @@ class RunContext:
         project: str | None,
         token: str | None,
         timeout: float,
+        on_failure: OnFailure | None,
     ) -> None:
         self.name = name
         self.key = key
+        self._undoes = on_failure == "undo"
         client = _get_client_if_initialized()
         if client is not None and endpoint is None and project is None and token is None:
             self._endpoint, self._headers = client.endpoint, client.headers
@@ -141,6 +154,7 @@ class RunContext:
         self._timeout = timeout
         self._pass: Pass | None = None
         self._outer: Pass | None = None
+        self._outer_undoing = False
 
     @property
     def run_id(self) -> str:
@@ -159,24 +173,32 @@ class RunContext:
 
     def _new_pass(self) -> Pass:
         journal = Journal(self._endpoint, self._headers, self._timeout)
-        return Pass(self.name, self.key, journal)
+        return Pass(self.name, self.key, journal, self._undoes)
 
     def _started(self, started: Pass) -> RunContext:
         self._pass = started
         self._outer = _current_pass.get()
         _current_pass.set(started)
+        # A block in a tool that undoes a write has steps of its own.
+        self._outer_undoing = undoing.get()
+        undoing.set(False)
         return self
 
-    def _closing(self, error: BaseException | None) -> tuple[Pass, Flow[None]]:
-        closing = self._entered()
+    def _closing(self) -> Pass:
         # Not reset(token): the block of an async generator can end in another context.
         _current_pass.set(self._outer)
-        return closing, closing.close(failed=error is not None)
+        undoing.set(self._outer_undoing)
+        return self._entered()
 
     def __enter__(self) -> RunContext:
         started = self._new_pass()
         try:
             started.journal.drive(started.open())
+            if started.undo_began:
+                undo = Undo(started)
+                undo.go_on()
+                started.journal.drive(started.close(failed=True, undo=undo))
+                raise started.undone(undo)
         except BaseException:
             started.leave()
             raise
@@ -188,11 +210,15 @@ class RunContext:
         error: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        closing, flow = self._closing(error)
+        closing = self._closing()
         if closing.forked:
             return  # the run belongs to the parent process, which goes on with it
         try:
-            closing.journal.drive(flow)
+            undo = None
+            if self._undoes and is_failure(error, closing.run_id):
+                undo = Undo(closing)
+                undo.run()
+            closing.journal.drive(closing.close(failed=error is not None, undo=undo))
         finally:
             closing.leave()
 
@@ -200,6 +226,11 @@ class RunContext:
         started = self._new_pass()
         try:
             await started.journal.adrive(started.open())
+            if started.undo_began:
+                undo = Undo(started)
+                await undo.ago_on()
+                await started.journal.adrive(started.close(failed=True, undo=undo))
+                raise started.undone(undo)
         except BaseException:
             started.leave()
             raise
@@ -211,11 +242,15 @@ class RunContext:
         error: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        closing, flow = self._closing(error)
+        closing = self._closing()
         if closing.forked:
             return  # the run belongs to the parent process, which goes on with it
         try:
-            await closing.journal.adrive(flow)
+            undo = None
+            if self._undoes and is_failure(error, closing.run_id):
+                undo = Undo(closing)
+                await undo.arun()
+            await closing.journal.adrive(closing.close(failed=error is not None, undo=undo))
         finally:
             closing.leave()
 
@@ -223,12 +258,17 @@ class RunContext:
 class Pass:
     """One walk of the program through the block, with an executor of its own."""
 
-    def __init__(self, name: str, key: str, journal: Journal) -> None:
+    def __init__(self, name: str, key: str, journal: Journal, undoes: bool) -> None:
         self.name = name
         self.key = key
         self.journal = journal
         self.run_id = ""
         self.trace_id = ""
+        self._status = ""
+        self._undoes = undoes
+        # Whether an undo of the run began in an earlier pass, or in the console. Then this pass
+        # goes on with the undo, and the program does not run.
+        self.undo_began = False
         # The server tells passes apart by the ids, so each pass has new ones.
         self.pass_id = str(uuid.uuid4())
         self.executor_id = str(uuid.uuid4())
@@ -236,7 +276,7 @@ class Pass:
         self._launched = False
         self._attachment: Attachment | None = None
         self._active = False
-        self._closed = False
+        self.closed = False
         self._lock = threading.Lock()
         # For each step name: the function and the object of its calls, and their number.
         self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
@@ -276,8 +316,7 @@ class Pass:
                 "POST", "/v1/runs", {"origin": "sdk", "name": self.name, "run_key": self.key}
             )
         self.run_id, self.trace_id = run["id"], run["trace_id"]
-        if run["status"] in _ENDED:
-            raise self._ended(run["status"])
+        yield from self._admit(run)
         self._reserve()
         executor = {
             "executor_id": self.executor_id,
@@ -288,10 +327,9 @@ class Pass:
             "client_info": {"name": self.name, "key": self.key},
         }
         if (yield from self._take_run(executor)):
-            # The pass before can have ended the run in the meantime.
+            # The pass before can have ended or undone the run in the meantime.
             run = yield from self.journal.request("GET", f"/v1/runs/{self.run_id}")
-            if run["status"] in _ENDED:
-                raise self._ended(run["status"])
+            yield from self._admit(run)
         self._attachment = Attachment(self.journal, executor)
         self._attachment.start()
         give_up = time.monotonic() + self.journal.timeout
@@ -301,6 +339,20 @@ class Pass:
             if time.monotonic() > give_up:
                 raise NetworkError(f"No attachment to Continua at {self.journal.endpoint}")
             yield 0.005
+
+    def _admit(self, run: dict[str, Any]) -> Flow[None]:
+        """Refuse a run that ended, unless its undo is not over."""
+        self._status = run["status"]
+        ended = self._status in _ENDED
+        if not self._undoes and not ended:
+            return
+        plan = yield from self.journal.request("GET", f"/v1/runs/{self.run_id}/undo")
+        undone = bool(plan["items"])
+        # A run with an undone step does not go on: its later calls would get the recorded
+        # result of what is not there any more.
+        self.undo_began = self._undoes and (is_open(plan) or undone and not ended)
+        if ended and not self.undo_began:
+            raise self._ended(self._status, undone)
 
     def _reserve(self) -> None:
         global _active_before
@@ -360,7 +412,14 @@ class Pass:
         executor: dict[str, Any] = yield from self.journal.request("GET", path)
         return executor
 
-    def _ended(self, status: str) -> RunEndedError:
+    @property
+    def start_again(self) -> str:
+        """How the user makes the next pass of the run."""
+        if self._launched:  # `continua run` starts another run each time
+            return f"start the program again in this run: CONTINUA_RUN_ID={self.run_id} COMMAND"
+        return "start the program again with the same key"
+
+    def _ended(self, status: str, undone: bool = False) -> RunEndedError:
         message = f"The run {self.run_id} ({self.name!r}, key {self.key!r}) ended"
         if status in _ENDED:  # a refusal of the server does not say how the run ended
             message += f" as {status}"
@@ -368,7 +427,9 @@ class Pass:
             message += ". `continua run` starts a new run each time: start the program again."
         else:
             message += ", and a run that ended does not open again. Use a new key for new work."
-        if status in ("failed", "cancelled"):
+        if undone:
+            message += " Steps of this run were undone, so do not go on from it with a fork."
+        elif status in ("failed", "cancelled"):
             message += (
                 " To go on from the recorded steps, fork the run: "
                 f"continua run --fork {self.run_id} -- COMMAND"
@@ -390,34 +451,58 @@ class Pass:
         """Whether this process is a fork of the one that has the block."""
         return os.getpid() != self._pid
 
-    def close(self, failed: bool) -> Flow[None]:
-        """End the pass. When the block did not raise, end the run too."""
+    def undone(self, undo: Undo) -> ContinuaError:
+        """Return the error of a block that does not run, because an undo of the run began."""
+        run = f"the run {self.run_id} ({self.name!r}, key {self.key!r})"
+        if undo.waits_for:
+            return UndoWaitsError(
+                f"The undo of {run} waits for you: {undo.waits_for} Then {self.start_again}: it "
+                "goes on with the undo.",
+                self.run_id,
+            )
+        return RunEndedError(
+            f"This pass ended the undo of {run} ({undo.summary}), so the program did not run. "
+            "Use a new key for new work.",
+            self.run_id,
+            self._status,
+        )
+
+    def end_calls(self) -> None:
+        """Refuse new calls, and end the answers that the program does not read to their end."""
+        self.closed = True
+        with self._lock:
+            models = list(self._models)
+        for call in models:
+            call.close(ContinuaError("The block of the run ended"))
+
+    def close(self, failed: bool, undo: Undo | None = None) -> Flow[None]:
+        """End the pass. End the run too when the block did not raise, or when it is undone."""
         assert self._attachment is not None
-        self._closed = True
+        self.end_calls()
         if failed:
             self.journal.timeout = min(self.journal.timeout, _FAILED_TIMEOUT)
         with self._lock:
             running = sorted(self._running)
-            models = list(self._models)
-        for call in models:  # an answer that the program does not read to its end
-            call.close(ContinuaError("The block of the run ended"))
         try:
             yield from self.send_ends()
             if not failed:
                 # A pass that lost the run while the server was away does not end it.
-                yield from self._take_run(self._attachment.executor)
+                yield from self.take_again()
+            if undo is not None:
+                # While this pass still has the run: the next one could make writes in it.
+                yield from self._end_undo(undo)
             yield from self._detach()
-            if failed:
+            if failed and undo is None:
                 logger.info(
                     "Continua: the run %s stays open. Use the same key to go on with it.",
                     self.run_id,
                 )
-            elif running:
+            elif running and not failed:
                 raise ContinuaError(
                     f"The block of the run {self.run_id} ended while these calls still run: "
                     f"{', '.join(running)}. Await them in the block. The run stays open."
                 )
-            elif not self._launched:
+            elif not failed and not self._launched:
                 yield from self.journal.request(
                     "POST", f"/v1/runs/{self.run_id}/finish", {"status": "completed"}
                 )
@@ -426,6 +511,35 @@ class Pass:
                 raise self.refused(error) if isinstance(error, JournalError) else error
             # The error of the block goes on. The server sees the end of the pass by itself.
             logger.warning("Continua: the pass did not end cleanly: %s", error)
+
+    def _end_undo(self, undo: Undo) -> Flow[None]:
+        """End the run as failed when its undo is over. Else the next pass goes on with it."""
+        if undo.broke_off:
+            return
+        if undo.waits_for:
+            if not self.undo_began:  # else the program gets it as an error
+                logger.warning(
+                    "Continua: the undo of the run %s waits for you: %s Then %s: it goes on with "
+                    "the undo.",
+                    self.run_id,
+                    undo.waits_for,
+                    self.start_again,
+                )
+            return
+        if self._status not in _ENDED:
+            self._status = "failed"
+            if not self._launched:
+                yield from self.journal.request(
+                    "POST",
+                    f"/v1/runs/{self.run_id}/finish",
+                    {"status": "failed", "error": f"The program failed. {undo.summary}."},
+                )
+        logger.warning("Continua: the undo of the run %s is over: %s.", self.run_id, undo.summary)
+
+    def take_again(self) -> Flow[None]:
+        """Check that no later pass took the run while the server was away."""
+        assert self._attachment is not None
+        yield from self._take_run(self._attachment.executor)
 
     def _detach(self) -> Flow[None]:
         """End the attachment and wait until the server confirms it.
@@ -645,7 +759,7 @@ class Pass:
                 f"The run {self.run_id} belongs to the process {self._pid}, which forked this "
                 f"one. {step!r} did not run: call tools in the process of the block."
             )
-        if self._closed:
+        if self.closed:
             raise ContinuaError(f"The block of the run {self.run_id} ended. {step!r} did not run.")
 
     def _number(self, call: Call) -> None:
@@ -950,6 +1064,15 @@ class Call:
         self.is_new = self.owner.is_new(self.seq)
         if answer["action"] == "execute":
             self._executes = True
+            if self.owner.closed:
+                # The undo of the block that raised, or the next pass, does not know of this call.
+                self._abandon()
+                assert self._end is not None
+                self._error = ContinuaError(
+                    f"The block of the run {run_id} ended. {self._key} did not run."
+                )
+                yield from self.owner.send_end(self._end)
+                raise self._error
             if self.effect == "write":
                 self.numbered = self._key
             effective = answer["effective_args"]
@@ -1119,7 +1242,9 @@ class Call:
             step = yield from self.owner.send_end(self._end)
         except ContinuaError as error:
             raise ResultNotRecordedError(
-                self._key, f"the call ran, but the journal does not have its result: {error}"
+                self._key,
+                f"the call ran, but the journal does not have its result: {error}",
+                server_away=True,
             ) from (self._error or error)
         if (step.get("output") or {}).get("truncated"):
             logger.warning(
@@ -1148,43 +1273,13 @@ class Call:
             self._completed(undelivered=True, error=text, outcome_unknown=True)
 
 
-def text_of(error: Exception) -> str:
-    return str(error).encode("utf-8", "replace").decode()
-
-
-def check_json(value: Any, where: str) -> None:
-    """Raise TypeError when the value has no stable JSON form. ``where`` names it."""
-    if value is None or isinstance(value, bool | int):
-        return
-    if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
-            raise TypeError(f"{where} is {value}, which JSON does not have")
-    elif isinstance(value, str):
-        try:
-            value.encode()
-        except UnicodeEncodeError:
-            raise TypeError(f"{where} has a character that UTF-8 does not have") from None
-    elif isinstance(value, list | tuple):
-        for i, item in enumerate(value):
-            check_json(item, f"{where}[{i}]")
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TypeError(f"{where} has the key {key!r}, which is not a string")
-            check_json(key, f"a key of {where}")
-            check_json(item, f"{where}[{key!r}]")
-    else:
-        raise TypeError(
-            f"{where} is a {type(value).__name__}, which has no JSON form. Use strings, numbers, "
-            "booleans, None, lists and dicts"
-        )
-
-
 def current_pass(tool: str, without: str | None = None) -> Pass | None:
     """Return the pass of the block around the call, or None outside of each block.
 
     ``without`` says how to call the tool without the journal.
     """
+    if undoing.get():
+        return None
     current = _current_pass.get()
     if current is not None:
         return current

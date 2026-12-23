@@ -17,8 +17,8 @@ from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any, NoReturn, TypeVar
 
-from ._journal import Flow, encode
-from ._run import Call, Recorded, check_json, current_pass, text_of
+from ._journal import Flow, check_json, encode, text_of
+from ._run import Call, Recorded, current_pass
 from .exceptions import ContinuaError, ResultNotRecordedError
 
 logger = logging.getLogger("continua")
