@@ -25,6 +25,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
@@ -57,12 +58,14 @@ type DB struct {
 	// quick is true for what Quick returned.
 	quick      bool
 	background *background
+	// toJoin is set when joinCopies failed.
+	toJoin *atomic.Bool
 }
 
 // Open opens the file at path, and creates it when it does not exist. It finishes a removal
 // of text that a crash interrupted.
 func Open(ctx context.Context, path string) (*DB, error) {
-	db := &DB{path: path, found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground()}
+	db := &DB{path: path, found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground(), toJoin: &atomic.Bool{}}
 	file, err := sqlite.OpenFile(ctx, path, sqlite.Component{
 		Name:       SchemaComponent,
 		Migrations: codingschema.Migrations,
@@ -139,7 +142,7 @@ func openReadOnly(ctx context.Context, path string, setup ...string) (*DB, error
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground()}, nil
+	return &DB{path: path, file: file, q: codingsqlite.New(file.ReadDB()), found: &foundCache{}, sessions: &sessionsCache{}, folders: &folders{}, background: newBackground(), toJoin: &atomic.Bool{}}, nil
 }
 
 // nameMachine gives the machine that Continua runs on the name of its host.

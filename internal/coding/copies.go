@@ -11,10 +11,24 @@ import (
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 )
 
+// hiddenAddress stands for the address of a repository after the user hid all text. It is equal to no
+// other one, and what was joined before stays joined.
+const hiddenAddress = "hidden"
+
 // joinCopies makes one project of all folders with the same address on a server. It undoes that for
 // two whose addresses are not the same any more, and for two of which the user lets Continua read only
-// one: a permission never grows because folders were joined. What the user said comes first.
+// one: a permission never grows because folders were joined. A folder that the user separated stays
+// alone. When it fails, the next import tries it again.
 func (db *DB) joinCopies(ctx context.Context) error {
+	db.toJoin.Store(false)
+	err := db.joinCopiesNow(ctx)
+	if err != nil {
+		db.toJoin.Store(true)
+	}
+	return err
+}
+
+func (db *DB) joinCopiesNow(ctx context.Context) error {
 	gone, err := db.goneCopies(ctx)
 	if err != nil {
 		return err
@@ -40,6 +54,10 @@ func (db *DB) joinCopies(ctx context.Context) error {
 			}
 		}
 		for _, project := range slices.Sorted(maps.Keys(change.join)) {
+			// The user can have joined it with a project that is gone or a part of it now.
+			if _, err := q.Separate(ctx, project); err != nil {
+				return fmt.Errorf("forget an old join: %w", err)
+			}
 			if err := q.AnswerSame(ctx, codingsqlite.AnswerSameParams{
 				Project: project, Other: change.join[project], Same: 1, AnsweredAt: time.Now().UnixMicro(), Automatic: 1,
 			}); err != nil {
@@ -83,22 +101,17 @@ func (c *joinChange) none() bool { return len(c.undo) == 0 && len(c.join) == 0 }
 // copies are the folders that count as one project before the automatic joins: one, or some that the
 // user joined.
 type copies struct {
-	root    string
-	ids     []string
-	remotes map[string]bool
+	// root is the one that the others count as.
+	root string
 	// allowed is set when agents may get something from each folder.
 	allowed bool
-	// These say which one gives a joined project its name: one that is not temporary, that is there,
-	// that gave it before, and that was used last.
+	// These say which copies give a joined project its name: some that are not temporary, that are
+	// there, that gave it before, and that were used last.
 	temporary, gone, before bool
 	lastUsed                int64
 }
 
 func planJoins(ctx context.Context, q *codingsqlite.Queries, gone map[string]bool) (*joinChange, error) {
-	projects, err := q.ListProjectsWithUse(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read the projects: %w", err)
-	}
 	said, err := readSame(ctx, q)
 	if err != nil {
 		return nil, err
@@ -107,53 +120,80 @@ func planJoins(ctx context.Context, q *codingsqlite.Queries, gone map[string]boo
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[string]*copies, len(projects))
-	remotes := make(map[string]string, len(projects))
-	for i := range projects {
-		remotes[projects[i].ID] = deref(projects[i].Remote)
-	}
-	said.fillRemotes(remotes)
-	change := &joinChange{undo: map[string]string{}, join: map[string]string{}}
-	var all []*copies
-	for i := range projects {
-		p := &projects[i]
+	byID := map[string]*copies{}
+	for i := range said.projects {
+		p := &said.projects[i]
 		root := said.rootOf(p.ID)
-		if _, there := remotes[root]; !there {
-			continue // The user joined it with a project that is gone, and that can come back.
-		}
 		c := byID[root]
 		if c == nil {
-			c = &copies{root: root, remotes: map[string]bool{}, allowed: true}
-			byID[root], all = c, append(all, c)
+			c = &copies{root: root, allowed: true}
+			byID[root] = c
 		}
-		c.ids, c.allowed, c.lastUsed = append(c.ids, p.ID), c.allowed && mayTell(p.ID), max(c.lastUsed, p.LastUsed)
-		if remote := remotes[p.ID]; remote != "" {
-			c.remotes[remote] = true
-		}
+		c.allowed, c.lastUsed = c.allowed && mayTell(p.ID), max(c.lastUsed, p.LastUsed)
 		if p.ID == root {
 			c.temporary, c.gone = deref(p.Temporary) == 1, gone[p.ID]
 		}
 	}
 	for _, other := range said.automatic {
-		if c := byID[said.at(other)]; c != nil {
+		if c := byID[said.rootOf(said.at(other))]; c != nil {
 			c.before = true
 		}
 	}
-	slices.SortFunc(all, func(a, b *copies) int {
-		return cmp.Or(falseFirst(a.temporary, b.temporary), falseFirst(a.gone, b.gone), falseFirst(b.before, a.before),
-			cmp.Compare(b.lastUsed, a.lastUsed), cmp.Compare(a.root, b.root))
-	})
-	var joined []*copies
-	for _, c := range all {
-		i := slices.IndexFunc(joined, func(to *copies) bool { return to.fits(c, said.apart) })
-		if i < 0 {
-			joined = append(joined, c)
+
+	// All with one address are one group, and so are two groups when the user joined a folder of each.
+	groups := map[*copies]*copies{} // To another one of the group, up to one that is in no other.
+	first := func(c *copies) *copies {
+		for groups[c] != nil {
+			c = groups[c]
+		}
+		return c
+	}
+	unite := func(a, b *copies) {
+		if a, b = first(a), first(b); a != b && a.allowed == b.allowed {
+			groups[a] = b
+		}
+	}
+	type address struct {
+		remote  string
+		allowed bool
+	}
+	with := map[address]*copies{}
+	for i := range said.projects {
+		p := &said.projects[i]
+		remote := deref(p.Remote)
+		if remote == "" || said.alone[p.ID] {
 			continue
 		}
-		to := joined[i]
-		change.join[c.root] = to.root
-		to.ids = append(to.ids, c.ids...)
-		maps.Copy(to.remotes, c.remotes)
+		c := byID[said.rootOf(p.ID)]
+		if other, ok := said.automatic[p.ID]; ok && byID[said.rootOf(said.at(other))] != nil && !said.alone[said.at(other)] &&
+			(remote == hiddenAddress || said.remoteOf(said.at(other)) == hiddenAddress) {
+			unite(c, byID[said.rootOf(said.at(other))])
+		}
+		if remote == hiddenAddress {
+			continue
+		}
+		key := address{remote, c.allowed}
+		if with[key] == nil {
+			with[key] = c
+		}
+		unite(c, with[key])
+	}
+	members := map[*copies][]*copies{}
+	for _, c := range byID {
+		members[first(c)] = append(members[first(c)], c)
+	}
+
+	change := &joinChange{undo: map[string]string{}, join: map[string]string{}}
+	for _, group := range members {
+		root := slices.MinFunc(group, func(a, b *copies) int {
+			return cmp.Or(falseFirst(a.temporary, b.temporary), falseFirst(a.gone, b.gone), falseFirst(b.before, a.before),
+				cmp.Compare(b.lastUsed, a.lastUsed), cmp.Compare(a.root, b.root))
+		})
+		for _, c := range group {
+			if c != root {
+				change.join[c.root] = root.root
+			}
+		}
 	}
 	for project, other := range said.automatic {
 		if change.join[project] == said.at(other) {
@@ -167,34 +207,23 @@ func planJoins(ctx context.Context, q *codingsqlite.Queries, gone map[string]boo
 
 func falseFirst(a, b bool) int { return cmp.Compare(flag(a), flag(b)) }
 
-// fits reports whether these other copies are of the same project.
-func (c *copies) fits(other *copies, apart map[[2]string]bool) bool {
-	sameAddress := false
-	for remote := range other.remotes {
-		sameAddress = sameAddress || c.remotes[remote]
-	}
-	if !sameAddress || c.allowed != other.allowed {
-		return false
-	}
-	for _, a := range c.ids {
-		if slices.ContainsFunc(other.ids, func(b string) bool { return apart[[2]string{a, b}] }) {
-			return false
-		}
-	}
-	return true
-}
-
 // same is what is stored about two projects being one.
 type same struct {
+	projects []codingsqlite.ListProjectsWithUseRow
 	// former has the project of each folder that was one of its own before.
 	former map[string]string
-	// byUser and automatic have the other project of each one that is joined, as it was stored.
+	// byUser has the other project of each one that the user joined, when both are there. automatic
+	// has those that Continua joined, as they were stored.
 	byUser, automatic map[string]string
-	// apart has both orders of two projects that the user keeps apart.
-	apart map[[2]string]bool
+	// alone has the projects that the user wants to stay alone. They join others only by the user.
+	alone map[string]bool
 }
 
 func readSame(ctx context.Context, q *codingsqlite.Queries) (*same, error) {
+	projects, err := q.ListProjectsWithUse(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the projects: %w", err)
+	}
 	rows, err := q.ListSame(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read which projects are one: %w", err)
@@ -203,19 +232,22 @@ func readSame(ctx context.Context, q *codingsqlite.Queries) (*same, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the folders of the projects: %w", err)
 	}
-	s := &same{former: map[string]string{}, byUser: map[string]string{}, automatic: map[string]string{}, apart: map[[2]string]bool{}}
+	s := &same{projects: projects, former: map[string]string{}, byUser: map[string]string{}, automatic: map[string]string{}, alone: map[string]bool{}}
 	for _, row := range folders {
 		s.former[row.ID] = deref(row.Project)
 	}
 	for _, row := range rows {
+		other := s.at(row.Other)
 		switch {
-		case row.Same == 0:
-			a, b := s.at(row.Project), s.at(row.Other)
-			s.apart[[2]string{a, b}], s.apart[[2]string{b, a}] = true, true
-		case row.Automatic == 1:
+		case row.Same == 1 && row.Automatic == 1:
 			s.automatic[row.Project] = row.Other
-		case s.at(row.Project) == row.Project && s.at(row.Other) != row.Project:
-			s.byUser[row.Project] = row.Other
+		case row.Same == 1:
+			if s.isProject(row.Project) && s.isProject(other) && other != row.Project {
+				s.byUser[row.Project] = other
+			}
+		// The user can have said it of two folders with one name, which says nothing about other copies.
+		case row.Project == row.Other || !s.isProject(other) || s.remoteOf(other) == s.remoteOf(row.Project):
+			s.alone[row.Project] = true
 		}
 	}
 	return s, nil
@@ -224,6 +256,22 @@ func readSame(ctx context.Context, q *codingsqlite.Queries) (*same, error) {
 // at returns the project that an id stands for now.
 func (s *same) at(id string) string { return cmp.Or(s.former[id], id) }
 
+func (s *same) find(id string) (int, bool) {
+	return slices.BinarySearchFunc(s.projects, id, func(p codingsqlite.ListProjectsWithUseRow, id string) int { return cmp.Compare(p.ID, id) })
+}
+
+func (s *same) isProject(id string) bool {
+	_, there := s.find(id)
+	return there
+}
+
+func (s *same) remoteOf(id string) string {
+	if i, there := s.find(id); there {
+		return deref(s.projects[i].Remote)
+	}
+	return ""
+}
+
 // rootOf follows what the user joined.
 func (s *same) rootOf(id string) string {
 	for range len(s.byUser) {
@@ -231,28 +279,9 @@ func (s *same) rootOf(id string) string {
 		if !ok {
 			break
 		}
-		id = s.at(other)
+		id = other
 	}
 	return id
-}
-
-// fillRemotes gives two projects that are joined already one address when that of one is not known any
-// more, as after the user hid all text: they stay joined.
-func (s *same) fillRemotes(remotes map[string]string) {
-	for _, project := range slices.Sorted(maps.Keys(s.automatic)) {
-		if other := s.at(s.automatic[project]); remotes[other] == "" {
-			remotes[other] = remotes[project]
-		}
-	}
-	for project, other := range s.automatic {
-		other = s.at(other)
-		if _, there := remotes[other]; there && remotes[other] == "" {
-			remotes[other] = "unknown " + other
-		}
-		if _, there := remotes[project]; there && remotes[project] == "" {
-			remotes[project] = remotes[other]
-		}
-	}
 }
 
 // readMayTell returns whether agents may get something from one folder.
@@ -279,11 +308,9 @@ func (db *DB) joinedByUser(ctx context.Context, id string) ([]string, error) {
 		return nil, err
 	}
 	ids, root := []string{id}, said.rootOf(id)
-	for _, other := range slices.Sorted(maps.Keys(said.byUser)) {
-		for _, one := range []string{other, said.at(said.byUser[other])} {
-			if said.rootOf(one) == root && !slices.Contains(ids, one) {
-				ids = append(ids, one)
-			}
+	for i := range said.projects {
+		if other := said.projects[i].ID; other != id && said.rootOf(other) == root {
+			ids = append(ids, other)
 		}
 	}
 	return ids, nil

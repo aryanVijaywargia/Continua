@@ -11,7 +11,7 @@ import (
 
 const addRemote = `-- name: AddRemote :execrows
 
-UPDATE repositories SET remote = ?1 WHERE id = ?2 AND remote IS NULL
+UPDATE repositories SET remote = ?1 WHERE id = ?2 AND (remote IS NULL OR remote = 'hidden')
 `
 
 type AddRemoteParams struct {

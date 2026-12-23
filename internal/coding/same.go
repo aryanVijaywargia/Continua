@@ -27,10 +27,8 @@ type Project struct {
 }
 
 // joined returns, for each project that counts as another one, that other one.
-func (db *DB) joined(ctx context.Context) (map[string]Repository, error) { return joinedIn(ctx, db.q) }
-
-func joinedIn(ctx context.Context, q *codingsqlite.Queries) (map[string]Repository, error) {
-	rows, err := q.ListJoined(ctx)
+func (db *DB) joined(ctx context.Context) (map[string]Repository, error) {
+	rows, err := db.q.ListJoined(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read which projects are one: %w", err)
 	}
@@ -211,16 +209,8 @@ func (db *DB) AnswerSame(ctx context.Context, project, other string, same bool) 
 	if project == other {
 		return ErrSameProject
 	}
-	ids, err := db.group(ctx, project)
-	if err != nil {
-		return err
-	}
-	otherIDs, err := db.group(ctx, other)
-	if err != nil {
-		return err
-	}
 	err = db.write(ctx, func(q *codingsqlite.Queries) error {
-		if err := forgetApart(ctx, q, ids, otherIDs); err != nil {
+		if err := q.ForgetApart(ctx, codingsqlite.ForgetApartParams{One: project, Two: other}); err != nil {
 			return err
 		}
 		if same { // It can have been one with a project that has no session any more.
@@ -236,20 +226,8 @@ func (db *DB) AnswerSame(ctx context.Context, project, other string, same bool) 
 	return db.joinCopies(ctx)
 }
 
-// forgetApart forgets that these projects are none of those.
-func forgetApart(ctx context.Context, q *codingsqlite.Queries, these, those []string) error {
-	for _, one := range these {
-		for _, two := range those {
-			if err := q.ForgetApart(ctx, codingsqlite.ForgetApartParams{One: one, Two: two}); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// Separate makes a project one of its own again, which stays apart from the others. It fails with
-// ErrNotFound when it is. What the user decided meanwhile stays with the other one, and the summaries of
+// Separate makes a project one of its own again, which stays alone also when other copies
+// come later. It fails with ErrNotFound when it is. What the user decided meanwhile stays with the other one, and the summaries of
 // its check-ups go, because they can be about both.
 func (db *DB) Separate(ctx context.Context, project string) error {
 	ids, err := db.group(ctx, project)
@@ -261,26 +239,17 @@ func (db *DB) Separate(ctx context.Context, project string) error {
 		if separated, err = q.Separate(ctx, project); err != nil || separated == 0 {
 			return err
 		}
-		joined, err := joinedIn(ctx, q)
-		if err != nil {
-			return err
-		}
-		var others []string
 		for _, id := range ids {
 			if err := q.ClearSummaries(ctx, id); err != nil {
 				return err
 			}
-			if id != project && joined[id].ID != project {
-				others = append(others, id)
-			}
 		}
-		if err := forgetApart(ctx, q, []string{project}, others); err != nil {
+		// An answer about itself says that it stays alone.
+		if err := q.ForgetApart(ctx, codingsqlite.ForgetApartParams{One: project, Two: project}); err != nil {
 			return err
 		}
-		for _, other := range others {
-			if err := q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: project, Other: other, AnsweredAt: time.Now().UnixMicro()}); err != nil {
-				return err
-			}
+		if err := q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: project, Other: project, AnsweredAt: time.Now().UnixMicro()}); err != nil {
+			return err
 		}
 		return q.NoteRemoval(ctx)
 	})

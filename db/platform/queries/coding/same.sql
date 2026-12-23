@@ -2,7 +2,7 @@
 
 -- name: AddRemote :execrows
 -- A history says where the repository was when the session began, and a folder that is there knows better.
-UPDATE repositories SET remote = sqlc.arg(remote) WHERE id = sqlc.arg(id) AND remote IS NULL;
+UPDATE repositories SET remote = sqlc.arg(remote) WHERE id = sqlc.arg(id) AND (remote IS NULL OR remote = 'hidden');
 
 -- name: SetRemote :exec
 UPDATE repositories SET remote = sqlc.arg(remote) WHERE id = sqlc.arg(id);

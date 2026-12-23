@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,14 +189,12 @@ func TestProjects_SeparateOneOfThree(t *testing.T) {
 // A copy that is not there any more, or is a temporary one, does not give the project its name.
 func TestProjects_NameOfTheJoined(t *testing.T) {
 	const address = "https://example.com/sample/shop.git"
-	root, err := os.MkdirTemp(".", "folder-") // The folder of t.TempDir is a temporary one.
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(root)) })
-	root, err = filepath.Abs(root)
-	require.NoError(t, err)
-	there := writeRepository(t, filepath.Join(root, "shop"), address)
+	const there = "/home/dev/shop"
 	for name, other := range map[string]string{"gone": "/home/dev/old/shop", "temporary": writeRepository(t, filepath.Join(realTempDir(t), "shop"), address)} {
 		db := openTestDB(t)
+		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, there: true}
+		close(looked.done)
+		db.folders.looks = map[string]*look{there: looked} // The folder of t.TempDir is a temporary one.
 		h := day(1, "go")
 		h.Folder, h.Remote = other, address
 		store(t, db, codexFile("a"), &h.Batch)
@@ -207,6 +207,150 @@ func TestProjects_NameOfTheJoined(t *testing.T) {
 		assert.Equal(t, there, projects[0].Repository.Path, name)
 		assert.False(t, projects[0].Repository.Temporary, name)
 	}
+}
+
+// copyIn stores a session of these days ago in a copy of one repository.
+func copyIn(t *testing.T, db *DB, folder string, daysAgo int, name string) {
+	t.Helper()
+	h := day(daysAgo, name).sh("go test ./... | tail", failOutput, agentlog.OK)
+	h.Folder, h.Remote = folder, "https://example.com/sample/shop.git"
+	store(t, db, codexFile(name), &h.Batch)
+}
+
+// groupsOf returns the names of the folders of each project. A second look for copies changes nothing.
+func groupsOf(t *testing.T, db *DB) (groups []string) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, db.FindProjects(ctx))
+	said, err := db.q.ListSame(ctx)
+	require.NoError(t, err)
+	settings, err := db.q.GetSettings(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.FindProjects(ctx))
+	again, err := db.q.ListSame(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, said, again)
+	settingsAgain, err := db.q.GetSettings(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, settings, settingsAgain)
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	for _, p := range projects {
+		group := []string{p.Repository.Name}
+		for _, folder := range p.Joined {
+			group = append(group, folder.Name)
+		}
+		slices.Sort(group)
+		groups = append(groups, strings.Join(group, "+"))
+	}
+	slices.Sort(groups)
+	return groups
+}
+
+// A copy that is separated stays alone when the others are used again, or when a new one comes.
+func TestProjects_SeparatedStaysAlone(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	copyIn(t, db, "/home/dev/a", 9, "a")
+	copyIn(t, db, "/home/dev/b", 8, "b")
+	require.Equal(t, []string{"a+b"}, groupsOf(t, db))
+	require.NoError(t, db.Separate(ctx, repositoryID("/home/dev/a")))
+	copyIn(t, db, "/home/dev/a", 3, "a2")
+	copyIn(t, db, "/home/dev/c", 2, "c")
+	assert.Equal(t, []string{"a", "b+c"}, groupsOf(t, db))
+
+	// Joined with a folder that is no copy it stays apart from the copies, and with one of them it is
+	// one of all.
+	inFolder(t, db, "/home/dev/x", 1, "x")
+	require.NoError(t, db.AnswerSame(ctx, repositoryID("/home/dev/x"), repositoryID("/home/dev/a"), true))
+	assert.Equal(t, []string{"a+x", "b+c"}, groupsOf(t, db))
+	require.NoError(t, db.AnswerSame(ctx, repositoryID("/home/dev/a"), repositoryID("/home/dev/c"), true))
+	assert.Equal(t, []string{"a+b+c+x"}, groupsOf(t, db))
+}
+
+// A project that others were joined with can be deleted, or become a part of another repository.
+func TestProjects_JoinedWithOneThatIsGone(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	copyIn(t, db, "/home/dev/a", 9, "a")
+	copyIn(t, db, "/home/dev/b", 8, "b")
+	copyIn(t, db, "/home/dev/c", 7, "c")
+	inFolder(t, db, "/home/dev/x", 6, "x")
+	require.Equal(t, []string{"a+b+c", "x"}, groupsOf(t, db))
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	root := projects[1].Repository
+	require.NoError(t, db.AnswerSame(ctx, repositoryID("/home/dev/x"), root.ID, true))
+	require.Equal(t, []string{"a+b+c+x"}, groupsOf(t, db))
+	sessions, err := db.allSessions(ctx)
+	require.NoError(t, err)
+	for i := range sessions {
+		if sessions[i].own.ID == root.ID {
+			require.NoError(t, db.DeleteSession(ctx, sessions[i].ID))
+		}
+	}
+	projects, err = db.Projects(ctx)
+	require.NoError(t, err)
+	assert.Len(t, projects, 2, "x has no address, and the other two are one")
+	copyIn(t, db, root.Path, 1, "again")
+	assert.Equal(t, []string{"a+b+c+x"}, groupsOf(t, db))
+
+	db = openTestDB(t)
+	inFolder(t, db, "/home/dev/mono", 9, "m")
+	inFolder(t, db, "/home/dev/mono/shop", 8, "s")
+	mono, shop := repositoryID("/home/dev/mono"), repositoryID("/home/dev/mono/shop")
+	require.NoError(t, db.AnswerSame(ctx, mono, shop, true))
+	require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error { return linkProject(ctx, q, shop, "/home/dev/mono", all) }))
+	copyIn(t, db, "/home/dev/mono", 7, "m2")
+	copyIn(t, db, "/home/dev/z", 6, "z")
+	copyIn(t, db, "/home/dev/mono", 1, "m3")
+	assert.Equal(t, []string{"mono+z"}, groupsOf(t, db))
+}
+
+// What the user joined brings the copies of both, and gives the name.
+func TestProjects_JoinTwoGroups(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	copyIn(t, db, "/home/dev/a", 1, "a")
+	copyIn(t, db, "/home/dev/b", 2, "b")
+	inFolder(t, db, "/home/dev/d", 5, "d")
+	root := projectNamed(t, db, "/home/dev/a").Repository.ID
+	require.NoError(t, db.AnswerSame(ctx, root, repositoryID("/home/dev/d"), true))
+	assert.Equal(t, []string{"a+b+d"}, groupsOf(t, db))
+	assert.Equal(t, repositoryID("/home/dev/d"), projectNamed(t, db, "/home/dev/d").Repository.ID)
+}
+
+// The user can have said no when Continua still asked.
+func TestProjects_AnswersFromBefore(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	answer := func(project, other string) {
+		require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
+			return q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: repositoryID(project), Other: repositoryID(other), AnsweredAt: 1})
+		}))
+	}
+	for i, name := range []string{"a", "b", "c", "other"} {
+		inFolder(t, db, "/home/dev/"+name, 9-i, "before-"+name)
+	}
+	answer("/home/dev/a", "/home/dev/b")
+	answer("/home/dev/c", "/home/dev/other") // Two with one name, and other addresses.
+	for i, name := range []string{"a", "b", "c"} {
+		copyIn(t, db, "/home/dev/"+name, 8-i, name)
+	}
+	assert.Equal(t, []string{"a", "b+c", "other"}, groupsOf(t, db))
+}
+
+// A join that failed comes with the next import.
+func TestJoinCopies_Again(t *testing.T) {
+	db := openTestDB(t)
+	copyIn(t, db, "/home/dev/a", 9, "a")
+	copyIn(t, db, "/home/dev/b", 8, "b")
+	require.NoError(t, db.write(context.Background(), func(q *codingsqlite.Queries) error {
+		_, err := q.Separate(context.Background(), projectNamed(t, db, "/home/dev/b").Joined[0].ID)
+		return err
+	}))
+	db.toJoin.Store(true)
+	inFolder(t, db, "/home/dev/x", 7, "x")
+	projects, err := db.Projects(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, projects, 2)
+	assert.False(t, db.toJoin.Load())
 }
 
 // Two folders are two projects again when one is a copy of something else now, such as a fork.
@@ -461,4 +605,26 @@ func TestMayTell_OfTwoCopies(t *testing.T) {
 	projects, err := db.Projects(ctx)
 	require.NoError(t, err)
 	assert.Len(t, projects, 1)
+}
+
+// A yes counts for the folders that the user joined, and not through one that is deleted.
+func TestAllowProject_ThroughADeletedOne(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	for i, name := range []string{"a", "b", "g"} {
+		inFolder(t, db, "/home/dev/"+name, 9-i, name)
+	}
+	a, b, g := repositoryID("/home/dev/a"), repositoryID("/home/dev/b"), repositoryID("/home/dev/g")
+	require.NoError(t, db.AnswerSame(ctx, a, g, true))
+	require.NoError(t, db.AnswerSame(ctx, b, g, true))
+	sessions, err := db.allSessions(ctx)
+	require.NoError(t, err)
+	require.NoError(t, db.DeleteSession(ctx, sessions[0].ID))
+	require.NoError(t, db.forbidAll(ctx))
+	require.NoError(t, db.allowProject(ctx, []agentlog.Agent{agentlog.ClaudeCode}, "/home/dev/a", 1))
+	may, err := db.MayTell(ctx, a)
+	require.NoError(t, err)
+	assert.True(t, may)
+	may, err = db.MayTell(ctx, b)
+	require.NoError(t, err)
+	assert.False(t, may)
 }
