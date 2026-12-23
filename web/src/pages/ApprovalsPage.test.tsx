@@ -112,7 +112,7 @@ async function answer(input: RequestInput, init?: RequestInit): Promise<Response
 
 const renderPage = () => renderTraceRoutes([`/approvals?project_id=${PROJECT_ID}`]);
 const findCard = async (id: string) =>
-  within(await screen.findByRole('listitem', { name: new RegExp(`github/merge_${id}, step`) }));
+  within(await screen.findByRole('listitem', { name: new RegExp(`/merge_${id}, step`) }));
 const cardNames = () =>
   within(screen.getByRole('list', { name: 'Calls that wait' }))
     .getAllByRole('heading', { level: 2 })
@@ -193,6 +193,36 @@ describe('ApprovalsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Clear finished' }));
     expect(cardNames()).toEqual(['github/merge_b']);
     expect(screen.queryByRole('button', { name: 'Clear finished' })).toBeNull();
+    expect(screen.getByText(/^1 pending/)).toHaveFocus();
+  });
+
+  // The buttons of a card would move under the pointer, and a click would decide another call.
+  it('puts a new gate below the others, also when it expires first', async () => {
+    serve(gate('a'), gate('b', { expires_at: '2026-12-24T10:00:00.000Z' }));
+    renderPage();
+    await findCard('a');
+    gates.set('urgent', gate('urgent', { expires_at: '2026-12-23T10:05:00.000Z' }));
+    await poll();
+    await findCard('urgent');
+    expect(cardNames()).toEqual(['github/merge_a', 'github/merge_b', 'github/merge_urgent']);
+    expect(screen.getByText('3 pending. A new one expires before others above it.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Sort by expiry' }));
+    expect(cardNames()).toEqual(['github/merge_urgent', 'github/merge_a', 'github/merge_b']);
+    expect(screen.queryByRole('button', { name: 'Sort by expiry' })).toBeNull();
+  });
+
+  // The text of U+202E runs from right to left: "rm -rf efas/pmt/" is not what the call removes.
+  it('shows the characters of a call that do not show, also in the inspector', async () => {
+    serve(gate('a', { server: 'git\u202ehub', input: { value: { 'c\u200bmd': 'rm \u202e/tmp' }, size_bytes: 20 } }));
+    renderPage();
+    const card = await findCard('a');
+    expect(cardNames()).toEqual(['git\\u202ehub/merge_a']);
+    const args = card.getByRole('region', { name: /^Arguments of/ });
+    expect(args).toHaveTextContent('{ "c\\u200bmd": "rm \\u202e/tmp" }');
+    await user.click(card.getByRole('button', { name: 'Inspect the arguments' }));
+    expect(args).toHaveTextContent('c\\u200bmd');
+    expect(args).toHaveTextContent('"rm \\u202e/tmp"');
   });
 
   it('says which decision won when somebody else decided first', async () => {

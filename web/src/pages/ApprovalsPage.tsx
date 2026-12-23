@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, Database, Inbox } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
@@ -9,7 +9,7 @@ import { LoadErrorState } from '../components/ui/PageState';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { appendProjectToPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { ApprovalCard } from './approvals/ApprovalCard';
-import { MAX_LISTED_GATES, hasNoGates, mergeGates } from './approvals/approvalsView';
+import { MAX_LISTED_GATES, hasNoGates, isByExpiry, mergeGates } from './approvals/approvalsView';
 import { EmptyRunsState } from './engineRuns/EmptyRunsState';
 import { ENGINE_RUNS_POLL_MS } from './engineRuns/engineRunsView';
 import { JOURNAL_GATES_KEY } from './journalRuns/useGateDecision';
@@ -44,6 +44,7 @@ function PendingGates({ projectId }: { projectId?: string }) {
   });
   const { data: list, error } = query;
   const [shown, setShown] = useState<{ list?: GateList; gates: Gate[] }>({ gates: [] });
+  const summaryRef = useRef<HTMLParagraphElement>(null);
   if (list && list !== shown.list) {
     setShown({ list, gates: mergeGates(shown.gates, list.gates) });
   }
@@ -67,6 +68,7 @@ function PendingGates({ projectId }: { projectId?: string }) {
 
   const listed = new Set(list?.gates.map((gate) => gate.id));
   const hasFinished = shown.gates.some((gate) => !listed.has(gate.id));
+  const isSorted = isByExpiry(shown.gates.filter((gate) => listed.has(gate.id)));
   return (
     <>
       {error ? (
@@ -100,22 +102,28 @@ function PendingGates({ projectId }: { projectId?: string }) {
       ) : (
         <div className="grid max-w-4xl gap-3 px-5 pb-10 pt-3.5">
           <div className="flex min-h-7 flex-wrap items-center gap-2 text-xs text-fg-2">
-            <p className="m-0">
+            <p ref={summaryRef} tabIndex={-1} className="m-0 outline-none">
               {list.total === 0
                 ? 'No call waits any more.'
                 : list.total > list.gates.length
                   ? `${list.total} pending. These ${list.gates.length} expire first.`
-                  : `${list.total} pending. The first to expire is at the top.`}
+                  : `${list.total} pending. ${
+                      isSorted ? 'The first to expire is at the top.' : 'A new one expires before others above it.'
+                    }`}
             </p>
-            {hasFinished ? (
+            {hasFinished || !isSorted ? (
               <Btn
                 className="ml-auto"
                 kind="secondary"
                 size="sm"
                 type="button"
-                onClick={() => setShown({ list, gates: list.gates })}
+                onClick={() => {
+                  setShown({ list, gates: list.gates });
+                  // This button goes away.
+                  summaryRef.current?.focus();
+                }}
               >
-                Clear finished
+                {hasFinished ? 'Clear finished' : 'Sort by expiry'}
               </Btn>
             ) : null}
           </div>

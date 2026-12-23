@@ -7,6 +7,7 @@ import {
 } from '../../api/client';
 import { formatDuration } from '../../utils/format';
 import { indentedJson } from '../../utils/safeJson';
+import { visibleText } from '../../utils/visibleText';
 import { JOURNAL_GATES_KEY } from '../journalRuns/useGateDecision';
 
 /** The most gates that the page lists. The others come when these are decided. */
@@ -59,17 +60,23 @@ export function formatTimeLeft(gate: Gate, nowMs: number): string {
 }
 
 /**
- * The gates that the page has shown, with those of a new read: first the one that expires first,
- * as the server orders them. A gate that is no longer in the list keeps its place, so that no
- * other one moves under the pointer.
+ * The gates that the page has shown, with those of a new read. Each one keeps its place, also when
+ * it is no longer in the list, and the new ones come last. A gate that moves under the pointer
+ * would get the click that is for another one.
  */
 export function mergeGates(shown: Gate[], listed: Gate[]): Gate[] {
-  const gates = new Map([...shown, ...listed].map((gate) => [gate.id, gate]));
-  return [...gates.values()].sort(
-    (a, b) =>
-      Date.parse(a.expires_at) - Date.parse(b.expires_at) ||
-      Date.parse(b.requested_at) - Date.parse(a.requested_at) ||
-      a.id.localeCompare(b.id)
+  const read = new Map(listed.map((gate) => [gate.id, gate]));
+  const known = new Set(shown.map((gate) => gate.id));
+  return [
+    ...shown.map((gate) => read.get(gate.id) ?? gate),
+    ...listed.filter((gate) => !known.has(gate.id)),
+  ];
+}
+
+/** True when each gate expires before the ones under it, or together with them. */
+export function isByExpiry(gates: Gate[]): boolean {
+  return gates.every(
+    (gate, i) => i === 0 || Date.parse(gates[i - 1]!.expires_at) <= Date.parse(gate.expires_at)
   );
 }
 
@@ -80,5 +87,5 @@ const PREVIEW_CHARACTERS = 1200;
 export function previewJson(value: unknown): { text: string; isCut: boolean } {
   const all = indentedJson(value);
   const text = all.split('\n', PREVIEW_LINES).join('\n').slice(0, PREVIEW_CHARACTERS);
-  return { text, isCut: text.length < all.length };
+  return { text: visibleText(text), isCut: text.length < all.length };
 }

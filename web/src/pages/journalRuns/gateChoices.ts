@@ -1,5 +1,6 @@
 import type { Gate, GateKind, GateVerdict } from '../../api/client';
 import { formatDateTime } from '../../utils/format';
+import { visibleText } from '../../utils/visibleText';
 
 /** One verdict that the server takes on a gate of some kind, as the dialog offers it. */
 export interface GateChoice {
@@ -70,9 +71,9 @@ export const GATE_CHOICES: Record<GateKind, readonly GateChoice[]> = {
 /** "github/create_issue", or the tool alone, or "step N" for a gate without one. */
 export function gateToolName(gate: Gate): string {
   if (gate.server) {
-    return `${gate.server}/${gate.tool ?? ''}`;
+    return visibleText(`${gate.server}/${gate.tool ?? ''}`);
   }
-  return gate.tool ?? `step ${gate.seq}`;
+  return visibleText(gate.tool ?? `step ${gate.seq}`);
 }
 
 /** Why the call waits. */
