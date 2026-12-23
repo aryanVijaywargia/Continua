@@ -61,33 +61,40 @@ func TestClaimOfADivergence(t *testing.T) {
 		value    string
 		reason   string
 		released bool
+		message  string // of the span of the gate
 	}{
 		{
 			name: "approve", decision: gates.Decision{Verdict: journal.GateVerdictApprove},
 			action: calls.ActionExecute, status: journal.StepStatusRunning, value: `{"pr": 9}`,
+			message: "Approved by local",
 		},
 		{
 			name:     "approve with edits",
 			decision: gates.Decision{Verdict: journal.GateVerdictApprove, EditedArgs: json.RawMessage(`{"pr": 8}`)},
 			action:   calls.ActionExecute, status: journal.StepStatusRunning, value: `{"pr": 8}`,
+			message: "Approved by local",
 		},
 		{
 			name: "go live", decision: gates.Decision{Verdict: journal.GateVerdictGoLive},
 			action: calls.ActionExecute, status: journal.StepStatusRunning, value: `{"pr": 9}`, released: true,
+			message: "Run sent live by local",
 		},
 		{
 			name:     "use recorded",
 			decision: gates.Decision{Verdict: journal.GateVerdictUseRecorded, CandidateSeq: &candidate},
 			action:   calls.ActionReplay, status: journal.StepStatusReplayed, value: `{"merged": 1}`,
+			message: "Recorded result of step 1 chosen by local",
 		},
 		{
 			name:     "supply a result",
 			decision: gates.Decision{Verdict: journal.GateVerdictSupplyResult, Result: json.RawMessage(`"by hand"`)},
 			action:   calls.ActionReplay, status: journal.StepStatusReplayed, value: `"by hand"`,
+			message: "Result supplied by local",
 		},
 		{
 			name: "reject", decision: gates.Decision{Verdict: journal.GateVerdictReject, Comment: &comment},
 			action: calls.ActionDeny, status: journal.StepStatusFailed, reason: comment,
+			message: "Rejected by local: " + comment,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,7 +124,13 @@ func TestClaimOfADivergence(t *testing.T) {
 			require.Len(t, detail.Gates, 1)
 			require.Len(t, detail.Steps, 1)
 			spans := f.spans(t)
-			require.Len(t, spans, 1)
+			require.Len(t, spans, 2)
+			assert.Equal(t, detail.Steps[0].SpanID, spans[0].SpanID)
+			assert.Equal(t, spans[0].SpanID, *spans[1].ParentSpanID)
+			assert.Equal(t, "divergence: github/merge", spans[1].Name)
+			assert.Equal(t, "completed", spans[1].Status)
+			assert.Equal(t, tt.message, *spans[1].StatusMessage)
+			assert.Equal(t, detail.Gates[0].Decision.DecidedAt, *spans[1].EndTime)
 			if tt.action == calls.ActionExecute {
 				assert.Equal(t, int64(1), detail.Steps[0].Attempt)
 				assert.Nil(t, spans[0].EndTime)
@@ -298,6 +311,7 @@ func TestAClaimWaits(t *testing.T) {
 	answer := <-claimed
 	require.Equal(t, calls.ActionReplay, answer.Action)
 	assert.JSONEq(t, `"late"`, string(answer.Value))
+	assert.Contains(t, answer.Reason, "recorded result of an earlier equal call", "the agent can have wanted another one")
 }
 
 func TestClaimsThatAreRefused(t *testing.T) {
@@ -527,4 +541,25 @@ func TestTheCallOfAGivenStepDoesNotRunAgain(t *testing.T) {
 		next.Occurrence = 2
 		assert.Equal(t, calls.ActionExecute, f.begin(t, next).Action, "a new call")
 	})
+}
+
+// A call that waits on the gate of a write in doubt hears that this one did not run after all: nobody
+// runs it for the call, which can come again.
+func TestAWaitForAWriteThatDidNotRun(t *testing.T) {
+	t.Parallel()
+	for name, decide := range map[string]bool{"decided": true, "no decision": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			second, c, waiting := f.inDoubt(t, merge)
+			if decide {
+				f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictApprove})
+			}
+			f.giveUp(t, waiting.Step.Seq, &calls.Call{ClientCallID: *waiting.Step.ClientCallID})
+			claimed := f.claim(t, &waiting, c)
+			assert.Equal(t, calls.ActionDeny, claimed.Action)
+			assert.Contains(t, claimed.Reason, "It did not run after all. "+calls.MakeAgain)
+			assert.Equal(t, calls.ActionExecute, f.begin(t, merge(second)).Action)
+		})
+	}
 }

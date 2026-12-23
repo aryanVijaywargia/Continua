@@ -72,7 +72,9 @@ func newBeginning(tx *journal.Tx, engine *supervisor.Supervisor, run *journal.Ru
 //     agent made too waits for that agent a moment. One that the agent cancelled in another
 //     session, or that just ended there, waits until that session said how it ended.
 //  8. begun: the call runs, as a new step. In a replay run the replay set decides first
-//     (replayed): the call can get a recorded outcome, or wait on a divergence gate.
+//     (replayed): the call can get a recorded outcome, or wait on a divergence gate. Then the
+//     policy of the run does (ruled): it can deny the call, or ask for an approval. A call
+//     that was made before and waited for a decision takes its gate over (adopted, gated).
 //
 // A step in doubt of rules 4 and 6 is a write that may have run: the call waits on its in_doubt
 // gate, or runs it again when it is idempotent (inDoubt). A read of a gone agent runs again.
@@ -112,7 +114,8 @@ func (b *beginning) answer(ctx context.Context) (Answer, error) {
 }
 
 // repeated answers a begin that the caller sent before, for its step as it is now. It
-// changes nothing and takes no decision: only a claim does (#588).
+// changes nothing and takes no decision: only a claim does (#588). But it fails the step of a gate
+// that nobody decided in time (timedOut).
 func (b *beginning) repeated(ctx context.Context) (a Answer, found bool, err error) {
 	for _, known := range []struct {
 		step   func(ctx context.Context, runID uuid.UUID, clientCallID string) (journal.Step, error)
@@ -241,8 +244,7 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 	}
 	for i := range steps {
 		st := &steps[i]
-		// A step that did not go upstream leaves nothing. A call that takes its gate over
-		// is #588.
+		// A step that did not go upstream leaves no outcome. Its gate is for adopted.
 		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
 		if st.ExecutorID == nil || !b.sameCall(st) || b.sameArgs(st) != sameArgs || !open && !leavesOutcome(st) {
 			continue
@@ -255,10 +257,18 @@ func (b *beginning) atOccurrence(ctx context.Context, sameArgs bool) (a Answer, 
 		if hasOutcome(st) && !sameArgs && st.Effect == journal.StepEffectRead && b.call.effect() == journal.StepEffectRead {
 			continue // another read can have another result, and it can run any number of times (#803)
 		}
+		if st.Status == journal.StepStatusRunning && !b.coveredBy(st) {
+			continue // a read that ran with other arguments: this call gets a step and a verdict of its own
+		}
 		switch {
 		case hasOutcome(st):
 			a, err = b.replay(ctx, st)
 		case st.Status == journal.StepStatusInDoubt:
+			a, err = b.inDoubt(ctx, st)
+		case st.Kind == journal.StepKindMCP && b.call.effect() == journal.StepEffectWrite:
+			// Only the hint of the server said that the step is a read, and this call does not have
+			// it: the tool changed since, or its agent did not list the tools. So it may have written.
+			st.Status, st.Effect = journal.StepStatusInDoubt, journal.StepEffectWrite
 			a, err = b.inDoubt(ctx, st)
 		default:
 			// A read runs again. The call can be a write for this pass.
@@ -418,11 +428,12 @@ const maybeGot = "An equal call of this run ran before, and Continua cannot tell
 	"session can be denied again. " + MakeAgain
 
 // replay gives the call the outcome that a gone agent left. An agent that got it itself would
-// lose a call that it wants, so one that may be the same agent is denied first.
+// lose a call that it wants, so one that may be the same agent is denied first. A call that was
+// not allowed to run is no loss.
 func (b *beginning) replay(ctx context.Context, st *journal.Step) (Answer, error) {
 	if same, err := b.maybeSameAgent(ctx, st); err != nil {
 		return Answer{}, err
-	} else if same {
+	} else if same && !neverRan(st) {
 		return b.deny(ctx, st, maybeGot)
 	}
 	return b.resume(ctx, st)
@@ -454,7 +465,7 @@ func (b *beginning) keepWhoseStep(ctx context.Context, st *journal.Step) error {
 // runAgain gives the call a read that ran when its executor died, or an idempotent write in
 // doubt (inDoubt). The step runs with the arguments and the effect of this call: those of a
 // read with a name can differ. It keeps its step key, so the idempotency key that goes upstream
-// is the same.
+// is the same. It needs no new approval (coveredBy).
 func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, error) {
 	if st.Effect != journal.StepEffectRead && st.Status != journal.StepStatusInDoubt {
 		// A gone executor has no running write: the supervisor marked it.
@@ -472,7 +483,11 @@ func (b *beginning) runAgain(ctx context.Context, st *journal.Step) (Answer, err
 	}
 	now := b.tx.Now()
 	st.Diverged = !b.sameArgs(st)
+	if st.Diverged {
+		st.EffectiveInput = nil // the edits of an approval were for the other arguments
+	}
 	st.Input, st.ArgsHash, st.Effect = &input, &b.call.argsHash, b.call.effect()
+	st.PolicyVersion, st.PolicyRule = b.call.ruling.version, b.call.ruling.rule()
 	st.Status, st.Error = journal.StepStatusRunning, nil
 	st.Attempt++
 	st.StartedAt = &now
@@ -787,11 +802,11 @@ func equal[T comparable](a, b *T) bool {
 }
 
 // begun makes a new step for the call. In a replay run the replay set comes first
-// (replayed), and in the run of an executor without a run of its own an armed replay (armed).
-// Each other call runs: the verdict of the policy (#595) and an approval gate
-// (#588) belong here, before the step begins to run.
+// (replayed), and in the run of an executor without a run of its own an armed replay (armed). Then
+// comes the verdict of the policy (ruled), and a decision that an equal call left (adopted). Each
+// other call runs.
 func (b *beginning) begun(ctx context.Context) (Answer, error) {
-	for _, held := range []func(context.Context) (Answer, bool, error){b.replayed, b.armed} {
+	for _, held := range []func(context.Context) (Answer, bool, error){b.replayed, b.armed, b.ruled, b.adopted} {
 		if a, found, err := held(ctx); found || err != nil {
 			return a, err
 		}
@@ -832,6 +847,7 @@ func (b *beginning) newStep(ctx context.Context) (*journal.Step, error) {
 		Kind: c.Kind, Server: c.Server, Tool: c.Tool, StepName: c.StepName, ArgsHash: &c.argsHash,
 		Effect: c.effect(), Input: &input, ClientCallID: &c.ClientCallID, JSONRPCID: c.JSONRPCID,
 		ExecutorID: &c.ExecutorID, UndoState: journal.UndoStateNone, SpanID: newSpanID(), StartedAt: &now,
+		PolicyVersion: c.ruling.version, PolicyRule: c.ruling.rule(),
 	}, nil
 }
 
@@ -893,9 +909,8 @@ func (b *beginning) openSpan(ctx context.Context, st *journal.Step, now time.Tim
 // inDoubtReason denies a call for a step in doubt that has no gate.
 const inDoubtReason = "This call may have run, but its result was lost. It does not run again. Check whether it took effect."
 
-// AskTheUser ends what an executor tells the agent of a call that stays denied, or waits on a
-// gate that it cannot hold: the same call gets the same answer until somebody finds out what
-// is true.
+// AskTheUser ends what an executor tells the agent of a call that stays denied: the same call gets
+// the same answer until somebody finds out what is true.
 const AskTheUser = "Do not call the tool again. Ask the user what to do."
 
 // The texts for the agent of a call that meets a write in doubt with an in_doubt gate.
@@ -905,8 +920,8 @@ const (
 	// checkIt keeps the agent from making the write another way, such as with another tool
 	// or other arguments, which no gate would catch.
 	checkIt = "Check whether it took effect, and do not do it another way."
-	// WaitsInDoubt is for a call that waits on the gate. An executor that cannot hold the call
-	// until the decision tells the agent this, and then AskTheUser.
+	// WaitsInDoubt is for a call that waits on the gate, when its executor holds it no longer. Then
+	// the executor also says how the call can run after the decision.
 	WaitsInDoubt = mayHaveRun + "This call did not run: it waits for a decision in Continua. " + checkIt
 )
 
@@ -946,7 +961,7 @@ func heldBy(st *journal.Step) string {
 // (settleGate). The pass of a call that waits counts as denied for the step, as after a
 // denial, so that its next equal call gets that result.
 func (b *beginning) inDoubt(ctx context.Context, st *journal.Step) (Answer, error) {
-	if b.sameArgs(st) {
+	if b.sameArgs(st) && b.coveredBy(st) {
 		if retry, err := idempotent(ctx, b.tx, b.run, st); err != nil {
 			return Answer{}, err
 		} else if retry {
@@ -993,12 +1008,23 @@ func (b *beginning) openGate(
 	if st.EffectiveInput != nil {
 		input = st.EffectiveInput // a write in doubt ran with edits, and an approval sends them again
 	}
-	return b.tx.InsertGate(ctx, &journal.Gate{
-		ProjectID: b.run.ProjectID, Kind: kind, Status: journal.GateStatusPending,
-		RunID: st.RunID, Seq: st.Seq, OriginRunID: origin, Server: st.Server,
-		Tool: st.Tool, ArgsHash: st.ArgsHash, Input: input, Candidates: candidates,
+	gate := b.newGate(kind, st.RunID, origin)
+	gate.ProjectID, gate.Seq, gate.Server, gate.Tool = b.run.ProjectID, st.Seq, st.Server, st.Tool
+	gate.ArgsHash, gate.Input, gate.Candidates = st.ArgsHash, input, candidates
+	return b.tx.InsertGate(ctx, gate)
+}
+
+// newGate returns a pending gate of this kind with its terms: how long it waits, what happens then,
+// and the rule of the policy that asks for it.
+func (b *beginning) newGate(kind journal.GateKind, runID, origin uuid.UUID) *journal.Gate {
+	gate := &journal.Gate{
+		Kind: kind, Status: journal.GateStatusPending, RunID: runID, OriginRunID: origin,
 		OnTimeout: journal.GateTimeoutDeny, ExpiresAt: b.tx.Now().Add(gateTimeout),
-	})
+	}
+	if kind != journal.GateKindInDoubt { // the policy allowed the write in doubt before it ran
+		b.call.ruling.hold(gate, b.tx.Now())
+	}
+	return gate
 }
 
 // answerFor answers for a step as it is.
@@ -1028,7 +1054,7 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 	case journal.StepStatusAbandoned:
 		return deny(st, "The caller gave this call up before it ran."), nil
 	case journal.StepStatusSuperseded:
-		return deny(st, "A later call took over the approval of this one."), nil
+		return deny(st, takenOver), nil
 	case journal.StepStatusPending:
 	}
 	return Answer{}, fmt.Errorf("step %d of run %s has no answer for a caller: it is %s", st.Seq, st.RunID, st.Status)
@@ -1041,9 +1067,10 @@ func (b *beginning) wait(ctx context.Context, st *journal.Step) (Answer, error) 
 	if err != nil {
 		return Answer{}, err
 	}
+	stored := gate.Status
 	gate.ExpireOnRead(b.tx.Now())
 	if gate.Status == journal.GateStatusExpired && gate.OnTimeout == journal.GateTimeoutDeny {
-		return deny(st, expired(st, &gate)), nil
+		return b.timedOut(ctx, st, &gate, stored)
 	}
 	return Answer{Step: *st, Action: ActionWait, Gate: &gate}, nil
 }

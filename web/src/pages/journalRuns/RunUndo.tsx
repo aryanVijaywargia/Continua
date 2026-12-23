@@ -12,7 +12,6 @@ import { Btn } from '../../components/DebuggerKit';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog } from './ActionDialog';
 import { GateDialog } from './GateDialog';
-import { isUndoGate } from './gateChoices';
 import { UndoItems } from './UndoItems';
 import { currentUndoItem, isSdkUndo, undoItemName } from './undoView';
 import { useRefreshUndo, useUndoPlan } from './useUndoPlan';
@@ -105,12 +104,7 @@ export function RunUndo({ run }: { run: RunDetail }) {
         />
       ) : null}
       {deciding ? (
-        <GateDialog
-          forUndo={isUndoGate(run, deciding)}
-          gate={deciding}
-          sourceRunId={run.source_run_id}
-          onClose={() => setDecidingId(null)}
-        />
+        <GateDialog gate={deciding} onClose={() => setDecidingId(null)} />
       ) : null}
     </section>
   );

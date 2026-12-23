@@ -73,8 +73,9 @@ with continua.run("refund-agent", key="ticket-17"):
 
 `continua.wrap(client)` does the same for the answers of an Anthropic or OpenAI client, and
 `continua.mcp.wrap(session)` for the tool calls of an MCP client. See the
+[quickstart](https://www.continua.in/docs/guides/resume-an-agent), the
 [guide](https://www.continua.in/docs/sdk/python/durable-runs) and
-[`examples/durable_run.py`](examples/durable_run.py).
+[`examples/support_agent.py`](examples/support_agent.py), an agent that works with Claude.
 
 ## Configuration
 

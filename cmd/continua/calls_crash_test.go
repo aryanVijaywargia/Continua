@@ -154,8 +154,9 @@ func (s *crashScene) spans(t *testing.T) []api.Span {
 	return list.Spans
 }
 
-// requireOneStep checks that the run has one step with this status and one span, which
-// is open unless the step has its result.
+// requireOneStep checks that the run has one step with this status and one span for it, which
+// is open unless the step has its result. Each gate of the step has a span under that one, which
+// is open while the gate waits.
 func (s *crashScene) requireOneStep(t *testing.T, want api.StepStatus) {
 	t.Helper()
 	require.Eventually(t, func() bool {
@@ -163,8 +164,13 @@ func (s *crashScene) requireOneStep(t *testing.T, want api.StepStatus) {
 		return len(steps) == 1 && steps[0].Status == want
 	}, 30*time.Second, 5*time.Millisecond, "the run must have one %s step", want)
 	spans := s.spans(t)
-	require.Len(t, spans, 1)
+	gates := s.detail(t).Gates
+	require.Len(t, spans, 1+len(gates))
 	assert.Equal(t, want == api.StepStatusCompleted, spans[0].EndedAt != nil)
+	for i, gate := range gates {
+		assert.Equal(t, spans[0].SpanId, *spans[1+i].ParentSpanId)
+		assert.Equal(t, gate.Status != api.GateStatusPending, spans[1+i].EndedAt != nil)
+	}
 }
 
 // call does what a shim does with its first call, from begin to complete.

@@ -93,7 +93,8 @@ var Corpus = []Case{
 	{"YAML block", "user: ann\nsecret: |\n  hunter2\n  tr0ub4dor\nport: 1", "user: ann\nsecret: |\n  [SECRET_1]\nport: 1"},
 	{"YAML block in a JSON string", `{"file":"db:\n  password: >-\n    hunter2 hunter3\n  port: 1"}`, `{"file":"db:\n  password: >-\n    [SECRET_1]\n  port: 1"}`},
 	{"YAML block in a log line", `body="password: |\n  hunter2\nport: 1"`, `body="password: |\n  [SECRET_1]\nport: 1"`},
-	{"URL-encoded query", "/login?next=%2Fcb%3Fapi_key%3Dhunter2%26access_token%3Dabc1%26x%3D1", "/login?next=%2Fcb%3Fapi_key%3D[SECRET_1]%26access_token%3D[SECRET_2]%26x%3D1"},
+	// xyz1 has no 4 hex digits, which a random id in the output of a tool can have too.
+	{"URL-encoded query", "/login?next=%2Fcb%3Fapi_key%3Dhunter2%26access_token%3Dxyz1%26x%3D1", "/login?next=%2Fcb%3Fapi_key%3D[SECRET_1]%26access_token%3D[SECRET_2]%26x%3D1"},
 	{"URL-encoded JSON", "q=%7B%22password%22%3A%22hunter2%22%7D", "q=%7B%22password%22%3A%22[SECRET_1]%22%7D"},
 	{"flags", "run --password hunter2 --token 'abc123def456' --api-key abcdef -v", "run --password [SECRET_1] --token '[SECRET_2]' --api-key [SECRET_3] -v"},
 	{"flags in JSON", `{"argv":["app","--password","hunter2","--port","80"]}`, `{"argv":["app","--password","[SECRET_1]","--port","80"]}`},

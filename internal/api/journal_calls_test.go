@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -251,24 +252,58 @@ func TestRunReadsOnAFreshHome(t *testing.T) {
 	assert.NotContains(t, versions, "engine")
 }
 
-// An MCP server says itself that its tool only reads. Nobody has told Continua to trust
-// it, so the call counts as a write. The hint of an SDK counts.
+// An MCP server says itself that its tool only reads. That counts when the policy trusts the
+// server, and else the call is a write. The hint of an SDK counts.
 func TestEffectHints(t *testing.T) {
 	t.Parallel()
 	f := newCallsFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy",
+		`{"base_version": 0, "doc": {"servers": {"trusted": {"trust_annotations": true}}}}`).Code)
 	run := postOK[Run](t, f, "/v1/runs", `{"origin":"sdk","name":"agent"}`)
-	runPath := "/v1/runs/" + run.Id.String()
-	for id, kind := range map[string]CallKind{"c1": CallKindMcp, "c2": CallKindTool} {
-		postOK[CallBeginResponse](t, f, runPath+"/calls:begin", fmt.Sprintf(`{"client_call_id":%q,"executor_id":"shim-1",
-			"pass_id":"p1","occurrence":1,"kind":%q,"server":"s","tool":"t","args":{},"effect_hint":"read"}`, id, kind))
+	for i, tt := range []struct {
+		kind   CallKind
+		server string
+		want   StepEffect
+	}{
+		{CallKindMcp, "s", StepEffectWrite},
+		{CallKindMcp, "trusted", StepEffectRead},
+		{CallKindTool, "sdk", StepEffectRead},
+	} {
+		answer := postOK[CallBeginResponse](t, f, "/v1/runs/"+run.Id.String()+"/calls:begin", fmt.Sprintf(`{"client_call_id":"c%d",
+			"executor_id":"shim-1","pass_id":"p1","occurrence":1,"kind":%q,"server":%q,"tool":"t","args":{},"effect_hint":"read"}`,
+			i, tt.kind, tt.server))
+		assert.Equal(t, tt.want, answer.Effect, "%s %s", tt.kind, tt.server)
+		assert.Equal(t, tt.want, getOK[RunStep](t, f, fmt.Sprintf("/v1/runs/%s/steps/%d", run.Id, answer.Seq)).Effect)
 	}
-	for _, step := range getOK[RunDetail](t, f, runPath).Steps {
-		want := StepEffectRead
-		if step.Kind == StepKindMcp {
-			want = StepEffectWrite
-		}
-		assert.Equal(t, want, step.Effect, step.Kind)
+}
+
+// A policy denies a call or asks for an approval of it. The step has the version and the rule.
+func TestVerdictsOnTheWire(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"servers": {"github": {
+		"tools": [{"match": "*", "verdict": "deny", "when": {"path": "$.pr", "op": "==", "value": 1}},
+			{"match": "*", "verdict": "require_approval", "gate_timeout": "1h"}]}}}}`).Code)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	begin := func(id, args string) (CallBeginResponse, RunStep) {
+		answer := postOK[CallBeginResponse](t, f, "/v1/runs/"+run.Id.String()+"/calls:begin", beginBody(id, args))
+		return answer, getOK[RunStep](t, f, fmt.Sprintf("/v1/runs/%s/steps/%d", run.Id, answer.Seq))
 	}
+
+	denied, step := begin("c1", `{"pr":1}`)
+	assert.Equal(t, CallActionDeny, denied.Action)
+	assert.Contains(t, *denied.Reason, "the policy in Continua denies it (servers.github.tools[0], version 1)")
+	assert.Equal(t, StepStatusFailed, step.Status)
+	assert.Equal(t, int64(1), *step.PolicyVersion)
+	assert.Equal(t, "servers.github.tools[0]", *step.PolicyRule)
+
+	held, step := begin("c2", `{"pr":2}`)
+	assert.Equal(t, CallActionWait, held.Action)
+	assert.Equal(t, GateKindApproval, held.Gate.Kind)
+	assert.Equal(t, GateTimeoutActionDeny, held.Gate.OnTimeout)
+	assert.Equal(t, time.Hour, held.Gate.ExpiresAt.Sub(held.Gate.RequestedAt))
+	assert.Equal(t, StepStatusAwaitingGate, step.Status)
+	assert.Equal(t, "servers.github.tools[1]", *step.PolicyRule)
 }
 
 // resolveCall finds the run of the executor, and opens it for the first call.

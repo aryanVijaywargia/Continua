@@ -392,10 +392,10 @@ func (q *Queries) GetRunByProcess(ctx context.Context, arg GetRunByProcessParams
 }
 
 const getRunByTakenTrace = `-- name: GetRunByTakenTrace :one
-SELECT engine_runs.id, engine_runs.project_id, engine_runs.origin, engine_runs.name, engine_runs.run_key, engine_runs.status, engine_runs.mode, engine_runs.source_run_id, engine_runs.replay_through_seq, engine_runs.replay_released, engine_runs.overrides, engine_runs.capture_group, engine_runs.launch, engine_runs.process_pid, engine_runs.process_start_time, engine_runs.policy_version, engine_runs.tool_catalog_ref, engine_runs.trace_id, engine_runs.session_id, engine_runs.output_ref, engine_runs.error, engine_runs.last_call_at, engine_runs.created_at, engine_runs.updated_at, engine_runs.ended_at FROM engine_run_traces
-JOIN engine_runs ON engine_runs.id = engine_run_traces.run_id
-WHERE engine_run_traces.project_id = ?1
-  AND engine_run_traces.external_trace_id = ?2
+SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at FROM engine_runs
+WHERE id = (SELECT engine_run_traces.run_id FROM engine_run_traces
+            WHERE engine_run_traces.project_id = ?1
+              AND engine_run_traces.external_trace_id = ?2)
 `
 
 type GetRunByTakenTraceParams struct {
@@ -403,7 +403,8 @@ type GetRunByTakenTraceParams struct {
 	ExternalTraceID string
 }
 
-// The run that took in the project's trace with this external trace id.
+// The run that took in the project's trace with this external trace id. No join, as in
+// GetPassExecutor.
 func (q *Queries) GetRunByTakenTrace(ctx context.Context, arg GetRunByTakenTraceParams) (EngineRun, error) {
 	row := q.queryRow(ctx, q.getRunByTakenTraceStmt, getRunByTakenTrace, arg.ProjectID, arg.ExternalTraceID)
 	var i EngineRun

@@ -44,12 +44,23 @@ func (c *Call) callKey(argsHash string) string {
 
 // hashArgs returns the SHA-256, in lowercase hex, of the canonical JSON of args without the
 // ignored paths (ignoredArgs). A call with the arguments null hashes as one with none, {}.
+//
+// Arguments with a key twice in one object hash as their text: programs do not agree on which value
+// counts, so an approval of {"a": 2} is not one of {"a": 1, "a": 2}.
 func hashArgs(args json.RawMessage, ignored []policy.Path) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(args))
 	decoder.UseNumber()
 	var v any
 	if err := decoder.Decode(&v); err != nil {
 		return "", fmt.Errorf("decode the arguments: %w", err)
+	}
+	if policy.RepeatsKey(args, v) {
+		var text bytes.Buffer
+		if err := json.Compact(&text, args); err != nil {
+			return "", fmt.Errorf("compact the arguments: %w", err)
+		}
+		sum := sha256.Sum256(text.Bytes())
+		return hex.EncodeToString(sum[:]), nil
 	}
 	if v == nil {
 		v = map[string]any{}

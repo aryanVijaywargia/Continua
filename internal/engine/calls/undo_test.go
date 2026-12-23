@@ -387,7 +387,7 @@ func TestAnUndoThatCannotBeReadFailsNoCompletion(t *testing.T) {
 			policy: `{"servers": {"github": {"tools": [{"match": "merge", "undo": {"tool": "revert", "args": {"a": "{{b}}"}}}]}}}`,
 			reason: "cannot read the undo of the policy rule",
 		},
-		"an unreadable document":        {policy: `{"version": 2}`, reason: "could not read what the policy says"},
+		"an unreadable document":        {policy: undoPolicy, broken: `UPDATE engine_policy SET doc = '{"version": 2}'`, reason: "could not read what the policy says"},
 		"a policy version that is gone": {policy: undoPolicy, broken: `DELETE FROM engine_policy`, reason: "could not read what the policy says"},
 	} {
 		t.Run(name, func(t *testing.T) {

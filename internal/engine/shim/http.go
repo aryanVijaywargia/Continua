@@ -347,6 +347,7 @@ func (r *remote) initialized(resp *http.Response, line []byte) {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	_ = json.Unmarshal(m.result, &result)
+	r.shim.catalog.changed()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.session, r.version = resp.Header.Get("Mcp-Session-Id"), result.ProtocolVersion

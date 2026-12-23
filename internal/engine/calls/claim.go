@@ -12,6 +12,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	plans "github.com/continua-ai/continua/internal/engine/undo"
 )
@@ -45,7 +46,8 @@ const (
 // The step of a rejected write in doubt stays in doubt, because it may have run: no equal call
 // of the run gets past the rejected gate.
 //
-// A retried call does not take over the gate of a caller that is gone (#589).
+// A caller that is gone, or that withdrew the call (Withdraw), claims nothing any more: a later
+// equal call takes its gate over (adoptedOf).
 func Claim(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, c Claimant, wait time.Duration,
 ) (Answer, error) {
@@ -66,6 +68,9 @@ func Claim(
 			// In the transaction, as in begin: the claim can make a step run.
 			if engine.Liveness(c.ExecutorID) != supervisor.LivenessLive {
 				return notAttached(ctx, tx, c.ExecutorID)
+			}
+			if err := notWithdrawn(ctx, tx, c.ExecutorID, c.ClientCallID); err != nil {
+				return err
 			}
 			run, err := projectRun(ctx, tx, projectID, runID)
 			if err != nil {
@@ -94,6 +99,9 @@ func Claim(
 			return answer, nil
 		}
 		gate, err := gates.Wait(ctx, engine, projectID, answer.Gate.ID, time.Until(until))
+		if errors.Is(err, journal.ErrNotFound) {
+			continue // a call of another project took the gate over, and the step tells it
+		}
 		if err != nil || gate.Status == journal.GateStatusPending {
 			return answer, err
 		}
@@ -128,6 +136,8 @@ func claim(
 			ClientCallID: c.ClientCallID, ExecutorID: c.ExecutorID, PassID: passID,
 			Kind: st.Kind, Server: st.Server, Tool: st.Tool, StepName: st.StepName, JSONRPCID: st.JSONRPCID,
 		},
+		// Only a begin evaluates the policy: a decision of a user is about this call already.
+		ruling:   ruling{Decision: policy.Decision{Verdict: policy.VerdictAllow, Effect: st.Effect}},
 		argsHash: *st.ArgsHash,
 		key:      st.StepKey[:strings.LastIndexByte(st.StepKey, '#')],
 	}, true)
@@ -139,7 +149,8 @@ func claim(
 	default:
 		a, err = b.settled(ctx, &st)
 	}
-	if err == nil && a.Action == ActionDeny && st.GateID != nil {
+	// The gate of a superseded step is of another call.
+	if err == nil && a.Action == ActionDeny && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
 		gate, err := tx.Gate(ctx, *st.GateID)
 		if err != nil {
 			return Answer{}, err
@@ -152,8 +163,11 @@ func claim(
 
 // settled answers a call that waited on the gate of a step that is no longer in doubt: its
 // result arrived, or another call claimed the decision. The call gets the outcome that its pass
-// is owed.
+// is owed. When the write did not go upstream after all, nobody runs it, and the call can come again.
 func (b *beginning) settled(ctx context.Context, st *journal.Step) (Answer, error) {
+	if st.Status == journal.StepStatusAbandoned {
+		return b.answerDenied(ctx, st)
+	}
 	owed, err := b.tx.StepsOwed(ctx, b.lookup)
 	if err != nil {
 		return Answer{}, err
@@ -165,7 +179,9 @@ func (b *beginning) settled(ctx context.Context, st *journal.Step) (Answer, erro
 		return Answer{}, err
 	}
 	st.Resumed = true
-	return b.take(ctx, st)
+	a, err := b.take(ctx, st)
+	b.repeats(&a)
+	return a, err
 }
 
 // decided claims the decision on the gate of the step, or answers that there is none yet.
@@ -189,7 +205,7 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 		return deny(st, inDoubtReason), nil
 	case journal.GateStatusExpired:
 		if gate.OnTimeout == journal.GateTimeoutDeny {
-			return deny(st, expired(st, &gate)), nil
+			return b.timedOut(ctx, st, &gate, stored)
 		}
 	case journal.GateStatusApproved:
 		verdict = gate.Decision.Verdict
@@ -279,8 +295,7 @@ func (b *beginning) answered(
 	return b.answerFor(ctx, &updated)
 }
 
-// rejected denies the call. A step that did not run fails, so a new pass of the run gets the
-// rejection too, and no new gate.
+// rejected denies the call. A step that did not run fails (refused).
 func (b *beginning) rejected(ctx context.Context, st *journal.Step, gate *journal.Gate) (Answer, error) {
 	reason := rejectedReason
 	if gate.Kind == journal.GateKindInDoubt {
@@ -295,14 +310,5 @@ func (b *beginning) rejected(ctx context.Context, st *journal.Step, gate *journa
 	if st.Status == journal.StepStatusInDoubt {
 		return deny(st, reason), nil
 	}
-	now := b.tx.Now()
-	st.Status, st.Error, st.EndedAt = journal.StepStatusFailed, &reason, &now
-	updated, err := b.tx.UpdateStep(ctx, st)
-	if err != nil {
-		return Answer{}, err
-	}
-	if err := b.closeSpan(ctx, &updated); err != nil {
-		return Answer{}, err
-	}
-	return b.answerFor(ctx, &updated)
+	return b.refused(ctx, st, reason)
 }

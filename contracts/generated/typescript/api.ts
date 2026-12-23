@@ -782,12 +782,22 @@ export interface paths {
          *        read does: `execute` with the same `idempotency_key` and the next `attempt`.
          *        The call gets `deny` when another call of the pass got the outcome of this one
          *        by rule 5, and after the pass was denied for the same `step_name`.
-         *     7. The call gets `execute`, as a new step.
+         *     7. The policy of the run decides about the new step (`policy_version`). `allow` gives
+         *        `execute`. `deny` gives `deny` with a `failed` step. `require_approval` gives `wait`
+         *        on a gate of kind `approval`, with the timeouts of the policy.
          *
          *     Two passes whose executors have the same `capture_group`, or one that is `unknown`,
          *     can be one agent. It can have got the outcome of rules 3 to 5 before, and would lose
          *     a call that it wants. So the call gets `deny`, and the next equal call of the pass
          *     gets the outcome by rule 1.
+         *
+         *     So a verdict is only for a call that would run as a new step. A recorded outcome needs
+         *     no approval. Rule 6 comes first: the `in_doubt` gate is the only one for its call. A read
+         *     and an `idempotent` write that run again with the same arguments keep the approval of
+         *     their step; with other arguments, a verdict that is not `allow` gives the call a step of
+         *     its own, or keeps it on the `in_doubt` gate. A run without a `policy_version` allows each
+         *     call. No policy is for a call of kind `model`. When the policy of the run cannot be read
+         *     for a call, that call gets `409` with code `invalid_policy`, and does not run.
          *
          *     A tool is `idempotent` when the first rule of the run's policy whose `match` names
          *     it says `idempotent: true` and has no `when`: the rules of the MCP server for an MCP
@@ -803,8 +813,8 @@ export interface paths {
          *     so no rule gives it to a call.
          *
          *     A call whose gate expired and has `on_timeout: deny` gets `deny`, also when its
-         *     begin is repeated: for an `in_doubt` gate with the same warning that the earlier call
-         *     may have run.
+         *     begin is repeated, and its step becomes `failed`. For an `in_doubt` gate the step stays
+         *     `in_doubt`, and the reason has the same warning that the earlier call may have run.
          *
          *     A denied call stays denied when it is repeated. A write without an outcome stays
          *     `in_doubt` in each later pass too, so a new pass does not help before the outcome
@@ -823,14 +833,17 @@ export interface paths {
          *       same tool or `step_name` (changed arguments), or none (an unknown call). A read
          *       and a call of kind `model` run, as `diverged` steps. A write of the source without
          *       an outcome stays in the set for good: one that is `running` or `in_doubt` may have
-         *       run, and one that is `awaiting_gate` or `pending` can run once somebody decides.
+         *       run, and one that is `awaiting_gate` or `pending` can run once somebody decides. One
+         *       that waits because the policy asks is not in the set: the fork asks by itself.
+         *       A write that the policy denies gets `deny` and no gate. One that needs an approval
+         *       waits on the `divergence` gate alone, whose `policy_rule` says so.
          *     - Extra call: every step of the set is consumed. The call runs by rule 7: this is the
          *       fork frontier.
          *
          *     A replay run whose source run was deleted does not know its set: each write waits on
-         *     a divergence gate. A replay run with `replay_released` matches nothing. Every MCP
-         *     tool counts as a write in a replay too (see `effect_hint`), so only an SDK tool with
-         *     `effect_hint: read` runs on a miss.
+         *     a divergence gate. A replay run with `replay_released` matches nothing. A shim sends no
+         *     `effect_hint` while it answers tools/list with the recorded tools, so an MCP tool runs on
+         *     a miss only when a rule of the policy says `effect: read`.
          *
          *     For an SDK tool or step, the `ignore_args` of the run's policy leave paths out of
          *     `args_hash`, and so out of the call key of a tool: those of the first rule of the
@@ -839,6 +852,26 @@ export interface paths {
          *     (`policy_version`), so a later policy does not make a recorded call look new; a replay
          *     run keeps the version of its source run. An MCP call hashes all its arguments, because
          *     the shim counts its calls by their key before it begins one.
+         *
+         *     Before a new gate opens for the call, the call adopts the gate of an equal call whose
+         *     caller is gone: its step becomes the holder of the gate, and the call gets `wait` on it.
+         *     The gate is `pending`, `approved` or `rejected`, and did not expire. A call that `allow`
+         *     would run adopts only one with a decision, and one that the policy denies adopts none. The
+         *     caller is gone when it abandoned or withdrew the call, or when its executor holds no
+         *     attachment after the start grace; the begin waits during that grace. A gate whose
+         *     caller still waits stays with it, so two equal calls get two gates. A gate of kind
+         *     `approval` for an MCP tool can come from any run of any project, and goes to the project
+         *     of the new holder. The executors of both calls must have the same `upstream_sha256`, and
+         *     the same `cwd` when the upstream has no `upstream_url`: a server of the same name in
+         *     another repository can write somewhere else. One of an SDK tool or step, and one of kind `divergence`, comes only
+         *     from the run of the call. The earlier step becomes `superseded` when it still waited.
+         *     A `pending` gate gets the `policy_version`, the timeout and the `on_timeout` of the policy
+         *     of the new holder when these are other ones, and its time starts again. A decision counts
+         *     as it is. When an SDK call needs an approval and other arguments that `ignore_args` names,
+         *     it gets a gate of its own: a user approves the arguments that the gate shows.
+         *
+         *     A caller holds its agent's call for `hold_for_ms` and polls claimCall. When the hold ends
+         *     without a decision, it withdraws the call (withdrawCall) and tells the agent to repeat it.
          *
          *     The server can see the end of an executor a little late. So a write that another
          *     pass made too, and whose executor still holds its attachment, waits up to 250 ms
@@ -891,7 +924,8 @@ export interface paths {
          *     denied.
          *
          *     A repeated claim by the same caller gets the same answer. The executor needs its
-         *     attachment, as for beginCall.
+         *     attachment, as for beginCall. A claim of a call that its executor withdrew gets `409`
+         *     with code `call_withdrawn`, and claims nothing.
          *
          */
         post: operations["claimCall"];
@@ -971,10 +1005,13 @@ export interface paths {
          *     the caller whose `client_call_id` got `execute` for the step from beginCall or
          *     claimCall. The step must be `running`, or `in_doubt` because the caller lost its
          *     attachment. It becomes `abandoned`, which a retry treats as not run: the same call
-         *     gets a new step, or what an earlier pass left for it. A pending `in_doubt` gate of
-         *     the step becomes `cancelled`. A write with an `attempt` over 1 becomes `in_doubt`
-         *     instead: this attempt did not run, but an earlier one may have. An approval is used
-         *     up then, and the next equal call waits on a new gate. A repeated request changes
+         *     gets a new step, or what an earlier pass left for it. The approval that the call
+         *     claimed is for one call that runs, so its gate becomes `approved` again, and the next
+         *     equal call adopts it (beginCall). A step that is still `awaiting_gate` can be abandoned
+         *     too: that ends the wait, and not the gate. A pending `in_doubt` gate of the step becomes
+         *     `cancelled`. A write with an `attempt` over 1 becomes `in_doubt` instead: this attempt
+         *     did not run, but an earlier one may have. The decision on its `in_doubt` gate is used up
+         *     then, and the next equal call waits on a new gate. A repeated request changes
          *     nothing and returns the step. A step that the caller completed with
          *     `outcome_unknown` went upstream, so it stays `in_doubt` and the request gets
          *     `409 call_not_held`.
@@ -1034,6 +1071,15 @@ export interface paths {
          *
          *     A run that rules 1 to 5 give and that has ended gets `409` with code `run_ended`.
          *
+         *     A trace has one run, and a run owns a trace that it took in (rule 6) like its own:
+         *
+         *     - A call of another agent process with that trace joins the run. Its equal write gets
+         *       the recorded result and does not run.
+         *     - A call with that trace under `continua run` goes to the run that owns the trace, not
+         *       to the fixed run of the agent. The calls without a `traceparent` go to the fixed run.
+         *     - After the run ended, each call with that trace gets `run_ended`, also under
+         *       `continua run`. Send another trace, or none, to reach another run.
+         *
          *     The caller counts `occurrence` for one run, and it does not know the rules. So it
          *     sends that run as `occurrence_run_id`. When the call belongs to another run, the
          *     server makes no step and answers `409` with code `run_changed` and the `run_id` of
@@ -1060,22 +1106,24 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Withdraw a call whose begin got no answer
+         * Withdraw a call that the executor does not wait for any more
          * @description For an executor that sent a begin and did not get the answer, because the MCP session
-         *     of the call ended or the answer is late. The agent does not get the answer, whatever
-         *     it is, and the call does not go upstream. The call is named by `executor_id` and
+         *     of the call ended or the answer is late, and for one whose call waited on a gate until
+         *     the end of its hold. The agent does not get the answer, whatever it is, and the call
+         *     does not go upstream. The call is named by `executor_id` and
          *     `client_call_id`, in any run of the project: the executor does not know the run that
          *     the server chose.
          *
          *     A step that the call holds without an outcome becomes `abandoned`, as with
-         *     abandonCall. A recorded result or error that the call got goes back to its pass,
+         *     abandonCall, also a step that waits on a gate. A recorded result or error that the
+         *     call got goes back to its pass,
          *     which counts as denied for it, as after a completion with `undelivered`: the next
          *     equal call of the pass gets it. A call that was denied, that got no step, or whose
          *     step a later pass took over leaves nothing to do. A repeated request changes
          *     nothing.
          *
-         *     The begin can still be on its way, also while the executor holds its attachment. It
-         *     gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
+         *     The begin or a claim can still be on its way, also while the executor holds its
+         *     attachment. It gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
          *     counts when the client goes before the answer.
          *
          */
@@ -1198,9 +1246,9 @@ export interface paths {
         };
         /**
          * List gates
-         * @description Lists gates, newest first. Expiry is checked on read: a `pending` gate whose
-         *     `expires_at` has come is `expired`, also for the `status` filter. Without the engine
-         *     schema the list is empty.
+         * @description Lists gates, newest first, or the ones that expire first with `order=expiry`. Expiry
+         *     is checked on read: a `pending` gate whose `expires_at` has come is `expired`, also for
+         *     the `status` filter. Without the engine schema the list is empty.
          *
          */
         get: operations["listGates"];
@@ -1482,9 +1530,8 @@ export interface paths {
          *     `detail.problems` has them as a list. A document over 1 MiB, or with
          *     more than 1000 levels of lists and objects, gets `400 invalid_policy` too.
          *
-         *     **Continua does not enforce verdicts yet.** It stores `deny` and `require_approval`,
-         *     and these calls still run, without an approval. Each such verdict has a
-         *     `verdict_not_enforced` warning.
+         *     A new version is for the runs that begin after it. Each run keeps the version that was
+         *     active when it was made, and a fork keeps that of its source run.
          *
          */
         put: operations["putPolicy"];
@@ -1507,7 +1554,7 @@ export interface paths {
         /**
          * Evaluate the active policy for one call
          * @description Returns the verdict, the effect and the rule that the active policy gives the call. It
-         *     journals nothing. `calls:begin` does not enforce the verdict yet.
+         *     journals nothing. A begin of the same call in a new run gets the same (beginCall).
          *
          */
         post: operations["testPolicy"];
@@ -4617,7 +4664,9 @@ export interface components {
              *     ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
              *     double cannot hold keeps all its digits, so two large ids are two calls, and
              *     `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
-             *     can therefore differ: use the hash in the server's answers.
+             *     can therefore differ: use the hash in the server's answers. Arguments that have a
+             *     key twice in one object hash as their text, because tools do not agree on which value
+             *     counts.
              *      */
             args_hash?: string;
             effect: components["schemas"]["StepEffect"];
@@ -4656,8 +4705,12 @@ export interface components {
             completion_order?: number;
             undo_state: components["schemas"]["UndoState"];
             undo_spec?: components["schemas"]["UndoSpec"];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The policy version that gave the call its verdict and effect. Absent when no policy was asked.
+             */
             policy_version?: number;
+            /** @description The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did. */
             policy_rule?: string;
             /** @description The external id of the step's span */
             span_id: string;
@@ -4741,7 +4794,9 @@ export interface components {
             args: unknown;
             /** @description The effect that the caller knows, from the tool's `readOnlyHint` or the SDK
              *     decorator. A policy rule wins over it. Without it the call counts as a write.
-             *     So does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.
+             *     So does a call of kind `mcp` whose server the policy of the run does not trust for
+             *     `readOnlyHint` (`trust_annotations`). Send `read` for an MCP tool only from a tool
+             *     list that is current: a write that counts as a read can run twice.
              *      */
             effect_hint?: components["schemas"]["StepEffect"];
             trace_context?: components["schemas"]["TraceContext"];
@@ -4761,6 +4816,10 @@ export interface components {
             seq: number;
             step_key: string;
             action: components["schemas"]["CallAction"];
+            /** @description The effect of the step. A policy rule can say another one than `effect_hint`. A caller
+             *     of a `write` that broke off reports `outcome_unknown`, and does not abandon it.
+             *      */
+            effect: components["schemas"]["StepEffect"];
             /** @description The external id of the step's span */
             span_id: string;
             /** @description For `execute`. The caller sends it upstream in `_meta`. */
@@ -4789,8 +4848,8 @@ export interface components {
             gate?: components["schemas"]["Gate"];
             /**
              * Format: int64
-             * @description For `wait`. How long to hold the agent's call before it returns the error
-             *     that tells the agent to retry.
+             * @description For `wait`. How long to hold the agent's call, from its arrival, before it returns the
+             *     error that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.
              *
              */
             hold_for_ms?: number;
@@ -4885,6 +4944,11 @@ export interface components {
          */
         GateStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled" | "consumed";
         /**
+         * @default newest
+         * @enum {string}
+         */
+        GateOrder: "newest" | "expiry";
+        /**
          * @description `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
          *     gate takes the choices of a call that may have run: `supply_result` (it ran, and this
          *     is its result), `approve` (it did not run: run it as it was, so with no `edited_args`)
@@ -4945,8 +5009,12 @@ export interface components {
             input?: components["schemas"]["PayloadRef"];
             /** @description For a divergence gate, the unconsumed recorded steps of the source run that the call can use */
             candidates?: number[];
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The policy version that asks for an approval of the call, also on a `divergence` gate
+             */
             policy_version?: number;
+            /** @description The place of its rule. Absent when a default asks for it. */
             policy_rule?: string;
             on_timeout: components["schemas"]["GateTimeoutAction"];
             /** Format: date-time */
@@ -5113,8 +5181,8 @@ export interface components {
          *
          *     - `version`: the version of the format, 1.
          *     - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-         *       `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-         *       `write`). Without them: `allow`, `24h`, `deny`, `write`.
+         *       `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+         *       `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
          *     - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
          *       A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
          *       (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -5124,9 +5192,12 @@ export interface components {
          *     - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
          *       match, with the same case.
          *     - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-         *     - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-         *     - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-         *       write.
+         *     - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+         *       server. `hold_for` is how long the agent's call waits for a decision before the agent
+         *       gets an error that tells it to repeat the call. Make it shorter than the time that the
+         *       agent waits for a tool. It has no effect for the server `sdk`.
+         *     - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+         *       tool. Without either, a tool is a write.
          *     - `idempotent`: true for a tool that is safe to send again. See beginCall.
          *     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
          *     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -5159,7 +5230,8 @@ export interface components {
          *     - `exists`: `value` is true (the default) or false. An argument that is null exists.
          *
          *     A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-         *     have the path (`exists` can), or have a value of another type than `value` there. When a
+         *     have the path (`exists` can), or have a value of another type than `value` there. No
+         *     comparison can be evaluated when the arguments have a key twice in one object. When a
          *     `when` depends on such a comparison, the call gets the strictest of the results with and
          *     without the rule: `deny` before `require_approval` before `allow`, and `write` before
          *     `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -5175,14 +5247,13 @@ export interface components {
             doc: components["schemas"]["PolicyDocument"];
             /** Format: date-time */
             created_at?: string;
-            /** @description The linter's warnings on the document, such as a verdict that is not enforced yet,
-             *     a write tool with no undo and no approval, or an irreversible tool that the policy
-             *     allows
+            /** @description The linter's warnings on the document, such as a write tool with no undo and no
+             *     approval, or an irreversible tool that the policy allows
              *      */
             warnings?: components["schemas"]["PolicyWarning"][];
         };
         PolicyWarning: {
-            /** @description `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+            /** @description `no_effect`, `idempotent_pattern`, `write_without_undo`,
              *     `irreversible_allowed` or `invalid_policy`
              *      */
             code: string;
@@ -5221,7 +5292,7 @@ export interface components {
             tool: string;
             /** @description The call's arguments (any valid JSON) */
             args: unknown;
-            /** @description The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. */
+            /** @description The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read. */
             read_only_hint?: boolean;
         };
         PolicyTestResponse: {
@@ -7437,6 +7508,8 @@ export interface operations {
                 status?: components["schemas"]["GateStatus"];
                 kind?: components["schemas"]["GateKind"];
                 run_id?: string;
+                /** @description `newest`, or `expiry` for an inbox: the gate that expires first comes first */
+                order?: components["schemas"]["GateOrder"];
                 limit?: number;
                 offset?: number;
             };

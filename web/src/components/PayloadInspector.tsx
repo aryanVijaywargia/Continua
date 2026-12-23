@@ -23,6 +23,7 @@ import {
   type TreeNode,
 } from '../utils/payloadTree';
 import { indentedJson } from '../utils/safeJson';
+import { visibleText } from '../utils/visibleText';
 
 interface PayloadInspectorProps {
   data: unknown;
@@ -326,7 +327,7 @@ function PayloadNodeRow({
                   matchId={keyMatchId}
                   registerMatchElement={registerMatchElement}
                 >
-                  {String(node.key)}
+                  {visibleText(String(node.key))}
                 </HighlightableText>
                 <span className="text-[var(--c-text-muted)]">:</span>
               </>

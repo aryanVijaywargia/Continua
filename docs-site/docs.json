@@ -46,6 +46,7 @@
             "pages": [
               "index",
               "guides/quickstart",
+              "guides/resume-an-agent",
               "guides/instrument-your-app",
               "guides/opentelemetry",
               "guides/installation",
@@ -59,6 +60,7 @@
             "pages": [
               "guides/agents/coverage",
               "guides/agents/policy",
+              "guides/agents/approvals",
               "guides/agents/claude-code",
               "guides/agents/cursor",
               "guides/agents/hermes",
