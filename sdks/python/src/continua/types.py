@@ -3253,6 +3253,9 @@ class CodingChange(BaseModel):
         ...,
         description="The file of the repository where it belongs, such as `CLAUDE.md`",
     )
+    can_add: bool = Field(
+        ..., description="Whether `add_advice` can write it there, as for a claim"
+    )
 
 
 class State2(Enum):
@@ -3733,6 +3736,18 @@ class CodingHelper(BaseModel):
         None,
         description="The end of the key that Continua has stored, also when the agent does not use it",
     )
+    model: str | None = Field(
+        None,
+        description="The model that a run asks for, such as `Sonnet`. Only for a `ready` one.",
+    )
+    address: str | None = Field(
+        None,
+        description="The host and the port of the gateway or proxy that the user set for the agent, which\ndecides what a run costs. Absent when the agent talks to its provider.\n",
+    )
+    max_usd: int | None = Field(
+        None,
+        description="At how many dollars, counted at the prices of the API, a run stops. Absent for a plan,\nwhich stops at its own limit.\n",
+    )
 
 
 class CodingHelperKey(BaseModel):
@@ -3811,6 +3826,29 @@ class CodingRepairFile(BaseModel):
     before: str | None = Field(None, description="Absent for a new file")
     after: str
     saved: bool = Field(..., description="False also for a file that the user left out")
+    in_git: bool | None = Field(
+        None,
+        description="Whether a Git repository keeps this file. When not, only `undo` brings the old text\nback. Only for a repair that is `ready`, and not in the answer of a change.\n",
+    )
+
+
+class CodingRepairPlace(BaseModel):
+    skill: str
+    path: str = Field(
+        ..., description="Where the file is, from the home folder with `~`"
+    )
+    in_git: bool = Field(
+        ...,
+        description="Whether a Git repository keeps this file. It does not when Git ignores the file.\n",
+    )
+
+
+class CodingRepairFileList(BaseModel):
+    files: list[CodingRepairPlace]
+    linked: list[str] = Field(
+        ...,
+        description="The skills that a repair leaves out, because their file is a link to a place outside\ntheir project\n",
+    )
 
 
 class Action1(Enum):
@@ -5340,6 +5378,10 @@ class CodingClaim(BaseModel):
     where: str | None = Field(
         None,
         description="The file of the repository where `change` belongs, such as `CLAUDE.md`",
+    )
+    can_add: bool = Field(
+        ...,
+        description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, and\nwhen `change` asks for a line that somebody has to write.\n",
     )
     finding_id: str | None = Field(
         None, description="The finding to draft from. Absent when there is none."

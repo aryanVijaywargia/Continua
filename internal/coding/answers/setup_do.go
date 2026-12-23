@@ -101,7 +101,7 @@ func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []stri
 		}
 		results[i].Name = claim.About()
 		project, file := instructionsFor(claim, scope)
-		if claim.Where == "" || claim.Change == "" || file == "" {
+		if !scope.CanAdd(claim) {
 			results[i].Problem = "Continua does not know the file for it, so copy the text."
 			continue
 		}
@@ -134,6 +134,20 @@ func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []stri
 	return results, nil
 }
 
+// CanAdd reports whether Continua can write the change of the claim into the instruction file. scope has all projects.
+func (scope *SetupScope) CanAdd(claim *Claim) bool {
+	if claim.Where == "" || claim.Change == "" || claim.Kind == string(coding.HabitRefused) { // That one asks for a line, and is none.
+		return false
+	}
+	_, file := instructionsFor(claim, scope)
+	return file != ""
+}
+
+// CanAddOf is CanAdd for the change of a finding.
+func (scope *SetupScope) CanAddOf(f *coding.Finding) bool {
+	return scope.CanAdd(&Claim{Agent: f.Agent, Repository: f.Repository, Change: f.Change, Where: InstructionFile(f.Agent)})
+}
+
 // instructionsFor returns the file with the instructions for all that the claim is about. The file is "" when
 // Continua may not change that project, or does not know where the agent looks.
 func instructionsFor(claim *Claim, scope *SetupScope) (project, file string) {
@@ -152,7 +166,7 @@ func instructionsFor(claim *Claim, scope *SetupScope) (project, file string) {
 		return "", filepath.Join(folder, InstructionFile(claim.Agent))
 	}
 	at := slices.IndexFunc(scope.Projects, func(p coding.Repository) bool { return p.ID == claim.Repository.ID })
-	if at < 0 {
+	if at < 0 || coding.IsChats(scope.Projects[at].Path) { // Chats without a project have no instructions of their own.
 		return "", ""
 	}
 	project = scope.Projects[at].Path

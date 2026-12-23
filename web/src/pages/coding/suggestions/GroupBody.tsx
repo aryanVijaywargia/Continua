@@ -26,7 +26,7 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
       <Decide
         reasons={reasons}
         change={claim.where ? claim.change : undefined}
-        file={claim.where}
+        file={claim.can_add ? claim.where : undefined}
       />
       <Part title="What Continua saw">
         It saw {reasons.length} cases. Open one for its proof, or to make a skill or an eval from

@@ -202,6 +202,9 @@ func chatsFolder(folder string) string {
 	return strings.TrimSuffix(chatFolders.FindString(folder), "/")
 }
 
+// IsChats reports whether a folder has the chats without a project, or is that of one.
+func IsChats(folder string) bool { return chatsFolder(folder) != "" }
+
 // isTemporary reports whether a folder is, or is in, one that a program or a person made for a short time.
 func isTemporary(folder string) bool {
 	if chatsFolder(folder) != "" {

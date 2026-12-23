@@ -160,6 +160,7 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
         still_true: 'unknown',
         proof: [{ session_id: id, at: started_at }],
         ...(made.change ? { where: 'CLAUDE.md' } : {}),
+        can_add: made.change !== undefined,
       })
     )
   );

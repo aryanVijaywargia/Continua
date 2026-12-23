@@ -2,6 +2,7 @@ package agentsetup
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -608,11 +609,19 @@ func (r *reader) wasDefined(project, line string, asked *int, names ...string) b
 }
 
 // git returns what a command of Git writes, or "" when it fails or takes too long.
-func (r *reader) git(project string, args ...string) string {
+func (r *reader) git(project string, args ...string) string { return git(r.ctx, project, args...) }
+
+// IsInGit reports whether a repository keeps this file, so that Git has its text. A file that Git ignores, or that
+// nobody added yet, is not in it.
+func IsInGit(ctx context.Context, file string) bool {
+	return git(ctx, filepath.Dir(file), "--literal-pathspecs", "ls-files", "--", filepath.Base(file)) != ""
+}
+
+func git(ctx context.Context, folder string, args ...string) string {
 	// The settings of a repository can name programs to start. These commands start none of them but
 	// these two.
-	git := exec.CommandContext(r.ctx, "git", slices.Concat([]string{ //nolint:gosec // G204: a path is an argument after "--".
-		"--no-pager", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", project,
+	git := exec.CommandContext(ctx, "git", slices.Concat([]string{ //nolint:gosec // G204: a path is an argument after "--".
+		"--no-pager", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", folder,
 	}, args)...)
 	git.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
 	out, err := git.Output()

@@ -87,6 +87,9 @@ func (s *Server) codingHelperList(ctx context.Context) (list CodingHelperList, e
 		return list, err
 	}
 	mapped.KeyLast4 = present(last4)
+	if status.State == helper.Ready {
+		mapped.Model, mapped.Address, mapped.MaxUsd = present(status.Model), present(status.Address), present(status.Limit())
+	}
 	list.Helpers = append(list.Helpers, mapped)
 	return list, nil
 }
@@ -175,15 +178,10 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 		writeRepairError(w, helper.ErrNotReady)
 		return
 	}
-	scope := s.setupScope()
-	var targets []answers.RepairTarget
-	err := s.coding.View(func(db *coding.DB) (err error) {
-		if scope.Projects, err = db.SetupProjects(r.Context()); err != nil {
-			return err
-		}
-		targets, err = answers.RepairTargets(r.Context(), db, scope, body.Skills, time.Now())
-		return err
-	})
+	targets, linked, err := s.repairTargets(r, body.Skills)
+	if err == nil && len(targets) == 0 && len(linked) > 0 {
+		err = answers.ErrLinked
+	}
 	if err != nil {
 		writeRepairError(w, err)
 		return
@@ -196,15 +194,64 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, codingRepair(started))
 }
 
+func (s *Server) repairTargets(r *http.Request, skills []string) (targets []answers.RepairTarget, linked []string, err error) {
+	err = s.coding.View(func(db *coding.DB) error {
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return err
+		}
+		targets, linked, err = answers.RepairTargets(r.Context(), db, scope, skills, time.Now())
+		return err
+	})
+	return targets, linked, err
+}
+
+// ListCodingRepairFiles handles GET /api/coding/repair-files.
+func (s *Server) ListCodingRepairFiles(w http.ResponseWriter, r *http.Request, params ListCodingRepairFilesParams) {
+	if s.coding == nil {
+		writeCodingUnavailable(w)
+		return
+	}
+	if len(params.Skill) == 0 || len(params.Skill) > maxRepairSkills {
+		writeError(w, http.StatusBadRequest, "invalid_request", "skill is there 1 to 50 times.")
+		return
+	}
+	targets, linked, err := s.repairTargets(r, params.Skill)
+	if err != nil {
+		writeRepairError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, CodingRepairFileList{
+		Files: mapAll(targets, func(target *answers.RepairTarget) CodingRepairPlace {
+			return CodingRepairPlace{Skill: target.Skill, Path: homePaths(target.File), InGit: agentsetup.IsInGit(r.Context(), target.File)}
+		}),
+		Linked: append([]string{}, linked...),
+	})
+}
+
 // GetCodingRepair handles GET /api/coding/repairs/{id}.
 func (s *Server) GetCodingRepair(w http.ResponseWriter, r *http.Request, id string) {
-	s.readCoding(w, func(db *coding.DB) (any, error) {
-		found, err := db.Repair(r.Context(), id)
-		if err != nil {
-			return nil, err
-		}
-		return codingRepair(found), nil
+	if s.coding == nil {
+		writeCodingUnavailable(w)
+		return
+	}
+	var found *coding.Repair
+	err := s.coding.View(func(db *coding.DB) (err error) {
+		found, err = db.Repair(r.Context(), id)
+		return err
 	})
+	if err != nil {
+		writeRepairError(w, err)
+		return
+	}
+	mapped := codingRepair(found)
+	if found.State == coding.RepairReady {
+		for i := range mapped.Files {
+			isInGit := agentsetup.IsInGit(r.Context(), found.Files[i].File)
+			mapped.Files[i].InGit = &isInGit
+		}
+	}
+	writeJSON(w, http.StatusOK, mapped)
 }
 
 // ChangeCodingRepair handles PUT /api/coding/repairs/{id}. It works without an agent too, so that what one did can

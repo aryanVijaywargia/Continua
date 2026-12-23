@@ -5687,6 +5687,41 @@ paths:
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
 
+  /api/coding/repair-files:
+    get:
+      operationId: listCodingRepairFiles
+      summary: Show which files a repair of skills is about
+      description: |
+        The files with the faults, for the user to look at before `POST /api/coding/repairs`. A
+        repair can also change or add another file in the folder of a skill.
+      tags: [Coding agents]
+      parameters:
+        - name: skill
+          in: query
+          required: true
+          description: The name of a skill. It can be there 50 times.
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 50
+            items:
+              type: string
+      responses:
+        '200':
+          description: The files
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingRepairFileList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
+
   /api/coding/repairs/{id}:
     parameters:
       - name: id
@@ -12256,7 +12291,7 @@ components:
 
     CodingChange:
       type: object
-      required: [text, put_in]
+      required: [text, put_in, can_add]
       properties:
         text:
           type: string
@@ -12264,6 +12299,9 @@ components:
         put_in:
           type: string
           description: The file of the repository where it belongs, such as `CLAUDE.md`
+        can_add:
+          type: boolean
+          description: Whether `add_advice` can write it there, as for a claim
 
     CodingDecision:
       type: object
@@ -13159,6 +13197,19 @@ components:
         key_last4:
           type: string
           description: The end of the key that Continua has stored, also when the agent does not use it
+        model:
+          type: string
+          description: The model that a run asks for, such as `Sonnet`. Only for a `ready` one.
+        address:
+          type: string
+          description: |
+            The host and the port of the gateway or proxy that the user set for the agent, which
+            decides what a run costs. Absent when the agent talks to its provider.
+        max_usd:
+          type: integer
+          description: |
+            At how many dollars, counted at the prices of the API, a run stops. Absent for a plan,
+            which stops at its own limit.
 
     CodingHelperKey:
       type: object
@@ -13271,6 +13322,41 @@ components:
         saved:
           type: boolean
           description: False also for a file that the user left out
+        in_git:
+          type: boolean
+          description: |
+            Whether a Git repository keeps this file. When not, only `undo` brings the old text
+            back. Only for a repair that is `ready`, and not in the answer of a change.
+
+    CodingRepairPlace:
+      type: object
+      required: [skill, path, in_git]
+      properties:
+        skill:
+          type: string
+        path:
+          type: string
+          description: Where the file is, from the home folder with `~`
+        in_git:
+          type: boolean
+          description: |
+            Whether a Git repository keeps this file. It does not when Git ignores the file.
+
+    CodingRepairFileList:
+      type: object
+      required: [files, linked]
+      properties:
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingRepairPlace'
+        linked:
+          type: array
+          description: |
+            The skills that a repair leaves out, because their file is a link to a place outside
+            their project
+          items:
+            type: string
 
     CodingSetupRequest:
       type: object
@@ -13662,7 +13748,7 @@ components:
 
     CodingClaim:
       type: object
-      required: [id, kind, says, agent, scope, times, sessions, of_sessions, first_seen_at, last_seen_at, still_true, proof, next]
+      required: [id, kind, says, agent, scope, times, sessions, of_sessions, first_seen_at, last_seen_at, still_true, proof, next, can_add]
       properties:
         id:
           type: string
@@ -13722,6 +13808,12 @@ components:
         where:
           type: string
           description: The file of the repository where `change` belongs, such as `CLAUDE.md`
+        can_add:
+          type: boolean
+          description: |
+            Whether `add_advice` can write `change` into that file. It can't when Continua does not
+            know the folder of the project or may not read it, for chats without a project, and
+            when `change` asks for a line that somebody has to write.
         finding_id:
           type: string
           description: The finding to draft from. Absent when there is none.

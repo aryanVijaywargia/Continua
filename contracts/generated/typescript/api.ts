@@ -2934,6 +2934,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/repair-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show which files a repair of skills is about
+         * @description The files with the faults, for the user to look at before `POST /api/coding/repairs`. A
+         *     repair can also change or add another file in the folder of a skill.
+         *
+         */
+        get: operations["listCodingRepairFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/repairs/{id}": {
         parameters: {
             query?: never;
@@ -6632,6 +6654,8 @@ export interface components {
             text: string;
             /** @description The file of the repository where it belongs, such as `CLAUDE.md` */
             put_in: string;
+            /** @description Whether `add_advice` can write it there, as for a claim */
+            can_add: boolean;
         };
         CodingDecision: {
             /** @enum {string} */
@@ -7197,6 +7221,16 @@ export interface components {
             key_source?: "continua" | "agent";
             /** @description The end of the key that Continua has stored, also when the agent does not use it */
             key_last4?: string;
+            /** @description The model that a run asks for, such as `Sonnet`. Only for a `ready` one. */
+            model?: string;
+            /** @description The host and the port of the gateway or proxy that the user set for the agent, which
+             *     decides what a run costs. Absent when the agent talks to its provider.
+             *      */
+            address?: string;
+            /** @description At how many dollars, counted at the prices of the API, a run stops. Absent for a plan,
+             *     which stops at its own limit.
+             *      */
+            max_usd?: number;
         };
         CodingHelperKey: {
             /** @description The key, or an empty text to delete the stored one */
@@ -7263,6 +7297,25 @@ export interface components {
             after: string;
             /** @description False also for a file that the user left out */
             saved: boolean;
+            /** @description Whether a Git repository keeps this file. When not, only `undo` brings the old text
+             *     back. Only for a repair that is `ready`, and not in the answer of a change.
+             *      */
+            in_git?: boolean;
+        };
+        CodingRepairPlace: {
+            skill: string;
+            /** @description Where the file is, from the home folder with `~` */
+            path: string;
+            /** @description Whether a Git repository keeps this file. It does not when Git ignores the file.
+             *      */
+            in_git: boolean;
+        };
+        CodingRepairFileList: {
+            files: components["schemas"]["CodingRepairPlace"][];
+            /** @description The skills that a repair leaves out, because their file is a link to a place outside
+             *     their project
+             *      */
+            linked: string[];
         };
         CodingSetupRequest: {
             /** @enum {string} */
@@ -7521,6 +7574,11 @@ export interface components {
             change?: string;
             /** @description The file of the repository where `change` belongs, such as `CLAUDE.md` */
             where?: string;
+            /** @description Whether `add_advice` can write `change` into that file. It can't when Continua does not
+             *     know the folder of the project or may not read it, for chats without a project, and
+             *     when `change` asks for a line that somebody has to write.
+             *      */
+            can_add: boolean;
             /** @description The finding to draft from. Absent when there is none. */
             finding_id?: string;
             /** @description What the user did about it. Absent while it is open, or when it came back. */
@@ -13102,6 +13160,33 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingRepairFiles: {
+        parameters: {
+            query: {
+                /** @description The name of a skill. It can be there 50 times. */
+                skill: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingRepairFileList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];
         };
     };

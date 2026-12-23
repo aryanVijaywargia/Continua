@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { CodingSkillAdvice } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { SearchBox } from '../SearchBox';
 import {
+  Action,
   LoadError,
   PAGE,
   PageTitle,
@@ -21,9 +22,9 @@ import { useAllTime, useCodingView } from '../view';
 import { PATHS, plural, skillPath } from '../words';
 import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
-import { RepairButton, RepairPanel } from '../work/Repair';
+import { RepairButton, RepairPanel, RepairPreview } from '../work/Repair';
 import { Repaired } from '../work/Repaired';
-import { repairKindOf, useRepairOf } from '../work/repairs';
+import { MOST_AT_ONCE, repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { SkillCharts } from './SkillCharts';
 import { SkillPage } from './SkillPage';
@@ -210,11 +211,18 @@ function Task({
   task: SkillTask;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [asks, setAsks] = useState(false);
   const { isReady } = useHelper();
   const names = skills.map((skill) => skill.name);
   const canDo = repairKindOf(kind);
   const running = useRepairOf(names);
   const repair = part === 'repair' ? running : undefined;
+  // Without this, it would come back when the person is done with the repair.
+  useEffect(() => {
+    if (repair) setAsks(false);
+  }, [repair]);
+  const chosen = names.slice(0, MOST_AT_ONCE);
+  const canStart = isReady && canDo !== undefined;
   const prompt = (quiet: boolean) => (
     <CopyForAgent
       label={quiet ? 'Copy prompt' : 'Copy repair prompt'}
@@ -272,20 +280,20 @@ function Task({
             />
             {prompt(true)}
           </div>
-        ) : repair ? null : isReady && canDo ? (
+        ) : repair ? null : canStart ? (
           <div className="flex flex-wrap items-center gap-2">
-            <RepairButton
-              kind={canDo}
-              label={
-                isOne
-                  ? 'Repair it'
-                  : names.length === 2
-                    ? 'Repair both'
-                    : `Repair all ${names.length}`
-              }
-              skills={names}
-              what={title ?? name}
-            />
+            {isOne ? (
+              <RepairButton kind={canDo} label="Repair it" skills={names} what={name} />
+            ) : (
+              <Action aria-expanded={asks} onClick={() => setAsks(!asks)}>
+                {names.length === 2
+                  ? 'Repair both'
+                  : chosen.length < names.length
+                    ? `Repair the first ${chosen.length}`
+                    : `Repair all ${names.length}`}
+                <span className="sr-only">: {title}</span>
+              </Action>
+            )}
             {prompt(true)}
           </div>
         ) : (
@@ -293,7 +301,11 @@ function Task({
         )
       }
     >
-      {repair ? <RepairPanel repair={repair}>{prompt(true)}</RepairPanel> : null}
+      {repair ? (
+        <RepairPanel repair={repair}>{prompt(true)}</RepairPanel>
+      ) : asks && canStart && !isOne ? (
+        <RepairPreview kind={canDo} skills={chosen} onClose={() => setAsks(false)} />
+      ) : null}
       {isOpen ? (
         <ul className="m-0 mt-2 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-1 p-0">
           {skills.map((skill) => (

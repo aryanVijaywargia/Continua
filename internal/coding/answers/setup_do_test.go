@@ -38,6 +38,11 @@ func TestAddAdvice(t *testing.T) {
 	require.NotEmpty(t, withChange)
 	require.NotEmpty(t, noFile)
 	claim := &withChange[0]
+	assert.True(t, scope.CanAdd(claim))
+	assert.False(t, scope.CanAdd(&noFile[0]))
+	refused := *claim
+	refused.Kind = string(coding.HabitRefused)
+	assert.False(t, scope.CanAdd(&refused), "it asks the user to write the line")
 	state := func() coding.DecisionState {
 		again, err := FindClaim(ctx, db, scope, claim.ID)
 		require.NoError(t, err)
@@ -80,6 +85,7 @@ func TestAddAdvice(t *testing.T) {
 	// Continua writes only in a project that it may read.
 	none := *scope
 	none.Projects = []coding.Repository{}
+	assert.False(t, none.CanAdd(claim))
 	assert.NotEmpty(t, do(t, db, &none, AddAdvice, claim.ID)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))
 }
@@ -99,6 +105,8 @@ func TestInstructionsFor(t *testing.T) {
 	assert.Empty(t, file(&Claim{Agent: "opencode", Setup: true}))
 	assert.Empty(t, file(&Claim{Agent: "claude_code", Repository: coding.Repository{ID: "another"}}))
 	s.write(t, "kelp/.claude/CLAUDE.md", "# Kelp\n")
+	scope.Projects = harborIn("/home/dev/.t3/scratch", s.project)
+	assert.Empty(t, file(&Claim{Agent: "claude_code", Repository: repository}), "chats without a project")
 	scope.Projects = harborIn(filepath.Join(s.root, "kelp"), s.project)
 	assert.Equal(t, filepath.Join(s.root, "kelp", ".claude", "CLAUDE.md"), file(&Claim{Agent: "claude_code", Repository: repository}))
 }

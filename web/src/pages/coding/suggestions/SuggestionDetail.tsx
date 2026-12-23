@@ -69,7 +69,7 @@ function FindingBody({
         reasons={reasons}
         canApply={kind !== 'repeated'}
         change={change?.text}
-        file={change?.put_in}
+        file={change?.can_add ? change.put_in : undefined}
       >
         {change || drafts_off
           ? null
@@ -118,7 +118,7 @@ function SawText({
 }
 
 function ClaimBody({
-  claim: { change = '', proof, says, where },
+  claim: { can_add, change = '', proof, says, where },
   place,
   reasons,
 }: {
@@ -140,7 +140,11 @@ function ClaimBody({
         {where ? 'Tell your agent this:' : <Sentence>{change}</Sentence>}
       </Part>
       {where ? <Change file={where} text={change} /> : null}
-      <Decide reasons={reasons} change={where ? change : undefined} file={where} />
+      <Decide
+        reasons={reasons}
+        change={where ? change : undefined}
+        file={can_add ? where : undefined}
+      />
     </>
   );
 }

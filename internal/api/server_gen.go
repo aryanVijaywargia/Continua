@@ -2046,6 +2046,9 @@ type CodingAgentVersion struct {
 
 // CodingChange defines model for CodingChange.
 type CodingChange struct {
+	// CanAdd Whether `add_advice` can write it there, as for a claim
+	CanAdd bool `json:"can_add"`
+
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
 	PutIn string `json:"put_in"`
 
@@ -2094,6 +2097,11 @@ type CodingCheckCount struct {
 type CodingClaim struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
+
+	// CanAdd Whether `add_advice` can write `change` into that file. It can't when Continua does not
+	// know the folder of the project or may not read it, for chats without a project, and
+	// when `change` asks for a line that somebody has to write.
+	CanAdd bool `json:"can_add"`
 
 	// Change What makes it better for good. Absent when the histories do not show it.
 	Change *string `json:"change,omitempty"`
@@ -2770,6 +2778,10 @@ type CodingHealth struct {
 
 // CodingHelper A coding agent on this machine that can do work for the user
 type CodingHelper struct {
+	// Address The host and the port of the gateway or proxy that the user set for the agent, which
+	// decides what a run costs. Absent when the agent talks to its provider.
+	Address *string `json:"address,omitempty"`
+
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
 
@@ -2778,6 +2790,13 @@ type CodingHelper struct {
 
 	// KeySource Who has the API key. Only with `api_key`.
 	KeySource *CodingHelperKeySource `json:"key_source,omitempty"`
+
+	// MaxUsd At how many dollars, counted at the prices of the API, a run stops. Absent for a plan,
+	// which stops at its own limit.
+	MaxUsd *int `json:"max_usd,omitempty"`
+
+	// Model The model that a run asks for, such as `Sonnet`. Only for a `ready` one.
+	Model *string `json:"model,omitempty"`
 
 	// Pays What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or
 	// `other` when the agent does not say it
@@ -3195,6 +3214,10 @@ type CodingRepairFile struct {
 	// Before Absent for a new file
 	Before *string `json:"before,omitempty"`
 
+	// InGit Whether a Git repository keeps this file. When not, only `undo` brings the old text
+	// back. Only for a repair that is `ready`, and not in the answer of a change.
+	InGit *bool `json:"in_git,omitempty"`
+
 	// Path Where the file is, from the home folder with `~`
 	Path string `json:"path"`
 
@@ -3203,9 +3226,28 @@ type CodingRepairFile struct {
 	Skill string `json:"skill"`
 }
 
+// CodingRepairFileList defines model for CodingRepairFileList.
+type CodingRepairFileList struct {
+	Files []CodingRepairPlace `json:"files"`
+
+	// Linked The skills that a repair leaves out, because their file is a link to a place outside
+	// their project
+	Linked []string `json:"linked"`
+}
+
 // CodingRepairList defines model for CodingRepairList.
 type CodingRepairList struct {
 	Repairs []CodingRepair `json:"repairs"`
+}
+
+// CodingRepairPlace defines model for CodingRepairPlace.
+type CodingRepairPlace struct {
+	// InGit Whether a Git repository keeps this file. It does not when Git ignores the file.
+	InGit bool `json:"in_git"`
+
+	// Path Where the file is, from the home folder with `~`
+	Path  string `json:"path"`
+	Skill string `json:"skill"`
 }
 
 // CodingRepairRequest defines model for CodingRepairRequest.
@@ -7337,6 +7379,12 @@ type GetCodingOverviewParams struct {
 	Claims *bool `form:"claims,omitempty" json:"claims,omitempty"`
 }
 
+// ListCodingRepairFilesParams defines parameters for ListCodingRepairFiles.
+type ListCodingRepairFilesParams struct {
+	// Skill The name of a skill. It can be there 50 times.
+	Skill []string `form:"skill" json:"skill"`
+}
+
 // ListCodingSessionsParams defines parameters for ListCodingSessions.
 type ListCodingSessionsParams struct {
 	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
@@ -8213,6 +8261,9 @@ type ServerInterface interface {
 	// Say whether two projects are one
 	// (PUT /api/coding/projects/{project}/same)
 	AnswerCodingProject(w http.ResponseWriter, r *http.Request, project string)
+	// Show which files a repair of skills is about
+	// (GET /api/coding/repair-files)
+	ListCodingRepairFiles(w http.ResponseWriter, r *http.Request, params ListCodingRepairFilesParams)
 	// List the repairs of skills
 	// (GET /api/coding/repairs)
 	ListCodingRepairs(w http.ResponseWriter, r *http.Request)
@@ -8732,6 +8783,12 @@ func (_ Unimplemented) SeparateCodingProject(w http.ResponseWriter, r *http.Requ
 // Say whether two projects are one
 // (PUT /api/coding/projects/{project}/same)
 func (_ Unimplemented) AnswerCodingProject(w http.ResponseWriter, r *http.Request, project string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show which files a repair of skills is about
+// (GET /api/coding/repair-files)
+func (_ Unimplemented) ListCodingRepairFiles(w http.ResponseWriter, r *http.Request, params ListCodingRepairFilesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10934,6 +10991,46 @@ func (siw *ServerInterfaceWrapper) AnswerCodingProject(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AnswerCodingProject(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingRepairFiles operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingRepairFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingRepairFilesParams
+
+	// ------------- Required query parameter "skill" -------------
+
+	if paramValue := r.URL.Query().Get("skill"); paramValue != "" {
+
+	} else {
+		siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "skill"})
+		return
+	}
+
+	err = runtime.BindQueryParameter("form", true, true, "skill", r.URL.Query(), &params.Skill)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "skill", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingRepairFiles(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14760,6 +14857,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/coding/projects/{project}/same", wrapper.AnswerCodingProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/repair-files", wrapper.ListCodingRepairFiles)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/repairs", wrapper.ListCodingRepairs)

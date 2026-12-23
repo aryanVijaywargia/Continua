@@ -46,7 +46,13 @@ func TestStatus(t *testing.T) {
 		"a cloud":                 {says: `{"loggedIn": true, "authMethod": "third_party"}`, want: Status{State: Ready, Pays: PaysOther}},
 		"our key":                 {says: signedOut, key: "sk-1", want: Status{State: Ready, Pays: PaysAPIKey, KeySource: KeyOfContinua}},
 		"a token in the settings": {says: signedOut, settings: `{"env": {"ANTHROPIC_AUTH_TOKEN": "t"}}`, want: Status{State: Ready, Pays: PaysOther}},
-		"a program for the key":   {says: signedOut, settings: `{"apiKeyHelper": "echo k"}`, want: Status{State: Ready, Pays: PaysAPIKey, KeySource: KeyOfAgent}},
+		"a proxy": {
+			says: onPlan, settings: `{"env": {"ANTHROPIC_AUTH_TOKEN": "t", "ANTHROPIC_BASE_URL": "http://dev:secret@127.0.0.1:8317/v1?key=secret", "ANTHROPIC_DEFAULT_SONNET_MODEL": "gpt-x"}}`,
+			want: Status{State: Ready, Pays: PaysOther, Address: "127.0.0.1:8317", Model: "gpt-x"},
+		},
+		"a plan through a proxy": {says: onPlan, settings: `{"env": {"ANTHROPIC_BASE_URL": "https://gate.example.com"}}`, want: Status{State: Ready, Pays: PaysOther, Address: "gate.example.com"}},
+		"the usual address":      {says: onPlan, settings: `{"env": {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}}`, want: Status{State: Ready, Pays: PaysPlan}},
+		"a program for the key":  {says: signedOut, settings: `{"apiKeyHelper": "echo k"}`, want: Status{State: Ready, Pays: PaysAPIKey, KeySource: KeyOfAgent}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := newHome(t)
@@ -56,11 +62,19 @@ func TestStatus(t *testing.T) {
 			claude := fakeClaude(t, home, tt.says, "exit 1")
 			claude.key = func(context.Context) (string, error) { return tt.key, nil }
 			tt.want.Agent = "claude_code"
+			if tt.want.Model == "" {
+				tt.want.Model = "Sonnet"
+			}
 			for range 2 {
 				status, err := claude.Status(t.Context())
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, status)
 			}
+			wantLimit := maxDollars
+			if tt.want.State != Ready || tt.want.Pays == PaysPlan {
+				wantLimit = 0
+			}
+			assert.Equal(t, wantLimit, tt.want.Limit())
 			if asked, err := os.ReadFile(filepath.Join(home, "asked")); err == nil {
 				assert.Equal(t, "asked\n", string(asked), "only one time in a minute")
 			}
