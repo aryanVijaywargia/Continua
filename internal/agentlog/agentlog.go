@@ -24,6 +24,31 @@ const (
 	Cursor      Agent = "cursor"
 )
 
+// Agents has them all.
+var Agents = []Agent{ClaudeCode, Codex, OpenCode, Antigravity, Pi, Grok, Cursor}
+
+// Name returns the agent as its users call it.
+func (a Agent) Name() string {
+	switch a {
+	case ClaudeCode:
+		return "Claude Code"
+	case Codex:
+		return "Codex"
+	case OpenCode:
+		return "OpenCode"
+	case Antigravity:
+		return "Antigravity"
+	case Pi:
+		return "Pi"
+	case Grok:
+		return "Grok"
+	case Cursor:
+		return "Cursor"
+	default:
+		return string(a)
+	}
+}
+
 // Source is one history file: the main file of a session, or the file of a subagent.
 type Source struct {
 	Agent Agent

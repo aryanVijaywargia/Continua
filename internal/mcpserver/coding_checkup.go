@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
 	"github.com/continua-ai/continua/internal/tools"
@@ -70,7 +71,7 @@ func (s *server) addCheckup(m *mcp.Server) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		answer, ask, err := s.checkup(ctx, req)
 		if err == nil && ask != nil {
-			return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{allowRead: ask}, RequestState: coding.ProjectFolder(s.Coding.Folder)}, nil
+			return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{allowRead: ask}, RequestState: askedFor(coding.ProjectFolder(s.Coding.Folder), s.inUse())}, nil
 		}
 		return codingResult(answer, checkupLimit, err), nil
 	})
@@ -101,12 +102,13 @@ func (s *server) checkup(ctx context.Context, req *mcp.CallToolRequest) (result 
 		// Only the client can put an answer here, which it gets from the user. An argument of the
 		// model never allows anything.
 		reply, _ := req.Params.InputResponses[allowRead].(*mcp.ElicitResult)
+		histories := s.inUse()
 		switch {
-		case reply != nil && reply.Action == "accept" && req.Params.RequestState != project:
-			// The folder became a part of another project while the user read the question.
-			return nil, permissionQuestion(project, settings), nil
+		case reply != nil && reply.Action == "accept" && req.Params.RequestState != askedFor(project, histories):
+			// The folder became a part of another project while the user read the question, or another agent has sessions now.
+			return nil, permissionQuestion(project, histories, settings), nil
 		case reply != nil && reply.Action == "accept":
-			if err := coding.AllowProject(ctx, s.Coding.Path, project, s.Coding.Histories...); err != nil {
+			if err := coding.AllowProject(ctx, s.Coding.Path, project, histories...); err != nil {
 				return nil, nil, err
 			}
 		case reply != nil:
@@ -121,7 +123,7 @@ func (s *server) checkup(ctx context.Context, req *mcp.CallToolRequest) (result 
 				Next: "Ask the user to run continua serve and to allow it on the page in url. Then call this tool again.",
 			}, nil, nil
 		default:
-			return nil, permissionQuestion(project, settings), nil
+			return nil, permissionQuestion(project, histories, settings), nil
 		}
 	}
 	result, err = s.runCheckup(ctx)
@@ -151,9 +153,38 @@ func (s *server) allowed(ctx context.Context, project string) (settings coding.S
 	return settings, allowed, err
 }
 
+// inUse returns the histories that have sessions, and all when none has any.
+func (s *server) inUse() []agentlog.History {
+	histories := slices.DeleteFunc(slices.Clone(s.Coding.Histories), func(history agentlog.History) bool {
+		files, _ := history.Count()
+		return files == 0
+	})
+	if len(histories) == 0 {
+		return s.Coding.Histories
+	}
+	return histories
+}
+
+// askedFor says what a question was about, to see whether the answer is still about the same.
+func askedFor(project string, histories []agentlog.History) string {
+	return project + "\n" + namesOf(histories)
+}
+
+// namesOf returns the names of the agents of some histories, as in "Claude Code, Codex and Pi".
+func namesOf(histories []agentlog.History) string {
+	names := make([]string, len(histories))
+	for i, history := range histories {
+		names[i] = history.Agent().Name()
+	}
+	if last := len(names) - 1; last > 0 {
+		return strings.Join(names[:last], ", ") + " and " + names[last]
+	}
+	return strings.Join(names, "")
+}
+
 // permissionQuestion is what the user reads. Continua writes it and not the model, so it always
 // says what they allow.
-func permissionQuestion(project string, settings coding.Settings) *mcp.ElicitParams {
+func permissionQuestion(project string, histories []agentlog.History, settings coding.Settings) *mcp.ElicitParams {
 	kept := "Continua keeps a copy on this computer, with secrets masked. "
 	switch {
 	case settings.HideText:
@@ -162,10 +193,10 @@ func permissionQuestion(project string, settings coding.Settings) *mcp.ElicitPar
 		kept += fmt.Sprintf("It deletes the text after %d days. ", settings.KeepTextDays)
 	}
 	return &mcp.ElicitParams{
-		Message: fmt.Sprintf("May Continua read the past Claude Code and Codex sessions of the project “%s” (%s)?\n\n"+
+		Message: fmt.Sprintf("May Continua read the past %s sessions of the project “%s” (%s)?\n\n"+
 			"These are your prompts, the answers, the commands and their results. %sIt sends them nowhere. "+
 			"What your coding agent looks up in them goes to its model, like all that it reads.\n\n"+
-			"You can take this back and delete the copy in Continua, in the settings of the coding agents.", filepath.Base(project), project, kept),
+			"You can take this back and delete the copy in Continua, in the settings of the coding agents.", namesOf(histories), filepath.Base(project), project, kept),
 		RequestedSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 	}
 }

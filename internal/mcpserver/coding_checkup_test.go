@@ -67,7 +67,7 @@ func TestCheckup(t *testing.T) {
 	c := newCheckupClient(t, "accept", "")
 	first := c.ask(t, "coding_checkup", nil)
 	require.Len(t, c.asked, 1)
-	for _, says := range []string{c.facts.Folder, "Claude Code and Codex", "after 90 days", "goes to its model", "take this back and delete the copy"} {
+	for _, says := range []string{c.facts.Folder, "past Claude Code sessions of", "after 90 days", "goes to its model", "take this back and delete the copy"} {
 		assert.Contains(t, c.asked[0], says)
 	}
 	assert.Equal(t, "done", first["state"])
