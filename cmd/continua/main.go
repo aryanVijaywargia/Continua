@@ -83,6 +83,7 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(repairTotalsCmd())
 	rootCmd.AddCommand(resetCmd())
 	rootCmd.AddCommand(runCmd())
+	rootCmd.AddCommand(skillsCmd())
 	rootCmd.AddCommand(toolsCmd())
 	rootCmd.AddCommand(versionCmd())
 	return rootCmd

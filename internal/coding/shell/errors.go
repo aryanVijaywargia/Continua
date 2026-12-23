@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -65,6 +66,76 @@ func (l *Line) ErrorClass(result Result) ErrorClass {
 		return NoMatch
 	}
 	return ""
+}
+
+// exitPipe is that of a program whose reader, such as `head`, had enough.
+const exitPipe = 141
+
+var (
+	// harmless commands do not fail in a line that the shell understands, or say so with their name.
+	harmless = []string{
+		":", ".", "cd", "echo", "popd", "printf", "pushd", "pwd", "set", "shopt", "sleep", "source", "true", "umask", "unset",
+	}
+	// activates is the script of a Python environment. Any other script can fail without a word.
+	activates = regexp.MustCompile(`(^|/)activate$`)
+	// shellFails is an error of the shell itself, about a variable.
+	shellFails = regexp.MustCompile(`(^|[\s:])(declare|export|local|readonly|typeset):|: (readonly variable|unbound variable|parameter (null or )?not set)$`)
+	// zshStops is an error at which zsh leaves the whole line.
+	zshStops = regexp.MustCompile(`^(\S*/)?(zsh|\(eval\))(:\d+)?: (no matches found: .*|\S* not found)$`)
+	// startsAnother finds a program that only starts the one of the line, and that the shell does not find.
+	startsAnother = func() *regexp.Regexp {
+		names := strings.Join(slices.Sorted(maps.Keys(wrappers)), "|") + "|" + strings.Join(slices.Sorted(maps.Keys(runners)), "|")
+		return regexp.MustCompile(`(^|[\s:])(` + names + `): (command )?not found$|command not found: (` + names + `)$`)
+	}()
+)
+
+// MainFailed reports whether only the main command of the line can be why the history marks it as
+// failed.
+func (l *Line) MainFailed(result Result) bool {
+	main := l.Main()
+	if main == nil || !result.Marked || !main.decides || l.silent || result.ExitCode != nil && *result.ExitCode == exitPipe {
+		return false
+	}
+	class, says := result.class(), outputEnds(result.Output)
+	if slices.ContainsFunc(says, func(line string) bool {
+		line = strings.TrimSpace(line)
+		missing := startsAnother.FindStringSubmatch(line)
+		return shellFails.MatchString(line) || len(l.Commands) > 1 && zshStops.MatchString(line) || len(missing) > 4 && missing[2]+missing[4] != main.Program
+	}) {
+		return false
+	}
+	for i := range l.Commands {
+		c := &l.Commands[i]
+		switch {
+		// A line can end with `exit` before its main command, and with a trap after it.
+		case c.hasToFail, c.Program == "exit", c.Program == "trap":
+			return false
+		case c != main && c.decides && (!c.isHarmless() || class == Timeout && c.Program == "sleep" || c.isNamedIn(says)):
+			return false
+		}
+	}
+	return true
+}
+
+// isHarmless is true for a command that hardly fails, and says so when it does.
+func (c *Command) isHarmless() bool {
+	switch {
+	case c.hidesErrors, isFile(c.writesTo) && c.writesTo != "/dev/null":
+		return false
+	case c.Program == "." || c.Program == "source":
+		return len(c.Args) == 1 && activates.MatchString(c.Args[0])
+	}
+	return c.shortens() || slices.Contains(harmless, c.Program)
+}
+
+// isNamedIn reports whether an error of the shell or of the command itself names it, or its script.
+func (c *Command) isNamedIn(output []string) bool {
+	names := regexp.QuoteMeta(c.Program)
+	if len(c.Args) > 0 && activates.MatchString(c.Args[0]) {
+		names += "|" + regexp.QuoteMeta(c.Args[0])
+	}
+	named := regexp.MustCompile(`(^|[\s:/])(` + names + `):`)
+	return slices.ContainsFunc(output, named.MatchString)
 }
 
 func (r *Result) class() ErrorClass {

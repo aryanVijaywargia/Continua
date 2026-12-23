@@ -2340,7 +2340,7 @@ export interface paths {
          * @description Stops the reader, deletes the section's file with its side files, and withdraws the
          *     consent. The agents' own history files stay as they are. While another program has the
          *     file open, it answers `409` with the code `coding_file_in_use`: nothing is deleted, and
-         *     the consent is gone.
+         *     the consent is gone. While a skill test runs, it answers the same and changes nothing.
          *
          */
         delete: operations["deleteCodingData"];
@@ -6298,7 +6298,8 @@ export interface components {
          * @description What the log says about a tool call. `ok` means only that the result has no error mark;
          *     `CodingCheck` says what the output shows. `denied`: the user or a permission rule
          *     refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
-         *     it. `no_result`: the log ends without a result, or does not say how the call ended.
+         *     it. `no_result`: the log ends without a result, or does not say how the call ended, or the
+         *     agent did not start it.
          *
          * @enum {string}
          */
@@ -7212,8 +7213,9 @@ export interface components {
             runs: number;
             /** @description How many runs failed. A test, build, lint or type check failed when its output or its mark
              *     shows it, also when a pipe hid the failure, and not when another command of the line failed.
-             *     Another command failed when the line has an error mark, and counts for its main command. A
-             *     search that found nothing and a comparison that found a difference did not fail.
+             *     A line without such a check is a run of its main command. That one failed when the line has
+             *     an error mark and no other command of the line can be the reason. A search that found
+             *     nothing and a comparison that found a difference did not fail.
              *      */
             failed: number;
             /** Format: date-time */
@@ -7470,7 +7472,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Another program has the file of the section open. Code: `coding_file_in_use`.
+        /** @description Another program has the file of the section open, or a skill test runs. Code: `coding_file_in_use`.
          *      */
         CodingInUse: {
             headers: {

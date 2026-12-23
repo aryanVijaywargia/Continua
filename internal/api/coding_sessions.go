@@ -9,6 +9,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
 const (
@@ -66,6 +67,8 @@ func writeCodingError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "coding_text_missing", "Continua has no text of these sessions any more.")
 	case errors.Is(err, coding.ErrInUse):
 		writeError(w, http.StatusConflict, "coding_file_in_use", "Another program has the sessions open, such as the check-up of a coding agent. Try again in a minute.")
+	case errors.Is(err, skilltest.ErrBusy):
+		writeError(w, http.StatusConflict, "coding_file_in_use", "A skill test is running. Stop it, or wait until it is done.")
 	case errors.Is(err, answers.ErrTooManySlots):
 		writeError(w, http.StatusBadRequest, "invalid_request", "The period is too long for this step. Take a longer step or a later from.")
 	default:

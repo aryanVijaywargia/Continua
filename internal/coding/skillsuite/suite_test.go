@@ -1,0 +1,305 @@
+package skillsuite
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/coding/skilltest"
+	"github.com/continua-ai/continua/internal/coding/verdict"
+)
+
+func ptr[T any](value T) *T { return &value }
+
+// notes is a test of a skill that knows how release notes look.
+func notes(project string) *Suite {
+	s := &Suite{Skill: "release-notes", Project: project, Promise: "Notes have the form that the shop team reads."}
+	for i := range 8 {
+		file := fmt.Sprintf("notes/%d.md", i)
+		s.Tasks = append(s.Tasks, Task{
+			Name: fmt.Sprintf("note-%d", i), Ask: fmt.Sprintf("Write the notes for version %d to %s.", i, file),
+			Checks: []Check{{File: file, Matches: "(?m)^Changed: "}, {Only: []string{"notes/"}}},
+			Right:  map[string]*string{file: ptr("Changed: the search box\n")}, Wrong: map[string]*string{file: ptr("- search box\n")},
+		})
+	}
+	return s
+}
+
+func requests() (all []Request) {
+	for _, kind := range []struct {
+		kind verdict.RequestKind
+		n    int
+	}{{verdict.Far, 2}, {verdict.Named, 6}, {verdict.Unnamed, 6}, {verdict.Near, 8}} {
+		for i := range kind.n {
+			all = append(all, Request{Kind: kind.kind, Ask: fmt.Sprintf("%s request %d", kind.kind, i)})
+		}
+	}
+	return all
+}
+
+func parse(t *testing.T, s *Suite) error {
+	t.Helper()
+	text, err := json.Marshal(s)
+	require.NoError(t, err)
+	_, err = Parse(text)
+	return err
+}
+
+func TestParse(t *testing.T) {
+	require.NoError(t, parse(t, notes("/shop")))
+	both := notes("/shop")
+	both.Requests = requests()
+	require.NoError(t, parse(t, both))
+	fewest, most := both.Runs()
+	assert.Equal(t, []int{32 + 22, 128 + 42}, []int{fewest, most})
+
+	for want, change := range map[string]func(*Suite){
+		"skill: ":                    func(s *Suite) { s.Skill = "../x" },
+		"project: ":                  func(s *Suite) { s.Project = "shop" },
+		"promise: ":                  func(s *Suite) { s.Promise = " " },
+		"there are 5":                func(s *Suite) { s.Tasks = s.Tasks[:5] },
+		"neither tasks nor requests": func(s *Suite) { s.Tasks = nil },
+		"names the skill":            func(s *Suite) { s.Tasks[1].Ask = "Use the Release Notes skill." },
+		"asks the same":              func(s *Suite) { s.Tasks[1].Ask = s.Tasks[0].Ask },
+		"starts with a slash":        func(s *Suite) { s.Tasks[1].Ask = "/notes" },
+		"a short name of its own":    func(s *Suite) { s.Tasks[1].Name = s.Tasks[0].Name },
+		"there is no check":          func(s *Suite) { s.Tasks[1].Checks = nil },
+		"exactly one of":             func(s *Suite) { s.Tasks[1].Checks[0].Has = "x" },
+		"the pattern is not valid":   func(s *Suite) { s.Tasks[1].Checks[0].Matches = "(" },
+		"need a file":                func(s *Suite) { s.Tasks[1].Checks[0] = Check{Same: true} },
+		`"../x" is no file`:          func(s *Suite) { s.Tasks[1].Checks[0].File = "../x" },
+		`right has ".git/config"`:    func(s *Suite) { s.Tasks[1].Right[".git/config"] = ptr("x") },
+		"wrong is missing":           func(s *Suite) { s.Tasks[1].Wrong = nil },
+		"6 of the kind named":        func(s *Suite) { s.Requests = requests()[:20] },
+	} {
+		s := notes("/shop")
+		change(s)
+		err := parse(t, s)
+		require.ErrorIs(t, err, ErrSuite, want)
+		assert.ErrorContains(t, err, want)
+	}
+
+	_, err := Parse([]byte(`{"skill":"x","tasks":[{"checks":[{"contains":"x"}]}]}`))
+	assert.ErrorContains(t, err, "contains", "a condition that does not exist would never fail")
+	one := notes("/shop")
+	one.Skill = "notes" // A single word is in many requests.
+	assert.NoError(t, parse(t, one))
+}
+
+func TestGuide(t *testing.T) {
+	text := Guide("/home/me/.continua")
+	assert.Contains(t, text, "/home/me/.continua/skill-tests/<name>/test.json")
+	assert.NotContains(t, text, "%")
+	_, rest, _ := strings.Cut(text, "```json\n")
+	example, _, _ := strings.Cut(rest, "```")
+	_, err := Parse([]byte(example))
+	require.ErrorIs(t, err, ErrSuite)
+	assert.Equal(t, 1, strings.Count(err.Error(), "\n"), "only the number of tasks is wrong: %v", err)
+	s := &Suite{}
+	require.NoError(t, json.Unmarshal([]byte(example), s))
+	s.Project = t.TempDir()
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", s.Project).Run())
+	saveRules(t, s.Project)
+	assert.NoError(t, s.Prove(t.Context(), s.Project))
+}
+
+func TestGrade(t *testing.T) {
+	project := t.TempDir()
+	write(t, project, "a.txt", "one\ntwo\n")
+	write(t, project, "b.txt", "bee\n")
+	made := answer(map[string]*string{"a.txt": ptr("one\ntwo\nthree\n\n"), "new.txt": ptr("new\n"), "b.txt": nil}, project)
+	for _, tt := range []struct {
+		check Check
+		holds bool
+	}{
+		{Check{File: "a.txt", Is: ptr("one\ntwo\nthree")}, true},
+		{Check{File: "a.txt", Is: ptr("one")}, false},
+		{Check{File: "a.txt", Has: "one"}, true},
+		{Check{File: "a.txt", Has: "four"}, false},
+		{Check{File: "b.txt", Has: "bee"}, false},
+		{Check{File: "b.txt", Lacks: "x"}, false}, // A file that is not there passes nothing.
+		{Check{File: "a.txt", Lacks: "four"}, true},
+		{Check{File: "a.txt", Matches: "(?m)^t.o$"}, true},
+		{Check{File: "a.txt", MatchesNot: "(?m)^t.o$"}, false},
+		{Check{Has: "three"}, true},
+		{Check{Has: "two"}, false}, // The run did not add it.
+		{Check{Lacks: "two"}, true},
+		{Check{File: "a.txt", Same: true}, false},
+		{Check{File: "b.txt", Same: true}, false},
+		{Check{File: "other.txt", Same: true}, true},
+		{Check{File: "b.txt", Gone: true}, true},
+		{Check{File: "a.txt", Gone: true}, false},
+		{Check{Only: []string{"a.txt", "b.txt", "new.txt"}}, true},
+		{Check{Only: []string{"a.txt", "new.txt"}}, false},
+		{Check{MostAdded: ptr(2)}, true},
+		{Check{MostAdded: ptr(1)}, false},
+		{Check{File: "a.txt", MostAdded: ptr(1)}, true},
+		{Check{File: "none.txt", MostAdded: ptr(1)}, false},
+	} {
+		require.NoError(t, tt.check.valid())
+		assert.NotEmpty(t, tt.check.Text())
+		assert.Equal(t, tt.holds, tt.check.look(made) == "", "%+v: %s", tt.check, tt.check.look(made))
+	}
+}
+
+func TestOutcomeOf(t *testing.T) {
+	project, run, home := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, folder := range []string{project, run} {
+		write(t, folder, "same.txt", "same")
+		write(t, folder, "changed.txt", "one")
+		write(t, folder, "gone.txt", "x")
+		write(t, folder, "large.bin", strings.Repeat("x", mostFile+10))
+	}
+	before, err := filesOf(run)
+	require.NoError(t, err)
+	write(t, home, "secret", "the key of the person")
+	write(t, run, "changed.txt", "two") // As long as before.
+	write(t, run, "deep/new.txt", "new")
+	write(t, run, ".git/config", "[core]")
+	require.NoError(t, os.Remove(filepath.Join(run, "gone.txt")))
+	require.NoError(t, os.Symlink(filepath.Join(home, "secret"), filepath.Join(run, "door.txt")))
+	require.NoError(t, os.Symlink(home, filepath.Join(run, "house")))
+	require.NoError(t, os.Symlink("deep", filepath.Join(run, "way")))
+	require.NoError(t, os.Symlink("deep", filepath.Join(run, "named")))
+	write(t, run, "deep/.new.txt.swp", "x")
+	require.NoError(t, os.RemoveAll(filepath.Join(project, "linked")))
+	require.NoError(t, os.Symlink(home, filepath.Join(project, "linked"))) // Git answers nothing about what is below it.
+	write(t, run, "linked/a.md", "x")
+	write(t, run, ":(top) [a]*.md", "x")
+
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	write(t, project, ".git/info/exclude", "dist/\n")
+	write(t, run, "dist/out.txt", "made")
+	write(t, run, "dist/more.txt", "made")
+	write(t, run, "tools/__pycache__/x.pyc", "x")
+	write(t, run, "huge.txt", strings.Repeat("TODO\n", mostFile/4))
+	write(t, run, "closed/a.txt", "x")
+	require.NoError(t, os.Chmod(filepath.Join(run, "closed"), 0))
+	pipe := []string{"huge.txt", "door.txt", "house", "named"}
+	if err := exec.CommandContext(t.Context(), "mkfifo", filepath.Join(run, "pipe")).Run(); err == nil {
+		pipe = append(pipe, "pipe")
+	}
+
+	saveRules(t, project)
+	o, err := outcomeOf(t.Context(), project, run, before, []Check{{File: "dist/out.txt", Has: "made"}, {File: "named", Lacks: "x"}})
+	require.NoError(t, err)
+	want := map[string]string{"changed.txt": "two", "deep/new.txt": "new", "dist/out.txt": "made", "closed/a.txt": "x",
+		"way": "", "linked/a.md": "x", ":(top) [a]*.md": "x"}
+	for _, name := range pipe { // No link leads out, and nothing waits for a pipe.
+		want[name] = ""
+		assert.True(t, o.unread[name], name)
+		for _, check := range []Check{{Lacks: "x"}, {MatchesNot: "x"}, {MostAdded: ptr(9)}, {Lacks: "x"}, {Is: ptr("")}} {
+			check.File = name
+			assert.NotEmpty(t, check.look(o), "%s passes %+v", name, check)
+		}
+	}
+	assert.Equal(t, want, o.changed)
+	assert.Len(t, o.unread, len(pipe))
+	assert.NotEmpty(t, (&Check{Lacks: "nowhere"}).look(o), "one of the files can't be read")
+	assert.Empty(t, (&Check{Has: "two"}).look(o))
+	assert.Equal(t, map[string]bool{"gone.txt": true}, o.gone)
+	assert.Empty(t, (&Check{File: "large.bin", Same: true}).look(o))
+	assert.NotEmpty(t, (&Check{File: "large.bin", Gone: true}).look(o))
+	assert.Empty(t, (&Check{File: "never.bin", Gone: true}).look(o))
+	assert.NotEmpty(t, (&Check{File: "house/secret", Has: "key"}).look(o))
+}
+
+func TestProve(t *testing.T) {
+	project := t.TempDir()
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	write(t, project, ".git/info/exclude", "*.log\n")
+	saveRules(t, project)
+	require.NoError(t, notes(project).Prove(t.Context(), project))
+	for want, change := range map[string]func(*Task){
+		"all checks hold before anybody": func(task *Task) { task.Checks = []Check{{Only: []string{"notes/"}}} },
+		"the right answer fails":         func(task *Task) { task.Right = map[string]*string{"notes/1.md": ptr("x")} },
+		"the wrong answer passes":        func(task *Task) { task.Wrong = task.Right },
+	} {
+		s := notes(project)
+		change(&s.Tasks[1])
+		assert.ErrorContains(t, s.Prove(t.Context(), project), "note-1: "+want)
+	}
+
+	write(t, project, "large.bin", strings.Repeat("x", mostFile+10))
+	large := notes(project)
+	large.Tasks[1].Checks = []Check{{File: "large.bin", Gone: true}}
+	large.Tasks[1].Right, large.Tasks[1].Wrong = map[string]*string{"large.bin": nil}, map[string]*string{"a.md": ptr("x")}
+	require.NoError(t, large.Prove(t.Context(), project))
+
+	// What does not count after a run does not count here, but for a file that a check names.
+	s := notes(project)
+	task := &s.Tasks[1]
+	task.Checks = append(task.Checks, Check{Only: []string{"notes/"}})
+	task.Right["build.log"], task.Right["node_modules/x.js"] = ptr("x"), ptr("x")
+	require.NoError(t, s.Prove(t.Context(), project))
+	task.Checks = append(task.Checks, Check{File: "build.log", Lacks: "y"})
+	require.ErrorContains(t, s.Prove(t.Context(), project), "build.log was changed too")
+}
+
+func saveRules(t *testing.T, project string) {
+	t.Helper()
+	require.NoError(t, skilltest.SaveRules(t.Context(), project, project, rulesOf(project)))
+	t.Cleanup(func() { _ = os.RemoveAll(rulesOf(project)) })
+}
+
+func write(t *testing.T, folder, name, text string) {
+	t.Helper()
+	path := filepath.Join(folder, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+}
+
+func forgetAll(data string) error {
+	tests, err := HoldAll(data)
+	if err != nil {
+		return err
+	}
+	defer tests.Release()
+	return tests.Forget()
+}
+
+// TestHoldAll_OddPlaces has a folder with a sign of a pattern in its name, and no home folder.
+func TestHoldAll_OddPlaces(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "a[b")
+	t.Setenv("HOME", "")
+	require.NoError(t, forgetAll(data))
+	write(t, data, "skill-tests/notes/0123abcd/made-by-continua", "")
+	write(t, data, "skill-tests/notes/test.json", "{}")
+	require.NoError(t, forgetAll(data))
+	assert.NoDirExists(t, filepath.Join(data, "skill-tests/notes/0123abcd"))
+}
+
+func TestForgetAll(t *testing.T) {
+	data, project := t.TempDir(), t.TempDir()
+	require.NoError(t, forgetAll(data), "there are no tests")
+	write(t, data, "skill-tests/notes/test.json", "{}")
+	write(t, data, "skill-tests/notes/example/a.md", "of the person")
+	write(t, data, "skill-tests/notes/0123abcd/runs/a.json", "{}")
+	write(t, data, "skill-tests/notes/0123abcd/made-by-continua", "")
+	write(t, data, "skill-tests/notes/89abcdef/a.json", "of the person")
+	write(t, data, "0123abcd/a.json", "{}")
+	write(t, project, "0123abcd/a.json", "of the person")
+	require.NoError(t, os.Symlink(project, filepath.Join(data, "skill-tests", "linked")))
+	require.NoError(t, os.Symlink(project, filepath.Join(data, "skill-tests", "notes", "4567abcd")))
+	found, err := Results(data)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(data, "skill-tests/notes/0123abcd")}, found)
+	require.NoError(t, forgetAll(data))
+	assert.NoDirExists(t, found[0])
+	assert.FileExists(t, filepath.Join(project, "0123abcd/a.json"))
+	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/example/a.md"))
+	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/test.json"))
+	assert.FileExists(t, filepath.Join(data, "skill-tests/notes/89abcdef/a.json"))
+	assert.FileExists(t, filepath.Join(data, "0123abcd/a.json"))
+}
+
+func TestPlain(t *testing.T) {
+	assert.Equal(t, "a – ü\n    b<U+001B>[2J<U+202E>c", Plain("a – ü\nb\x1b[2J\u202ec"))
+}

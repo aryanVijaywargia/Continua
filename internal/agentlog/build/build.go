@@ -240,7 +240,7 @@ func (b *Builder) Ran(s *Step, result *shell.Result) {
 	}
 	if result != nil {
 		c.ExitCode = result.ExitCode
-		c.ErrorClass = string(line.ErrorClass(*result))
+		c.ErrorClass, c.MainFailed = string(line.ErrorClass(*result)), line.MainFailed(*result)
 		if check := line.Check(*result); check != nil {
 			c.CheckTool, c.CheckVerdict, c.Evidence = check.Tool, string(check.Verdict), check.Evidence
 			c.FeedsPipe, c.CheckByMain, c.RanNothing = check.FeedsPipe, check.ByMain, check.RanNothing

@@ -1,0 +1,110 @@
+package skillsuite
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/continua-ai/continua/internal/coding/skilltest"
+)
+
+//go:embed guide.md
+var guide string
+
+// FolderName is the folder of all tests in the one of Continua.
+const FolderName = "skill-tests"
+
+// Guide says how to write a test. It is for the person's agent. data is the folder of Continua.
+func Guide(data string) string {
+	return strings.Replace(guide, "%s", filepath.Join(data, FolderName), 1)
+}
+
+// Results are the folders with what all tests came to. data is the folder of Continua.
+func Results(data string) (folders []string, err error) {
+	marks, err := globIn(filepath.Join(data, FolderName), "*/*/"+markName)
+	for _, mark := range marks {
+		folders = append(folders, filepath.Dir(mark))
+	}
+	return folders, err
+}
+
+// AllTests are the tests that a person has, held so that none can start or go on.
+type AllTests struct {
+	// leftovers are the results, with the texts of the projects in them, and copies of projects that a killed test left.
+	leftovers []string
+	release   []func() error
+}
+
+// HoldAll takes hold of all tests until Release. While one runs, the error is skilltest.ErrBusy.
+func HoldAll(data string) (all *AllTests, err error) {
+	if place, err := filepath.EvalSymlinks(data); err == nil { // As a test finds its own folder.
+		data = place
+	}
+	results, err := Results(data)
+	if err != nil {
+		return nil, err
+	}
+	files, err := globIn(filepath.Join(data, FolderName), "*/"+FileName)
+	if err != nil {
+		return nil, err
+	}
+	home, homeErr := os.UserHomeDir()
+	if homeErr == nil {
+		home, homeErr = filepath.EvalSymlinks(home)
+	}
+	all = &AllTests{leftovers: results}
+	tests := map[string]bool{}
+	for _, name := range slices.Concat(files, results) { // A check leaves no results, and a test can be deleted before them.
+		tests[filepath.Dir(name)] = true
+	}
+	for _, test := range sorted(tests) {
+		hasResults := slices.ContainsFunc(results, func(folder string) bool { return filepath.Dir(folder) == test })
+		for _, name := range []string{lockName, checkLockName} {
+			release, err := skilltest.Hold(filepath.Join(test, name))
+			if errors.Is(err, fs.ErrPermission) && !hasResults { // Nothing can run in it, and nothing is to delete.
+				continue
+			}
+			if err != nil {
+				all.Release()
+				return nil, fmt.Errorf("the skill test %s: %w", filepath.Base(test), err)
+			}
+			all.release = append(all.release, release)
+		}
+		if homeErr != nil { // Nobody knows where copies of a killed test could be.
+			continue
+		}
+		runs := RunsIn(home, test)
+		for _, folder := range []string{runs, checksIn(runs)} {
+			if _, err := os.Lstat(folder); err == nil {
+				all.leftovers = append(all.leftovers, folder)
+			}
+		}
+	}
+	return all, nil
+}
+
+// HasLeftovers says if Forget has something to delete.
+func (a *AllTests) HasLeftovers() bool { return len(a.leftovers) > 0 }
+
+// Forget deletes the results of all tests and what killed ones left. The tests themselves stay, because the person or
+// their agent wrote them.
+func (a *AllTests) Forget() error {
+	for _, folder := range a.leftovers {
+		if err := takeAway(folder); err != nil {
+			return fmt.Errorf("delete the results of the skill tests: %w", err)
+		}
+	}
+	return nil
+}
+
+// Release lets tests start again.
+func (a *AllTests) Release() {
+	for _, release := range a.release {
+		_ = release()
+	}
+}

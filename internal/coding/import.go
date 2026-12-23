@@ -691,7 +691,8 @@ func (u *Update) command(command *agentlog.Command, start time.Time) error {
 		Source: u.source.ID, Seq: command.Seq, ErrorClass: orNull(command.ErrorClass),
 		CheckTool: orNull(command.CheckTool), CheckVerdict: orNull(command.CheckVerdict), FeedsPipe: flag(command.FeedsPipe),
 		CheckByMain: flag(command.CheckByMain), RanNothing: flag(command.RanNothing),
-		ReadsOnly: flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
+		MainFailed: flag(command.MainFailed),
+		ReadsOnly:  flag(command.ReadsOnly), CheckVersion: int64(command.CheckVersion),
 	}
 	if command.ExitCode != nil {
 		code := int64(*command.ExitCode)
