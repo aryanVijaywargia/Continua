@@ -58,7 +58,12 @@ Each step has two actions next to its row:
 - **Edit output and fork** does the same, and the fork serves the output that you write in
   place of the recorded one, once. Only a step with a result has it.
 
-When later steps of the run are writes, the dialog lists them: the fork does not undo them.
+When later steps of the run are writes, the dialog lists them: the fork does not undo them. To undo
+them first, check **Undo the steps after N first**. The dialog then shows the plan of
+[their undo](#undo-steps-of-a-run) and starts it, and you can arm the fork when each of these steps
+is undone or skipped. A step that nothing can undo does not hold up the fork, unless the undo waits
+for you to skip it. A replayed step changed nothing in this run: undo it in the source run. The same
+option in the API is `undo_after`: until then, the request answers `409` with code `undo_not_ended`.
 
 The console does not start the agent. After it arms the fork, it shows the command that starts
 the agent on the fork, with a **Copy command** button. When the server returns no command
@@ -71,6 +76,28 @@ A fork shows its source run and how far it replays. A run shows its armed forks,
 forks that an agent joined, each with a **Compare** link. **Release**
 (`POST /v1/runs/{id}/release`) drops the rest of a fork's replay set: its later calls run live
 under the normal policy.
+
+### Undo steps of a run
+
+**Undo** next to a write step opens the plan of its undo. Choose only this step, or **From here**
+for this step and each later write. A step that is no write has the second choice only. The dialog
+lists the steps in the order in which they are undone, the one that completed last first, and says
+for each what undoes it: a call with its arguments, your own work, or nothing. The
+[policy](/guides/agents/policy#undo) says which one. When nothing can undo a step, confirm that you
+know that before you start.
+
+The run then shows its undo as a checklist. It stops at a step that needs you:
+
+- **By hand**: do what the text says, then **Mark as done**.
+- **Failed**: **Retry** the call, or undo the step yourself and **Mark as done**.
+- **In doubt**: nobody knows if the call ran. Check the other system. Then **Decide** when the page
+  has this button, or else **Retry** or **Mark as done**.
+
+**Skip** leaves a step as it is, and the undo goes on. After this undo has ended, you can undo the
+step again.
+
+An agent that is open and has the same MCP server in the same directory makes the calls. When there
+is none, the page shows the command to run in a terminal, `continua engine undo --run <run>`.
 
 ### Compare a run and its fork
 

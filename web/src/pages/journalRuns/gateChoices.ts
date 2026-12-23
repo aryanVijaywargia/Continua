@@ -1,4 +1,4 @@
-import type { Gate, GateKind, GateVerdict } from '../../api/client';
+import type { Gate, GateKind, GateVerdict, RunDetail } from '../../api/client';
 import { formatDateTime } from '../../utils/format';
 import { visibleText } from '../../utils/visibleText';
 
@@ -68,6 +68,33 @@ export const GATE_CHOICES: Record<GateKind, readonly GateChoice[]> = {
   ],
 };
 
+/**
+ * The choices of the in_doubt gate of a compensation: no agent waits for the result, and the undo
+ * goes on, or stops, at once.
+ */
+export const UNDO_GATE_CHOICES: readonly GateChoice[] = [
+  {
+    verdict: 'supply_result',
+    label: 'It ran: supply its result',
+    help: 'You checked the target system and the step is undone. The undo goes on with the next step.',
+  },
+  {
+    verdict: 'approve',
+    label: 'It did not run: run it again',
+    help: 'You checked the target system and the step is not undone. The same call goes upstream again.',
+  },
+  {
+    verdict: 'reject',
+    label: 'Reject',
+    help: 'The call does not run again. The undo stops at this step until you settle it.',
+  },
+];
+
+/** True for the gate of the undo of a step. Without its run, no gate is one. */
+export function isUndoGate(run: RunDetail | undefined, gate: Gate): boolean {
+  return run !== undefined && run.steps.some((step) => step.seq === gate.seq && step.kind === 'undo');
+}
+
 /** "github/create_issue", or the tool alone, or "step N" for a gate without one. */
 export function gateToolName(gate: Gate): string {
   if (gate.server) {
@@ -91,7 +118,10 @@ export function gateDescription(gate: Gate): string {
 }
 
 /** What happened to a gate that is no longer pending: "Decided: Reject, by local, Today 14:02:11". */
-export function gateOutcome(gate: Gate): string {
+export function gateOutcome(
+  gate: Gate,
+  choices: readonly GateChoice[] = GATE_CHOICES[gate.kind]
+): string {
   const { decision } = gate;
   if (!decision) {
     return gate.status === 'expired'
@@ -99,8 +129,7 @@ export function gateOutcome(gate: Gate): string {
       : 'It was cancelled before a decision: its run was cancelled, or the result of the call arrived.';
   }
   const label =
-    GATE_CHOICES[gate.kind].find((choice) => choice.verdict === decision.verdict)?.label ??
-    decision.verdict;
+    choices.find((choice) => choice.verdict === decision.verdict)?.label ?? decision.verdict;
   const step =
     decision.candidate_seq === undefined ? '' : ` (recorded step ${decision.candidate_seq})`;
   const comment = decision.comment ? ` Comment: ${decision.comment}` : '';

@@ -37,6 +37,8 @@ var (
 	// ErrNotAttached reports a request for a compensation by an executor that holds no attachment:
 	// nobody would see that it died with the compensation.
 	ErrNotAttached = errors.New("the executor holds no attachment")
+	// ErrNotEnded reports a write whose undo has to end first.
+	ErrNotEnded = errors.New("the undo has not ended")
 	// ErrConflict reports an outcome that the item cannot have now.
 	ErrConflict = errors.New("the undo item does not allow this")
 )
@@ -73,6 +75,8 @@ type Item struct {
 	// Blocks is true for an item that holds up the items after it until the user settles it, or
 	// until the outcome of its call arrives.
 	Blocks bool
+	// Settled is true for a step that does not hold up a fork after the undo (Settled).
+	Settled bool
 	// Gate is the gate that decides an item in doubt, if it has one.
 	Gate *uuid.UUID
 	// Live is whether a live executor can run the compensation. It is nil for an item without a
@@ -161,7 +165,7 @@ func (b *book) preview(steps []*journal.Step) Plan {
 			p.Items = append(p.Items, b.item(st))
 			continue
 		}
-		item := Item{Step: *st}
+		item := Item{Step: *st, Settled: b.settled(st)}
 		if item.State, item.Reason = stateOf(st, nil); item.State == StateQueued {
 			item.State = StatePlanned
 		}
@@ -268,7 +272,23 @@ func (b *book) item(st *journal.Step) Item {
 		// The call was in doubt when the plan started, so the user did not know of it.
 		item.Blocks = stored.Outcome == nil
 	}
+	item.Settled = !item.open()
+	if (item.State == StateDone || item.State == StateSkipped) && hadEffect(st) && ranAgain(st, &stored) {
+		// What the user said was about an earlier run of the call.
+		state, _ := stateOf(st, nil)
+		item.Settled = state == StateCannot
+	}
 	return item
+}
+
+// settled reports whether the step leaves nothing that somebody can undo or has to decide.
+func (b *book) settled(st *journal.Step) bool {
+	if _, ok := b.Items[st.Seq]; ok {
+		item := b.item(st)
+		return item.Settled
+	}
+	state, _ := stateOf(st, nil)
+	return !hadEffect(st) || state == StateDone || state == StateCannot
 }
 
 func (b *book) compensation(seq int64) *journal.Step {

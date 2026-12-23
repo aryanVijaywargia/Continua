@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -62,9 +63,17 @@ func TestTheUndoOfARun(t *testing.T) {
 	assert.Equal(t, int64(1), *compensation.CompensatesSeq)
 	assert.Equal(t, http.StatusOK, call(f.router, http.MethodGet, runPath+"/digest", "").Code)
 
+	fork := func() *httptest.ResponseRecorder {
+		return call(f.router, http.MethodPost, runPath+"/fork", `{"through_seq":1,"undo_after":true}`)
+	}
+	refused := fork()
+	assert.Equal(t, http.StatusConflict, refused.Code)
+	assert.Equal(t, "undo_not_ended", decodeJSONBody[Error](t, refused).Code)
+
 	plan = postOK[UndoPlan](t, f, undoPath+"/2:done", `{"outcome":"done","note":"removed`+strings.Repeat("ž", maxUndoNote-7)+`"}`)
 	assert.Equal(t, UndoItemStateDone, plan.Items[1].State)
 	assert.Contains(t, *plan.Items[1].Note, "removed")
+	assert.Equal(t, http.StatusOK, fork().Code, "each step after the first one is settled (#605)")
 	plan = postOK[UndoPlan](t, f, undoPath+"/1:done", `{"outcome":"skipped"}`)
 	assert.Equal(t, UndoItemStateSkipped, plan.Items[2].State)
 	assert.Nil(t, plan.CliCommand)

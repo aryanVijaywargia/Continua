@@ -241,8 +241,14 @@ export interface paths {
          *     `continua run` that has a live fork of this run already returns that fork. An armed run
          *     cannot be forked: bind it.
          *
-         *     The response has the command that starts the agent on the new run. `undo_after` is
-         *     not implemented yet and answers `501`.
+         *     With `undo_after`, the source's writes after `through_seq` have to be undone before there
+         *     is a fork: undo them with undoRun. Until each one is undone or skipped, the answer is `409`
+         *     with code `undo_not_ended`, and nothing is made. A write that runs or is in doubt holds up the
+         *     fork too. One that nothing can undo does not, unless an undo waits for the user to skip
+         *     it. A replayed write changed nothing in this run, so it does not count: its effect
+         *     belongs to the run that made the call.
+         *
+         *     The response has the command that starts the agent on the new run.
          *
          */
         post: operations["forkRun"];
@@ -3803,7 +3809,7 @@ export interface components {
             through_seq?: number;
             overrides?: components["schemas"]["ForkOverride"][];
             /**
-             * @description Undo the source run's steps after `through_seq` before the fork starts
+             * @description Make the fork only when the undo of the source's writes after `through_seq` has ended
              * @default false
              */
             undo_after: boolean;
@@ -4614,6 +4620,10 @@ export interface components {
              *     `cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.
              *      */
             blocks_plan?: boolean;
+            /** @description True when the step does not hold up a fork with `undo_after` (forkRun): it is undone,
+             *     the user skipped it, now or in an earlier undo, or nothing can undo it.
+             *      */
+            settled?: boolean;
             /**
              * Format: int64
              * @description The `undo` step, once it is queued
@@ -4762,7 +4772,7 @@ export interface components {
          *     `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
          *     `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
          *     `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
-         *     and `run_not_armed` for bindRun. Code `invalid_policy` means that the
+         *     `run_not_armed` for bindRun, and `undo_not_ended` for forkRun. Code `invalid_policy` means that the
          *     stored policy has a rule that the server cannot apply to the call, such as an
          *     `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
          *     `policy_changed` is for putPolicy. Codes `undo_running` and `undo_item_conflict` are for
@@ -4812,17 +4822,6 @@ export interface components {
          *     `server_stopping`). Send the request again.
          *      */
         EngineBusy: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description This server does not implement the endpoint yet. Engine v2 is in development, and
-         *     each of its endpoints answers `501` with code `not_implemented` until it is built.
-         *      */
-        NotImplemented: {
             headers: {
                 [name: string]: unknown;
             };
@@ -5275,7 +5274,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
             413: components["responses"]["PayloadTooLarge"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
             503: components["responses"]["EngineBusy"];
         };
     };
@@ -5478,7 +5477,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     completeCall: {
@@ -5637,7 +5636,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     undoRun: {
@@ -5669,7 +5668,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     markUndoDone: {
@@ -5703,7 +5702,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["EngineConflict"];
-            501: components["responses"]["NotImplemented"];
+            501: components["responses"]["JournalUnavailable"];
         };
     };
     getPayload: {
