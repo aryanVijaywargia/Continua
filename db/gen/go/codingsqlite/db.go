@@ -63,9 +63,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addWorkElsewhereStmt, err = db.PrepareContext(ctx, addWorkElsewhere); err != nil {
 		return nil, fmt.Errorf("error preparing query AddWorkElsewhere: %w", err)
 	}
-	if q.answerSameStmt, err = db.PrepareContext(ctx, answerSame); err != nil {
-		return nil, fmt.Errorf("error preparing query AnswerSame: %w", err)
-	}
 	if q.answersToPriceStmt, err = db.PrepareContext(ctx, answersToPrice); err != nil {
 		return nil, fmt.Errorf("error preparing query AnswersToPrice: %w", err)
 	}
@@ -216,9 +213,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.followsStmt, err = db.PrepareContext(ctx, follows); err != nil {
 		return nil, fmt.Errorf("error preparing query Follows: %w", err)
 	}
-	if q.forgetApartStmt, err = db.PrepareContext(ctx, forgetApart); err != nil {
-		return nil, fmt.Errorf("error preparing query ForgetApart: %w", err)
-	}
 	if q.getMainKeyOfFileStmt, err = db.PrepareContext(ctx, getMainKeyOfFile); err != nil {
 		return nil, fmt.Errorf("error preparing query GetMainKeyOfFile: %w", err)
 	}
@@ -299,6 +293,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.isDeletedStmt, err = db.PrepareContext(ctx, isDeleted); err != nil {
 		return nil, fmt.Errorf("error preparing query IsDeleted: %w", err)
+	}
+	if q.joinProjectStmt, err = db.PrepareContext(ctx, joinProject); err != nil {
+		return nil, fmt.Errorf("error preparing query JoinProject: %w", err)
+	}
+	if q.keepAloneStmt, err = db.PrepareContext(ctx, keepAlone); err != nil {
+		return nil, fmt.Errorf("error preparing query KeepAlone: %w", err)
 	}
 	if q.lastCheckStmt, err = db.PrepareContext(ctx, lastCheck); err != nil {
 		return nil, fmt.Errorf("error preparing query LastCheck: %w", err)
@@ -724,11 +724,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing addWorkElsewhereStmt: %w", cerr)
 		}
 	}
-	if q.answerSameStmt != nil {
-		if cerr := q.answerSameStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing answerSameStmt: %w", cerr)
-		}
-	}
 	if q.answersToPriceStmt != nil {
 		if cerr := q.answersToPriceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing answersToPriceStmt: %w", cerr)
@@ -979,11 +974,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing followsStmt: %w", cerr)
 		}
 	}
-	if q.forgetApartStmt != nil {
-		if cerr := q.forgetApartStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing forgetApartStmt: %w", cerr)
-		}
-	}
 	if q.getMainKeyOfFileStmt != nil {
 		if cerr := q.getMainKeyOfFileStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getMainKeyOfFileStmt: %w", cerr)
@@ -1117,6 +1107,16 @@ func (q *Queries) Close() error {
 	if q.isDeletedStmt != nil {
 		if cerr := q.isDeletedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing isDeletedStmt: %w", cerr)
+		}
+	}
+	if q.joinProjectStmt != nil {
+		if cerr := q.joinProjectStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing joinProjectStmt: %w", cerr)
+		}
+	}
+	if q.keepAloneStmt != nil {
+		if cerr := q.keepAloneStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing keepAloneStmt: %w", cerr)
 		}
 	}
 	if q.lastCheckStmt != nil {
@@ -1761,7 +1761,6 @@ type Queries struct {
 	addUnknownStmt                *sql.Stmt
 	addVersionStmt                *sql.Stmt
 	addWorkElsewhereStmt          *sql.Stmt
-	answerSameStmt                *sql.Stmt
 	answersToPriceStmt            *sql.Stmt
 	belongsElsewhereStmt          *sql.Stmt
 	clearSourceStmt               *sql.Stmt
@@ -1812,7 +1811,6 @@ type Queries struct {
 	failedAgainWithoutTextStmt    *sql.Stmt
 	firstSaidWronglyStmt          *sql.Stmt
 	followsStmt                   *sql.Stmt
-	forgetApartStmt               *sql.Stmt
 	getMainKeyOfFileStmt          *sql.Stmt
 	getMessageStmt                *sql.Stmt
 	getOutputStmt                 *sql.Stmt
@@ -1840,6 +1838,8 @@ type Queries struct {
 	insertSessionStmt             *sql.Stmt
 	insertSourceStmt              *sql.Stmt
 	isDeletedStmt                 *sql.Stmt
+	joinProjectStmt               *sql.Stmt
+	keepAloneStmt                 *sql.Stmt
 	lastCheckStmt                 *sql.Stmt
 	listActiveSessionsStmt        *sql.Stmt
 	listActivityStmt              *sql.Stmt
@@ -1977,7 +1977,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		addUnknownStmt:                q.addUnknownStmt,
 		addVersionStmt:                q.addVersionStmt,
 		addWorkElsewhereStmt:          q.addWorkElsewhereStmt,
-		answerSameStmt:                q.answerSameStmt,
 		answersToPriceStmt:            q.answersToPriceStmt,
 		belongsElsewhereStmt:          q.belongsElsewhereStmt,
 		clearSourceStmt:               q.clearSourceStmt,
@@ -2028,7 +2027,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		failedAgainWithoutTextStmt:    q.failedAgainWithoutTextStmt,
 		firstSaidWronglyStmt:          q.firstSaidWronglyStmt,
 		followsStmt:                   q.followsStmt,
-		forgetApartStmt:               q.forgetApartStmt,
 		getMainKeyOfFileStmt:          q.getMainKeyOfFileStmt,
 		getMessageStmt:                q.getMessageStmt,
 		getOutputStmt:                 q.getOutputStmt,
@@ -2056,6 +2054,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSessionStmt:             q.insertSessionStmt,
 		insertSourceStmt:              q.insertSourceStmt,
 		isDeletedStmt:                 q.isDeletedStmt,
+		joinProjectStmt:               q.joinProjectStmt,
+		keepAloneStmt:                 q.keepAloneStmt,
 		lastCheckStmt:                 q.lastCheckStmt,
 		listActiveSessionsStmt:        q.listActiveSessionsStmt,
 		listActivityStmt:              q.listActivityStmt,

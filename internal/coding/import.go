@@ -129,7 +129,7 @@ func (db *DB) Import(ctx context.Context, source *agentlog.Source, fn func(*Upda
 	if removed {
 		db.found.drop() // A step can get the id of one that is gone.
 	}
-	if err == nil && (addressed || db.toJoin.Load()) {
+	if err == nil && (addressed || removed || db.toJoin.Load()) {
 		if err := db.joinCopies(ctx); err != nil {
 			slog.Warn("coding_join_failed", "err", err) // The file is stored, and the next import tries it again.
 		}

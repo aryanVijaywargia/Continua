@@ -29,12 +29,13 @@ ORDER BY joined_projects.project;
 -- name: ListSame :many
 SELECT * FROM same_projects ORDER BY project, other;
 
--- name: ForgetApart :exec
-DELETE FROM same_projects
-WHERE same = 0 AND (project = sqlc.arg(one) AND other = sqlc.arg(two) OR project = sqlc.arg(two) AND other = sqlc.arg(one));
+-- name: KeepAlone :exec
+-- Continua joins it with no copy from now on.
+INSERT INTO same_projects (project, other, same, answered_at) VALUES (sqlc.arg(project), sqlc.arg(project), 0, sqlc.arg(answered_at))
+ON CONFLICT DO NOTHING;
 
--- name: AnswerSame :exec
-INSERT INTO same_projects (project, other, same, answered_at, automatic) VALUES (?, ?, ?, ?, ?);
+-- name: JoinProject :exec
+INSERT INTO same_projects (project, other, same, answered_at, automatic) VALUES (?, ?, 1, ?, ?);
 
 -- name: Separate :execrows
 DELETE FROM same_projects WHERE project = ? AND same = 1;

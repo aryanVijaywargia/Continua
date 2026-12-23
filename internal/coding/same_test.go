@@ -2,6 +2,7 @@ package coding
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
+	codingschema "github.com/continua-ai/continua/db/schema/coding"
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
@@ -317,22 +319,50 @@ func TestProjects_JoinTwoGroups(t *testing.T) {
 	assert.Equal(t, repositoryID("/home/dev/d"), projectNamed(t, db, "/home/dev/d").Repository.ID)
 }
 
-// The user can have said no when Continua still asked.
-func TestProjects_AnswersFromBefore(t *testing.T) {
+// What the user joined with a folder goes with it when it is separated, and does not bring it back.
+func TestSeparate_WithItsOwn(t *testing.T) {
 	db, ctx := openTestDB(t), context.Background()
-	answer := func(project, other string) {
-		require.NoError(t, db.write(ctx, func(q *codingsqlite.Queries) error {
-			return q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: repositoryID(project), Other: repositoryID(other), AnsweredAt: 1})
-		}))
-	}
+	inFolder(t, db, "/home/dev/a", 9, "a")
+	inFolder(t, db, "/home/dev/b", 8, "b")
+	a, b := repositoryID("/home/dev/a"), repositoryID("/home/dev/b")
+	require.NoError(t, db.AnswerSame(ctx, b, a, true))
+	copyIn(t, db, "/home/dev/r", 1, "r")
+	copyIn(t, db, "/home/dev/a", 6, "a2")
+	copyIn(t, db, "/home/dev/b", 5, "b2")
+	require.Equal(t, []string{"a+b+r"}, groupsOf(t, db))
+	require.NoError(t, db.Separate(ctx, a))
+	assert.Equal(t, []string{"a+b", "r"}, groupsOf(t, db))
+	copyIn(t, db, "/home/dev/c", 4, "c")
+	assert.Equal(t, []string{"a+b", "c+r"}, groupsOf(t, db))
+}
+
+// The answers from the time when Continua still asked: a no for a copy stays.
+func TestOpen_AnswersFromBefore(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	schema, err := codingschema.Migrations.ReadFile("0016_joined_copies.sql")
+	require.NoError(t, err)
+	_, change, ok := strings.Cut(string(schema), "\nINSERT OR IGNORE")
+	require.True(t, ok)
 	for i, name := range []string{"a", "b", "c", "other"} {
-		inFolder(t, db, "/home/dev/"+name, 9-i, "before-"+name)
+		inFolder(t, db, "/home/dev/"+name, 9-i, name)
 	}
-	answer("/home/dev/a", "/home/dev/b")
-	answer("/home/dev/c", "/home/dev/other") // Two with one name, and other addresses.
-	for i, name := range []string{"a", "b", "c"} {
-		copyIn(t, db, "/home/dev/"+name, 8-i, name)
-	}
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		for _, answer := range [][2]string{{"a", "b"}, {"c", "other"}} {
+			_, err := tx.ExecContext(ctx, "INSERT INTO same_projects (project, other, same, answered_at) VALUES (?, ?, 0, 1)",
+				repositoryID("/home/dev/"+answer[0]), repositoryID("/home/dev/"+answer[1]))
+			if err != nil {
+				return err
+			}
+		}
+		for _, name := range []string{"a", "b", "c"} {
+			if _, err := tx.ExecContext(ctx, "UPDATE repositories SET remote = 'x' WHERE id = ?", repositoryID("/home/dev/"+name)); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, "INSERT OR IGNORE"+change)
+		return err
+	}))
 	assert.Equal(t, []string{"a", "b+c", "other"}, groupsOf(t, db))
 }
 

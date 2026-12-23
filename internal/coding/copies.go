@@ -58,8 +58,8 @@ func (db *DB) joinCopiesNow(ctx context.Context) error {
 			if _, err := q.Separate(ctx, project); err != nil {
 				return fmt.Errorf("forget an old join: %w", err)
 			}
-			if err := q.AnswerSame(ctx, codingsqlite.AnswerSameParams{
-				Project: project, Other: change.join[project], Same: 1, AnsweredAt: time.Now().UnixMicro(), Automatic: 1,
+			if err := q.JoinProject(ctx, codingsqlite.JoinProjectParams{
+				Project: project, Other: change.join[project], AnsweredAt: time.Now().UnixMicro(), Automatic: 1,
 			}); err != nil {
 				return fmt.Errorf("join two copies: %w", err)
 			}
@@ -239,15 +239,12 @@ func readSame(ctx context.Context, q *codingsqlite.Queries) (*same, error) {
 	for _, row := range rows {
 		other := s.at(row.Other)
 		switch {
-		case row.Same == 1 && row.Automatic == 1:
-			s.automatic[row.Project] = row.Other
-		case row.Same == 1:
-			if s.isProject(row.Project) && s.isProject(other) && other != row.Project {
-				s.byUser[row.Project] = other
-			}
-		// The user can have said it of two folders with one name, which says nothing about other copies.
-		case row.Project == row.Other || !s.isProject(other) || s.remoteOf(other) == s.remoteOf(row.Project):
+		case row.Same == 0:
 			s.alone[row.Project] = true
+		case row.Automatic == 1:
+			s.automatic[row.Project] = row.Other
+		case s.isProject(row.Project) && s.isProject(other) && other != row.Project:
+			s.byUser[row.Project] = other
 		}
 	}
 	return s, nil
@@ -307,11 +304,15 @@ func (db *DB) joinedByUser(ctx context.Context, id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	ids, root := []string{id}, said.rootOf(id)
-	for i := range said.projects {
-		if other := said.projects[i].ID; other != id && said.rootOf(other) == root {
+	return said.group(id), nil
+}
+
+func (s *same) group(id string) []string {
+	ids, root := []string{id}, s.rootOf(id)
+	for i := range s.projects {
+		if other := s.projects[i].ID; other != id && s.rootOf(other) == root {
 			ids = append(ids, other)
 		}
 	}
-	return ids, nil
+	return ids
 }

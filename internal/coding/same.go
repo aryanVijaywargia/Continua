@@ -209,16 +209,20 @@ func (db *DB) AnswerSame(ctx context.Context, project, other string, same bool) 
 	if project == other {
 		return ErrSameProject
 	}
+	now := time.Now().UnixMicro()
 	err = db.write(ctx, func(q *codingsqlite.Queries) error {
-		if err := q.ForgetApart(ctx, codingsqlite.ForgetApartParams{One: project, Two: other}); err != nil {
+		if !same {
+			said, err := readSame(ctx, q)
+			if err != nil || said.remoteOf(project) == "" || said.remoteOf(project) != said.remoteOf(other) {
+				return err // They are two anyway.
+			}
+			return q.KeepAlone(ctx, codingsqlite.KeepAloneParams{Project: project, AnsweredAt: now})
+		}
+		// It can have been one with a project that has no session any more.
+		if _, err := q.Separate(ctx, project); err != nil {
 			return err
 		}
-		if same { // It can have been one with a project that has no session any more.
-			if _, err := q.Separate(ctx, project); err != nil {
-				return err
-			}
-		}
-		return q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: project, Other: other, Same: flag(same), AnsweredAt: time.Now().UnixMicro()})
+		return q.JoinProject(ctx, codingsqlite.JoinProjectParams{Project: project, Other: other, AnsweredAt: now})
 	})
 	if err != nil {
 		return fmt.Errorf("store whether two projects are one: %w", err)
@@ -244,12 +248,15 @@ func (db *DB) Separate(ctx context.Context, project string) error {
 				return err
 			}
 		}
-		// An answer about itself says that it stays alone.
-		if err := q.ForgetApart(ctx, codingsqlite.ForgetApartParams{One: project, Two: project}); err != nil {
+		// What the user joined with it goes with it, and would bring it back.
+		said, err := readSame(ctx, q)
+		if err != nil {
 			return err
 		}
-		if err := q.AnswerSame(ctx, codingsqlite.AnswerSameParams{Project: project, Other: project, AnsweredAt: time.Now().UnixMicro()}); err != nil {
-			return err
+		for _, id := range said.group(project) {
+			if err := q.KeepAlone(ctx, codingsqlite.KeepAloneParams{Project: id, AnsweredAt: time.Now().UnixMicro()}); err != nil {
+				return err
+			}
 		}
 		return q.NoteRemoval(ctx)
 	})

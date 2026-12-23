@@ -29,29 +29,6 @@ func (q *Queries) AddRemote(ctx context.Context, arg AddRemoteParams) (int64, er
 	return result.RowsAffected()
 }
 
-const answerSame = `-- name: AnswerSame :exec
-INSERT INTO same_projects (project, other, same, answered_at, automatic) VALUES (?, ?, ?, ?, ?)
-`
-
-type AnswerSameParams struct {
-	Project    string
-	Other      string
-	Same       int64
-	AnsweredAt int64
-	Automatic  int64
-}
-
-func (q *Queries) AnswerSame(ctx context.Context, arg AnswerSameParams) error {
-	_, err := q.exec(ctx, q.answerSameStmt, answerSame,
-		arg.Project,
-		arg.Other,
-		arg.Same,
-		arg.AnsweredAt,
-		arg.Automatic,
-	)
-	return err
-}
-
 const clearSummaries = `-- name: ClearSummaries :exec
 UPDATE checkups SET summary = NULL WHERE project = ?
 `
@@ -72,18 +49,40 @@ func (q *Queries) DeleteUnusedAnswers(ctx context.Context) error {
 	return err
 }
 
-const forgetApart = `-- name: ForgetApart :exec
-DELETE FROM same_projects
-WHERE same = 0 AND (project = ?1 AND other = ?2 OR project = ?2 AND other = ?1)
+const joinProject = `-- name: JoinProject :exec
+INSERT INTO same_projects (project, other, same, answered_at, automatic) VALUES (?, ?, 1, ?, ?)
 `
 
-type ForgetApartParams struct {
-	One string
-	Two string
+type JoinProjectParams struct {
+	Project    string
+	Other      string
+	AnsweredAt int64
+	Automatic  int64
 }
 
-func (q *Queries) ForgetApart(ctx context.Context, arg ForgetApartParams) error {
-	_, err := q.exec(ctx, q.forgetApartStmt, forgetApart, arg.One, arg.Two)
+func (q *Queries) JoinProject(ctx context.Context, arg JoinProjectParams) error {
+	_, err := q.exec(ctx, q.joinProjectStmt, joinProject,
+		arg.Project,
+		arg.Other,
+		arg.AnsweredAt,
+		arg.Automatic,
+	)
+	return err
+}
+
+const keepAlone = `-- name: KeepAlone :exec
+INSERT INTO same_projects (project, other, same, answered_at) VALUES (?1, ?1, 0, ?2)
+ON CONFLICT DO NOTHING
+`
+
+type KeepAloneParams struct {
+	Project    string
+	AnsweredAt int64
+}
+
+// Continua joins it with no copy from now on.
+func (q *Queries) KeepAlone(ctx context.Context, arg KeepAloneParams) error {
+	_, err := q.exec(ctx, q.keepAloneStmt, keepAlone, arg.Project, arg.AnsweredAt)
 	return err
 }
 

@@ -379,10 +379,7 @@ func (db *DB) setConsents(ctx context.Context, agents []agentlog.Agent, change S
 	if err != nil {
 		return fmt.Errorf("store the consent: %w", err)
 	}
-	if err := db.joinCopies(ctx); err != nil {
-		return err
-	}
-	return db.finishRemoval(ctx)
+	return errors.Join(db.joinCopies(ctx), db.finishRemoval(ctx))
 }
 
 // ChangeSettings changes the settings. Turning HideText on removes the stored text, also from
