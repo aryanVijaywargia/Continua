@@ -148,7 +148,7 @@ func (db *DB) Projects(ctx context.Context) ([]Project, []Alike, error) {
 	}
 	var projects []Project
 	place := map[string]int{}
-	folders := map[string]Repository{}
+	seen := map[string]bool{}
 	for i := range sessions {
 		s := &sessions[i]
 		if s.Repository.ID == "" {
@@ -166,14 +166,38 @@ func (db *DB) Projects(ctx context.Context) ([]Project, []Alike, error) {
 			p.FirstActivity = s.StartedAt
 		}
 		if s.own.ID != s.Repository.ID {
-			if _, ok := folders[s.own.ID]; !ok {
-				folders[s.own.ID] = s.own
-				p.Joined = append(p.Joined, s.own)
+			if !seen[s.own.ID] {
+				folder := s.own
+				if folder.Path == "" {
+					folder.LastUsed = s.LastActivity
+				}
+				seen[folder.ID] = true
+				p.Joined = append(p.Joined, folder)
 			}
 		}
 	}
+	for i := range projects {
+		projects[i].nameFolders()
+	}
 	alike, err := db.alike(ctx, projects)
 	return projects, alike, err
+}
+
+// nameFolders says what differs in the folders of a project that have one name.
+func (p *Project) nameFolders() {
+	own := p.Repository // What it is called in a list of projects stays.
+	byName := map[string][]*Repository{own.Name: {&own}}
+	for i := range p.Joined {
+		folder := &p.Joined[i]
+		byName[folder.Name] = append(byName[folder.Name], folder)
+	}
+	for _, folders := range byName {
+		if len(folders) > 1 {
+			setParents(folders)
+			continue
+		}
+		folders[0].LastUsed = time.Time{}
+	}
 }
 
 func (db *DB) alike(ctx context.Context, projects []Project) ([]Alike, error) {
