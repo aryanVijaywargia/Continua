@@ -109,7 +109,7 @@ func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []stri
 		lines[i] = key
 		if changes[key] == nil {
 			changes[key] = &coding.SetupChange{
-				Item: setupID(KindAdvice, file, claim.Change), Agent: claim.Agent, Kind: KindAdvice, Name: short(claim.Change), Project: project,
+				Item: setupID(KindAdvice, file, claim.Change), Agent: claim.Agent, Kind: KindAdvice, Name: claim.Change, Project: project,
 				Edit: agentsetup.Advice(project, file, claim.Change),
 			}
 			order = append(order, key)

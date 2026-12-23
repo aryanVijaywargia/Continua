@@ -1,11 +1,15 @@
 /** Says what Continua changed and offers to undo it, after the place of the button is gone. */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useChangeCodingSetup, useChangeRepair } from '../queries';
 import { NoticeContext, type Notice } from './useNotice';
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice>();
+  // Another page can have its own way to undo it, and then this one would say something wrong.
+  const { pathname } = useLocation();
+  useEffect(() => setNotice(undefined), [pathname]);
   return (
     <NoticeContext.Provider value={setNotice}>
       {children}

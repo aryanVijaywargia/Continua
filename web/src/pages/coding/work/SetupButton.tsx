@@ -27,7 +27,9 @@ export function SetupButton({
   const problem =
     setup.error?.message ??
     (failed.length > 0
-      ? failed.map(({ name, problem: why }) => (name ? `${name}: ${why}` : why)).join(' ')
+      ? failed
+          .map(({ name, problem: why }) => (name && failed.length > 1 ? `${name}: ${why}` : why))
+          .join(' ')
       : undefined);
   return (
     <>
