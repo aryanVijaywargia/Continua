@@ -426,8 +426,18 @@ describe('Home', () => {
     api.getOverview = never;
     open('/agents', api);
     const next = await screen.findByRole('region', { name: 'Do next' });
-    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(5);
+    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
     expect(screen.queryByText(/sessions had a problem/)).not.toBeInTheDocument();
+  });
+
+  it('has the line of the weeks, the hours and the last problems behind one click', async () => {
+    keepView({ advanced: false });
+    const { user } = open('/agents');
+    await screen.findByRole('group', { name: 'Sessions over time' });
+    expect(screen.queryByText('When your agents worked')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Show more/ }));
+    expect(await screen.findByText('When your agents worked')).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Sessions that need a look' })).toBeVisible();
   });
 
   it('shows the frame before anything is known', () => {
@@ -522,7 +532,7 @@ describe('Home', () => {
     expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
     expect(screen.getByText('Updating')).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(5);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
     expect(screen.queryByText('Updating')).not.toBeInTheDocument();
     const asked = listClaims.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -540,7 +550,7 @@ describe('Home', () => {
     const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(5);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
     await later(1000);
     const asked = getOverview.mock.calls.length;
     const askedClaims = listClaims.mock.calls.length;

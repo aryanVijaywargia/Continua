@@ -4,35 +4,40 @@ import { TEXT_LINK } from '../kit';
 import { fullName } from '../projectLook';
 import { useSomeCodingSessions } from '../queries';
 import { sessionsPath } from '../sessionsSearch';
+import { Answer } from '../simple';
 import { useCodingView } from '../view';
 import { problemsByCount, sessionPath, stepPath, type ProblemFact } from '../words';
 
-/** The numbers of the period in one sentence, with a way to what shows it. */
+/** How well the period went in one sentence, and with a way to what shows it. */
 export function InShort({ overview: { done, wrong } }: { overview: CodingOverview }) {
   const { without_results = 0 } = done.total;
   const sessions = done.total.sessions - without_results;
   if (sessions === 0 && without_results > 0) {
-    return 'The agent of these sessions keeps no results, so Continua cannot see what went wrong.';
+    return (
+      <Answer more="The agent of these sessions keeps no results.">
+        Continua cannot see what went wrong
+      </Answer>
+    );
+  }
+  const of = `${sessions.toLocaleString('en-US')} ${sessions === 1 ? 'session' : 'sessions'}`;
+  if (wrong.sessions === 0) {
+    return (
+      <Answer more="None got stuck or ended on a failed check.">{`No problem seen in ${of}`}</Answer>
+    );
   }
   const kind = problemsByCount(wrong.kinds)[0]?.kind;
-  if (wrong.sessions === 0) {
-    return sessions === 1
-      ? 'The one session here did not get stuck or end on a failed check.'
-      : `None of these ${sessions.toLocaleString('en-US')} sessions got stuck or ended on a failed check.`;
-  }
   return (
-    <>
-      <strong className="font-semibold text-fg">
-        {wrong.sessions.toLocaleString('en-US')} of {sessions.toLocaleString('en-US')}
-      </strong>{' '}
-      {sessions === 1 ? 'session' : 'sessions'} had a problem.
-      {kind ? (
-        <>
-          {' '}
-          Most often the agent {IN_SENTENCE[kind]}. <LatestProof kind={kind} />
-        </>
-      ) : null}
-    </>
+    <Answer
+      more={
+        kind ? (
+          <>
+            Most often the agent {IN_SENTENCE[kind]}. <LatestProof kind={kind} />
+          </>
+        ) : null
+      }
+    >
+      {`${wrong.sessions.toLocaleString('en-US')} of ${of} had a problem`}
+    </Answer>
   );
 }
 

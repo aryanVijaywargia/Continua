@@ -8,9 +8,7 @@ import { Updating } from '../suggestions/parts';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { modelName, PATHS } from '../words';
 
-const SHOWN = 4;
-/** The card is higher beside the chart of a wide window. */
-const SHOWN_WIDE = 6;
+const SHOWN = 3;
 const NEW_MODEL_MS = 14 * 24 * 3_600_000;
 
 /** The first suggestions, which make the setup of the person better. */
@@ -28,7 +26,7 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
       />
     );
   }
-  if (findingsQuery.isPending || claimsQuery.isPending) return <Waiting className="h-[320px]" />;
+  if (findingsQuery.isPending || claimsQuery.isPending) return <Waiting className="h-[216px]" />;
   const problems = problemsOf(open);
   return (
     <Card labelledBy="do-next">
@@ -41,11 +39,8 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
         ) : null}
       </CardHead>
       <ul className="-mx-2 my-0 list-none divide-y divide-line p-0">
-        {problems.slice(0, SHOWN_WIDE).map((problem, index) => (
-          <li
-            key={problem.kind}
-            className={index < SHOWN ? undefined : 'hidden min-[2160px]:block'}
-          >
+        {problems.slice(0, SHOWN).map((problem) => (
+          <li key={problem.kind}>
             <Row
               to={`${PATHS.suggestions}#${problem.suggestions[0].id}`}
               label={`Open: ${problem.title}`}

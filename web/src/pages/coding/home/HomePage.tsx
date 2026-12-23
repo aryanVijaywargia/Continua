@@ -3,7 +3,7 @@ import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import type { CodingActivitySplit, CodingStatus } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useCodingActivity } from '../activity';
-import { Card, LoadError, PAGE, PageTitle, Planned, STACK, TEXT_LINK, Waiting } from '../kit';
+import { Card, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, TEXT_LINK, Waiting } from '../kit';
 import { useCodingOverview } from '../queries';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useAllTime, useCodingView } from '../view';
@@ -23,16 +23,10 @@ import { WhenTheyWorked } from './WhenTheyWorked';
 
 const MAP_WEEKS = 26;
 
-/**
- * The cards below the numbers. A wide window has the suggestions beside the chart, and a smaller
- * one has them beside the line of the weeks.
- */
-const GRID =
-  'grid gap-3 [&>*]:min-w-0 min-[1417px]:grid-cols-[minmax(0,1.75fr)_minmax(300px,1fr)] min-[2160px]:grid-cols-12';
-const WHOLE = 'min-[1417px]:col-span-full';
-const HALF = 'flex flex-col [&>*]:grow min-[2160px]:col-span-6';
+/** The cards that stand side by side in a very wide window. */
+const HALVES = 'grid items-start gap-3 [&>*]:min-w-0 min-[2160px]:grid-cols-2';
 
-/** What the agents did, how well it went, and what to do next. No part waits for another. */
+/** How well it went, what to do next, and what the agents did. No part waits for another. */
 export function HomePage() {
   useDocumentTitle('Coding agents');
   const view = useCodingView();
@@ -41,6 +35,7 @@ export function HomePage() {
   const [search, setSearch] = useSearchParams();
   const question = readQuestion(search);
   const splits = splitsOf(question, view);
+  const [showsMore, setShowsMore] = useState(false);
   const [picked, setPicked] = useState<CodingActivitySplit>();
   const split = picked && splits.includes(picked) ? picked : splits[0];
 
@@ -82,7 +77,13 @@ export function HomePage() {
             No sessions here. Choose a longer period at the top, or more projects.
           </p>
         </Card>
-      ) : (
+      ) : overview ? (
+        <InShort overview={overview} />
+      ) : overviewQuery.isError ? null : (
+        <Waiting className="h-[76px]" />
+      )}
+      <DoNext newest={view.advanced ? newModels(days.data).at(-1) : undefined} />
+      {isEmpty ? null : (
         <>
           {overviewQuery.isError && !overview ? (
             <LoadError
@@ -92,93 +93,68 @@ export function HomePage() {
               retrying={overviewQuery.isFetching}
             />
           ) : (
-            <>
-              <Numbers
-                activity={chart.isPlaceholderData ? undefined : chart.data}
-                onPick={pick}
+            <Numbers
+              activity={chart.isPlaceholderData ? undefined : chart.data}
+              onPick={pick}
+              overview={overview}
+              question={question}
+            />
+          )}
+          {chart.data ? (
+            chart.data.slots.length > 0 ? (
+              <MainChart
+                activity={chart.data}
+                happenings={happenings}
+                isOld={chart.isPlaceholderData}
+                onSplit={setPicked}
                 overview={overview}
                 question={question}
+                split={split}
+                splits={splits}
               />
-              <p className="m-0 min-h-[28px] px-0.5 py-1 text-sm leading-[1.45] text-fg-2">
-                {overview ? <InShort overview={overview} /> : null}
-              </p>
-            </>
+            ) : null
+          ) : chart.isError ? (
+            <LoadError
+              title="Could not load the chart."
+              error={chart.error}
+              onRetry={() => void chart.refetch()}
+              retrying={chart.isFetching}
+            />
+          ) : (
+            <Waiting className="h-[376px]" />
           )}
+          {overview && question === 'wrong' ? <Problems overview={overview} /> : null}
+          {overview && (question === 'cost' || question === 'tokens') ? (
+            <Cost overview={overview} onlyTokens={question === 'tokens'} />
+          ) : null}
         </>
       )}
-      <div className={GRID}>
-        {isEmpty ? null : (
-          <div
-            className={`${WHOLE} flex flex-col [&>*]:grow min-[2160px]:-order-1 min-[2160px]:!col-span-9`}
-          >
-            {chart.data ? (
-              chart.data.slots.length > 0 ? (
-                <MainChart
-                  activity={chart.data}
-                  happenings={happenings}
-                  isOld={chart.isPlaceholderData}
-                  onSplit={setPicked}
-                  overview={overview}
-                  question={question}
-                  split={split}
-                  splits={splits}
-                />
-              ) : null
-            ) : chart.isError ? (
-              <LoadError
-                title="Could not load the chart."
-                error={chart.error}
-                onRetry={() => void chart.refetch()}
-                retrying={chart.isFetching}
-              />
-            ) : (
-              <Waiting className="h-[376px]" />
-            )}
-          </div>
-        )}
-        {overview && !isEmpty && question === 'wrong' ? (
-          <div className={WHOLE}>
-            <Problems overview={overview} />
-          </div>
-        ) : null}
-        {overview && !isEmpty && (question === 'cost' || question === 'tokens') ? (
-          <div className={`${WHOLE} ${STACK}`}>
-            <Cost overview={overview} onlyTokens={question === 'tokens'} />
-          </div>
-        ) : null}
-        <div className={HALF}>
-          <Better findings={findings} happenings={happenings} />
-        </div>
-        <div
-          className={`flex flex-col [&>*]:grow min-[2160px]:-order-1 ${
-            isEmpty ? 'min-[2160px]:col-span-12' : 'min-[2160px]:col-span-3'
-          }`}
+      {view.advanced ? null : (
+        <button
+          type="button"
+          aria-expanded={showsMore}
+          onClick={() => setShowsMore(!showsMore)}
+          className={`w-fit ${QUIET_ACTION}`}
         >
-          <DoNext newest={newModels(days.data).at(-1)} />
-        </div>
-        <div className={`${WHOLE} ${HALF}`}>
+          {showsMore ? 'Show less' : 'Show more: week by week, by hour, and the last problems'}
+        </button>
+      )}
+      {view.advanced || showsMore ? (
+        <div className={HALVES}>
+          <Better findings={findings} happenings={happenings} />
           <WhenTheyWorked days={days} />
+          {isEmpty ? null : (
+            <div className="min-[2160px]:col-span-full">
+              <NeedLook />
+            </div>
+          )}
         </div>
-        {isEmpty ? null : (
-          <div className={WHOLE}>
-            <NeedLook />
-          </div>
-        )}
-      </div>
-      <div className="mt-1 max-w-[76ch] space-y-1 px-0.5 text-xs text-fg-3">
-        {overview && overview.not_covered.length > 0 ? (
-          <p className="m-0">What these numbers leave out: {overview.not_covered.join(' ')}</p>
-        ) : null}
-        <p className="m-0">
-          A summary written by AI: <Planned />
+      ) : null}
+      {overview && overview.not_covered.length > 0 ? (
+        <p className="m-0 mt-1 max-w-[76ch] px-0.5 text-xs text-fg-3">
+          What these numbers leave out: {overview.not_covered.join(' ')}
         </p>
-        <p className="m-0">
-          Claude Code and Codex can ask Continua what went wrong before, and what worked instead.{' '}
-          <Link to={PATHS.connect} className={TEXT_LINK}>
-            Connect an agent
-          </Link>
-        </p>
-      </div>
+      ) : null}
     </div>
   );
 }
