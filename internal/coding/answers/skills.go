@@ -78,6 +78,8 @@ type SkillAdvice struct {
 
 	// wantsOnlyName is true when the user took the description out of the list.
 	wantsOnlyName bool
+	// loadsUnseen is true when something loads it in one of the projects, so that no count says that nobody uses it.
+	loadsUnseen bool
 }
 
 // SkillList is the answer to what to do with all skills.
@@ -102,7 +104,7 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 	if err != nil {
 		return nil, err
 	}
-	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}}
+	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}, loadsUnseen: setup.setup.LoadsUnseen}
 	files := map[skillOf][]*agentsetup.Item{}
 	for i := range setup.setup.Items {
 		item := &setup.setup.Items[i]
@@ -153,6 +155,8 @@ type adviser struct {
 	// projects has them by their folder.
 	projects map[string]coding.Repository
 	byName   map[string]*SkillAdvice
+	// loadsUnseen is LoadsUnseen of the setup.
+	loadsUnseen func(*agentsetup.Item) bool
 }
 
 // placeOf returns the words for a project, and what its paths start with. With only one project
@@ -236,6 +240,8 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 			add(SkillGone, says, fmt.Sprintf("Correct line %d of %s, or ask your agent to do it.", gone.Line, command(where)))
 		}
 	}
+	loadsUnseen := slices.ContainsFunc(files, func(item *agentsetup.Item) bool { return !item.IsOff && a.loadsUnseen(item) })
+	advice.loadsUnseen = advice.loadsUnseen || loadsUnseen
 	advice.wantsOnlyName = advice.wantsOnlyName || onlyNameWanted
 	if !onlyNameWanted && !onlyUser && seen.Agent == agentlog.ClaudeCode {
 		a.onlyName(seen, described, add)
@@ -253,6 +259,8 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		add(SkillInUse, fmt.Sprintf("It was opened in %d of %s. That can be right for a skill that few tasks need.", seen.Opened, sessions(seen.Listed)), "")
 	case seen.Listed < enoughSessions:
 		add(SkillTooEarly, fmt.Sprintf("Nobody opened it yet, but only %s had it. That is too few to say something.", sessions(seen.Listed)), "")
+	case loadsUnseen:
+		add(SkillNotOpened, fmt.Sprintf("Nobody opened it in %s, but a hook, a subagent or your instructions can load it, and no session shows that.", sessions(seen.Listed)), "")
 	default:
 		add(SkillNotOpened, fmt.Sprintf("Nobody opened it in %s since %s. Agents can overlook a skill, so that does not make it a bad one.", sessions(seen.Listed), day(seen.FirstListed)), "")
 	}
@@ -330,12 +338,13 @@ func (a *adviser) settle(cleaning *Cleaning) {
 	}
 }
 
-// about returns the skills that a part of the clean-up is about: one, or all those of a plugin.
+// about returns the skills that a part of the clean-up is about: one, or all those of a plugin. A skill that
+// something loads in another project keeps the sentence about that.
 func (a *adviser) about(item *SetupItem) (skills []*SkillAdvice) {
 	for name, advice := range a.byName {
 		isIt := item.Kind == string(agentlog.Skill) && name == item.Name ||
 			item.Kind == KindPlugin && agentsetup.IsOfPlugin(item.Name, agentlog.Skill, name)
-		if isIt && a.isPicked(item.Agent) && slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == item.Agent }) {
+		if isIt && !advice.loadsUnseen && a.isPicked(item.Agent) && slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == item.Agent }) {
 			skills = append(skills, advice)
 		}
 	}

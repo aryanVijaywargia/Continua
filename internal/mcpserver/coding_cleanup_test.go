@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
 )
 
 func (c *checkupClient) writeSetup(t *testing.T, servers string) (settings string) {
@@ -84,6 +87,44 @@ func TestCleanUp(t *testing.T) {
 		_, failed := c.call(t, "coding_clean_up", args)
 		assert.True(t, failed, args)
 	}
+}
+
+// A skill of the user can be in use in a project of which nobody asks: a hook there loads it.
+func TestCleanUp_HookOfAnotherProject(t *testing.T) {
+	ctx, home := context.Background(), t.TempDir()
+	shopFolder, quay := filepath.Join(home, "shop"), filepath.Join(home, "quay")
+	sessions := make([]*past, 0, 41)
+	for i := range 40 {
+		p := pastSession(fmt.Sprint("shop-", i), shopFolder, 45-i, "Look")
+		p.Listed = append(p.Listed, agentlog.Extension{Kind: agentlog.Skill, Name: "boats"})
+		sessions = append(sessions, p)
+	}
+	path := pastFile(t, append(sessions, pastSession("quay", quay, 3, "Look"))...)
+	write := func(name, text string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(home, name)), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(home, name), []byte(text), 0o600))
+	}
+	write(".claude/skills/boats/SKILL.md", "---\nname: boats\n---\n")
+	write("shop/README.md", "x")
+	write("quay/README.md", "x")
+	service := coding.NewService(path)
+	require.NoError(t, service.Consent(ctx, []agentlog.Agent{agentlog.ClaudeCode}, coding.SettingsChange{}))
+	require.NoError(t, service.Close())
+	db, err := coding.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	names := func() (names []string) {
+		places := &agentsetup.Places{ClaudeFolder: filepath.Join(home, ".claude"), ClaudeState: filepath.Join(home, ".claude.json")}
+		found, err := answers.CleanUp(ctx, db, &answers.SetupScope{Places: places, Projects: []coding.Repository{coding.RepositoryIn(shopFolder)}})
+		require.NoError(t, err)
+		for i := range found.Items {
+			names = append(names, found.Items[i].Name)
+		}
+		return names
+	}
+	assert.Equal(t, []string{"boats"}, names())
+	write("quay/.claude/settings.json", `{"hooks": {"SessionStart": [{"hooks": [{"command": "cat ~/.claude/skills/boats/SKILL.md"}]}]}}`)
+	assert.Empty(t, names())
 }
 
 // Nothing changes without a yes to a question about just this change.
