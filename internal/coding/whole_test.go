@@ -159,7 +159,7 @@ func TestImporter_AWholeSessionGrows(t *testing.T) {
 				keepText(t, grown)
 				keepText(t, once)
 				im := newImporter(grown, []agentlog.History{pi.NewHistory(dir)})
-				for _, requests := range []int{4, 6} {
+				for _, requests := range []int{20, 22} {
 					piLines(t, name, skills, requests, withIDs)
 					importOnce(t, im)
 					require.Zero(t, im.state().FilesFailed)
@@ -168,7 +168,7 @@ func TestImporter_AWholeSessionGrows(t *testing.T) {
 				assert.Equal(t, dump(t, once), dump(t, grown))
 				var input, requests int64
 				require.NoError(t, grown.file.ReadDB().QueryRow(`SELECT sum(input_tokens), (SELECT count(*) FROM requests) FROM sessions`).Scan(&input, &requests))
-				assert.Equal(t, []int64{615, 6}, []int64{input, requests})
+				assert.Equal(t, []int64{2431, 22}, []int64{input, requests})
 			})
 		}
 	}
