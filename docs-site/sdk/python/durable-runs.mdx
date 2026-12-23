@@ -26,8 +26,8 @@ with continua.run("refund-agent", key="ticket-17"):
     refund(order["id"], order["amount"])
 ```
 
-Start a server with `continua` first. `examples/durable_run.py` in the SDK is a complete
-script to try it with. Both parts also work with async code: use `async with continua.run(...)`
+To try it, follow [Resume an agent](/guides/resume-an-agent), which takes about five minutes. Both
+parts also work with async code: use `async with continua.run(...)`
 and `@continua.tool` on an `async def`.
 
 The code between the tool calls runs again in each pass. Put each side effect, and each value
