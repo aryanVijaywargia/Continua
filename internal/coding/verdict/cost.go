@@ -30,11 +30,14 @@ const (
 // Cost says how much more or less a run with the skill costs, in the unit of Run.Cost. It is never a reason for
 // Helps or Hurts.
 type Cost struct {
-	Price Price
+	Price Price `json:"price"`
 	// More is what a run with the skill costs more, below zero when it costs less. Low and High are its range.
-	More, Low, High float64
+	More float64 `json:"more"`
+	Low  float64 `json:"low"`
+	High float64 `json:"high"`
 	// Share is More as a share of Without, the whole cost of a run without the skill.
-	Share, Without float64
+	Share   float64 `json:"share"`
+	Without float64 `json:"without"`
 }
 
 // CostOf compares the costs of a round, or returns nil when one is not known. The ends of the range are the

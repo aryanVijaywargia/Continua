@@ -38,16 +38,22 @@ const (
 )
 
 // Count is in how many of the runs the agent opened the skill.
-type Count struct{ Opened, Runs int }
+type Count struct {
+	Opened int `json:"opened"`
+	Runs   int `json:"runs"`
+}
 
 // Opening is the answer of an opening check.
 type Opening struct {
-	Reach Reach
+	Reach Reach `json:"reach"`
 	// TooBroad is true when requests that do not need the skill open it too: the near ones, or two that have nothing to
 	// do with it.
-	TooBroad bool
+	TooBroad bool `json:"too_broad"`
 	// Named, Unnamed, Near and Far have the counts, because one share for all kinds hides which one is the problem.
-	Named, Unnamed, Near, Far Count
+	Named   Count `json:"named"`
+	Unnamed Count `json:"unnamed"`
+	Near    Count `json:"near"`
+	Far     Count `json:"far"`
 }
 
 const (
@@ -66,7 +72,9 @@ const (
 
 func (c Count) share() float64 { return float64(c.Opened) / float64(max(c.Runs, 1)) }
 
-func (c Count) plus(other Count) Count { return Count{c.Opened + other.Opened, c.Runs + other.Runs} }
+func (c Count) plus(other Count) Count {
+	return Count{Opened: c.Opened + other.Opened, Runs: c.Runs + other.Runs}
+}
 
 // Openings looks at an opening check after one or two runs of each request. After one, the requests of the kind Far
 // need no second run. lost is how many runs broke for a reason that is not the agent's.

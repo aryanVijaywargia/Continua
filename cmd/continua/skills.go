@@ -1,0 +1,238 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
+	"github.com/continua-ai/continua/internal/coding/skilltest"
+	"github.com/continua-ai/continua/internal/config"
+)
+
+const skillModel = "claude-opus-5-6"
+
+func skillsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "skills",
+		Short: "Test if a skill of your coding agent helps",
+		Long: `Test one of your skills for Claude Code: the same tasks with the skill and without it, several
+times, in copies of your project.
+
+  1. Ask your agent to run "continua skills guide" and to write a test for the skill.
+  2. continua skills check NAME   proves that the checks of the test work. It asks no model.
+  3. continua skills test NAME    does the runs and says what they show.
+
+The tests are in $CONTINUA_HOME/skill-tests, each in a folder of its own.`,
+	}
+	cmd.AddCommand(skillsGuideCmd(), skillsCheckCmd(), skillsTestCmd())
+	return cmd
+}
+
+func skillsGuideCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "guide",
+		Short: "Say how to write a test, for your agent",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			data, err := dataFolder()
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), skillsuite.Guide(data))
+			return err
+		},
+	}
+}
+
+func skillsCheckCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "check NAME",
+		Short: "Prove that the checks of a test work, without a model",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			t, err := skillTest(cmd, args[0], skillModel)
+			if err != nil {
+				return err
+			}
+			_, err = t.Prepare(cmd.Context(), true)
+			if err := errors.Join(err, t.Forget()); err != nil {
+				return err
+			}
+			fewest, most := t.Suite.Runs()
+			fmt.Fprintf(cmd.OutOrStdout(), "The checks work: each right answer passes, each wrong one fails.\n"+
+				"The test takes %d to %d runs. Start it in a terminal: continua skills test %s\n", fewest, most, args[0])
+			return nil
+		},
+	}
+}
+
+func skillsTestCmd() *cobra.Command {
+	var model string
+	var atOnce int
+	var yes, again bool
+	cmd := &cobra.Command{
+		Use:   "test NAME",
+		Short: "Do the runs of a test and say what they show",
+		Long: `Do the runs of a test with your own Claude Code, and say what they show.
+
+Each run works in a copy of your project, behind the sandbox and the permission rules of Claude
+Code. It can't change your project, reach the internet or read the rest of your home folder. This is no wall
+against a skill that wants to do harm, so test only skills that you trust. Hooks, MCP servers and
+the memory of Claude Code are off in the runs, so a skill that needs them can't be tested.
+
+A test that stops, by Ctrl-C or at the limit of your plan, goes on with the same command.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
+			t, err := skillTest(cmd, args[0], model)
+			if err != nil {
+				return err
+			}
+			t.AtOnce = min(max(atOnce, 1), 8)
+			return runSkillTest(ctx, cmd, t, args[0], yes, again)
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", skillModel, "the full name of the model")
+	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
+	cmd.Flags().BoolVar(&again, "again", false, "do a finished test once more, with new runs")
+	return cmd
+}
+
+func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) error {
+	out, in := cmd.OutOrStdout(), cmd.InOrStdin()
+	if len(t.Person.Openings) > 0 {
+		opening := t.Person.Openings[0]
+		return fmt.Errorf("no test can start while %s has %s: it lets commands out of the sandbox", opening.File, opening.Setting)
+	}
+	last, err := t.Prepare(ctx, again)
+	if err != nil {
+		return err
+	}
+	if last != nil {
+		fmt.Fprintf(out, "This test was done on %s. --again does it once more.\n\n%s", last.FinishedAt.Local().Format("2 January 2006"), last.Text())
+		return nil
+	}
+	describe(out, t)
+	if !yes {
+		if !isTerminal(in) {
+			return errors.New("a test asks before it starts, and stdin is not a terminal: --yes starts it without asking")
+		}
+		fmt.Fprint(out, "\nDo these tasks show what the skill promises, and shall the runs start? [y/N] ")
+		answer, err := bufio.NewReader(in).ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if answer = strings.ToLower(strings.TrimSpace(answer)); answer != "y" && answer != "yes" {
+			fmt.Fprintln(out, "Nothing started.")
+			return t.Forget()
+		}
+	}
+	report, err := t.Play(ctx)
+	if errors.Is(err, skilltest.ErrPaused) || ctx.Err() != nil {
+		fmt.Fprintf(out, "What is done is kept. To go on later: continua skills test %s\n", name)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(out, "\n", report.Text())
+	return nil
+}
+
+// describe says what is about to happen, before the person answers.
+func describe(out io.Writer, t *skillsuite.Test) {
+	s := t.Suite
+	fmt.Fprintf(out, "Skill:   %s\nProject: %s\nModel:   %s\nPromise: %s\n", s.Skill, s.Project, t.Model, s.Promise)
+	for i := range s.Tasks {
+		fmt.Fprintf(out, "\n%s: %s\n", s.Tasks[i].Name, s.Tasks[i].Ask)
+		for j := range s.Tasks[i].Checks {
+			fmt.Fprintf(out, "  - %s\n", s.Tasks[i].Checks[j].Text())
+		}
+	}
+	if len(s.Requests) > 0 {
+		fmt.Fprintf(out, "\nDoes the agent open the skill for these requests?\n")
+		for _, request := range s.Requests {
+			fmt.Fprintf(out, "  %-8s %s\n", request.Kind, request.Ask)
+		}
+	}
+	fewest, most := s.Runs()
+	fmt.Fprintf(out, "\nThis takes %d to %d short runs of Claude Code. On a plan they use a part of its limit; with a paid API key\n"+
+		"they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is near,\n"+
+		"and goes on later with the same command.\n", fewest, most)
+}
+
+// testName is a name, not a path.
+var testName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+func dataFolder() (string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	if cfg.Database.Path == "" {
+		return "", errors.New("skills can't be tested while DATABASE_URL is set: the tests are beside the SQLite file")
+	}
+	return filepath.Dir(cfg.Database.Path), nil
+}
+
+func skillTest(cmd *cobra.Command, name, model string) (*skillsuite.Test, error) {
+	if !testName.MatchString(name) {
+		return nil, fmt.Errorf("%q is not the name of a test: it has small letters, digits and dashes", name)
+	}
+	data, err := dataFolder()
+	if err != nil {
+		return nil, err
+	}
+	folder := filepath.Join(data, skillsuite.FolderName, name)
+	text, err := os.ReadFile(filepath.Join(folder, skillsuite.FileName)) //nolint:gosec // G304: a name in the folder of Continua.
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("there is no test %s: %s does not have a %s. Your agent can write one: continua skills guide", name, folder, skillsuite.FileName)
+	}
+	if err != nil {
+		return nil, err
+	}
+	suite, err := skillsuite.Parse(text)
+	if err != nil {
+		return nil, err
+	}
+	if suite.Project, err = filepath.EvalSymlinks(suite.Project); err != nil {
+		return nil, fmt.Errorf("the project of the test: %w", err)
+	}
+	program, err := exec.LookPath("claude")
+	if err != nil {
+		return nil, errors.New("there is no claude on the PATH; only skills of Claude Code can be tested yet")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	if home, err = filepath.EvalSymlinks(home); err != nil {
+		return nil, err
+	}
+	person, err := skilltest.ReadPerson(os.Environ(), home)
+	if err != nil {
+		return nil, err
+	}
+	skill, err := suite.Find(person.Config)
+	if err != nil {
+		return nil, err
+	}
+	return &skillsuite.Test{
+		Suite: suite, Skill: skill, Model: model, Claude: program, Home: home, Person: person, Data: data, Folder: folder,
+		Runs: skillsuite.RunsIn(home, folder), Say: func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }, Do: skillsuite.Claude,
+	}, nil
+}

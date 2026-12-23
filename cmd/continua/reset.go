@@ -8,11 +8,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -25,8 +27,8 @@ func resetCmd() *cobra.Command {
 		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and
 coding.db next to it, with the sessions that Continua read of your coding agents and your
 consent to read them. What you switched off in the setup of your agents stays off, and
-Continua cannot bring it back after that. The WAL and shared-memory files go too, and no other file: reset
-keeps the empty lock files, and the agents' own histories. The next start creates an empty
+Continua cannot bring it back after that. The WAL and shared-memory files go too, and the
+results of your skill tests, and no other file: reset keeps those tests, the empty lock files, and the agents' own histories. The next start creates an empty
 continua.db. reset asks first; --yes deletes without asking, and is needed when stdin is
 not a terminal. It refuses while a server or another program has one of the files open:
 stop it first. A file that is not an SQLite database goes too.
@@ -109,7 +111,11 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
 	}
-	return nil
+	wasThere, err := skillsuite.ForgetAll(filepath.Dir(cfg.Database.Path))
+	if wasThere {
+		fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+	}
+	return err
 }
 
 // dataFile is one file that reset deletes.

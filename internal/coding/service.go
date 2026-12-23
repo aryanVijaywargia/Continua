@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
@@ -283,7 +285,7 @@ func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) err
 const waitForReader = 3 * time.Second
 
 // DeleteAll deletes the file with its side files, and the consent, which is in it. The
-// histories of the agents stay. It also deletes a file that cannot open. While another process has
+// histories of the agents stay, and so do the skill tests, without their results. It also deletes a file that cannot open. While another process has
 // it open, it fails with ErrInUse, and nothing more is read.
 func (s *Service) DeleteAll(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx) // A half-deleted file must not stay closed.
@@ -308,7 +310,8 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 		return fmt.Errorf("delete %s: %w", s.path, err)
 	}
 	s.openErr = nil
-	return nil
+	_, err = skillsuite.ForgetAll(filepath.Dir(s.path))
+	return err
 }
 
 // DeleteSession deletes one session, as DB.DeleteSession does.
