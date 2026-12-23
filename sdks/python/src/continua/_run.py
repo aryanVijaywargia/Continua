@@ -8,6 +8,7 @@ a write that may have run never runs again without a decision of the user.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import multiprocessing
 import os
@@ -38,6 +39,7 @@ from .exceptions import (
 )
 
 Effect = Literal["read", "write"]
+Kind = Literal["tool", "mcp", "model"]
 
 DEFAULT_TIMEOUT = 30.0
 # How long to wait until the server sees the end of an attachment. It sees it in milliseconds,
@@ -240,17 +242,19 @@ class Pass:
         self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
         self._counts: dict[str, int] = {}
         self._running: set[str] = set()
+        # The calls of models that have not ended.
+        self._models: set[Call] = set()
         # The steps that the calls of this pass got.
         self._seqs: set[int] = set()
-        # For each step that a call of this pass met: the arguments of the first such call.
+        # For each step that a call of this pass met: the hash of the arguments of the first one.
         self._met: dict[int, str] = {}
         # The numbers that the next call with the same step name and arguments gets: those of reads
         # that raised or broke off, and of calls that the program gave up before they ran. A call
         # with other arguments gets a number of its own, as it does in a resume where the call
         # before it runs.
         self._again: dict[tuple[str, str], list[int]] = {}
-        # The begins that got no answer. None of these calls ran.
-        self._lost: list[dict[str, Any]] = []
+        # The begins that got no answer, with the step names of the calls. None of these ran.
+        self._lost: list[tuple[str, dict[str, Any]]] = []
         # The ends of calls that the server does not have yet, or has as delivered.
         self._unsent: list[End] = []
 
@@ -394,6 +398,9 @@ class Pass:
             self.journal.timeout = min(self.journal.timeout, _FAILED_TIMEOUT)
         with self._lock:
             running = sorted(self._running)
+            models = list(self._models)
+        for call in models:  # an answer that the program does not read to its end
+            call.close(ContinuaError("The block of the run ended"))
         try:
             yield from self.send_ends()
             if not failed:
@@ -433,7 +440,7 @@ class Pass:
             if time.monotonic() > give_up:
                 raise ContinuaError("The server did not confirm the end of the attachment")
             yield 0.005
-        for begin in self._lost:
+        for _, begin in self._lost:
             yield from self.journal.request(
                 "POST",
                 "/v1/calls:withdraw",
@@ -496,8 +503,9 @@ class Pass:
         With ``step``, settle only the begins of that step name. Return whether one was settled.
         """
         settled = False
-        for begin in list(self._lost):
-            if step is not None and begin["step_name"] != step:
+        for lost in list(self._lost):
+            lost_step, begin = lost
+            if step is not None and lost_step != step:
                 continue
             try:
                 answer = yield from self.journal.request(
@@ -521,8 +529,8 @@ class Pass:
                 continue  # the end of the pass withdraws it
             settled = True
             with self._lock:
-                if begin in self._lost:
-                    self._lost.remove(begin)
+                if lost in self._lost:
+                    self._lost.remove(lost)
         return settled
 
     def give_back(self, path: str, client_call_id: str) -> Flow[None]:
@@ -554,25 +562,8 @@ class Pass:
                 f"The step name {step!r} contains {_NESTED!r}, which marks a tool that another "
                 "tool calls. This call did not run. Give the step another name."
             )
-        outer = _current_call.get()
-        if outer is not None and outer.owner is self:
-            if effect == "write" and outer.effect == "read":
-                raise ContinuaError(
-                    f"The read {outer.step!r} called the write {step!r}, which did not run. A read "
-                    "can run again at any time, and a write must not run twice. If the outer tool "
-                    'changes something, give it effect="write". If the inner one changes nothing, '
-                    'give it effect="read".'
-                )
-            step = f"{outer.numbered}{_NESTED}{step}"
-        else:
-            outer = None
-        if self.forked:
-            raise ContinuaError(
-                f"The run {self.run_id} belongs to the process {self._pid}, which forked this "
-                f"one. {step!r} did not run: call tools in the process of the block."
-            )
-        if self._closed:
-            raise ContinuaError(f"The block of the run {self.run_id} ended. {step!r} did not run.")
+        outer, step = self._level(step, effect)
+        self._check_open(step)
         with self._lock:
             known, known_owner = self._steps.setdefault(step, (function, owner))
             if known is not function:
@@ -594,16 +585,79 @@ class Pass:
                     'name from an argument: @continua.tool(step="...{argument}")'
                 )
             self._running.add(step)
-            call = Call(self, outer, tool, step, effect, arguments)
-            again = self._again.get((step, call.arguments_text))
-            if again:
-                number = min(again)
-                again.remove(number)
-                call.count(number)
-            else:
-                self._counts[step] = self._counts.get(step, 0) + 1
-                call.count(self._counts[step])
+            call = Call(self, outer, "tool", None, tool, step, effect, arguments)
+            self._number(call)
             return call
+
+    def start_mcp(self, server: str, tool: str, arguments: dict[str, Any]) -> Call:
+        """Count a call of an MCP tool.
+
+        The call has no step name, so the server makes its key as it does for `continua mcp wrap`:
+        from the names and the arguments. Two calls with the same names and arguments are equal,
+        so it does not matter which of them gets which result. A nested call has a step name all
+        the same, for the reason that ``start`` gives.
+        """
+        outer, step = self._level(f"{server}/{tool}:{hash_of(_canonical(arguments))[:16]}", "write")
+        self._check_open(step)
+        with self._lock:
+            if step in self._running:
+                raise StepNameError(
+                    f"An equal call of {server}/{tool} runs already, so this one can be a repeat "
+                    "of it. This call did not run. Make it again when the first one has its result."
+                )
+            self._running.add(step)
+            call = Call(self, outer, "mcp", server, tool, step, "write", arguments)
+            self._number(call)
+            return call
+
+    def start_model(self, provider: str, tool: str, arguments: dict[str, Any]) -> Call:
+        """Count a call of a model, whose key the server makes as in ``start_mcp``.
+
+        It is a read, so equal calls can run at the same time: each answer fits each of them.
+        """
+        name = f"{provider}/{tool}:{hash_of(_canonical(arguments))[:16]}"
+        outer, step = self._level(name, "read")
+        self._check_open(step)
+        with self._lock:
+            call = Call(self, outer, "model", provider, tool, step, "read", arguments)
+            self._number(call)
+            self._models.add(call)
+            return call
+
+    def _level(self, step: str, effect: Effect) -> tuple[Call | None, str]:
+        """Return the call whose tool makes this one, or None, and the step name of this one."""
+        outer = _current_call.get()
+        if outer is None or outer.owner is not self:
+            return None, step
+        if effect == "write" and outer.effect == "read":
+            raise ContinuaError(
+                f"The read {outer.step!r} called the write {step!r}, which did not run. A read "
+                "can run again at any time, and a write must not run twice. If the outer tool "
+                'changes something, give it effect="write". If the inner one is a @continua.tool '
+                'that changes nothing, give it effect="read". A call of an MCP tool is always a '
+                "write."
+            )
+        return outer, f"{outer.numbered}{_NESTED}{step}"
+
+    def _check_open(self, step: str) -> None:
+        if self.forked:
+            raise ContinuaError(
+                f"The run {self.run_id} belongs to the process {self._pid}, which forked this "
+                f"one. {step!r} did not run: call tools in the process of the block."
+            )
+        if self._closed:
+            raise ContinuaError(f"The block of the run {self.run_id} ended. {step!r} did not run.")
+
+    def _number(self, call: Call) -> None:
+        """Give the call its number. The caller holds the lock."""
+        again = self._again.get((call.step, call.arguments_hash))
+        if again:
+            number = min(again)
+            again.remove(number)
+            call.count(number)
+        else:
+            self._counts[call.step] = self._counts.get(call.step, 0) + 1
+            call.count(self._counts[call.step])
 
     def is_new(self, seq: int) -> bool:
         """Return whether no call of this pass got the step before."""
@@ -614,9 +668,9 @@ class Pass:
 
     def met_first(self, seq: int, arguments: dict[str, Any]) -> bool:
         """Return whether the first call of the pass that met the step had these arguments."""
-        text = _text(arguments)
+        met = hash_of(arguments)
         with self._lock:
-            return self._met.setdefault(seq, text) == text
+            return self._met.setdefault(seq, met) == met
 
     def end(
         self,
@@ -636,15 +690,16 @@ class Pass:
         """
         with self._lock:
             self._running.discard(call.step)
+            self._models.discard(call)
             if end != "counts" and call.is_new:
                 self._seqs.discard(call.seq)  # a later call that gets the step counts
             if end == "gone" and call.occurrence == self._counts[call.step]:
                 self._counts[call.step] -= 1
             elif end != "counts":
-                key = (call.step, call.arguments_text)
+                key = (call.step, call.arguments_hash)
                 self._again.setdefault(key, []).append(call.occurrence)
             if lost is not None:
-                self._lost.append(lost)
+                self._lost.append((call.step, lost))
             self._unsent.extend(unsent)
             # A write that runs again makes its nested calls again. Then they get the outcomes that
             # they had, and do not run twice.
@@ -659,8 +714,19 @@ class Pass:
                     self._unsent.append(give_back)
 
 
-def _text(arguments: dict[str, Any]) -> str:
-    return json.dumps(arguments, sort_keys=True)
+def hash_of(arguments: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(arguments, sort_keys=True).encode()).hexdigest()
+
+
+def _canonical(value: Any) -> Any:
+    """Write 1.0 as 1, as the server does before it hashes the arguments."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _canonical(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonical(item) for item in value]
+    return value
 
 
 def _not_received(path: str, client_call_id: str) -> tuple[str, dict[str, Any]]:
@@ -691,6 +757,13 @@ class Recorded:
     value: Any
 
 
+@dataclass(frozen=True)
+class Failed:
+    """The tool does not run: this is why the recorded call has no result."""
+
+    reason: str
+
+
 class Call:
     """One call of a tool. As a context manager, it accounts for a call that breaks off."""
 
@@ -698,6 +771,8 @@ class Call:
         self,
         owner: Pass,
         outer: Call | None,
+        kind: Kind,
+        server: str | None,
         tool: str,
         step: str,
         effect: Effect,
@@ -712,10 +787,12 @@ class Call:
         self.inner: list[End] = []
         # Whether the tool runs again. None until the call ended.
         self.runs_again: bool | None = None
+        self._kind = kind
+        self._server = server
         self._tool = tool
         self.effect: Effect = effect
         self._arguments = arguments
-        self.arguments_text = _text(arguments)
+        self.arguments_hash = hash_of(arguments)
         self._path = ""
         self._begin: dict[str, Any] | None = None
         self._answered = False
@@ -725,10 +802,14 @@ class Call:
         self._executes = False
         # True from the moment when the function can have run.
         self.started = False
+        # Whether the call ended without a result and without an exception.
+        self._refused = False
+        # True when the program has the outcome, or gave the call up.
+        self.over = False
         # What to send when the call ended, and what the caller gets then.
         self._end: End | None = None
         self._value: Any = None
-        self._error: ContinuaError | None = None
+        self._error: Exception | None = None
 
     def count(self, occurrence: int) -> None:
         """Set the number of the call."""
@@ -750,6 +831,16 @@ class Call:
         traceback: TracebackType | None,
     ) -> None:
         _current_call.set(self._before)
+        self.close(error)
+
+    def close(self, error: BaseException | None = None, later: bool = False) -> None:
+        """Account for the end of the call. ``error`` is what broke it off, if anything.
+
+        With ``later``, the next request to the server brings the outcome, which nobody sent yet.
+        """
+        if self.over:
+            return
+        self.over = True
         if self._executes and self._end is None:
             # An interrupt or a cancellation broke the call off.
             if self.started:
@@ -761,9 +852,15 @@ class Call:
         # back. Then the next equal call gets it, and does not run.
         delivered = error is None or error is self._error
         unsent = [] if delivered else self._undelivered()
+        if later and self._end is not None:
+            unsent = [self._end]
         abandoned = self._end is not None and self._end[1].endswith(":abandon")
         unknown = self._end is not None and "outcome_unknown" in self._end[2]
-        broken_read = self.effect == "read" and self._executes and (abandoned or bool(self._error))
+        broken_read = (
+            self.effect == "read"
+            and self._executes
+            and (abandoned or self._refused or bool(self._error))
+        )
         has_outcome = self._answered and not (abandoned or unknown or broken_read)
         if delivered and has_outcome and not isinstance(self._error, CallDeniedError):
             give_back = (self._key, *_not_received(self._path, self.client_call_id))
@@ -789,7 +886,7 @@ class Call:
             return [(self._key, *_not_received(self._path, self.client_call_id))]
         return []
 
-    def begin(self) -> Flow[Execute | Recorded]:
+    def begin(self) -> Flow[Execute | Recorded | Failed]:
         """Journal the call, and return what to do with it. A gate blocks until its decision."""
         journal, run_id = self.owner.journal, self.owner.run_id
         body = {
@@ -797,12 +894,15 @@ class Call:
             "executor_id": self.owner.executor_id,
             "pass_id": self.owner.pass_id,
             "occurrence": self.occurrence,
-            "kind": "tool",
+            "kind": self._kind,
             "tool": self._tool,
-            "step_name": self.step,
             "args": self._arguments,
             "effect_hint": self.effect,
         }
+        if self._server is not None:
+            body["server"] = self._server
+        if self._kind == "tool" or self.outer is not None:
+            body["step_name"] = self.step
         try:
             # An unknown outcome holds up the calls after it, so it goes first.
             yield from self.owner.send_ends()
@@ -859,6 +959,8 @@ class Call:
             return Execute(None if effective == self._arguments else effective)
         if answer["action"] == "replay":
             return Recorded(self._recorded(answer))
+        if answer.get("recorded") and self._kind == "mcp":
+            return Failed(answer["reason"])
         gate = answer.get("gate")
         if gate is not None and gate["status"] == "rejected":
             self._error = GateRejectedError(
@@ -947,7 +1049,7 @@ class Call:
                 self._key,
             )
         value: Any = answer.get("result")
-        if answer.get("is_error"):
+        if answer.get("is_error") and self._kind == "tool":  # an MCP result has its error in it
             self._error = ToolError(
                 self._key, value["type"], value["message"], replayed=True, hint=self._go_on(answer)
             )
@@ -966,15 +1068,36 @@ class Call:
         """Say that the call did not run, because the tool cannot take the edited arguments."""
         self._abandon()
 
+    def failed(self, error: Exception) -> Exception:
+        """Return the error that the program gets for ``Failed``."""
+        self._error = error
+        return error
+
+    def refused(self, text: str, error: Exception | None = None) -> None:
+        """Record that the call ended without a result. The program gets the error as it is."""
+        self._error = error
+        self._refused = True
+        self._completed(error=text)
+
+    def lost_answer(self, text: str, error: Exception) -> None:
+        """Record that nobody knows whether the call ran. The program gets the error as it is."""
+        self._error = error
+        self._unknown(text)
+
+    def not_sent(self, error: Exception) -> None:
+        """Record that the call did not run. The program gets the error as it is."""
+        self._error = error
+        self._abandon()
+
     def raised(self, error: Exception) -> None:
         """Record that the tool raised. For a write, a resume raises it again."""
-        text = str(error).encode("utf-8", "replace").decode()
+        text = text_of(error)
         name = type(error).__name__
         self._error = ToolError(self._key, name, text)
         self._error.__cause__ = error
         self._completed(result={"type": name, "message": text}, is_error=True)
 
-    def returned(self, value: Any) -> None:
+    def returned(self, value: Any, is_error: bool = False) -> None:
         """Record what the tool returned."""
         try:
             check_json(value, "the result")
@@ -985,7 +1108,7 @@ class Call:
             self._unknown(text)
             self._error = ResultNotRecordedError(self._key, text)
             return
-        self._completed(result=self._value)
+        self._completed(result=self._value, is_error=is_error)
 
     def settle(self) -> Flow[Any]:
         """Send the end of the call. Return the result of the tool, or raise its error."""
@@ -1028,6 +1151,10 @@ class Call:
             self._completed(undelivered=True, error=text, outcome_unknown=True)
 
 
+def text_of(error: Exception) -> str:
+    return str(error).encode("utf-8", "replace").decode()
+
+
 def check_json(value: Any, where: str) -> None:
     """Raise TypeError when the value has no stable JSON form. ``where`` names it."""
     if value is None or isinstance(value, bool | int):
@@ -1056,14 +1183,17 @@ def check_json(value: Any, where: str) -> None:
         )
 
 
-def current_pass(tool: str) -> Pass | None:
-    """Return the pass of the block around the call, or None outside of each block."""
+def current_pass(tool: str, without: str | None = None) -> Pass | None:
+    """Return the pass of the block around the call, or None outside of each block.
+
+    ``without`` says how to call the tool without the journal.
+    """
     current = _current_pass.get()
     if current is not None:
         return current
     with _lock:
         active = bool(_active)
-    without = f"To call the function without the journal, use {tool}.__wrapped__(...)."
+    without = without or f"To call the function without the journal, use {tool}.__wrapped__(...)."
     if active:
         raise ContinuaError(
             f"{tool!r} did not run: a run is active in this process, but not in this thread "

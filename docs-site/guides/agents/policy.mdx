@@ -148,7 +148,10 @@ servers:
 
 When a write completes, Continua fills its `undo` and stores it with the step as `undo_spec`. A
 later policy does not change it. The steps of the run show its tool or its text, and
-`GET /v1/runs/{id}` also has the arguments. Nothing runs it yet.
+`GET /v1/runs/{id}` also has the arguments. `POST /v1/runs/{id}/undo` with
+`{"from_seq": 3, "dry_run": true}` lists what an undo of step 3 and of each later step would do, the
+step that completed last first. Without `dry_run` it queues the calls, but nothing runs them yet. An agent that starts the run again still gets the
+recorded result of a step that you undid.
 
 - **`tool`** and **`args`** are the call that undoes the write. `server` is needed only for a tool
   of another server. `idempotent: true` says that this call is safe to send again. The default is
@@ -170,10 +173,16 @@ without the `$` and without spaces: `{{result.items[0].id}}`, `{{args["dry.run"]
 - The result of an MCP tool is its `structuredContent`. Without that, it is the first text of the
   result, which must be JSON. The result of an SDK tool or step is the value that it returned.
 
-Continua never guesses a value. The undo of the step is `manual`, with the reason, when a value is
-missing, null, empty or not valid Unicode, when the arguments or the result have a key twice in one
-object, when the tool reported an error, or when Continua cannot tell which rule is for the call. The call itself does not fail. A read, a call that failed or was not sent, and a
-result that came from a recording have no undo. A call in doubt gets its undo when its result arrives.
+Continua never guesses a value. The undo of the step is `manual`, with the reason:
+
+- when a value is missing, null, empty or not valid Unicode;
+- when the arguments or the result that a template reads, or any MCP result, have a key twice in one
+  object;
+- when the tool reported an error, or the `isError` of an MCP result is not true, false or null;
+- when Continua cannot tell which rule is for the call.
+
+The call itself does not fail. A read, a call that failed or was not sent, and a result that came from
+a recording have no undo. A call in doubt gets its undo when its result arrives.
 
 The filled arguments are stored like the arguments and the result of the step: in full, on your
 computer, for as long as the step.

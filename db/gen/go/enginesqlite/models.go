@@ -99,41 +99,45 @@ type EngineRun struct {
 }
 
 type EngineStep struct {
-	RunID             uuid.UUID
-	Seq               int64
-	StepKey           string
-	PassID            *string
-	Occurrence        *int64
-	Kind              string
-	Server            *string
-	Tool              *string
-	StepName          *string
-	ArgsHash          *string
-	Effect            string
-	Status            string
-	InputRef          *string
-	EffectiveInputRef *string
-	OutputRef         *string
-	IsError           int64
-	Error             *string
-	Attempt           int64
-	ClientCallID      *string
-	JsonrpcID         *string
-	ExecutorID        *string
-	SourceRunID       *uuid.UUID
-	SourceSeq         *int64
-	Resumed           int64
-	Diverged          int64
-	GateID            *uuid.UUID
-	CompensatesSeq    *int64
-	CompletionOrder   *int64
-	UndoState         string
-	UndoSpec          *string
-	PolicyVersion     *int64
-	PolicyRule        *string
-	SpanID            string
-	StartedAt         *int64
-	EndedAt           *int64
+	RunID               uuid.UUID
+	Seq                 int64
+	StepKey             string
+	PassID              *string
+	Occurrence          *int64
+	Kind                string
+	Server              *string
+	Tool                *string
+	StepName            *string
+	ArgsHash            *string
+	Effect              string
+	Status              string
+	InputRef            *string
+	EffectiveInputRef   *string
+	OutputRef           *string
+	IsError             int64
+	Error               *string
+	Attempt             int64
+	ClientCallID        *string
+	JsonrpcID           *string
+	ExecutorID          *string
+	SourceRunID         *uuid.UUID
+	SourceSeq           *int64
+	Resumed             int64
+	Diverged            int64
+	GateID              *uuid.UUID
+	CompensatesSeq      *int64
+	CompletionOrder     *int64
+	UndoState           string
+	UndoSpec            *string
+	PolicyVersion       *int64
+	PolicyRule          *string
+	SpanID              string
+	StartedAt           *int64
+	EndedAt             *int64
+	RanExecutorID       *string
+	RanAt               *int64
+	RanBeforeExecutorID *string
+	RanBeforeAt         *int64
 }
 
 type EngineTakenCall struct {
@@ -141,4 +145,14 @@ type EngineTakenCall struct {
 	ClientCallID string
 	PassID       string
 	Seq          int64
+}
+
+type EngineUndoItem struct {
+	RunID       uuid.UUID
+	Seq         int64
+	Plan        int64
+	Outcome     *string
+	Note        *string
+	RequestedAt int64
+	EndedAt     *int64
 }

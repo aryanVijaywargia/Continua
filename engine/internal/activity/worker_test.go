@@ -165,7 +165,8 @@ func TestWorkerLongRunningLocalActivityHeartbeatsLease(t *testing.T) {
 		t.Fatalf("NewRegistry() error = %v", err)
 	}
 
-	leaseTTL := 300 * time.Millisecond
+	// A heartbeat has a quarter of the lease for its query, and one that is late loses the lease for good.
+	leaseTTL := 2 * time.Second
 	worker := NewWorker(store, registry, leaseTTL, nil)
 	workerDone := make(chan error, 1)
 	go func() {
@@ -189,7 +190,7 @@ func TestWorkerLongRunningLocalActivityHeartbeatsLease(t *testing.T) {
 	originalLeaseExpiresAt := originalClaim.LeaseExpiresAt.Time
 
 	var renewedTask enginedb.EngineActivityTask
-	waitUntil(t, 5*time.Second, func() bool {
+	waitUntil(t, 15*time.Second, func() bool {
 		current, err := store.GetActivityTask(ctx, task.ID)
 		if err != nil {
 			t.Fatalf("GetActivityTask(mid-run) error = %v", err)
