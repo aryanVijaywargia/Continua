@@ -284,7 +284,8 @@ servers:
 ```
 
 - A write without an `undo` rule stays as it is, and the SDK logs its name. See
-  [Undo](/guides/agents/policy#undo) for the rules. A write keeps the rule that it finished with.
+  [Undo](/guides/agents/policy#undo) for the rules. The run uses the
+  policy that was active when it began, so a rule that you add later is for new runs.
 - **What counts as a failure:** each exception that leaves the block, also a rejected decision. Ctrl+C,
   a cancellation, `sys.exit`, a server that does not answer and another pass that has the run do not
   count: the run stays open, and the same key goes on with it.
@@ -293,20 +294,24 @@ servers:
   It goes on with the undo, and raises `RunEndedError` in place of running the block. With
   `idempotent: true`, an undo that may have run runs again, up to three times. Any other one waits
   for your decision.
-- **An undo that needs you:** one that fails, a rule with `manual`, or a write that may have run stops
+- **An undo that needs you:** one that fails, a rule with `manual`, a write that itself raised an
+  error and has an `undo` rule, or a write that may have run stops
   the undo. The SDK logs what to do, and the run stays open. After that, start the program again
   to undo the rest. Until then it raises `UndoWaitsError`. For a write that may have run, a
   decision at its gate does not help here, because the program does not call it again: say with
   `POST /v1/runs/{id}/undo/{seq}:done` that nothing of it is left.
 - The tool that undoes a write must be a function, not a method, and an async one needs
-  `async with`. It gets its arguments by name. The tools that it calls run as plain functions. When
+  `async with`. It gets its arguments by name. The tools that it calls run as plain functions, in
+  a thread too when you start it with `asyncio.to_thread(...)`. When
   the program makes several tools with one name, for example one for each account, the undo stops,
   because it cannot know which one is right: give each its own `name`.
 - The SDK cannot undo a call of an MCP client from [`continua.mcp.wrap`](#mcp-tools). The undo stops
   there, and you undo that call by hand.
 
 You can also start an undo yourself, with `POST /v1/runs/{id}/undo`. The next start of the program
-with the same key and `on_failure="undo"` then runs it, also when the run has ended.
+with the same key and `on_failure="undo"` then runs it, also when the run has ended. An open run ends
+as failed after that, and the log names the writes that your undo left. A run that you cancel is
+not undone by itself.
 
 ## Without a server
 

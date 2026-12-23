@@ -281,7 +281,8 @@ class Pass:
         # For each step name: the function and the object of its calls, and their number.
         self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
         self._counts: dict[str, int] = {}
-        self._running: set[str] = set()
+        # The calls of tools that have not ended, by step name.
+        self._running: dict[str, Call] = {}
         # The calls of models that have not ended.
         self._models: set[Call] = set()
         # The steps that the calls of this pass got.
@@ -326,7 +327,7 @@ class Pass:
             "run_id": self.run_id,
             "client_info": {"name": self.name, "key": self.key},
         }
-        if (yield from self._take_run(executor)):
+        if (yield from self._take_run(executor)) or self._undoes:
             # The pass before can have ended or undone the run in the meantime.
             run = yield from self.journal.request("GET", f"/v1/runs/{self.run_id}")
             yield from self._admit(run)
@@ -475,6 +476,11 @@ class Pass:
         for call in models:
             call.close(ContinuaError("The block of the run ended"))
 
+    def unfinished(self) -> set[str]:
+        """Return the step names of the calls that run now, without those that wait at a gate."""
+        with self._lock:
+            return {step for step, call in self._running.items() if not call.waits}
+
     def close(self, failed: bool, undo: Undo | None = None) -> Flow[None]:
         """End the pass. End the run too when the block did not raise, or when it is undone."""
         assert self._attachment is not None
@@ -528,12 +534,17 @@ class Pass:
             return
         if self._status not in _ENDED:
             self._status = "failed"
+            why = "An undo of the run began" if self.undo_began else "The program failed"
             if not self._launched:
-                yield from self.journal.request(
-                    "POST",
-                    f"/v1/runs/{self.run_id}/finish",
-                    {"status": "failed", "error": f"The program failed. {undo.summary}."},
-                )
+                try:
+                    yield from self.journal.request(
+                        "POST",
+                        f"/v1/runs/{self.run_id}/finish",
+                        {"status": "failed", "error": f"{why}: {undo.summary}."},
+                    )
+                except JournalError as error:
+                    if error.code != "run_ended":  # the user cancelled it
+                        raise
         logger.warning("Continua: the undo of the run %s is over: %s.", self.run_id, undo.summary)
 
     def take_again(self) -> Flow[None]:
@@ -698,8 +709,8 @@ class Pass:
                     "could not tell which is which. This call did not run. Give each its own "
                     'name from an argument: @continua.tool(step="...{argument}")'
                 )
-            self._running.add(step)
             call = Call(self, outer, "tool", None, tool, step, effect, arguments)
+            self._running[step] = call
             self._number(call)
             return call
 
@@ -719,8 +730,8 @@ class Pass:
                     f"An equal call of {server}/{tool} runs already, so this one can be a repeat "
                     "of it. This call did not run. Make it again when the first one has its result."
                 )
-            self._running.add(step)
             call = Call(self, outer, "mcp", server, tool, step, "write", arguments)
+            self._running[step] = call
             self._number(call)
             return call
 
@@ -803,7 +814,7 @@ class Pass:
         none. A resume does not make it, so the next call gets its number.
         """
         with self._lock:
-            self._running.discard(call.step)
+            self._running.pop(call.step, None)
             self._models.discard(call)
             if end != "counts" and call.is_new:
                 self._seqs.discard(call.seq)  # a later call that gets the step counts
@@ -913,6 +924,8 @@ class Call:
         self.seq = 0
         # Whether no call of this pass got the step before.
         self.is_new = False
+        # Whether the call waits for a decision of the user.
+        self.waits = False
         self._executes = False
         # True from the moment when the function can have run.
         self.started = False
@@ -1052,7 +1065,9 @@ class Call:
                         "and an approval runs it with those.",
                         self._key,
                     )
+                self.waits = True
                 answer = yield from self._decision(gate)
+                self.waits = False
         except NetworkError as error:
             raise NetworkError(
                 f"{error.message}. {self._key} did not run", error.retry_count, error

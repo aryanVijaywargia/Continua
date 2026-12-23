@@ -5,6 +5,7 @@ They are skipped when CONTINUA_BIN is not set. To run them: make e2e-sqlite
 
 from __future__ import annotations
 
+import asyncio
 import json
 import signal
 import subprocess
@@ -439,3 +440,65 @@ def test_the_program_runs_an_undo_that_the_user_started(
     assert done == ["write", "erase"]
     with pytest.raises(continua.RunEndedError, match="Use a new key"):
         attempt()
+
+
+async def test_a_write_that_still_runs_is_a_part_of_the_undo(
+    server: str,  # noqa: F811
+    key: str,  # noqa: F811
+    policy: Any,
+) -> None:
+    policy({"match": "slow", "undo": {"tool": "unslow", "args": {"n": "{{args.n}}"}}})
+    done: list[int] = []
+
+    @continua.tool(step="slow-{n}")
+    async def slow(n: int) -> None:
+        await asyncio.sleep(n / 5)
+        done.append(n)
+
+    @continua.tool
+    async def unslow(n: int) -> int:
+        done.append(-n)
+        return int(10**5000)  # json has no text for it, and nothing reads it
+
+    async def fail() -> None:
+        await asyncio.sleep(0.5)
+        raise ValueError("stop")
+
+    with pytest.raises(ValueError, match="stop"):
+        async with continua.run("slow", key=key, on_failure="undo") as run:
+            await asyncio.gather(slow(1), slow(4), fail())
+    assert done == [1, 4, -4, -1]
+    assert get(server, f"/v1/runs/{run.run_id}")["status"] == "failed"
+
+
+def test_an_undo_of_one_step_names_the_writes_that_stay(
+    server: str,  # noqa: F811
+    key: str,  # noqa: F811
+    policy: Any,
+) -> None:
+    policy({"match": "put", "undo": {"tool": "unput", "args": {"n": "{{args.n}}"}}})
+    done: list[int] = []
+
+    @continua.tool(step="put-{n}")
+    def put(n: int) -> None:
+        done.append(n)
+
+    @continua.tool
+    def unput(n: int) -> None:
+        done.append(-n)
+
+    def attempt() -> None:
+        with continua.run("partly", key=key, on_failure="undo") as run:
+            put(1)
+            put(2)
+            runs.append(run.run_id)
+            raise KeyboardInterrupt
+
+    runs: list[str] = []
+    with pytest.raises(KeyboardInterrupt):
+        attempt()
+    post(server, f"/v1/runs/{runs[0]}/undo", {"seqs": [2]})
+    with pytest.raises(continua.RunEndedError, match="undone: put-2; still there, .*: put-1"):
+        attempt()
+    assert done == [1, 2, -2]
+    assert "began" in get(server, f"/v1/runs/{runs[0]}")["error"]

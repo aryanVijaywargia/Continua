@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import gc
 import inspect
+import threading
 import time
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Literal
 from weakref import WeakSet
 
-from ._journal import Flow, Journal, check_json, logger, text_of
+from ._journal import Flow, Journal, check_json, encode, logger, text_of
 from .exceptions import (
     AuthenticationError,
     ContinuaError,
@@ -33,6 +34,8 @@ OnFailure = Literal["undo"]
 
 # How long the server holds one request for a compensation.
 _POLL_WAIT = 1.0
+# How long to wait for the calls that run when the block raises.
+_RUNNING_WAIT = 10.0
 # How long to ask for a compensation that this program can run and does not get.
 _GIVE_UP = 10.0
 
@@ -41,11 +44,13 @@ undoing: ContextVar[bool] = ContextVar("continua_undoing", default=False)
 
 # The tools of the program by name. A compensation has only the name.
 _tools: dict[str, WeakSet[Callable[..., Any]]] = {}
+_lock = threading.Lock()
 
 
 def register(name: str, tool: Callable[..., Any]) -> None:
     """Keep a function that @continua.tool made."""
-    _tools.setdefault(name, WeakSet()).add(tool)
+    with _lock:
+        _tools.setdefault(name, WeakSet()).add(tool)
 
 
 def is_failure(error: BaseException | None, run_id: str) -> bool:
@@ -57,7 +62,7 @@ def is_failure(error: BaseException | None, run_id: str) -> bool:
     if not isinstance(error, Exception):
         return False
     group = getattr(error, "exceptions", None)
-    if isinstance(group, tuple | list) and group:
+    if group and isinstance(group, tuple) and all(isinstance(e, BaseException) for e in group):
         return any(is_failure(one, run_id) for one in group)
     if isinstance(error, RunBusyError | RunEndedError):
         return error.run_id != run_id
@@ -95,7 +100,8 @@ class Work:
     def returned(self, value: Any) -> None:
         try:
             check_json(value, "the result")
-        except (TypeError, RecursionError):
+            encode(value)
+        except (TypeError, ValueError, RecursionError):
             value = None  # the undo ran, and nothing reads its result
         self.end = {"result": value, "is_error": False}
 
@@ -133,7 +139,9 @@ def _function(tool: str) -> Callable[..., Any]:
 
 def _functions(tool: str) -> list[Callable[..., Any]]:
     found: list[Callable[..., Any]] = []
-    for made in list(_tools.get(tool, ())):
+    with _lock:
+        tools = list(_tools.get(tool, ()))
+    for made in tools:
         function: Callable[..., Any] = made.__wrapped__  # type: ignore[attr-defined]
         if not any(function == other for other in found):
             found.append(function)
@@ -148,6 +156,8 @@ class Undo:
         self._plan: dict[str, Any] = {"items": []}
         # Why this program cannot run the compensation that the plan is at.
         self._refusal = ""
+        # The writes that an undo of the console leaves as they are.
+        self._left: list[str] = []
         # Whether an error ended it. The next pass goes on with it.
         self.broke_off = False
 
@@ -218,6 +228,8 @@ class Undo:
         item = _first_open(self._plan)
         if item is None:
             return ""
+        if item["state"] == "in_doubt" and item.get("step_name") in self._owner.unfinished():
+            return f"step {item['seq']} ({_name(item)}) still runs. Wait for its end."
         run = f"{self._owner.journal.endpoint}/v1/runs/{self._owner.run_id}"
         why = item.get("instruction") or item.get("reason") or ""
         # A decision at the gate of the write itself is for its next call, which does not come.
@@ -255,11 +267,17 @@ class Undo:
             names = [_name(item) for item in self._plan["items"] if item["state"] == state]
             if names:
                 parts.append(f"{text}: {', '.join(names)}")
+        if self._left:
+            parts.append(f"still there, because this undo was not for it: {', '.join(self._left)}")
         return "; ".join(parts) or "it had no write to undo"
 
     def _start(self) -> Flow[None]:
         owner = self._owner
         owner.end_calls()
+        # A call that ends in time is a part of the plan. Else the plan stops at it.
+        give_up = time.monotonic() + _RUNNING_WAIT
+        while owner.unfinished() and time.monotonic() < give_up:
+            yield 0.02
         # A pass that lost the run does not undo what a later one does.
         yield from owner.take_again()
         # The plan has only what the server knows, so what this pass knows goes first.
@@ -294,16 +312,33 @@ class Undo:
                 self._plan = plan
             item = _first_open(self._plan)
             if item is None:
+                if owner.undo_began:
+                    yield from self._find_left()
                 return None
             if item["state"] == "running":  # another program runs it
                 give_up = time.monotonic() + _GIVE_UP
-            elif (
-                item["state"] != "queued"
-                or not item.get("executor_live")
-                or time.monotonic() > give_up
+            # A write that a decision let through just now ends soon, without running.
+            soon = item["state"] == "in_doubt" and item.get("step_name") in owner.unfinished()
+            if time.monotonic() > give_up or not (
+                soon
+                or item["state"] == "running"
+                or item["state"] == "queued"
+                and item.get("executor_live")
             ):
                 return None
             wait = _POLL_WAIT
+
+    def _find_left(self) -> Flow[None]:
+        path = f"/v1/runs/{self._owner.run_id}?include_values=false"
+        run = yield from self._owner.journal.request("GET", path)
+        planned = {item["seq"] for item in self._plan["items"]}
+        self._left = [
+            _name(step)
+            for step in run["steps"]
+            if (step["effect"], step["status"]) == ("write", "completed")
+            and step["kind"] != "undo"
+            and step["seq"] not in planned
+        ]
 
     def _not_run(self, work: dict[str, Any], reason: str) -> Flow[None]:
         path = f"/v1/runs/{work['run_id']}/calls/{work['seq']}:abandon"

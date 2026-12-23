@@ -865,6 +865,7 @@ class GroupError(Exception):
     ("error", "failure"),
     [
         (ValueError(), True),
+        (GroupError("no exceptions"), True),  # type: ignore[arg-type]
         (KeyboardInterrupt(), False),
         (asyncio.CancelledError(), False),
         (continua.NetworkError(), False),
@@ -934,3 +935,27 @@ async def test_a_call_that_waits_does_not_run_after_its_block_raised(journal: Fa
         await waiting
     assert not ran
     assert journal.steps[0]["status"] == "abandoned"
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_a_pass_sees_an_undo_that_began_before_it_took_the_run(
+    journal: FakeJournal, planned: bool
+) -> None:
+    item = {"seq": 1, "step_name": "act", "state": "done", "blocks_plan": False}
+
+    def before(path: str) -> httpx.Response | None:
+        taken = any(path == "/v1/executors" for path, _ in journal.requests)
+        if path.endswith("/undo") and taken and planned:
+            return httpx.Response(200, json={"run_id": RUN_ID, "items": [item]})
+        return None
+
+    journal.before = before
+    run = continua.run("agent", key="k", on_failure="undo")
+    if planned:
+        with pytest.raises(continua.RunEndedError, match="undone: act"), run:
+            raise AssertionError("the block ran")
+        assert journal.status == "failed"
+    else:
+        with run:
+            pass
+        assert journal.status == "completed"
