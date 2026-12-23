@@ -268,6 +268,8 @@ type group struct {
 	textSince time.Time
 	// leftOut has the failures for which something worked instead, but it was refused elsewhere.
 	leftOut map[string]bool
+	// hooks has what a hook said that blocked a command.
+	hooks map[*run]hookBlock
 }
 
 type answer struct {
@@ -433,13 +435,10 @@ func (db *DB) find(ctx context.Context, settings Settings) (foundAll, error) {
 		failures := g.failures()
 		findings = append(findings, failures...)
 		findings = append(findings, g.repeated()...)
-		found := g.habits(failures)
-		for i := range found {
-			if err := db.setHook(ctx, &found[i]); err != nil {
-				return foundAll{}, err
-			}
+		if err := db.readHooks(ctx, g); err != nil {
+			return foundAll{}, err
 		}
-		habits = append(habits, found...)
+		habits = append(habits, g.habits(failures)...)
 		// The findings keep their cases, and without this each case keeps all commands after it.
 		for _, lane := range g.lanes {
 			for _, r := range lane {
