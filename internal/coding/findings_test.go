@@ -21,7 +21,7 @@ func sh(text, output string, mark agentlog.Mark) *agentlog.Command {
 	line := shell.Parse(text)
 	command := &agentlog.Command{Text: text, ReadsOnly: line.ReadsOnly(), CheckVersion: shell.CheckVersion}
 	result := shell.Result{Output: output, Marked: mark == agentlog.Failed}
-	command.ErrorClass = string(line.ErrorClass(result))
+	command.ErrorClass, command.MainFailed = string(line.ErrorClass(result)), line.MainFailed(result)
 	if check := line.Check(result); check != nil {
 		command.CheckTool, command.CheckVerdict, command.Evidence, command.FeedsPipe = check.Tool, string(check.Verdict), check.Evidence, check.FeedsPipe
 		command.CheckByMain, command.RanNothing = check.ByMain, check.RanNothing

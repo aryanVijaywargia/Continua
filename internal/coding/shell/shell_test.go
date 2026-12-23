@@ -34,6 +34,44 @@ func TestMain_FindsTheProgramThatDoesTheWork(t *testing.T) {
 		"(cd web; vite build) 2>&1 | tail -3":                       {"vite", "build"},
 		"cat <<'EOF' > run.sh\ngo test ./...\nEOF\nchmod +x run.sh": {"cat", ""},
 		"\\ls": {"ls", ""},
+		// The folder of a program can have a version.
+		"env GOFLAGS=-v /go/toolchain@v0.0.1-go1.26.0/bin/go test ./...": {"go", "test"},
+		"npx vitest@latest run":          {"vitest", ""},
+		"npx --yes @scope/tool@1.2 init": {"tool", ""},
+		// A variable that the line sets.
+		"H=/opt/tools/bin/herder; $H list":                     {"herder", ""},
+		"export H=/opt/bin/go && cd api && \"$H\" test ./...":  {"go", "test"},
+		"D=/opt/tools; H=$D/bin/go\ntimeout 60 ${H} vet ./...": {"go", "vet"},
+		`T="npx --yes tsc"; $T --noEmit`:                       {"tsc", ""},
+		`T="/opt/My Tools/lint"; "$T" --all`:                   {"lint", ""},
+		"GO=$(which go) && $GO build ./...":                    {"go", "build"},
+		"L=$(git rev-parse --show-toplevel)/bin/lint; $L all":  {"lint", ""},
+		"A=/opt/bin/go; B=$A; (cd api; $B test)":               {"go", "test"},
+		"$(git rev-parse --show-toplevel)/bin/lint all":        {"lint", ""},
+		"H=/a/go; $H test; H=/a/go; $H vet":                    {"go", "test"},
+		"$H list":                                              {"$H", ""},
+		"$(dirname /a/b) list":                                 {"$(dirname /a/b)", ""},
+		"H=/a/x; [ -x /b/y ] && H=/b/y; $H list":               {"$H", ""},
+		"H=$(cat tool || echo go); $H list":                    {"$H", ""},
+		"H=${1:-/a/x}; $H list":                                {"$H", ""},
+		"H=/a/x; H+=y; $H list":                                {"$H", ""},
+		`T="FOO=word go build"; $T`:                            {"$T", ""},
+		`S="all my words"; "$S"`:                               {"$S", ""},
+		`H=/a/x; ""$H list`:                                    {"$H", ""},
+		"f() { H=rm; }; H=/a/ls; $H x":                         {"$H", ""},
+		"H=/a/ls; (( H = 1 )); $H x":                           {"$H", ""},
+		"H=/a/ls; printf -vH rm; $H x":                         {"$H", ""},
+		`H=/a/x; "\$H" list`:                                   {"$H", ""},
+		"H=/a/x; unset H; $H list":                             {"$H", ""},
+		"H=/a/x; H=; $H list":                                  {"$H", ""},
+		"H=/a/x; H=(npm run); $H list":                         {"$H", ""},
+		"H=/a/x; read -r H; $H list":                           {"read", ""},
+		"H=/a/ls; for H in rm mv; do $H x; done":               {"$H", ""},
+		"H=/a/x; source env.sh; $H list":                       {"$H", ""},
+		"H=/a/x; bash -c '$H list'":                            {"$H", ""},
+		"bash -c 'H=/a/x'; $H list":                            {"$H", ""},
+		"H=/a/" + strings.Repeat("x", 2000) + "; $H list":      {"$H", ""},
+		"H=/a/x go; $H list":                                   {"go", ""},
 	} {
 		main := Parse(line).Main()
 		if assert.NotNil(t, main, line) {
@@ -919,4 +957,79 @@ func TestEveryday(t *testing.T) {
 	} {
 		assert.Equal(t, harmless, Parse(line).IsHarmless(), line)
 	}
+}
+
+func TestMainFailed(t *testing.T) {
+	for line, output := range map[string]string{
+		"cat a": "",
+		"python3 - <<'EOF'\nraise ValueError\nEOF":   "ValueError",
+		"cd api && python3 load.py":                  "FileNotFoundError: [Errno 2] No such file or directory: 'x'",
+		"source env/bin/activate && python3 load.py": "ValueError",
+		"cd api":                                 "bash: line 1: cd: api: No such file or directory",
+		"git push && echo done":                  "rejected",
+		"set -o pipefail; git push | tail -5":    "rejected",
+		"set -o pipefail; git push | tee /tmp/a": "rejected",
+		"ls; python3 load.py":                    "ValueError",
+		"if [[ -d web ]]; then npm ci; fi":       "",
+		"X=$(ls); npm ci":                        "",
+		"npm ci >/dev/null 2>&1":                 "",
+		"export A=b && npm test":                 "",
+		"timeout 60 npm run dev":                 "zsh:1: command not found: vite",
+		"for f in a b; do deploy $f; done":       "",
+	} {
+		assert.True(t, Parse(line).MainFailed(Result{Output: output, Marked: true}), "%s: %s", line, output)
+		assert.False(t, Parse(line).MainFailed(Result{Output: output}), line)
+	}
+	for _, c := range [][2]string{
+		// Another command can be why.
+		{"mkdir out && cp a out", ""},
+		{"python3 a.py && python3 b.py", "python3: can't open file 'b.py'"},
+		{"python3 load.py; cat out.txt", ""},
+		{"git push; echo done", "rejected"},
+		{"python3 load.py | grep x", ""},
+		{"npm start & sleep 1", ""},
+		{"set -e\ncat a\nls b", ""},
+		{"[ -f x ] && python3 load.py", ""},
+		{"python3 load.py && exit 1", ""},
+		{"source ./env.sh && npm run deploy", "TOKEN_X must be set"},
+		{"trap 'exit 3' EXIT; npm ci", ""},
+		{"bash -ec 'grep foo y; npm test'", ""},
+		{"bash -euo pipefail -c 'grep foo y; npm test'", ""},
+		{"export $(grep -v '^#' .env | xargs) && npm test", "bash: line 1: export: `foo-bar=1': not a valid identifier"},
+		{`: "${KEY:?}" && npm test`, "bash: line 1: KEY: parameter null or not set"},
+		{"ls *.foo; npm test", "(eval):1: no matches found: *.foo"},
+		{"npm test && echo === done", "(eval):1: == not found"},
+		{"[ -d web ] || exit 1; npm ci", ""},
+		{"set -u; echo $NOPE; npm ci", "bash: line 1: NOPE: unbound variable"},
+		{"gh workflow run x && sleep 600", "Command timed out after 2m"},
+		{"npm ci && echo done > logs/out.txt", "bash: line 1: logs/out.txt: No such file or directory"},
+		{"cd missing 2>/dev/null && npm ci", ""},
+		// It is no command.
+		{"[[ -f x ]] && python3 load.py", ""},
+		{"npm ci && [[ -f dist/x ]]", ""},
+		{"set -e; npm ci; (( 0 ))", ""},
+		{"npm ci && V=$(false)", ""},
+		{"set -e\nSHA=$(ls missing)\nnpm ci", ""},
+		// It had to fail.
+		{"! python3 load.py", ""},
+		{"npm ci && ! grep -rn print a.py", "a.py:1: print"},
+		{"python3 load.py; [ $? -ne 0 ]", ""},
+		// The error names the other one.
+		{"cd api && python3 load.py", "bash: line 1: cd: api: No such file or directory"},
+		{"cd api && python3 load.py", "(eval):cd:1: not a directory: api"},
+		{"cd a b && npm ci", "bash: line 1: cd: too many arguments"},
+		{"cd $NOPE && npm ci", "bash: line 1: NOPE: unbound variable"},
+		{"source env/bin/activate && python3 load.py", "bash: env/bin/activate: No such file or directory"},
+		{"set -o pipefail; git log | tee logs/x.txt", "tee: logs/x.txt: No such file or directory"},
+		{"timeout 60 node x.js", "zsh:1: command not found: timeout"},
+		{"timeout 60 bash x.sh", "/bin/bash: line 1: timeout: command not found"},
+		{"uv run pytest", "bash: line 1: uv: command not found"},
+		// No program.
+		{"X=1", ""},
+		{"if (", "syntax error"},
+	} {
+		assert.False(t, Parse(c[0]).MainFailed(Result{Output: c[1], Marked: true}), "%s: %s", c[0], c[1])
+	}
+	code := exitPipe
+	assert.False(t, Parse("set -o pipefail; git log | head -1").MainFailed(Result{Marked: true, ExitCode: &code}))
 }

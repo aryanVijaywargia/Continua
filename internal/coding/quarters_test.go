@@ -3,6 +3,7 @@ package coding
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -69,7 +70,20 @@ func assertActivity(t *testing.T, db *DB) {
 			return err
 		}))
 		for _, table := range tables {
-			assert.Equal(t, kept[table], quarterRows(t, db, table), "%s, the same as after an update", table)
+			if table != "command_uses" { // Which command of a line failed is newer than that migration.
+				assert.Equal(t, kept[table], quarterRows(t, db, table), "%s, the same as after an update", table)
+			}
+		}
+		require.NoError(t, db.file.WithSQLTx(context.Background(), func(tx *sql.Tx) error {
+			update := &Update{ctx: context.Background(), q: db.writeQ.WithTx(tx)}
+			sessions, err := update.q.ListSessionIDs(update.ctx)
+			for _, session := range sessions {
+				err = errors.Join(err, update.setActivity(session))
+			}
+			return err
+		}))
+		for _, table := range tables {
+			assert.Equal(t, kept[table], quarterRows(t, db, table), "%s, the same again", table)
 		}
 	}
 }

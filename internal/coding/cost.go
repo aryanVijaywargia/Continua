@@ -17,9 +17,9 @@ const (
 	// countedAtOnce is how many sessions updateTotals writes in one transaction.
 	countedAtOnce = 50
 	// totalsVersion goes up when Update.totals finds something else in the same steps. 2 leaves long
-	// waits out of the length of a session, 3 finds what the agent said about tests, and 4 says what
-	// the tokens were for.
-	totalsVersion = 4
+	// waits out of the length of a session, 3 finds what the agent said about tests, 4 says what
+	// the tokens were for, and 5 counts a failed line only for the command that failed.
+	totalsVersion = 5
 )
 
 // updateTotals gives every stored answer its cost from the current price list and computes the

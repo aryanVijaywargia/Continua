@@ -199,8 +199,8 @@ SET name = excluded.name,
 -- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe, check_version, check_by_main, ran_nothing
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, check_version, check_by_main, ran_nothing, main_failed
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -210,7 +210,8 @@ SET evidence = excluded.evidence,
     feeds_pipe = excluded.feeds_pipe,
     check_version = excluded.check_version,
     check_by_main = excluded.check_by_main,
-    ran_nothing = excluded.ran_nothing;
+    ran_nothing = excluded.ran_nothing,
+    main_failed = excluded.main_failed;
 
 -- name: AddListed :exec
 INSERT INTO listed_extensions (source, kind, name, invoked_at) VALUES (?, ?, ?, ?)

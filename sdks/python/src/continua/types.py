@@ -3037,7 +3037,8 @@ class CodingMark(Enum):
     What the log says about a tool call. `ok` means only that the result has no error mark;
     `CodingCheck` says what the output shows. `denied`: the user or a permission rule
     refused the call. `hook_blocked`: a hook stopped it. `interrupted`: the user stopped
-    it. `no_result`: the log ends without a result, or does not say how the call ended.
+    it. `no_result`: the log ends without a result, or does not say how the call ended, or the
+    agent did not start it.
 
     """
 
@@ -3894,7 +3895,7 @@ class CodingFailingCommand(BaseModel):
     )
     failed: int = Field(
         ...,
-        description="How many runs failed. A test, build, lint or type check failed when its output or its mark\nshows it, also when a pipe hid the failure, and not when another command of the line failed.\nAnother command failed when the line has an error mark, and counts for its main command. A\nsearch that found nothing and a comparison that found a difference did not fail.\n",
+        description="How many runs failed. A test, build, lint or type check failed when its output or its mark\nshows it, also when a pipe hid the failure, and not when another command of the line failed.\nA line without such a check is a run of its main command. That one failed when the line has\nan error mark and no other command of the line can be the reason. A search that found\nnothing and a comparison that found a difference did not fail.\n",
     )
     last_failed_at: AwareDatetime
     proof: CodingProof = Field(..., description="The last failed run")

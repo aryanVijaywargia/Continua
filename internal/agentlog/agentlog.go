@@ -144,7 +144,7 @@ const (
 )
 
 // Mark is what the log says about a tool call, as in the contract. A call with NoResult and an
-// End has ended, and the log does not say how.
+// End has ended, and the log does not say how, or it never started.
 type Mark string
 
 // The marks of a tool call.
@@ -201,6 +201,8 @@ type Command struct {
 	ExitCode *int
 	// ErrorClass says why the command failed, or is "".
 	ErrorClass string
+	// MainFailed is true when only the main command of the line can be why it has an error mark.
+	MainFailed bool
 	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
 	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that
 	// shows a failure. With FeedsPipe the shell returns the result of the next command in the

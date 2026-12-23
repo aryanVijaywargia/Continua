@@ -651,6 +651,9 @@ func (r *reader) result(rec *record, part *block, at time.Time) {
 	s.End = at
 	if s.Mark != agentlog.HookBlocked { // A hook says so before the result.
 		s.Mark = markOf(rec, part.IsError, details.Interrupted, output)
+		if s.Command && s.Mark == agentlog.Failed && strings.HasPrefix(output, "<tool_use_error>") {
+			s.Mark = agentlog.NoResult // The error is about the call: the shell never got the command.
+		}
 	}
 	if details.AgentID != "" {
 		s.StartedSubagent = details.AgentID

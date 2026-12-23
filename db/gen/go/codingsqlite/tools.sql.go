@@ -18,10 +18,10 @@ SELECT ran.session, ran.started_at / 900000000, ran.name, ran.is_check, count(*)
 FROM (
     SELECT sources.session, steps.source, steps.seq, steps.started_at,
            CASE WHEN commands.check_tool IS NULL OR commands.check_tool IN ('make', 'package script')
-               THEN trim(commands.program || ' ' || coalesce(commands.subcommand, '')) ELSE commands.check_tool END AS name,
+               THEN trim(commands.program || ' ' || iif(instr(commands.subcommand, '$') > 0, '', coalesce(commands.subcommand, ''))) ELSE commands.check_tool END AS name,
            commands.check_tool IS NOT NULL AND commands.check_tool NOT IN ('make', 'package script') AS is_check,
            CASE WHEN commands.check_tool IS NOT NULL THEN commands.check_verdict IS 'failed'
-                WHEN steps.mark <> 'error' OR commands.error_class IS 'no_match' THEN 0
+                WHEN steps.mark <> 'error' OR commands.error_class IS 'no_match' OR commands.main_failed = 0 THEN 0
                 ELSE NOT (commands.exit_code IS 1
                     AND (commands.program IN ('grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'pgrep', 'diff', 'cmp', 'test', '[')
                          OR commands.program IS 'git' AND coalesce(commands.subcommand, '') IN ('grep', 'diff'))) END AS has_failed
@@ -32,13 +32,14 @@ FROM (
     WHERE sources.session = ? AND messages.counted_in IS NULL AND steps.mark IN ('ok', 'error')
       AND (commands.error_class IS NOT 'permission' OR commands.check_verdict IS 'failed')
 ) AS ran
-WHERE ran.name <> ''
+WHERE ran.name <> '' AND instr(ran.name, '$') = 0
 GROUP BY 1, 2, 3, 4
 `
 
-// A check failed when its output or its mark says so, and not when another command of the line did. For
-// another command nothing says which one of the line failed, so the main one counts. In a group with max(),
-// SQLite takes the other columns from the row that has it.
+// A line counts as a run of its check, or else of its main command. A check failed when its output or its
+// mark says so, and another command when nothing else in the line can be why it failed. A program that is still a variable of
+// the shell is not known, and does not count. In a group with max(), SQLite takes the other columns from the
+// row that has it.
 func (q *Queries) AddCommandUses(ctx context.Context, session int64) error {
 	_, err := q.exec(ctx, q.addCommandUsesStmt, addCommandUses, session)
 	return err
