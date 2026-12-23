@@ -808,7 +808,7 @@ func (q *Queries) InsertSource(ctx context.Context, arg InsertSourceParams) (Sou
 }
 
 const listFolders = `-- name: ListFolders :many
-SELECT id, name, path, project, remote FROM repositories WHERE path IS NOT NULL ORDER BY id
+SELECT id, name, path, project, remote, "temporary" FROM repositories WHERE path IS NOT NULL ORDER BY id
 `
 
 func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
@@ -826,6 +826,7 @@ func (q *Queries) ListFolders(ctx context.Context) ([]Repository, error) {
 			&i.Path,
 			&i.Project,
 			&i.Remote,
+			&i.Temporary,
 		); err != nil {
 			return nil, err
 		}

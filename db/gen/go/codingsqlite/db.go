@@ -453,6 +453,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSkillUsesStmt, err = db.PrepareContext(ctx, listSkillUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSkillUses: %w", err)
 	}
+	if q.listSkillsInSessionsStmt, err = db.PrepareContext(ctx, listSkillsInSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSkillsInSessions: %w", err)
+	}
 	if q.listSkippedLinesStmt, err = db.PrepareContext(ctx, listSkippedLines); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSkippedLines: %w", err)
 	}
@@ -1383,6 +1386,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSkillUsesStmt: %w", cerr)
 		}
 	}
+	if q.listSkillsInSessionsStmt != nil {
+		if cerr := q.listSkillsInSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSkillsInSessionsStmt: %w", cerr)
+		}
+	}
 	if q.listSkippedLinesStmt != nil {
 		if cerr := q.listSkippedLinesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSkippedLinesStmt: %w", cerr)
@@ -1915,6 +1923,7 @@ type Queries struct {
 	listSetupChangesStmt          *sql.Stmt
 	listSkillOpeningsStmt         *sql.Stmt
 	listSkillUsesStmt             *sql.Stmt
+	listSkillsInSessionsStmt      *sql.Stmt
 	listSkippedLinesStmt          *sql.Stmt
 	listSourcesStmt               *sql.Stmt
 	listStepsStmt                 *sql.Stmt
@@ -2134,6 +2143,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSetupChangesStmt:          q.listSetupChangesStmt,
 		listSkillOpeningsStmt:         q.listSkillOpeningsStmt,
 		listSkillUsesStmt:             q.listSkillUsesStmt,
+		listSkillsInSessionsStmt:      q.listSkillsInSessionsStmt,
 		listSkippedLinesStmt:          q.listSkippedLinesStmt,
 		listSourcesStmt:               q.listSourcesStmt,
 		listStepsStmt:                 q.listStepsStmt,

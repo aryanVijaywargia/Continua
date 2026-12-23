@@ -751,6 +751,45 @@ func (q *Queries) ListSkillOpenings(ctx context.Context) ([]ListSkillOpeningsRow
 	return items, nil
 }
 
+const listSkillsInSessions = `-- name: ListSkillsInSessions :many
+SELECT sources.session, CAST(steps.skill AS TEXT) AS name FROM steps
+JOIN sources ON sources.id = steps.source
+WHERE steps.skill IS NOT NULL
+UNION
+SELECT sources.session, listed_extensions.name FROM listed_extensions
+JOIN sources ON sources.id = listed_extensions.source
+WHERE listed_extensions.kind = 'skill' AND listed_extensions.invoked_at IS NOT NULL
+`
+
+type ListSkillsInSessionsRow struct {
+	Session int64
+	Name    string
+}
+
+// The skills whose text a session has, also when it has it from the session that it goes on from.
+func (q *Queries) ListSkillsInSessions(ctx context.Context) ([]ListSkillsInSessionsRow, error) {
+	rows, err := q.query(ctx, q.listSkillsInSessionsStmt, listSkillsInSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSkillsInSessionsRow{}
+	for rows.Next() {
+		var i ListSkillsInSessionsRow
+		if err := rows.Scan(&i.Session, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSteps = `-- name: ListSteps :many
 SELECT step_details.source, step_details.seq, step_details.request, step_details.source_id, step_details.kind, step_details.name, step_details.message, step_details.started_at, step_details.ended_at, step_details.mark, step_details.is_command, step_details.input_tokens, step_details.cache_write_tokens, step_details.cache_read_tokens, step_details.output_tokens, step_details.started_subagent, step_details.skill, step_details.problem, step_details.counted_in, step_details.check_tool, step_details.check_verdict, step_details.evidence, step_details.feeds_pipe, step_details.title,
        (SELECT steps.cost_nanos FROM steps WHERE steps.source = step_details.source AND steps.seq = step_details.seq) AS cost_nanos,

@@ -57,7 +57,12 @@ export function SkillsPage() {
 
   if (isPage && skills && !card && !everPending) {
     return (
-      <NotHere title={name} linkLabel="All skills" linkTo={PATHS.skills}>
+      <NotHere
+        title={name}
+        linkLabel="All skills"
+        linkTo={PATHS.skills}
+        more={<SkillFacts heading="h2" name={name} />}
+      >
         {NOT_HERE}
       </NotHere>
     );

@@ -3,6 +3,7 @@ package coding
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -42,24 +43,23 @@ func (db *DB) MissedOpenings(ctx context.Context, name, description string, filt
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := db.readSkillRows(ctx)
+	listed, err := db.q.ListListed(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("list the skills of the sessions: %w", err)
+	}
+	inUse, err := db.q.ListSkillsInSessions(ctx)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list the open skills of the sessions: %w", err)
 	}
 	had := map[int64]bool{}
-	for _, row := range rows.listed {
+	for _, row := range listed {
 		if row.Name == name && agentlog.ExtensionKind(row.Kind) == agentlog.Skill {
 			had[row.Session] = true
 		}
 	}
 	// The folder of a skill of a plugin has only the last part of its name.
 	folder := name[strings.LastIndexByte(name, ':')+1:]
-	for _, row := range rows.openings {
-		if skill := deref(row.Skill); skill == name || skill == folder {
-			delete(had, row.Session)
-		}
-	}
-	for _, row := range rows.invoked {
+	for _, row := range inUse {
 		if row.Name == name || row.Name == folder {
 			delete(had, row.Session)
 		}

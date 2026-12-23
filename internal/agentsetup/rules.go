@@ -391,6 +391,9 @@ func (r *reader) gone(agent agentlog.Agent, project string, points []point) {
 			continue
 		}
 		for _, code := range inCode.FindAllStringSubmatch(p.own, -1) {
+			if !canBeGone(code[1]) {
+				continue
+			}
 			if tree == nil {
 				tree = r.filesOf(project)
 			}
@@ -404,13 +407,19 @@ func (r *reader) gone(agent agentlog.Agent, project string, points []point) {
 	}
 }
 
+// canBeGone is true for a piece of code that goneIn can say something about.
+func canBeGone(text string) bool {
+	return makeCall.MatchString(text) || runCall.MatchString(text) || isPath(text)
+}
+
+func isPath(text string) bool { return pathInDoc.MatchString(text) && !strings.Contains(text, "..") }
+
 // goneIn returns what a piece of code names and what the project does not have any more, or "". A
 // path can also be one from the folder of a skill. asked counts the questions to Git.
 func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
 	call, run := makeCall.FindStringSubmatch(text), runCall.FindStringSubmatch(text)
-	isPath := pathInDoc.MatchString(text) && !strings.Contains(text, "..")
 	// Git does not list the files of the other repositories.
-	if call == nil && run == nil && !isPath || slices.Contains(tree.names, ".gitmodules") {
+	if !canBeGone(text) || slices.Contains(tree.names, ".gitmodules") {
 		return ""
 	}
 	missing := false
@@ -423,7 +432,7 @@ func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
 		text = run[1] + " run " + run[2]
 		scripts := tree.scripts()
 		missing = len(scripts) > 0 && !scripts[run[2]] && run[2] != "env"
-	case !tree.has(text) && *asked < mostGone && (folder == "" || isGone(filepath.Join(folder, filepath.FromSlash(text)))):
+	case !tree.has(text) && *asked < mostGone && (folder == "" || isGone(folder, text)):
 		*asked++
 		path := strings.TrimSuffix(strings.TrimPrefix(text, "./"), "/")
 		// A build makes an ignored one again.
@@ -455,6 +464,17 @@ func (r *reader) filesOf(project string) *files {
 		f.deleted[name] = true
 	}
 	return f
+}
+
+// starts is true when the project has the target, the script or the file that a command starts.
+func (f *files) starts(text string) bool {
+	if call := makeCall.FindStringSubmatch(text); call != nil {
+		return f.targets()[call[1]]
+	}
+	if run := runCall.FindStringSubmatch(text); run != nil {
+		return f.scripts()[run[2]]
+	}
+	return isPath(text) && f.has(text)
 }
 
 // has is true for a file or a folder, from the top of the project or from any folder in it.

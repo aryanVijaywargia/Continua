@@ -165,3 +165,55 @@ func TestSkills(t *testing.T) {
 		assert.NotEqual(t, SkillTryWithout, skill.Group, skill.Name)
 	}
 }
+
+// A skill that one agent uses is no skill to try without, and a filter for that agent has only its facts.
+func TestSkills_TwoAgents(t *testing.T) {
+	now := time.Now()
+	look := func(agents ...agentlog.Agent) *SkillAdvice {
+		a := adviser{now: now, filter: &coding.Filter{Agents: agents}, byName: map[string]*SkillAdvice{}}
+		a.skill(&coding.SkillSeen{Agent: agentlog.Codex, Name: "notes", Listed: 20, Opened: 20, ByAgent: 20, FirstListed: now, LastOpened: now}, nil)
+		if a.isPicked(agentlog.ClaudeCode) {
+			a.skill(&coding.SkillSeen{Agent: agentlog.ClaudeCode, Name: "notes", Listed: 20, FirstListed: now}, nil)
+		}
+		a.settle(&Cleaning{Items: []SetupItem{{Agent: agentlog.ClaudeCode, Kind: string(agentlog.Skill), Name: "notes", Reason: SetupUnused, Says: "x"}}})
+		return &a.list().Skills[0]
+	}
+	both := look()
+	assert.Equal(t, SkillWorthATest, both.Group)
+	assert.Equal(t, []string{SkillNoResult, SkillUnused}, []string{both.Facts[0].Kind, both.Facts[1].Kind})
+	codex := look(agentlog.Codex)
+	assert.Equal(t, SkillWorthATest, codex.Group)
+	assert.Len(t, codex.Facts, 1)
+}
+
+// Two projects can have a skill of the same name, and only one of them is broken.
+func TestSkills_TwoProjects(t *testing.T) {
+	ctx := context.Background()
+	db, scope, s := openSkills(t)
+	s.write(t, "harbor/.claude/skills/twin/SKILL.md", "---\ndescription: x\n---\nRead [it](a.md).\n")
+	s.write(t, "harbor/.claude/skills/twin/a.md", "x")
+	s.write(t, "quay/.claude/skills/twin/SKILL.md", "---\ndescription: x\n---\nRead [it](a.md).\n")
+	s.write(t, "quay/.claude/skills/release/SKILL.md", "---\ndescription: x\n---\nRun `make notes`.\n")
+	scope.Projects = append(scope.Projects, coding.Repository{ID: "quay", Name: "quay", Path: filepath.Join(s.root, "quay")})
+	list, err := Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	byName := skillsNamed(list)
+	twin := byName["twin"]
+	assert.Equal(t, []string{"harbor/.claude/skills/twin/SKILL.md", "quay/.claude/skills/twin/SKILL.md"}, twin.Files)
+	assert.Equal(t, SkillGone, twin.Facts[0].Kind)
+	assert.Equal(t, "Correct line 4 of `quay/.claude/skills/twin/SKILL.md`, or ask your agent to do it.", twin.Facts[0].Do)
+	assert.NotEqual(t, SkillGone, twin.Facts[1].Kind)
+	assert.Equal(t, SkillCommandFails, byName["release"].Facts[0].Kind)
+	assert.NotEqual(t, SkillCommandFails, byName["release"].Facts[1].Kind, "it did not run in the other project")
+
+	// With the target back, the old failures say nothing.
+	s.write(t, "harbor/Makefile", "notes:\n\techo\n")
+	list, err = Skills(ctx, db, scope, &coding.Filter{Projects: []string{"quay"}}, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, "No session of this project had it.", skillsNamed(list)["lost"].Facts[0].Says)
+	list, err = Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	for _, fact := range skillsNamed(list)["release"].Facts {
+		assert.NotEqual(t, SkillCommandFails, fact.Kind)
+	}
+}

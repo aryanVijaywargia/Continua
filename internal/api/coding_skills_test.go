@@ -19,7 +19,7 @@ func TestCodingSkills(t *testing.T) {
 	t.Setenv("HOME", home)
 	folder := filepath.Join(home, ".claude", "skills", "tides")
 	require.NoError(t, os.MkdirAll(folder, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\ndescription: Reads the tides\n---\nSee [the table](table.md).\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\ndescription: Reads the tides\n---\nSee [the table](references/table.md).\n"), 0o600))
 	section.SetPlaces(&agentsetup.Places{ClaudeFolder: filepath.Join(home, ".claude"), ClaudeState: filepath.Join(home, ".claude.json")})
 	assert.Equal(t, http.StatusConflict, codingRequestTo(router, http.MethodGet, target, "").Code)
 
@@ -30,7 +30,7 @@ func TestCodingSkills(t *testing.T) {
 	assert.Equal(t, []any{"tides", Fix, []string{"~/.claude/skills/tides/SKILL.md"}}, []any{skill.Name, skill.Group, skill.Files})
 	require.Len(t, skill.Facts, 2)
 	assert.Equal(t, CodingSkillFactKindGone, skill.Facts[0].Kind)
-	assert.Contains(t, skill.Facts[0].Says, "`table.md` in line 4")
+	assert.Contains(t, skill.Facts[0].Says, "`references/table.md` in line 4")
 	assert.NotNil(t, skill.Facts[0].Do)
 	assert.Equal(t, CodingSkillFactKindTooEarly, skill.Facts[1].Kind)
 	assert.NotNil(t, list.Notes)

@@ -108,14 +108,29 @@ func TestSkillSeen_Fails(t *testing.T) {
 	// Not after the skill, so nothing says that the skill is the reason.
 	other := day(7, "c").shows("notes", true)
 	run(other, "make once", notFound, agentlog.Failed)
+	for _, h := range []*history{first, second} {
+		run(h, "make data | jq .", notFound, agentlog.Failed)
+		run(h, "cd /gone && make all", "no_such_file", agentlog.Failed)
+		run(h, "make all > out/all.txt", "no_such_file", agentlog.Failed)
+	}
 	storeAll(t, db, first, second, other)
 
-	failures := skillsSeen(t, db)["claude_code notes"].Fails([]string{"make notes", "npm run a --all", "npm test", "make once", "make later", "make"})
+	notes := skillsSeen(t, db)["claude_code notes"]
+	texts := []string{"make notes", "npm run a --all", "npm test", "make once", "make later", "make", "make data", "make all"}
+	commands := make([]SkillCommand, 0, len(texts))
+	for _, text := range texts {
+		commands = append(commands, SkillCommand{Text: text})
+	}
+	failures := notes.Fails(commands, time.Now())
 	require.Len(t, failures, 1)
-	assert.Equal(t, "make notes", failures[0].Line)
+	assert.Equal(t, "make notes", failures[0].Text)
 	assert.Equal(t, 2, failures[0].Sessions)
 	require.Len(t, failures[0].Proof, 2)
 	assert.True(t, failures[0].Proof[0].At.After(failures[0].Proof[1].At))
+
+	assert.Empty(t, notes.Fails(commands, time.Now().Add(skillFailedFor)), "it is long ago")
+	assert.Empty(t, notes.Fails([]SkillCommand{{Text: "make notes", IsThere: true}}, time.Now()), "it was repaired")
+	assert.Empty(t, notes.Fails([]SkillCommand{{Text: "make notes", Project: "another"}}, time.Now()))
 }
 
 func TestMissedOpenings(t *testing.T) {
@@ -146,6 +161,19 @@ func TestMissedOpenings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, missed, 1)
 	missed, looked, err = db.MissedOpenings(context.Background(), "unknown", about, &Filter{}, 5, time.Now())
+	require.NoError(t, err)
+	assert.Zero(t, looked+len(missed))
+}
+
+// A session that goes on from another one has the text of its skills already.
+func TestMissedOpenings_InheritedSkill(t *testing.T) {
+	db := openTestDB(t)
+	first := func() *history {
+		return newHistory("/home/dev/shop", day(5, "").at).prompt("Start").shows("release-notes", true).opens("release-notes", false)
+	}
+	store(t, db, mainFile("a"), &first().Batch)
+	store(t, db, mainFile("b"), &first().prompt("Group the release notes for customers by commits").Batch)
+	missed, looked, err := db.MissedOpenings(context.Background(), "release-notes", "Groups commits for customers", &Filter{}, 5, time.Now())
 	require.NoError(t, err)
 	assert.Zero(t, looked+len(missed))
 }

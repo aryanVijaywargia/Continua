@@ -48,11 +48,12 @@ type ProjectConsent struct {
 }
 
 type Repository struct {
-	ID      string
-	Name    *string
-	Path    *string
-	Project *string
-	Remote  *string
+	ID        string
+	Name      *string
+	Path      *string
+	Project   *string
+	Remote    *string
+	Temporary *int64
 }
 
 type SaidPassed struct {

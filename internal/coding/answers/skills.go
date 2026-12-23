@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -84,9 +85,9 @@ type SkillList struct {
 	// Notes are about the list of an agent as a whole.
 	Notes  []SkillFact
 	Skills []SkillAdvice
-	// BuiltIn counts the skills that come with the agents. The user did not add them, so there is nothing
-	// to do with them.
-	BuiltIn int
+	// BuiltIn has the names of the skills that come with the agents. The user did not add them, so there is
+	// nothing to do with them. Off has those that the user switched off.
+	BuiltIn, Off []string
 }
 
 // Skills says what to do with each skill of the user and of these projects. It compares the files of the
@@ -101,11 +102,11 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 	if err != nil {
 		return nil, err
 	}
-	a := adviser{now: now, byName: map[string]*SkillAdvice{}}
+	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}}
 	files := map[skillOf][]*agentsetup.Item{}
 	for i := range setup.setup.Items {
 		item := &setup.setup.Items[i]
-		if item.Kind != agentlog.Skill || len(filter.Agents) > 0 && !slices.Contains(filter.Agents, item.Agent) {
+		if item.Kind != agentlog.Skill || !a.isPicked(item.Agent) {
 			continue
 		}
 		files[skillOf{item.Agent, item.Name}] = append(files[skillOf{item.Agent, item.Name}], item)
@@ -117,9 +118,11 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 		known[skillOf{s.Agent, s.Name}] = true
 		isOff := len(of) > 0 && !slices.ContainsFunc(of, func(item *agentsetup.Item) bool { return !item.IsOff })
 		switch {
-		case isOff || len(of) == 0 && !s.Lately: // It is gone, or the user switched it off.
+		case isOff:
+			a.Off = append(a.Off, s.Name)
+		case len(of) == 0 && !s.Lately: // It is gone.
 		case s.BuiltIn && len(of) == 0:
-			a.BuiltIn++
+			a.BuiltIn = append(a.BuiltIn, s.Name)
 		default:
 			a.skill(s, of)
 		}
@@ -144,7 +147,21 @@ type skillOf struct {
 type adviser struct {
 	SkillList
 	now    time.Time
-	byName map[string]*SkillAdvice
+	filter *coding.Filter
+	// projects has them by their folder.
+	projects map[string]coding.Repository
+	byName   map[string]*SkillAdvice
+}
+
+// placeOf returns the words for a project, and what its paths start with. With only one project
+// everybody knows which one it is.
+func (a *adviser) placeOf(project string) (words, folder string) {
+	if len(a.projects) < 2 {
+		return "this project", ""
+	}
+	of := a.projects[project]
+	folder = filepath.Join(of.Parent, of.Name)
+	return "the project " + command(folder), folder
 }
 
 func (a *adviser) of(name string) *SkillAdvice {
@@ -161,36 +178,49 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		advice.Seen = append(advice.Seen, *seen)
 	}
 	add := func(kind, says, do string, proof ...coding.Proof) {
+		if slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == seen.Agent && f.Says == says }) {
+			return // Two files can have the same fault.
+		}
 		advice.Facts = append(advice.Facts, SkillFact{Kind: kind, Agent: seen.Agent, Says: says, Do: do, Proof: proof})
 	}
-	var commands []string
+	var commands []coding.SkillCommand
 	onlyUser, onlyNameWanted, described := len(files) > 0, false, len(files) == 0
 	for _, item := range files {
-		if !item.IsOff {
-			commands = append(commands, item.Skill.Commands...)
+		if item.IsOff {
+			continue
+		}
+		for _, c := range item.Skill.Commands {
+			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, IsThere: c.IsThere})
 		}
 	}
-	failures := seen.Fails(commands)
-	for _, failure := range failures {
+	failures := seen.Fails(commands, a.now)
+	for i := range failures {
+		failure := &failures[i]
 		add(SkillCommandFails, fmt.Sprintf("It says to run %s. That failed in %s, the last time on %s: %s.",
-			command(failure.Line), sessions(failure.Sessions), day(failure.Last), classWords[failure.Class]),
+			command(failure.Text), sessions(failure.Sessions), day(failure.Last), classWords[failure.Class]),
 			"Correct the command in the skill, or ask your agent to do it.", failure.Proof...)
 	}
 	for _, item := range files {
 		if item.IsOff {
 			continue
 		}
-		skill, where := item.Skill, shownFile(item.Project, item.File)
+		skill, where, project := item.Skill, shownFile(item.Project, item.File), "this project"
+		if item.Project != "" {
+			words, folder := a.placeOf(item.Project)
+			project, where = words, filepath.Join(folder, where)
+		}
 		onlyUser, onlyNameWanted = onlyUser && skill.OnlyUser, onlyNameWanted || skill.OnlyName
 		described = described || skill.Description != ""
 		if !slices.Contains(advice.Files, where) {
 			advice.Files = append(advice.Files, where)
 		}
 		for _, gone := range skill.Gone {
-			if slices.ContainsFunc(failures, func(f coding.SkillFailure) bool { return strings.HasPrefix(f.Line, gone.What) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+			if slices.ContainsFunc(failures, func(f coding.SkillFailure) bool {
+				return strings.HasPrefix(f.Text, gone.What) && f.Project == a.projects[item.Project].ID
+			}) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 				continue // That says more.
 			}
-			says := fmt.Sprintf("It names %s in line %d, which this project does not have any more.", command(gone.What), gone.Line)
+			says := fmt.Sprintf("It names %s in line %d, which %s does not have any more.", command(gone.What), gone.Line, project)
 			if gone.InSkill {
 				says = fmt.Sprintf("It sends the agent to the file %s in line %d, and that file is not there.", command(gone.What), gone.Line)
 			}
@@ -205,7 +235,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 	case onlyUser:
 		add(SkillUserStarts, "Only you can start it, because its settings keep the agent from it.", "")
 	case seen.Listed == 0:
-		add(SkillTooEarly, "No session that Continua knows had it.", "")
+		add(SkillTooEarly, a.nobodyHadIt(), "")
 	case seen.ByAgent >= testSessions && a.now.Sub(seen.LastOpened) < testLately:
 		add(SkillNoResult, fmt.Sprintf("The agent opened it itself in %d of %s. That does not show whether it helps.", seen.ByAgent, sessions(seen.Listed)), "")
 	case seen.ByUser > 0 && seen.ByUser >= seen.ByAgent:
@@ -219,6 +249,18 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 	}
 }
 
+// nobodyHadIt is about a skill in no session of the filter. Other sessions can have it.
+func (a *adviser) nobodyHadIt() string {
+	switch {
+	case len(a.filter.Projects) == 1 && len(a.filter.Machines) == 0:
+		return "No session of this project had it."
+	case len(a.filter.Projects)+len(a.filter.Machines) > 0:
+		return "No session that you are looking at had it."
+	default:
+		return "No session that Continua knows had it."
+	}
+}
+
 // onlyName says since when Claude Code leaves the description of a skill out. Codex does that with all of
 // them, so there it is nothing to repair.
 func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, add func(kind, says, do string, proof ...coding.Proof)) {
@@ -228,7 +270,7 @@ func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, add func(kind
 			on = " with " + command(only.Model)
 		}
 		switch {
-		case !described:
+		case !described && seen.Described == 0: // Else the agent took another part of the text for it.
 			add(SkillNoDescription, fmt.Sprintf("It has no description, so the agent saw only its name in the last %s%s and cannot know when to open it.", sessions(only.Sessions), on),
 				"Write in its `description` in one sentence when to use it.")
 		case only.OpenedBefore > 0:
@@ -240,12 +282,16 @@ func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, add func(kind
 
 const makeRoom = "Claude Code leaves out the descriptions of the skills that you use least when the list gets too long. Switch off skills that you do not need, or make long descriptions shorter."
 
+func (a *adviser) isPicked(agent agentlog.Agent) bool {
+	return len(a.filter.Agents) == 0 || slices.Contains(a.filter.Agents, agent)
+}
+
 // settle takes the answer to what no session used from the clean-up, so that both say the same.
 func (a *adviser) settle(cleaning *Cleaning) {
 	for i := range cleaning.Items {
 		item := &cleaning.Items[i]
 		advice := a.byName[item.Name]
-		if item.Kind != string(agentlog.Skill) || item.Reason != SetupUnused || advice == nil {
+		if item.Kind != string(agentlog.Skill) || item.Reason != SetupUnused || advice == nil || !a.isPicked(item.Agent) {
 			continue
 		}
 		has := func(f SkillFact) bool { return f.Agent == item.Agent && f.Kind == SkillUnused }
@@ -256,7 +302,7 @@ func (a *adviser) settle(cleaning *Cleaning) {
 		advice.replace(&SkillFact{Kind: SkillUnused, Agent: item.Agent, Says: item.Says, Do: cmp.Or(item.ByHand, "Switch it off and see if you miss it. One click brings it back. Agents can also overlook a skill that would help, so keep it when you know what it is for.")})
 	}
 	for i := range cleaning.Done {
-		if item := &cleaning.Done[i]; item.Kind == string(agentlog.Skill) && item.State == coding.SetupKept && a.byName[item.Name] != nil {
+		if item := &cleaning.Done[i]; item.Kind == string(agentlog.Skill) && item.State == coding.SetupKept && a.byName[item.Name] != nil && a.isPicked(item.Agent) {
 			a.byName[item.Name].replace(&SkillFact{Kind: SkillKept, Agent: item.Agent, Says: "No session used it, and you said that you keep it."})
 		}
 	}
@@ -302,8 +348,8 @@ var groupOf = map[string]SkillGroup{
 	SkillNoResult: SkillWorthATest,
 }
 
-// list gives each skill its group. A skill that nobody uses does not need a repair, unless another agent
-// uses it.
+// list gives each skill its group. A skill that nobody uses does not need a repair. One that another agent
+// uses is no skill to try without.
 func (a *adviser) list() *SkillList {
 	for _, advice := range a.byName {
 		isUsed := slices.ContainsFunc(advice.Seen, func(s coding.SkillSeen) bool { return s.Opened > 0 }) //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
@@ -311,7 +357,12 @@ func (a *adviser) list() *SkillList {
 		if isUsed {
 			order = skillGroups
 		}
-		rank := func(f SkillFact) int { return slices.Index(order, cmp.Or(groupOf[f.Kind], SkillFine)) }
+		rank := func(f SkillFact) int {
+			if isUsed && f.Kind == SkillUnused {
+				return slices.Index(order, SkillFine)
+			}
+			return slices.Index(order, cmp.Or(groupOf[f.Kind], SkillFine))
+		}
 		slices.SortStableFunc(advice.Facts, func(x, y SkillFact) int { return cmp.Compare(rank(x), rank(y)) })
 		advice.Group = order[rank(advice.Facts[0])]
 		a.Skills = append(a.Skills, *advice)

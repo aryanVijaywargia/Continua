@@ -23,6 +23,8 @@ const (
 	onlyNameSessions = 5
 	// skillFailures is in how many sessions a command of a skill has to fail.
 	skillFailures = 2
+	// skillFailedFor is how long ago the last failure can be. After that the user can have repaired it.
+	skillFailedFor = 30 * 24 * time.Hour
 )
 
 // SkillSeen is what the sessions say about a skill of one agent.
@@ -273,10 +275,18 @@ func lastOnlyName(sessions []*skillIn) *OnlyName {
 	return only
 }
 
+// SkillCommand is a command that a skill says to run.
+type SkillCommand struct {
+	Text string
+	// Project is the only one in which the skill is, or "" for a skill of the user.
+	Project string
+	// IsThere is true when its target or script is in the project now.
+	IsThere bool
+}
+
 // SkillFailure is a command that a skill says to run, and that fails.
 type SkillFailure struct {
-	// Line is the command as the skill has it.
-	Line     string
+	SkillCommand
 	Class    shell.ErrorClass
 	Sessions int
 	Last     time.Time
@@ -287,27 +297,41 @@ type SkillFailure struct {
 // Fails returns which of these commands, that the text of the skill has, did not work after the skill
 // was opened. Each has to fail as a command and not as a check, in more than one session, and also the
 // last time that it ran.
-func (s *SkillSeen) Fails(lines []string) (failures []SkillFailure) {
-	for _, line := range lines {
+func (s *SkillSeen) Fails(commands []SkillCommand, now time.Time) (failures []SkillFailure) {
+	byStart := map[string][]*ranLine{}
+	for _, r := range s.ran {
+		if line := lineOf(r); line != nil {
+			byStart[line.start()] = append(byStart[line.start()], line)
+		}
+	}
+	for i := range commands {
+		command := &commands[i]
+		line := strings.Join(strings.Fields(command.Text), " ")
+		start, _, _ := strings.Cut(line, " ")
 		var runs []*run
-		for _, r := range s.ran {
-			if isLine(r.text, line) && !slices.ContainsFunc(runs, func(other *run) bool { return other.ref == r.ref }) {
-				runs = append(runs, r)
+		for _, r := range byStart[start] {
+			if (command.Project == "" || r.session.Repository.ID == command.Project) && r.is(line) &&
+				!slices.ContainsFunc(runs, func(other *run) bool { return other.ref == r.ref }) {
+				runs = append(runs, r.run)
 			}
 		}
 		if len(runs) == 0 {
 			continue
 		}
 		slices.SortStableFunc(runs, func(a, b *run) int { return b.at.Compare(a.at) })
+		last := runs[0]
+		if now.Sub(last.at) > skillFailedFor || command.IsThere && last.class != shell.UnknownFlag {
+			continue
+		}
 		var failed []*run
 		for _, r := range runs {
-			if !r.isWrong() || r.class != runs[0].class {
+			if !r.isWrong() || r.class != last.class {
 				break
 			}
 			failed = append(failed, r)
 		}
 		if sessions := len(sessionsOf(failed)); sessions >= skillFailures {
-			failures = append(failures, SkillFailure{Line: line, Class: runs[0].class, Sessions: sessions, Last: runs[0].at, Proof: proofOf(failed, 3)})
+			failures = append(failures, SkillFailure{SkillCommand: *command, Class: last.class, Sessions: sessions, Last: last.at, Proof: proofOf(failed, 3)})
 		}
 	}
 	return failures
@@ -321,14 +345,42 @@ func (r *run) isWrong() bool {
 var (
 	inFolderFirst = regexp.MustCompile(`^cd\s+\S+\s*&&\s*`)
 	outputOnly    = regexp.MustCompile(`^\s*(?:$|\d?>|\|)`)
+	// showsOutput are programs that only pass the output on, so an error is not from them.
+	showsOutput = regexp.MustCompile(`^[^|]*(?:\|\s*(?:tail|head|cat|tee|grep)\b[^|]*)*$`)
+	toFile      = regexp.MustCompile(`>\s*[^&\s]`)
 )
 
-// isLine reports whether an agent ran a line as it is, after a cd or with another place for the output.
-func isLine(command, line string) bool {
-	command = strings.TrimSpace(command)
-	if strings.Contains(command, "\n") {
+// ranLine is a run of one line of code.
+type ranLine struct {
+	*run
+	// line is without the cd before it, and isIn is true when there was one.
+	line string
+	isIn bool
+}
+
+// lineOf returns nil for a run of more than one line.
+func lineOf(r *run) *ranLine {
+	command := strings.TrimSpace(r.text)
+	if command == "" || strings.Contains(command, "\n") {
+		return nil
+	}
+	command = strings.Join(strings.Fields(command), " ")
+	line := inFolderFirst.ReplaceAllString(command, "")
+	return &ranLine{run: r, line: line, isIn: line != command}
+}
+
+func (r *ranLine) start() string {
+	start, _, _ := strings.Cut(r.line, " ")
+	return start
+}
+
+// is reports whether an agent ran a line as it is, after a cd or with another place for the output. A
+// failure that can come from what is around the line is no run of it.
+func (r *ranLine) is(line string) bool {
+	rest, ok := strings.CutPrefix(r.line, line)
+	if !ok || !outputOnly.MatchString(rest) {
 		return false
 	}
-	rest, ok := strings.CutPrefix(inFolderFirst.ReplaceAllString(strings.Join(strings.Fields(command), " "), ""), line)
-	return ok && outputOnly.MatchString(rest)
+	isAround := !showsOutput.MatchString(rest) || r.class == shell.NoSuchFile && (r.isIn || toFile.MatchString(rest))
+	return r.mark != agentlog.Failed || !isAround
 }

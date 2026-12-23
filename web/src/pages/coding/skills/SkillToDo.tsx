@@ -98,9 +98,11 @@ export function SkillToDo({
 }
 
 /** The card of the skill has the whole sentence, which is the same for all unused ones. */
-function why({ facts: [reason], seen }: CodingSkillAdvice): string {
-  if (reason.kind !== 'unused') return reason.says;
-  const sessions = seen.reduce((sum, one) => sum + one.sessions, 0);
+function why({ facts, seen }: CodingSkillAdvice): string {
+  if (facts[0].kind !== 'unused') return facts[0].says;
+  const sessions = seen
+    .filter(({ agent }) => facts.some((fact) => fact.kind === 'unused' && fact.agent === agent))
+    .reduce((sum, one) => sum + one.sessions, 0);
   return `${plural(sessions, 'session')} had it, and none used it.`;
 }
 

@@ -177,6 +177,16 @@ JOIN sources ON sources.id = steps.source
 JOIN messages ON messages.id = steps.message
 WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL;
 
+-- name: ListSkillsInSessions :many
+-- The skills whose text a session has, also when it has it from the session that it goes on from.
+SELECT sources.session, CAST(steps.skill AS TEXT) AS name FROM steps
+JOIN sources ON sources.id = steps.source
+WHERE steps.skill IS NOT NULL
+UNION
+SELECT sources.session, listed_extensions.name FROM listed_extensions
+JOIN sources ON sources.id = listed_extensions.source
+WHERE listed_extensions.kind = 'skill' AND listed_extensions.invoked_at IS NOT NULL;
+
 -- name: ListCommandsAfterSkills :many
 -- The shell commands of the same request, soon after a skill was opened.
 SELECT sources.session, sources.subagent_id, opened.skill, ran.source, ran.seq, ran.request, ran.started_at, ran.mark,

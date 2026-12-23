@@ -17,7 +17,7 @@ func TestCodingSkills(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for name, text := range map[string]string{
-		"release-notes": "---\ndescription: Write release notes from the commits\n---\nRead [the style](style.md).\n",
+		"release-notes": "---\ndescription: Write release notes from the commits\n---\nRead [the style](references/style.md).\n",
 		"pdf-forms":     "---\ndescription: Fill in PDF forms\n---\n",
 		"new-one":       "---\ndescription: New\n---\n",
 	} {
@@ -43,7 +43,10 @@ func TestCodingSkills(t *testing.T) {
 	one := c.ask(t, "coding_skills", map[string]any{"name": "release-notes"})
 	skill := list(one, "skills")[0]
 	assert.Equal(t, []any{"~/.claude/skills/release-notes/SKILL.md"}, skill["files"])
-	assert.Contains(t, skill["facts"].([]any)[0].(map[string]any)["says"], "`style.md`")
+	assert.Contains(t, skill["facts"].([]any)[0].(map[string]any)["says"], "`references/style.md`")
 	assert.NotEmpty(t, skill["models"])
+	text, failed := c.call(t, "coding_skills", map[string]any{"name": "unknown"})
+	assert.True(t, failed)
+	assert.Contains(t, text, "no skill")
 	assert.NotContains(t, c.said[0]+c.said[1], "heliotrope", "it is of another project")
 }

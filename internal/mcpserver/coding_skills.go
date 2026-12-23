@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
@@ -157,6 +158,12 @@ func oneSkill(ctx context.Context, q *question, result *skillsAnswer, found *ans
 		}
 		result.total = 1
 		return result, nil
+	}
+	switch {
+	case slices.Contains(found.BuiltIn, name):
+		return nil, fmt.Errorf("%w: %q comes with the agent, so there is nothing to change in it", tools.ErrInvalidArguments, cut(name, 80))
+	case slices.Contains(found.Off, name):
+		return nil, fmt.Errorf("%w: the user switched %q off", tools.ErrInvalidArguments, cut(name, 80))
 	}
 	return nil, fmt.Errorf("%w: this project has no skill %q. Call coding_skills without name for the list", tools.ErrInvalidArguments, cut(name, 80))
 }
