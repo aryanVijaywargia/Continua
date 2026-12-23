@@ -32,7 +32,12 @@ import { FactLine } from '../parts';
 import { findingFor } from '../problemFinding';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useCodingFindings, useCodingSession, useDeleteCodingSession, useTitleOf } from '../queries';
+import {
+  useCodingFindings,
+  useCodingSession,
+  useDeleteCodingSession,
+  useTitleOf,
+} from '../queries';
 import { TokenBar } from '../sessions/SessionPeek';
 import { LiveMark } from '../SessionsTable';
 import { useCameFrom, useCodingView } from '../view';
@@ -106,21 +111,22 @@ export function CodingSessionPage() {
   );
 }
 
+/** To the list of sessions, and to the page that led here when that is another one. */
 function WayBack() {
-  const { advanced } = useCodingView();
   const from = useCameFrom();
-  return advanced ? (
-    <BackLink
-      // The list with its filters, when the person came from there.
-      to={from?.pathname === PATHS.sessions ? from : PATHS.sessions}
-      state={from?.state}
-    >
-      All sessions
-    </BackLink>
-  ) : (
-    <BackLink to={from ?? PATHS.home} state={from?.state}>
-      {from && from.pathname !== PATHS.home ? 'Back' : 'Home'}
-    </BackLink>
+  const isList = from?.pathname === PATHS.sessions;
+  return (
+    <>
+      {from && !isList ? (
+        <BackLink to={from} state={from.state}>
+          {from.pathname === PATHS.home ? 'Home' : 'Back'}
+        </BackLink>
+      ) : null}
+      {/* The list with its filters, when the person came from there. */}
+      <BackLink to={isList ? from : PATHS.sessions} state={isList ? from.state : undefined}>
+        All sessions
+      </BackLink>
+    </>
   );
 }
 
@@ -175,6 +181,7 @@ const PART = 'border-b border-line px-4 py-3.5 last:border-b-0';
 /** What the person asked for, and where. */
 function Head({ session }: { session: CodingSession }) {
   const { agent, branch, live, models, repository } = session;
+  const { setProjects } = useCodingView();
   const titleOf = useTitleOf();
   const { tint } = useProjectLook()(repository.id);
   const colorOf = useModelColor();
@@ -184,10 +191,15 @@ function Head({ session }: { session: CodingSession }) {
         {titleOf(session)}
       </h1>
       <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-2">
-        <span className="inline-flex items-center gap-2 font-medium">
+        <Link
+          to={PATHS.sessions}
+          aria-label={`All sessions of ${fullName(repository)}`}
+          onClick={() => setProjects([repository.id])}
+          className="inline-flex items-center gap-2 font-medium text-fg underline-offset-[3px] hover:underline max-md:min-h-[28px]"
+        >
           <ProjectIcon name={repository.name} tint={tint} />
           {fullName(repository)}
-        </span>
+        </Link>
         {branch ? <span className="font-mono text-[11px] text-fg-3">{branch}</span> : null}
         <span>{AGENT_NAMES[agent]}</span>
         {models.length > 0 ? (

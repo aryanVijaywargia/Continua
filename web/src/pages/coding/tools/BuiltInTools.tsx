@@ -45,7 +45,6 @@ export function BuiltInTools({ tools }: { tools: readonly CodingTool[] }) {
                 <tr key={name} className="hover:bg-hover">
                   <th
                     scope="row"
-                    title={name}
                     className={`${TD} truncate text-left font-mono text-xs font-medium`}
                   >
                     {name}

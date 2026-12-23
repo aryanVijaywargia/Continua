@@ -270,7 +270,6 @@ const SessionRow = memo(function SessionRow({
           <span className="min-w-0 flex-1">
             <Link
               to={path}
-              title={session.title}
               aria-current={picked ? 'true' : undefined}
               onClick={(event) => {
                 // Enter opens the session. Only a click of the mouse shows it beside the list.

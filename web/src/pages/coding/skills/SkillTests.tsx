@@ -309,7 +309,6 @@ function Tasks({ tasks }: { tasks: readonly TaskCount[] }) {
                   <button
                     type="button"
                     aria-expanded={open === task.name}
-                    title={task.name}
                     onClick={() => setOpen(open === task.name ? undefined : task.name)}
                     className="max-w-full truncate text-left underline decoration-fg-3 decoration-dotted underline-offset-[3px] hover:decoration-fg max-md:min-h-[28px]"
                   >
