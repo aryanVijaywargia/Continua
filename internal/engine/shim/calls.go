@@ -1012,7 +1012,7 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 	repeated := c.wasRepeated()
 	st, _ := c.state()
 	s.records.add()
-	answered := make(chan struct{})
+	written := make(chan bool, 1)
 	go func() {
 		defer s.records.done()
 		ctx, cancel := context.WithTimeout(s.ctx, answerWait)
@@ -1031,13 +1031,10 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 			release()
 		} else {
 			s.agent.answer(answer, func(lost bool) {
-				switch {
-				case undelivered:
-				case lost:
+				if lost && !undelivered {
 					s.lost(c, record)
-				default:
-					close(answered)
 				}
+				written <- !lost
 				release()
 			})
 		}
@@ -1054,7 +1051,10 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 			return
 		}
 		select {
-		case <-answered:
+		case has := <-written:
+			if !has {
+				return
+			}
 			told := func(ctx context.Context) error { return s.client.delivered(ctx, st, c.request.ClientCallId) }
 			_ = s.persist("that the agent got a result of "+s.cfg.Server, told, told(s.ctx))
 		case <-s.ctx.Done():

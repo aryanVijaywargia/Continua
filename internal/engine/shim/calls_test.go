@@ -94,6 +94,35 @@ func TestContinuaLearnsThatTheAgentHasAnAnswer(t *testing.T) {
 	}
 }
 
+// closedAgent is the output to an agent that has closed its end.
+type closedAgent struct{}
+
+func (closedAgent) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (closedAgent) Close() error              { return nil }
+
+// A shim whose agent did not get the answer to a write does not wait for it at its end (#903).
+func TestALostAnswerDoesNotHoldUpTheEnd(t *testing.T) {
+	t.Parallel()
+	f, server := newFakeContinua(t), newDoneServer(t)
+	f.answer = func(op string, n int, w http.ResponseWriter) bool {
+		if op != "begin" {
+			return false
+		}
+		_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":%d,"action":"execute","effect":%q}`, f.run, n, contract.StepEffectWrite)
+		return true
+	}
+	s := startShim(t, f, server.URL, func(cfg *Config) { cfg.Stdout = closedAgent{} })
+	s.call(1)
+	end := requireSent[completeRequest](t, f, "complete", 2)
+	assert.True(t, *end.Undelivered)
+	select {
+	case <-s.ended:
+	case <-time.After(drainTimeout / 3):
+		require.FailNow(t, "the shim does not end")
+	}
+	assert.Empty(t, f.sent("cancelled"), "the agent does not have the answer")
+}
+
 // Each begin that continua answered counts, also a denied one, but not the begin of a call
 // that the shim abandoned.
 func TestOccurrences(t *testing.T) {
