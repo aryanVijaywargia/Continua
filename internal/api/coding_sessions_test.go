@@ -196,7 +196,11 @@ func TestCodingStatus(t *testing.T) {
 	status := getCoding[CodingStatus](t, router, "/api/coding/status")
 	assert.Equal(t, CodingStatusStateReady, status.State)
 	assert.Positive(t, *status.StoredBytes)
-	assert.Equal(t, status.Revision, getCoding[CodingStatus](t, router, "/api/coding/status").Revision, "nothing changed")
+	require.Eventually(t, func() bool { // The first look for new files writes too.
+		last := status.Revision
+		status = getCoding[CodingStatus](t, router, "/api/coding/status")
+		return *status.Revision == *last
+	}, 10*time.Second, 100*time.Millisecond, "nothing changed")
 
 	rec := codingRequestTo(router, http.MethodPut, "/api/coding/settings", `{"hide_text":true,"keep_text_days":30}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
