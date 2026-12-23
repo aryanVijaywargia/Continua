@@ -93,7 +93,10 @@ const MERGE: UndoPlanItem = {
 const plan = (items: UndoPlanItem[], rest: Partial<UndoPlan> = {}): UndoPlan => ({
   run_id: RUN_ID,
   dry_run: false,
-  items,
+  items: items.map((item) => ({
+    settled: ['done', 'skipped', 'cannot_undo'].includes(item.state) && !item.blocks_plan,
+    ...item,
+  })),
   ...rest,
 });
 
@@ -108,7 +111,7 @@ function serve({
   run = RUN,
 }: {
   current?: UndoPlan;
-  fork?: () => Response;
+  fork?: () => Response | Promise<Response>;
   post?: (body: Record<string, unknown>, path: string) => UndoPlan | Response;
   run?: RunDetail;
 } = {}) {
@@ -504,15 +507,23 @@ describe('a fork after the undo of the later steps', () => {
   };
 
   it('arms the fork only when the undo has ended', async () => {
+    let started = false;
+    let skipped = false;
     serve({
       post: (body, path) => {
-        if (body.dry_run) {
-          return plan([MERGE, MAIL, CLOSE], { dry_run: true });
-        }
         const close: UndoPlanItem = { ...CLOSE, state: 'done' };
-        return path.endsWith(':done')
-          ? plan([MERGE, { ...MAIL, state: 'skipped', blocks_plan: false }, close])
-          : plan([MERGE, MAIL, close]);
+        if (body.dry_run) {
+          // A new undo can undo the skipped step again.
+          return plan([MERGE, { ...MAIL, settled: skipped }, started ? close : CLOSE], {
+            dry_run: true,
+          });
+        }
+        if (path.endsWith(':done')) {
+          skipped = true;
+          return plan([MERGE, { ...MAIL, state: 'skipped', blocks_plan: false }, close]);
+        }
+        started = true;
+        return plan([MERGE, MAIL, close]);
       },
     });
     const { dialog, user } = await openFork();
@@ -523,7 +534,7 @@ describe('a fork after the undo of the later steps', () => {
     await user.click(dialog.getByRole('checkbox', { name: /^I understand that 1 step \(4\)/ }));
     await user.click(start);
 
-    expect(await dialog.findByText(/^You can arm the fork when this undo has ended/)).toBeInTheDocument();
+    expect(await dialog.findByText(/^You can arm the fork when the undo of the steps after 1 has ended/)).toBeInTheDocument();
     expect(start).toHaveTextContent('Arm fork');
     expect(start).toBeDisabled();
     await user.click(dialog.getByRole('button', { name: 'Skip: undo of step 3' }));
@@ -533,7 +544,7 @@ describe('a fork after the undo of the later steps', () => {
       })
     );
 
-    expect(await dialog.findByText(/^The undo of the steps after 1 has ended/)).toBeInTheDocument();
+    expect(await dialog.findByText(/^Nothing is left to undo after step 1/)).toBeInTheDocument();
     await user.click(start);
     expect(await screen.findByRole('dialog', { name: 'Fork armed' })).toBeInTheDocument();
     expect(posted.filter(({ body }) => !body.dry_run)).toEqual([
@@ -571,4 +582,89 @@ describe('a fork after the undo of the later steps', () => {
     expect(await dialog.findByRole('button', { name: 'Start undo' })).toBeDisabled();
     expect(dialog.getByRole('list', { name: 'Undo plan' })).toHaveTextContent('2 github/create_issue');
   });
+
+  it('undoes again a step that ran again after its undo, and keeps one that was skipped', async () => {
+    const ranAgain = plan([{ ...CLOSE, state: 'done', settled: false }]);
+    const preview = plan([{ ...MAIL, settled: true }, CLOSE], { dry_run: true });
+    serve({ current: ranAgain, post: (body) => (body.dry_run ? preview : plan([{ ...CLOSE, state: 'queued' }])) });
+    const { dialog, user } = await openFork();
+    const items = await dialog.findByRole('list', { name: 'Undo plan' });
+    expect(itemsOf(items)).toEqual([expect.stringContaining('2 github/create_issue')]);
+    await user.click(dialog.getByRole('button', { name: 'Start undo' }));
+    await waitFor(() =>
+      expect(posted.filter(({ body }) => !body.dry_run)).toEqual([
+        { path: UNDO_PATH, body: { seqs: [2], acknowledge_cannot_undo: false } },
+      ])
+    );
+  });
+
+  it('says that the source run made the calls of the replayed steps', async () => {
+    const steps = RUN.steps.map((s) => (s.effect === 'write' ? { ...s, status: 'replayed' as const } : s));
+    serve({
+      run: { ...RUN, mode: 'replay', source_run_id: GATE_ID, steps },
+      post: () => plan([], { dry_run: true }),
+    });
+    const { dialog } = await openFork();
+    expect(await dialog.findByText(/^No write after step 1 changed something in this run/)).toBeInTheDocument();
+    const before = dialog.getByRole('region', { name: 'Undo before the fork' });
+    expect(before).toHaveTextContent('This run replayed 3 steps (2, 3, 4) and did not make their calls.');
+    expect(within(before).getByRole('link', { name: 'the source run' })).toHaveAttribute(
+      'href',
+      `/engine/runs?run=${GATE_ID}`
+    );
+    expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeEnabled();
+  });
+
+  it('arms one fork, whatever the user clicks while the server makes it', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    serve({ fork: () => new Promise((resolve) => (answer = resolve)), post: () => plan([MERGE], { dry_run: true }) });
+    const { dialog, user } = await openFork();
+    expect(await dialog.findByText(/^Nothing is left to undo after step 1/)).toBeInTheDocument();
+    expect(dialog.getByRole('list', { name: 'Undo plan' })).toHaveTextContent('4 github/merge_pull_request');
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+    expect(dialog.getByRole('checkbox')).toBeDisabled();
+    answer(jsonResponse({ run: { ...RUN, id: GATE_ID, status: 'armed' } }));
+    expect(await screen.findByRole('dialog', { name: 'Fork armed' })).toBeInTheDocument();
+  });
+
+  it('closes with Escape also after the control with the focus went away', async () => {
+    let skipped = false;
+    serve({
+      current: plan([MAIL]),
+      post: (body) => {
+        skipped ||= !body.dry_run;
+        return body.dry_run
+          ? plan([{ ...MAIL, settled: skipped }], { dry_run: true })
+          : plan([{ ...MAIL, state: 'skipped', blocks_plan: false }]);
+      },
+    });
+    const { dialog, user } = await openFork();
+    await user.click(await dialog.findByRole('button', { name: 'Skip: undo of step 3' }));
+    const skip = await screen.findByRole('dialog', { name: 'Skip the undo of step 3' });
+    await user.keyboard('{Escape}');
+    expect(skip).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Skip: undo of step 3' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: /^Skip/ })).getByRole('button', { name: 'Skip' })
+    );
+    await dialog.findByText(/^Nothing is left to undo after step 1/);
+    expect(document.body).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('loads the plan again after an error', async () => {
+    let broken = true;
+    serve({
+      post: () =>
+        broken
+          ? jsonResponse({ code: 'invalid_request', message: 'It broke.' }, 400)
+          : plan([MERGE], { dry_run: true }),
+    });
+    const { dialog, user } = await openFork();
+    expect(await dialog.findByRole('alert', {}, { timeout: 8000 })).toHaveTextContent('It broke.');
+    broken = false;
+    await user.click(dialog.getByRole('button', { name: 'Load again' }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeEnabled());
+  }, 15_000);
 });

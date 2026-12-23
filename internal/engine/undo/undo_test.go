@@ -456,6 +456,19 @@ func TestAForkAfterAWriteThatNobodyUndid(t *testing.T) {
 	}
 	f.write(t, "delete")
 	require.NoError(t, fork(), "nothing can undo it")
+	f.write(t, "merge")
+	plan := f.start(t, from(2), false)
+	assert.False(t, plan.Items[0].Settled)
+	plan = f.settled(t, 2, undo.OutcomeSkipped)
+	assert.True(t, plan.Items[0].Settled)
+	f.write(t, "merge")
+	f.start(t, from(4), false)
+	f.settled(t, 4, undo.OutcomeDone)
+	plan = f.preview(t, from(1))
+	assertStates(t, plan, "4:done", "2:planned", "1:cannot_undo")
+	assert.True(t, plan.Items[1].Settled, "the user skipped it in an earlier undo")
+	require.NoError(t, fork())
+
 	c, step := f.begin(t, "delete")
 	require.ErrorIs(t, fork(), undo.ErrNotEnded, "the call runs")
 	f.complete(t, c, step.Seq)
@@ -583,6 +596,7 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 		plan := f.current(t)
 		assertStates(t, plan, "1:done")
 		assert.NotEmpty(t, plan.Items[0].Reason)
+		assert.False(t, plan.Items[0].Settled, "it has an effect again")
 		assert.Equal(t, journal.UndoStateAvailable, plan.Items[0].Step.UndoState)
 		assertStates(t, f.preview(t, from(1)), "1:planned")
 		plan = f.start(t, from(1), false)
@@ -762,6 +776,29 @@ func TestTheUndoOfAReplay(t *testing.T) {
 	require.Equal(t, calls.ActionReplay, answer.Action)
 	f.write(t, "merge")
 	assertStates(t, f.preview(t, from(1)), "2:planned")
+}
+
+// A write of a replay that waits on its gate did not run. It never ends when somebody cancels the
+// run, so it does not hold up a fork.
+func TestAForkAfterAWriteThatNeverRan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	f.write(t, "merge")
+	replay, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{})
+	require.NoError(t, err)
+	f.attach(t, bound(shim("agent", "github", "/work", "a"), replay.ID))
+	server, tool := "github", "merge"
+	answer, err := calls.Begin(ctx, f.engine, f.project, replay.ID, &calls.Call{
+		ClientCallID: "other", ExecutorID: "agent", PassID: "pass-2", Occurrence: 1, Kind: journal.StepKindMCP,
+		Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":99}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, calls.ActionWait, answer.Action)
+	_, err = calls.EndRun(ctx, f.engine, f.project, replay.ID, &calls.RunEnd{Status: journal.RunStatusCancelled})
+	require.NoError(t, err)
+	_, err = calls.ForkRun(ctx, f.engine, f.project, replay.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+	require.NoError(t, err)
 }
 
 func bound(e *journal.Executor, run uuid.UUID) *journal.Executor {

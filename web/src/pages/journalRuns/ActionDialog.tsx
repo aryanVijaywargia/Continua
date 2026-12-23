@@ -56,6 +56,24 @@ export function ActionDialog({
     return () => opener?.focus();
   }, []);
 
+  // The control with the focus can go away or become disabled while the dialog is open. The page
+  // has the focus then, and the dialog does not get the keys.
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      const dialog = dialogRef.current;
+      if (event.target !== document.body || !dialog || dialog.querySelector('[role="dialog"]')) {
+        return;
+      }
+      if (event.key === 'Escape') {
+        onClose();
+      } else if (event.key === 'Tab') {
+        dialog.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const body = (
     <>
       <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">

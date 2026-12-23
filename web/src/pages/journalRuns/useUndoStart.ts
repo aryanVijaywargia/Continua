@@ -1,14 +1,26 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { undoRun, type RunDetail, type UndoRequest } from '../../api/client';
+import { undoRun, type RunDetail, type UndoPlanItem, type UndoRequest } from '../../api/client';
 import { currentUndoItem } from './undoView';
 import { useRefreshUndo, useUndoPlan } from './useUndoPlan';
+
+/** The states of a step in a preview that a new undo changes. */
+const NEEDS_UNDO: Array<UndoPlanItem['state']> = ['planned', 'manual', 'in_doubt'];
 
 /** The preview of an undo of the selected steps, and what starts it. */
 export function useUndoStart(
   run: RunDetail,
   selection: Pick<UndoRequest, 'from_seq' | 'seqs'>,
-  { enabled = true, onStarted }: { enabled?: boolean; onStarted?: () => void } = {}
+  {
+    enabled = true,
+    keepSkipped = false,
+    onStarted,
+  }: {
+    enabled?: boolean;
+    /** Leaves out the steps that the user skipped in an earlier undo. */
+    keepSkipped?: boolean;
+    onStarted?: () => void;
+  } = {}
 ) {
   const refresh = useRefreshUndo();
   // The steps that the user accepted as they stay. A plan that has others now asks again.
@@ -16,19 +28,31 @@ export function useUndoStart(
   const current = useUndoPlan(run);
   const plan = current.data;
   const preview = useQuery({
-    queryKey: ['journal-run-undo', run.id, 'preview', selection],
+    // The preview changes with the undo of the run.
+    queryKey: [
+      'journal-run-undo',
+      run.id,
+      'preview',
+      selection,
+      plan?.items.map((item) => [item.seq, item.state, item.settled]),
+    ],
     queryFn: () => undoRun(run.id, { ...selection, dry_run: true }),
-    enabled,
+    enabled: enabled && !current.isLoading && !(current.error && !plan),
     gcTime: 0,
+    placeholderData: (previous, query) =>
+      JSON.stringify(query?.queryKey[3]) === JSON.stringify(selection) ? previous : undefined,
     staleTime: Infinity,
   });
-  const items = preview.data?.items ?? [];
+  const selected = preview.data?.items ?? [];
+  const items = keepSkipped
+    ? selected.filter((item) => !(item.settled && NEEDS_UNDO.includes(item.state)))
+    : selected;
   // A request keeps a step of an undo that has not ended as it is.
   const inUndo = plan && currentUndoItem(plan) ? plan.items.map((item) => item.seq) : [];
   const fresh = items.filter((item) => !inUndo.includes(item.seq));
   const cannot = fresh.filter((item) => item.state === 'cannot_undo');
   const cannotSeqs = cannot.map((item) => item.seq).join(' ');
-  const hasWork = fresh.some((item) => ['planned', 'manual', 'in_doubt'].includes(item.state));
+  const hasWork = fresh.some((item) => NEEDS_UNDO.includes(item.state));
   const needsWord = hasWork && cannot.length > 0;
   const mutation = useMutation({
     // The steps that the preview shows: the run can have more by now.
@@ -53,7 +77,7 @@ export function useUndoStart(
       !preview.isFetching &&
       (!needsWord || accepted === cannotSeqs),
     cannot,
-    error: preview.error ?? current.error,
+    error: preview.error ?? (plan ? null : current.error),
     hasAccepted: accepted === cannotSeqs,
     hasWork,
     /** Steps of the selection that are in an undo that has not ended. */
@@ -63,5 +87,10 @@ export function useUndoStart(
     needsWord,
     plan,
     preview,
+    reload: () => void refresh(),
+    /** False while a step of the selection holds up a fork that waits for the undo. */
+    settled: selected.every((item) => item.settled),
+    /** True when a new undo has to undo a step, and not the one that is open. */
+    toStart: fresh.some((item) => !item.settled),
   };
 }

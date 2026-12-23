@@ -1,4 +1,5 @@
 import type { RunDetail } from '../../api/client';
+import { Btn } from '../../components/DebuggerKit';
 import { plural } from '../engineRuns/engineRunsView';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { UndoItems } from './UndoItems';
@@ -12,14 +13,19 @@ export function UndoPreview({
   run: RunDetail;
   undo: ReturnType<typeof useUndoStart>;
 }) {
-  const { cannot, hasWork, items, mutation, preview } = undo;
+  const { cannot, hasWork, items, mutation } = undo;
   return (
     <>
-      {preview.isPending ? <p className="m-0 text-fg-2">Loading the plan…</p> : null}
+      {undo.preview.isPending && !undo.error ? <p className="m-0 text-fg-2">Loading the plan…</p> : null}
       {undo.error ? (
-        <p role="alert" className="m-0 text-err">
-          Could not load the plan: {queryErrorMessage(undo.error)}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="m-0 text-err">
+            Could not load the plan: {queryErrorMessage(undo.error)}
+          </p>
+          <Btn kind="secondary" size="sm" type="button" onClick={undo.reload}>
+            Load again
+          </Btn>
+        </div>
       ) : null}
       {items.length > 0 ? (
         <section className="grid gap-2">

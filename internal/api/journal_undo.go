@@ -154,7 +154,7 @@ func undoItemToAPI(item *undo.Item) UndoPlanItem {
 	out := UndoPlanItem{
 		Seq: st.Seq, Server: st.Server, Tool: st.Tool, StepName: st.StepName, CompletionOrder: st.CompletionOrder,
 		State: UndoItemState(item.State), UndoSpec: undoSpecToAPI(st.UndoSpec), ExecutorId: st.RanExecutorID,
-		ExecutorLive: item.Live, BlocksPlan: &item.Blocks, Reason: stringPtr(item.Reason), Note: item.Note,
+		ExecutorLive: item.Live, BlocksPlan: &item.Blocks, Settled: &item.Settled, Reason: stringPtr(item.Reason), Note: item.Note,
 	}
 	if item.State == undo.StateManual {
 		out.Instruction = stringPtr(st.UndoSpec.Instruction)

@@ -61,8 +61,9 @@ Each step has two actions next to its row:
 When later steps of the run are writes, the dialog lists them: the fork does not undo them. To undo
 them first, check **Undo the steps after N first**. The dialog then shows the plan of
 [their undo](#undo-steps-of-a-run) and starts it, and you can arm the fork when each of these steps
-is undone or skipped. A step that nothing can undo does not hold up the fork. The same option in the
-API is `undo_after`: until then, the request answers `409` with code `undo_not_ended`.
+is undone or skipped. A step that nothing can undo does not hold up the fork, unless the undo waits
+for you to skip it. A replayed step changed nothing in this run: undo it in the source run. The same
+option in the API is `undo_after`: until then, the request answers `409` with code `undo_not_ended`.
 
 The console does not start the agent. After it arms the fork, it shows the command that starts
 the agent on the fork, with a **Copy command** button. When the server returns no command

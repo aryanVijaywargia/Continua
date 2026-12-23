@@ -11,14 +11,15 @@ import {
 } from '../../api/client';
 import { CopyButton } from '../../components/CopyButton';
 import { Btn } from '../../components/DebuggerKit';
+import { plural } from '../engineRuns/engineRunsView';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
 import { formatJson, parseJson } from './jsonText';
 import { forkCommandPrefix, runStepName } from './journalRunsView';
 import { ForkStartHint } from './RunForks';
 import { RunUndo } from './RunUndo';
+import { UndoItems } from './UndoItems';
 import { UndoPreview } from './UndoPreview';
-import { isOpenUndoItem } from './undoView';
 import { useStepValue } from './usePayloadValue';
 import { useRefreshUndo } from './useUndoPlan';
 import { useUndoStart } from './useUndoStart';
@@ -47,7 +48,10 @@ export function ForkDialog({
   const [outputText, setOutputText] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [undoFirst, setUndoFirst] = useState(false);
-  const undo = useUndoStart(run, { from_seq: step.seq + 1 }, { enabled: undoFirst });
+  const undo = useUndoStart(run, { from_seq: step.seq + 1 }, {
+    enabled: undoFirst,
+    keepSkipped: true,
+  });
   const refreshUndo = useRefreshUndo();
   const mutation = useMutation({
     mutationFn: (request: ForkRunRequest) => forkRun(run.id, request),
@@ -159,13 +163,14 @@ export function ForkDialog({
             ))}
           </ul>
           <p className="m-0">
-            The fork does not undo them. If the fork makes the same calls again, it can repeat
+            {undoFirst ? null : 'The fork does not undo them. '}If the fork makes the same calls again, it can repeat
             these changes.
           </p>
           <label className="mt-1.5 flex items-center gap-2">
             <input
               type="checkbox"
               checked={undoFirst}
+              disabled={mutation.isPending || undo.mutation.isPending}
               onChange={(event) => {
                 undo.mutation.reset();
                 mutation.reset();
@@ -177,20 +182,14 @@ export function ForkDialog({
         </section>
       ) : null}
       {undoFirst ? (
-        <section aria-label="Undo before the fork" className="grid gap-3">
-          {undoState === 'loading' || undoState === 'to_start' ? (
-            <UndoPreview run={run} undo={undo} />
-          ) : (
-            <>
-              <p role="status" className="m-0">
-                {undoState === 'settled'
-                  ? `The undo of the steps after ${step.seq} has ended. You can arm the fork now.`
-                  : 'You can arm the fork when this undo has ended. To fork without it, clear the check mark: the undo goes on.'}
-              </p>
-              <RunUndo run={run} />
-            </>
-          )}
-        </section>
+        <UndoFirst
+          laterWrites={laterWrites}
+          run={run}
+          runTo={runTo}
+          seq={step.seq}
+          state={undoState}
+          undo={undo}
+        />
       ) : null}
       <p className="m-0 text-fg-2">
         Continua does not start the agent. Arm the fork, then start the agent on it with the
@@ -207,23 +206,74 @@ export function ForkDialog({
 
 /**
  * How far the undo of the steps after the fork is: a step of it is still to start, or the undo
- * runs, or each step is undone, skipped, or one that nothing can undo.
+ * runs, or no step holds up the fork.
  */
 function undoStateOf(
   undo: ReturnType<typeof useUndoStart>
 ): 'loading' | 'to_start' | 'runs' | 'settled' {
-  if (!undo.preview.data || !undo.plan) {
+  if (!undo.preview.data || undo.error) {
     return 'loading';
   }
-  const planned = new Map(undo.plan.items.map((item) => [item.seq, item]));
-  const open = undo.preview.data.items.filter((item) => {
-    const now = planned.get(item.seq);
-    return now ? isOpenUndoItem(now) : !['done', 'skipped', 'cannot_undo'].includes(item.state);
-  });
-  if (open.some((item) => !planned.has(item.seq))) {
-    return 'to_start';
+  if (undo.settled) {
+    return 'settled';
   }
-  return open.length > 0 ? 'runs' : 'settled';
+  return undo.toStart ? 'to_start' : 'runs';
+}
+
+/** The undo of the steps after the fork: its plan, then how far it is. */
+function UndoFirst({
+  laterWrites,
+  run,
+  runTo,
+  seq,
+  state,
+  undo,
+}: {
+  laterWrites: RunStep[];
+  run: RunDetail;
+  runTo: (runId: string) => To;
+  seq: number;
+  state: ReturnType<typeof undoStateOf>;
+  undo: ReturnType<typeof useUndoStart>;
+}) {
+  const replayed = laterWrites.filter((write) => write.status === 'replayed');
+  const plan = undo.plan?.items.length ? <RunUndo run={run} /> : null;
+  return (
+    <section aria-label="Undo before the fork" className="grid gap-3">
+      {replayed.length > 0 && run.source_run_id ? (
+        <p className="m-0 text-warn">
+          This run replayed {plural(replayed.length, 'step', 'steps')} (
+          {replayed.map((write) => write.seq).join(', ')}) and did not make{' '}
+          {replayed.length === 1 ? 'its call' : 'their calls'}. This undo leaves out what the calls
+          changed: undo that in{' '}
+          <Link className="text-accent hover:underline" to={runTo(run.source_run_id)}>
+            the source run
+          </Link>
+          .
+        </p>
+      ) : null}
+      {state === 'loading' || state === 'to_start' ? <UndoPreview run={run} undo={undo} /> : null}
+      {state === 'runs' ? (
+        <>
+          <p role="status" className="m-0">
+            You can arm the fork when the undo of the steps after {seq} has ended. To fork without
+            it, clear the check mark: the undo goes on.
+          </p>
+          {plan}
+        </>
+      ) : null}
+      {state === 'settled' ? (
+        <>
+          <p role="status" className="m-0">
+            {undo.preview.data?.items.length
+              ? `Nothing is left to undo after step ${seq}: each write is undone or skipped, or nothing can undo it. You can arm the fork now.`
+              : `No write after step ${seq} changed something in this run, so there is nothing to undo here.`}
+          </p>
+          {plan ?? <UndoItems items={undo.items} label="Undo plan" />}
+        </>
+      ) : null}
+    </section>
+  );
 }
 
 /** The armed fork and how to start the agent on it. */

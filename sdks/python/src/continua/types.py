@@ -2744,6 +2744,10 @@ class UndoPlanItem(BaseModel):
         None,
         description="True when the items after this one wait until markUndoDone settles it, or until the\noutcome of its call arrives: for `failed`, `manual` and `in_doubt`, and for a\n`cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.\n",
     )
+    settled: bool | None = Field(
+        None,
+        description="True when the step does not hold up a fork with `undo_after` (forkRun): it is undone,\nthe user skipped it, now or in an earlier undo, or nothing can undo it.\n",
+    )
     compensation_seq: int | None = Field(
         None, description="The `undo` step, once it is queued"
     )

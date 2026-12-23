@@ -21,14 +21,11 @@ export function undoCallName(item: UndoPlanItem): string | null {
   return spec?.args ? `${spec.server}/${spec.tool}` : null;
 }
 
-/** True for an item that the plan waits for, now or later. */
-export function isOpenUndoItem(item: UndoPlanItem): boolean {
-  return Boolean(item.blocks_plan) || item.state === 'queued' || item.state === 'running';
-}
-
 /** The item that the plan is at: the first one that waits for its call or for the user. */
 export function currentUndoItem(plan: UndoPlan): UndoPlanItem | undefined {
-  return plan.items.find(isOpenUndoItem);
+  return plan.items.find(
+    (item) => item.blocks_plan || item.state === 'queued' || item.state === 'running'
+  );
 }
 
 /** How often to read the plan again, or false when it has ended. */

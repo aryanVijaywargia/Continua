@@ -618,8 +618,10 @@ export interface paths {
          *
          *     With `undo_after`, the source's writes after `through_seq` have to be undone before there
          *     is a fork: undo them with undoRun. Until each one is undone or skipped, the answer is `409`
-         *     with code `undo_not_ended`, and nothing is made. A write that nothing can undo does not
-         *     hold up the fork.
+         *     with code `undo_not_ended`, and nothing is made. A write that runs or is in doubt holds up the
+         *     fork too. One that nothing can undo does not, unless an undo waits for the user to skip
+         *     it. A replayed write changed nothing in this run, so it does not count: its effect
+         *     belongs to the run that made the call.
          *
          *     The response has the command that starts the agent on the new run.
          *
@@ -5297,6 +5299,10 @@ export interface components {
              *     `cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.
              *      */
             blocks_plan?: boolean;
+            /** @description True when the step does not hold up a fork with `undo_after` (forkRun): it is undone,
+             *     the user skipped it, now or in an earlier undo, or nothing can undo it.
+             *      */
+            settled?: boolean;
             /**
              * Format: int64
              * @description The `undo` step, once it is queued

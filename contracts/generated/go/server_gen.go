@@ -4280,6 +4280,10 @@ type UndoPlanItem struct {
 	// Server The server of the original step
 	Server *string `json:"server,omitempty"`
 
+	// Settled True when the step does not hold up a fork with `undo_after` (forkRun): it is undone,
+	// the user skipped it, now or in an earlier undo, or nothing can undo it.
+	Settled *bool `json:"settled,omitempty"`
+
 	// State `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
 	// `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
 	// tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
