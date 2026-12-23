@@ -27,6 +27,7 @@ func codingSkillTest(test *skillsuite.Known) CodingSkillTest {
 	for i := range test.Results {
 		mapped.Results[i] = codingSkillTestResult(&test.Results[i])
 		mapped.Results[i].Again = test.Again(&test.Results[i])
+		mapped.Results[i].LongTest = present(test.LongTest(&test.Results[i].Report))
 	}
 	if test.Skill != nil {
 		inProject := !test.Skill.IsPersonal
@@ -34,8 +35,9 @@ func codingSkillTest(test *skillsuite.Known) CodingSkillTest {
 	}
 	if s := test.Suite; s != nil {
 		tasks := len(s.Tasks)
-		fewest, most := s.Runs()
-		mapped.Promise, mapped.Tasks, mapped.FewestRuns, mapped.MostRuns = present(s.Promise), &tasks, &fewest, &most
+		runs := test.Runs()
+		mapped.Promise, mapped.Tasks = present(s.Promise), &tasks
+		mapped.FewestRuns, mapped.UsualRuns, mapped.MostRuns = &runs.Fewest, present(runs.Usual), &runs.Most
 	}
 	return mapped
 }
@@ -47,11 +49,16 @@ func codingSkillTestResult(result *skillsuite.Result) CodingSkillTestResult {
 	}
 	if v := result.Verdict; v != nil {
 		mapped.Verdict = &CodingSkillVerdict{
-			Word: CodingSkillVerdictWord(v.Word), Says: v.Says(), CostSays: present(v.CostText()),
-			PassedWithout: v.PassedWithout, PassedWith: v.PassedWith, Low: v.Low, High: v.High,
+			Word: CodingSkillVerdictWord(v.Word), Advice: CodingSkillVerdictAdvice(v.Advice()), Says: v.Says(), Limits: append([]string{}, v.Limits()...),
+			CostSays: present(v.CostText()), PassedWithout: v.PassedWithout,
 			Tasks: mapAll(v.Tasks, func(task *skillsuite.TaskCount) CodingSkillTaskCount {
-				return CodingSkillTaskCount{Name: task.Name, Runs: task.Runs, PassedWithout: task.Without, PassedWith: task.With, Opened: task.Opened}
+				return CodingSkillTaskCount{Name: task.Name, RunsWithout: task.RunsWithout, RunsWith: task.Runs, PassedWithout: task.Without, PassedWith: task.With, Opened: task.Opened}
 			}),
+		}
+		if c := v.Small; c != nil {
+			mapped.Verdict.Small = &CodingSkillSmallCount{Right: c.Right, Rescued: c.Rescued, Held: c.Held, Broke: c.Broke}
+		} else {
+			mapped.Verdict.PassedWith, mapped.Verdict.Low, mapped.Verdict.High = &v.PassedWith, &v.Low, &v.High
 		}
 	}
 	if o := result.Opening; o != nil {

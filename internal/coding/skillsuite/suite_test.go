@@ -57,8 +57,12 @@ func TestParse(t *testing.T) {
 	both := notes("/shop")
 	both.Requests = requests()
 	require.NoError(t, parse(t, both))
-	fewest, most := both.Runs()
-	assert.Equal(t, []int{32 + 22, 128 + 42}, []int{fewest, most})
+	assert.Equal(t, Runs{Fewest: 32 + 22, Most: 128 + 42}, both.Runs(true))
+	assert.Equal(t, Runs{Fewest: 8, Usual: 24, Most: 29}, both.Runs(false), "the small test has no requests")
+	assert.Equal(t, "usually 8 to 24 runs, and at most 29", both.Runs(false).String())
+	both.Tasks = nil
+	assert.Equal(t, both.Runs(true), both.Runs(false))
+	assert.Equal(t, "22 to 42 runs", both.Runs(false).String())
 
 	for want, change := range map[string]func(*Suite){
 		"skill: ":                    func(s *Suite) { s.Skill = "../x" },

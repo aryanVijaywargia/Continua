@@ -193,8 +193,10 @@ func openAttach(t *testing.T, url, executorID string) io.ReadCloser {
 func TestAttachExecutor(t *testing.T) {
 	t.Parallel()
 	server, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
-	const timeout = 250 * time.Millisecond
-	server.attachHeartbeat = timeout / 5
+	// The server drops a connection whose request comes after the read timeout, so it is longer than a busy machine
+	// needs to send one.
+	const timeout = 2 * time.Second
+	server.attachHeartbeat = 50 * time.Millisecond
 	web := httptest.NewUnstartedServer(router)
 	web.Config.ReadTimeout, web.Config.WriteTimeout = timeout, timeout
 	web.Start()

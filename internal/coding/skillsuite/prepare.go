@@ -2,6 +2,7 @@ package skillsuite
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -236,7 +237,11 @@ func (t *Test) choose(isAgain bool) (*Report, error) {
 
 // place goes from the folder of the test to that of its nth start.
 func (t *Test) place(n int) {
-	t.Folder = filepath.Join(t.Folder, hash(t.Suite.mark(), t.Skill.Mark, t.Model, strconv.Itoa(n)))
+	is := []string{t.Suite.mark(), t.Skill.Mark, t.Model, strconv.Itoa(n)}
+	if t.Suite.isSmall(t.Thorough) {
+		is = append(is, "small")
+	}
+	t.Folder = filepath.Join(t.Folder, hash(is...))
 	t.project = filepath.Join(t.Folder, "project")
 }
 
@@ -267,6 +272,12 @@ func (t *Test) end() (report *Report, why string, err error) {
 		report = &Report{}
 		if json.Unmarshal(data, report) != nil || report.Model == "" {
 			return nil, "the file with its result is damaged", nil
+		}
+		if report.Verdict != nil {
+			for i := range report.Verdict.Tasks { // One from before the small test.
+				task := &report.Verdict.Tasks[i]
+				task.RunsWithout = cmp.Or(task.RunsWithout, task.Runs)
+			}
 		}
 		return report, "", nil
 	}

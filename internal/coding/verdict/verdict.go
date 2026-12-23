@@ -1,10 +1,11 @@
 // Package verdict says what the runs of a skill test show. It compares runs of the same tasks with the
 // skill and without it, and knows nothing of files, agents or the database.
 //
-// The rule is fixed before the first run. It looks at the results after 2, 3 and 4 runs of each task on
-// each side, and stops at a clear one. Looking several times makes chance finds more likely, so the limit
-// for each look is stricter than usual, and a first result has to come again in new runs until it is
-// confirmed. TestRule_ErrorRates checks how often the rule is wrong on made-up tests with a known truth.
+// There are two rules, and both are fixed before the first run. The one of the small test is in small.go. The one of the
+// thorough test looks at the results after 2, 3 and 4 runs of each task on each side, and stops at a clear one. Looking
+// several times makes chance finds more likely, so the limit for each look is stricter than usual, and a first result has
+// to come again in new runs until it is confirmed. TestRule_ErrorRates checks how often the rule is wrong on made-up tests
+// with a known truth.
 package verdict
 
 import (
@@ -45,6 +46,8 @@ const (
 	NoGap Reason = "no_gap"
 	// NotAgain is for a first result that did not come again in new runs.
 	NotAgain Reason = "not_again"
+	// Breaks is for a skill that helps in some tasks and does harm in others.
+	Breaks Reason = "breaks"
 	// Unclear is for a difference that chance can explain.
 	Unclear Reason = "unclear"
 )
@@ -113,6 +116,8 @@ type Verdict struct {
 	Share     float64
 	// Worse has the tasks with fewer passes with the skill.
 	Worse []int
+	// Small is there for a small test, which has no more than it, PassedWithout, Word and Reasons.
+	Small *SmallCount
 }
 
 // ErrTest is for a test that has no verdict at all, because it was not made as the rule wants it.

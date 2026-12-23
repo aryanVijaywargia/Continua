@@ -13291,7 +13291,10 @@ components:
           description: How many tasks it has. A test that only asks if the agent opens the skill has none.
         fewest_runs:
           type: integer
-          description: How many runs of the agent a new test takes at least
+          description: How many runs of the agent the test of `command` takes at least
+        usual_runs:
+          type: integer
+          description: What a small test seldom goes above. Absent for the other kinds.
         most_runs:
           type: integer
         runs_done:
@@ -13301,8 +13304,8 @@ components:
           type: array
           description: |
             The last result of each model, the newest first. One about the skill and the test as they are now goes before
-            a newer one from before a change. A model can have two: one with a verdict, and one of a check that only
-            looked if the agent opens the skill.
+            a newer one from before a change. A model can have three: one of a small test, one of a long test, which is
+            the surer one, and one of a check that only looked if the agent opens the skill.
           items:
             $ref: '#/components/schemas/CodingSkillTestResult'
     CodingSkillTestResult:
@@ -13321,6 +13324,11 @@ components:
         again:
           type: string
           description: What the user runs in a terminal to test it again with this model
+        long_test:
+          type: string
+          description: |
+            What starts the long test, which also finds a smaller difference. Only a small test has it, and only when a
+            long one can say more.
         model:
           type: string
         finished_at:
@@ -13354,13 +13362,24 @@ components:
       description: What the tasks showed
       required:
         - word
+        - advice
         - says
+        - limits
         - passed_without
-        - passed_with
-        - low
-        - high
         - tasks
       properties:
+        advice:
+          type: string
+          description: |
+            What to do with the skill. It is about these tasks and this model.
+
+            - `keep`: it helps
+            - `drop`: try to work without it
+            - `not_sure`: this test has no answer
+          enum:
+            - keep
+            - drop
+            - not_sure
         word:
           type: string
           enum:
@@ -13374,16 +13393,26 @@ components:
           description: Sentences for the user, the answer first and then the reasons
           items:
             type: string
+        limits:
+          type: array
+          description: Sentences that say how sure the answer of a small test is, and what the test does not see
+          items:
+            type: string
+        small:
+          $ref: '#/components/schemas/CodingSkillSmallCount'
         cost_says:
           type: string
           description: What a run with the skill costs, compared with one without it
         passed_without:
           type: number
           format: double
-          description: The part of the runs without the skill that did the task right, from 0 to 1
+          description: |
+            The part of the runs without the skill that did the task right, from 0 to 1. In a small test, only the first
+            run of each task counts.
         passed_with:
           type: number
           format: double
+          description: The same with the skill. A small test has neither it nor a range, because it goes on only with some tasks.
         low:
           type: number
           format: double
@@ -13395,20 +13424,45 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CodingSkillTaskCount'
+    CodingSkillSmallCount:
+      type: object
+      description: What a small test saw, in tasks. Only a small test has it.
+      required:
+        - right
+        - rescued
+        - held
+        - broke
+      properties:
+        right:
+          type: integer
+          description: Done right without the skill, at the first try
+        rescued:
+          type: integer
+          description: Went wrong without the skill and came right with it, at the first try
+        held:
+          type: integer
+          description: Those of `rescued` in which the skill made the difference each time that it was tried
+        broke:
+          type: integer
+          description: Those of `right` that went wrong with the skill
     CodingSkillTaskCount:
       type: object
       required:
         - name
-        - runs
+        - runs_without
+        - runs_with
         - passed_without
         - passed_with
         - opened
       properties:
         name:
           type: string
-        runs:
+        runs_without:
           type: integer
-          description: How many runs each side had
+          description: How many runs it had without the skill
+        runs_with:
+          type: integer
+          description: How many it had with the skill. In a small test, a task can have none.
         passed_without:
           type: integer
         passed_with:

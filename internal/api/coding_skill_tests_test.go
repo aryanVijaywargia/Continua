@@ -60,16 +60,30 @@ func TestCodingSkillTests(t *testing.T) {
 	assert.Equal(t, []any{"sea", CodingSkillTestStateChanged, "continua skills test sea", "tides", "~/shop"}, []any{sea.Name, sea.State, sea.Command, *sea.Skill, *sea.Project})
 	require.Len(t, sea.Results, 1)
 	result := sea.Results[0]
-	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --again", result.Again)
+	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --thorough --again", result.Again)
 	require.NotNil(t, sea.SkillInProject)
 	assert.False(t, *sea.SkillInProject)
 	assert.Equal(t, []int{40, 1, 29}, []int{result.Runs, result.Broken, result.Refused})
 	assert.Equal(t, CodingSkillVerdictWord("helps"), result.Verdict.Word)
 	assert.Equal(t, "The skill helps with these tasks.", result.Verdict.Says[0])
-	assert.Equal(t, []CodingSkillTaskCount{{Name: "a", Runs: 2, PassedWith: 2, Opened: 2}}, result.Verdict.Tasks)
+	assert.Equal(t, []CodingSkillTaskCount{{Name: "a", RunsWithout: 2, RunsWith: 2, PassedWith: 2, Opened: 2}}, result.Verdict.Tasks)
+	assert.Equal(t, []any{CodingSkillVerdictAdvice("keep"), 0.5, []string{}}, []any{result.Verdict.Advice, *result.Verdict.Low, result.Verdict.Limits})
+	assert.Nil(t, result.LongTest)
 	assert.Nil(t, result.Verdict.CostSays)
 	assert.Equal(t, []CodingSkillRequestCount{{About: "needs it, with its words", Runs: 6, Opened: 6}}, result.Opening.Requests)
 	assert.Contains(t, result.Notes[0], "40 runs")
+
+	// A small test has no size, and says how to go on with the long one.
+	put(filepath.Join(folder, "0123abcd", "result.json"), skillsuite.Report{
+		Skill: "tides", Model: "claude-opus-5-6", FinishedAt: time.Now(), Runs: 11,
+		Verdict: &skillsuite.Verdict{Word: verdict.NotNeeded, Small: &verdict.SmallCount{Right: 5}, Tasks: make([]skillsuite.TaskCount, 8)},
+	})
+	result = getCoding[CodingSkillTestList](t, router, target).Tests[1].Results[0]
+	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --thorough", *result.LongTest)
+	assert.Equal(t, &CodingSkillSmallCount{Right: 5}, result.Verdict.Small)
+	assert.Equal(t, CodingSkillVerdictAdvice("drop"), result.Verdict.Advice)
+	assert.Len(t, result.Verdict.Limits, 3)
+	assert.Nil(t, result.Verdict.PassedWith)
 
 	// One skill has a test, and the other one has none.
 	put(filepath.Join(home, ".claude", "skills", "moon", "SKILL.md"), "---\nname: moon\n---\nText\n")

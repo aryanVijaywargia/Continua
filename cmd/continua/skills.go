@@ -25,8 +25,8 @@ func skillsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "skills",
 		Short: "Test if a skill of your coding agent helps",
-		Long: `Test one of your skills for Claude Code: the same tasks with the skill and without it, several
-times, in copies of your project.
+		Long: `Test one of your skills for Claude Code: the same tasks with the skill and without it, in copies
+of your project. The answer is an advice: keep the skill, try to work without it, or not sure yet.
 
   1. Ask your agent to run "continua skills guide" and to write a test for the skill.
   2. continua skills check NAME   proves that the checks of the test work. It asks no model.
@@ -71,9 +71,8 @@ func skillsCheckCmd() *cobra.Command {
 			} else if err != nil {
 				return err
 			}
-			fewest, most := t.Suite.Runs()
 			fmt.Fprintf(cmd.OutOrStdout(), "The checks work: each right answer passes, each wrong one fails.\n"+
-				"The test takes %d to %d runs. Start it in a terminal: continua skills test %s\n", fewest, most, args[0])
+				"The test takes %s. Start it in a terminal: continua skills test %s\n", t.Suite.Runs(false), args[0])
 			return nil
 		},
 	}
@@ -82,11 +81,17 @@ func skillsCheckCmd() *cobra.Command {
 func skillsTestCmd() *cobra.Command {
 	var model string
 	var atOnce int
-	var yes, again bool
+	var yes, again, thorough bool
 	cmd := &cobra.Command{
 		Use:   "test NAME",
 		Short: "Do the runs of a test and say what they show",
 		Long: `Do the runs of a test with your own Claude Code, and say what they show.
+
+The small test does each task once without the skill. Those that come right rest, and the others go
+on with the skill and without it, as long as the skill makes the difference. It stops at the first
+clear answer, for 8 tasks usually after 8 to 24 runs. It sees only a large difference. The long test,
+with --thorough, does all tasks several times on both sides, 32 to 128 runs for 8 tasks. It sees
+smaller differences too, and harm.
 
 Each run works in a copy of your project, behind the sandbox and the permission rules of Claude
 Code. It can't change your project, reach the internet or read the rest of your home folder. This is no wall
@@ -105,13 +110,14 @@ new test. So far, only macOS was tried with a real model.`,
 			if err != nil {
 				return err
 			}
-			t.AtOnce = min(max(atOnce, 1), 8)
+			t.AtOnce, t.Thorough = min(max(atOnce, 1), 8), thorough
 			return runSkillTest(ctx, cmd, t, args[0], yes, again)
 		},
 	}
 	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model")
 	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
+	cmd.Flags().BoolVar(&thorough, "thorough", false, "do the long test, which takes many more runs and also sees a small difference")
 	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on")
 	return cmd
 }
@@ -126,6 +132,9 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 	command := "continua skills test " + name
 	if t.Model != skillsuite.Model {
 		command += " --model " + t.Model
+	}
+	if t.Thorough {
+		command += " --thorough"
 	}
 	out, in := cmd.OutOrStdout(), cmd.InOrStdin()
 	last, err := t.Prepare(ctx, again)
@@ -212,16 +221,23 @@ func describe(out io.Writer, t *skillsuite.Test) {
 			fmt.Fprintf(out, "  - %s\n", skillsuite.Plain(s.Tasks[i].Checks[j].Text()))
 		}
 	}
-	if len(s.Requests) > 0 {
+	isSmall := !t.Thorough && len(s.Tasks) > 0
+	switch {
+	case isSmall && len(s.Requests) > 0:
+		fmt.Fprintf(out, "\nThe %d requests are not a part of this small test, only of the long one with --thorough.\n", len(s.Requests))
+	case len(s.Requests) > 0:
 		fmt.Fprintf(out, "\nDoes the agent open the skill for these requests?\n")
 		for _, request := range s.Requests {
 			fmt.Fprintf(out, "  %-8s %s\n", request.Kind, skillsuite.Plain(request.Ask))
 		}
 	}
-	fewest, most := s.Runs()
-	fmt.Fprintf(out, "\nThis takes %d to %d short runs of Claude Code. On a plan they use a part of its limit; with a paid API key\n"+
-		"they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is near,\n"+
-		"and goes on later with the same command.\n", fewest, most)
+	if isSmall {
+		fmt.Fprintln(out, "\nThis small test asks if the skill makes tasks right that go wrong without it. It sees only a large difference, and\n"+
+			"it does not look for harm in tasks that work without the skill. The long test, with --thorough, does both.")
+	}
+	fmt.Fprintf(out, "\nEach run starts Claude Code once: %s. On a plan the runs use a part of its limit; with a\n"+
+		"paid API key they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is near,\n"+
+		"and goes on later with the same command.\n", s.Runs(t.Thorough))
 	if runtime.GOOS != "darwin" {
 		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
 	}

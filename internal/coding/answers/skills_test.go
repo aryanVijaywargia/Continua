@@ -267,6 +267,19 @@ func TestSkills_TwoProjects(t *testing.T) {
 }
 
 // TestSkills_Tested has a test for a skill that agents open often.
+// TestTested_Rank has the order in which results of one model count.
+func TestTested_Rank(t *testing.T) {
+	long, small := &skillsuite.Verdict{}, &skillsuite.Verdict{Small: &verdict.SmallCount{}}
+	ranks := make([]int, 0, 4)
+	for _, r := range []skillsuite.Result{
+		{Report: skillsuite.Report{Verdict: long}}, {Report: skillsuite.Report{Verdict: small}},
+		{Report: skillsuite.Report{Verdict: long}, TestChanged: true}, {Report: skillsuite.Report{Verdict: small}, TestChanged: true},
+	} {
+		ranks = append(ranks, (&tested{Result: &r}).rank())
+	}
+	assert.Equal(t, []int{0, 1, 2, 3}, ranks)
+}
+
 func TestSkills_Tested(t *testing.T) {
 	db, scope, s := openSkills(t)
 	scope.Data = t.TempDir()
@@ -326,6 +339,19 @@ func TestSkills_Tested(t *testing.T) {
 	advice = look()
 	assert.ElementsMatch(t, []string{SkillHelps, SkillNotNeeded}, kinds(advice))
 	assert.Equal(t, SkillFine, advice.Group)
+
+	// A long test counts more than a newer small one, which says how to do the long one.
+	small := &skillsuite.Verdict{Word: verdict.NotNeeded, Small: &verdict.SmallCount{Right: 6}, Tasks: make([]skillsuite.TaskCount, 6)}
+	put("0c/made-by-continua", "")
+	put("0c/result.json", skillsuite.Report{Skill: name, SkillMark: skill.Mark, Model: "claude-haiku-5-5", FinishedAt: time.Now(), Verdict: small})
+	assert.ElementsMatch(t, []string{SkillHelps, SkillNotNeeded}, kinds(look()))
+	require.NoError(t, os.RemoveAll(filepath.Join(folder, "0b")))
+	advice = look()
+	assert.Equal(t, []string{SkillNotNeeded, SkillNotNeeded}, kinds(advice))
+	assert.Contains(t, advice.Facts[0].Says, "The skill is not needed for these tasks.")
+	assert.Contains(t, advice.Facts[0].Do, "do the long one: `continua skills test one --model claude-haiku-5-5 --thorough`.")
+	require.NoError(t, os.RemoveAll(filepath.Join(folder, "0c")))
+	result("0b", "claude-haiku-5-5", skill.Mark, verdict.Helps, time.Hour)
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "0a", "result.json"), []byte("{"), 0o600))
 	advice = look()
 	assert.Equal(t, []string{SkillHelps}, kinds(advice), "a broken file hides nothing else")

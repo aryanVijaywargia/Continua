@@ -79,7 +79,7 @@ type Plan struct {
 	AtOnce int
 	// Log is the file with the results. A test that stopped goes on after the last one in it.
 	Log string
-	// Look is verdict.First, or verdict.Confirm for the round after it.
+	// Look is verdict.First, or verdict.Confirm for the round after it. PlaySmall has its own rule.
 	Look func(*verdict.Test) (*verdict.Verdict, error)
 	// Looks are after how many runs of a task on each side Look can have a word: 2, 3 and 4, or fewer of them.
 	Looks []int
@@ -133,6 +133,34 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 		}
 	}
 	return nil, errors.New("the rule has no word after the last run")
+}
+
+// PlaySmall does the runs of a small test: those that verdict.Small asks for, until it has a word. The runs of one step go
+// on at the same time.
+func (p *Plan) PlaySmall(ctx context.Context, do func(context.Context, Spec) (*Result, error)) (*Played, error) {
+	g := &game{plan: p, do: do}
+	if err := g.open(); err != nil {
+		return nil, err
+	}
+	defer func() { _ = unlockFile(g.log) }()
+	for step := 1; ; step++ {
+		test, done := g.smallTest()
+		v, next, err := verdict.Small(test)
+		if err != nil {
+			return nil, err
+		}
+		if v.Word != verdict.GoOn {
+			return &Played{Verdict: v, Results: g.results}, nil
+		}
+		specs := make([]Spec, 0, len(next))
+		for _, n := range next {
+			specs = append(specs, Spec{Task: p.Tasks[n.Task], With: n.With, Number: n.Number})
+		}
+		g.of = done + len(specs)
+		if err := g.round(ctx, step, specs); err != nil {
+			return nil, err
+		}
+	}
 }
 
 // ErrOver is for a test that can't go on: a run broke each time, or the lock did not hold.
@@ -254,7 +282,8 @@ func isOpenLock(r *Result) error {
 }
 
 // round does those of the runs with this number that are missing, in a random order. So a slow hour, or a change at
-// the maker of the model, comes to both sides and all tasks.
+// the maker of the model, comes to all tasks, and in a thorough test to both sides. In a small test the steps go to and
+// fro between the sides, so a change in the middle can look like a help: Report.Notes says it when Claude Code changed.
 func (g *game) round(ctx context.Context, number int, specs []Spec) error {
 	order := rand.New(rand.NewPCG(g.plan.Seed, uint64(number))) //nolint:gosec // G404: an order, not a secret.
 	order.Shuffle(len(specs), func(i, j int) { specs[i], specs[j] = specs[j], specs[i] })
@@ -468,4 +497,30 @@ func (g *game) test(number int) *verdict.Test {
 		}
 	}
 	return test
+}
+
+// smallTest has all results in the form of the rule of the small test, and how many runs count. The tasks have
+// different numbers of runs there.
+func (g *game) smallTest() (test *verdict.Test, done int) {
+	test = &verdict.Test{Tasks: make([]verdict.Task, len(g.plan.Tasks))}
+	byNumber := slices.Clone(g.results)                                                               // A task has only one run at a time, but the order says so in one place.
+	slices.SortStableFunc(byNumber, func(a, b Result) int { return cmp.Compare(a.Number, b.Number) }) //nolint:gocritic // hugeParam: a few.
+	for i := range byNumber {
+		r := &byNumber[i]
+		if r.Broken.IsPause() {
+			continue
+		}
+		task := &test.Tasks[slices.Index(g.plan.Tasks, r.Task)] // The head of the file says that it has the same tasks.
+		side, lost := &task.Without, &test.LostWithout
+		if r.With {
+			side, lost = &task.With, &test.LostWith
+		}
+		if r.Broken != "" {
+			*lost++
+			continue
+		}
+		*side = append(*side, verdict.Run{Passed: r.Passed, Opened: r.Opened, Cost: r.Work, Whole: r.Dollars})
+		done++
+	}
+	return test, done
 }

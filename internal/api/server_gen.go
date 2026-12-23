@@ -404,9 +404,9 @@ const (
 
 // Defines values for CodingSetupRequestAction.
 const (
-	BringBack CodingSetupRequestAction = "bring_back"
-	Keep      CodingSetupRequestAction = "keep"
-	SwitchOff CodingSetupRequestAction = "switch_off"
+	CodingSetupRequestActionBringBack CodingSetupRequestAction = "bring_back"
+	CodingSetupRequestActionKeep      CodingSetupRequestAction = "keep"
+	CodingSetupRequestActionSwitchOff CodingSetupRequestAction = "switch_off"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -444,6 +444,13 @@ const (
 	CodingSkillTestStateOver     CodingSkillTestState = "over"
 	CodingSkillTestStateReady    CodingSkillTestState = "ready"
 	CodingSkillTestStateStarted  CodingSkillTestState = "started"
+)
+
+// Defines values for CodingSkillVerdictAdvice.
+const (
+	CodingSkillVerdictAdviceDrop    CodingSkillVerdictAdvice = "drop"
+	CodingSkillVerdictAdviceKeep    CodingSkillVerdictAdvice = "keep"
+	CodingSkillVerdictAdviceNotSure CodingSkillVerdictAdvice = "not_sure"
 )
 
 // Defines values for CodingSkillVerdictWord.
@@ -3498,6 +3505,21 @@ type CodingSkillSeen struct {
 	Sessions int `json:"sessions"`
 }
 
+// CodingSkillSmallCount What a small test saw, in tasks. Only a small test has it.
+type CodingSkillSmallCount struct {
+	// Broke Those of `right` that went wrong with the skill
+	Broke int `json:"broke"`
+
+	// Held Those of `rescued` in which the skill made the difference each time that it was tried
+	Held int `json:"held"`
+
+	// Rescued Went wrong without the skill and came right with it, at the first try
+	Rescued int `json:"rescued"`
+
+	// Right Done right without the skill, at the first try
+	Right int `json:"right"`
+}
+
 // CodingSkillTaskCount defines model for CodingSkillTaskCount.
 type CodingSkillTaskCount struct {
 	Name string `json:"name"`
@@ -3507,8 +3529,11 @@ type CodingSkillTaskCount struct {
 	PassedWith    int `json:"passed_with"`
 	PassedWithout int `json:"passed_without"`
 
-	// Runs How many runs each side had
-	Runs int `json:"runs"`
+	// RunsWith How many it had with the skill. In a small test, a task can have none.
+	RunsWith int `json:"runs_with"`
+
+	// RunsWithout How many runs it had without the skill
+	RunsWithout int `json:"runs_without"`
 }
 
 // CodingSkillTest defines model for CodingSkillTest.
@@ -3516,7 +3541,7 @@ type CodingSkillTest struct {
 	// Command What the user runs in a terminal to start the test, to go on, or to check an `invalid` one
 	Command string `json:"command"`
 
-	// FewestRuns How many runs of the agent a new test takes at least
+	// FewestRuns How many runs of the agent the test of `command` takes at least
 	FewestRuns *int `json:"fewest_runs,omitempty"`
 	MostRuns   *int `json:"most_runs,omitempty"`
 
@@ -3530,8 +3555,8 @@ type CodingSkillTest struct {
 	Promise *string `json:"promise,omitempty"`
 
 	// Results The last result of each model, the newest first. One about the skill and the test as they are now goes before
-	// a newer one from before a change. A model can have two: one with a verdict, and one of a check that only
-	// looked if the agent opens the skill.
+	// a newer one from before a change. A model can have three: one of a small test, one of a long test, which is
+	// the surer one, and one of a check that only looked if the agent opens the skill.
 	Results []CodingSkillTestResult `json:"results"`
 
 	// RunsDone How many runs are done, for `started` and `over`
@@ -3554,8 +3579,11 @@ type CodingSkillTest struct {
 	State CodingSkillTestState `json:"state"`
 
 	// Tasks How many tasks it has. A test that only asks if the agent opens the skill has none.
-	Tasks *int    `json:"tasks,omitempty"`
-	Why   *string `json:"why,omitempty"`
+	Tasks *int `json:"tasks,omitempty"`
+
+	// UsualRuns What a small test seldom goes above. Absent for the other kinds.
+	UsualRuns *int    `json:"usual_runs,omitempty"`
+	Why       *string `json:"why,omitempty"`
 }
 
 // CodingSkillTestState - `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not
@@ -3582,7 +3610,11 @@ type CodingSkillTestResult struct {
 	// Broken How many of them broke and don't count
 	Broken     int       `json:"broken"`
 	FinishedAt time.Time `json:"finished_at"`
-	Model      string    `json:"model"`
+
+	// LongTest What starts the long test, which also finds a smaller difference. Only a small test has it, and only when a
+	// long one can say more.
+	LongTest *string `json:"long_test,omitempty"`
+	Model    string  `json:"model"`
 
 	// Notes Sentences about the runs
 	Notes []string `json:"notes"`
@@ -3606,22 +3638,45 @@ type CodingSkillTestResult struct {
 
 // CodingSkillVerdict What the tasks showed
 type CodingSkillVerdict struct {
+	// Advice What to do with the skill. It is about these tasks and this model.
+	//
+	// - `keep`: it helps
+	// - `drop`: try to work without it
+	// - `not_sure`: this test has no answer
+	Advice CodingSkillVerdictAdvice `json:"advice"`
+
 	// CostSays What a run with the skill costs, compared with one without it
-	CostSays *string `json:"cost_says,omitempty"`
-	High     float64 `json:"high"`
+	CostSays *string  `json:"cost_says,omitempty"`
+	High     *float64 `json:"high,omitempty"`
+
+	// Limits Sentences that say how sure the answer of a small test is, and what the test does not see
+	Limits []string `json:"limits"`
 
 	// Low The difference is most likely between `low` and `high`, from -1 to 1
-	Low        float64 `json:"low"`
-	PassedWith float64 `json:"passed_with"`
+	Low *float64 `json:"low,omitempty"`
 
-	// PassedWithout The part of the runs without the skill that did the task right, from 0 to 1
+	// PassedWith The same with the skill. A small test has neither it nor a range, because it goes on only with some tasks.
+	PassedWith *float64 `json:"passed_with,omitempty"`
+
+	// PassedWithout The part of the runs without the skill that did the task right, from 0 to 1. In a small test, only the first
+	// run of each task counts.
 	PassedWithout float64 `json:"passed_without"`
 
 	// Says Sentences for the user, the answer first and then the reasons
-	Says  []string               `json:"says"`
+	Says []string `json:"says"`
+
+	// Small What a small test saw, in tasks. Only a small test has it.
+	Small *CodingSkillSmallCount `json:"small,omitempty"`
 	Tasks []CodingSkillTaskCount `json:"tasks"`
 	Word  CodingSkillVerdictWord `json:"word"`
 }
+
+// CodingSkillVerdictAdvice What to do with the skill. It is about these tasks and this model.
+//
+// - `keep`: it helps
+// - `drop`: try to work without it
+// - `not_sure`: this test has no answer
+type CodingSkillVerdictAdvice string
 
 // CodingSkillVerdictWord defines model for CodingSkillVerdict.Word.
 type CodingSkillVerdictWord string

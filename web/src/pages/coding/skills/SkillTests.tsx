@@ -3,7 +3,7 @@ import { CopyButton } from '../../../components/CopyButton';
 import type { CodingSkillAdvice, CodingSkillTest } from '../../../api/coding';
 import { Bar, Chip, NUMBER, QUIET_ACTION, Segmented, Sentence, TD, TH } from '../kit';
 import { dayText, modelName, plural } from '../words';
-import { chipOf, type SkillResult } from './testWords';
+import { ADVICE, chipOf, type SkillResult } from './testWords';
 
 /** How many tasks show before the person asks for more. */
 const FIRST = 4;
@@ -26,15 +26,20 @@ export function SkillAnswer({
   const [isOpen, setIsOpen] = useState(false);
   const result = results.find(({ label }) => label === picked) ?? results[0];
   if (!result) return null;
-  const { broken, finished_at, notes, opening, refused, runs } = result;
+  const { broken, finished_at, long_test, notes, opening, refused, runs } = result;
   const { skill_changed, test, test_changed, verdict } = result;
   const chip = chipOf(result);
   const [answer, ...reasons] = verdict?.says ?? opening?.says ?? [];
   const tasks = [...(verdict?.tasks ?? [])].sort((a, b) => differenceOf(b) - differenceOf(a));
   const others = verdict ? (opening?.says ?? []) : [];
+  const small = verdict?.small;
+  // A small test says itself what to do next.
   const toDo =
-    verdict && !skill_changed
-      ? advice?.facts.find(({ kind }) => kind === `test_${verdict.word}`)?.do
+    verdict && !small && !skill_changed
+      ? advice?.facts
+          .find(({ kind }) => kind === `test_${verdict.word}`)
+          ?.do?.replace(ADVICE[verdict.advice], '')
+          .trim()
       : undefined;
   return (
     <section aria-label="Does it help?" className="mt-5">
@@ -54,7 +59,10 @@ export function SkillAnswer({
       </div>
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-x-9">
         <div>
-          <p className="m-0 mt-1.5 max-w-[76ch] text-[15px] font-medium leading-[1.45]">{answer}</p>
+          <p className="m-0 mt-1.5 max-w-[76ch] text-[15px] font-medium leading-[1.45]">
+            {verdict && !skill_changed ? `${ADVICE[verdict.advice]} ` : ''}
+            {answer}
+          </p>
           {skill_changed || test_changed ? (
             <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn">
               {test.state === 'invalid'
@@ -76,16 +84,43 @@ export function SkillAnswer({
               <Sentence>{toDo}</Sentence>
             </p>
           ) : null}
+          {verdict && verdict.limits.length > 0 ? (
+            <p className="m-0 mt-2 max-w-[76ch] text-xs leading-[1.6] text-fg-3">
+              {verdict.limits.join(' ')}
+            </p>
+          ) : null}
+          {long_test && !skill_changed && verdict?.advice !== 'keep' ? (
+            <Command text={long_test} />
+          ) : null}
         </div>
         {verdict && tasks.length > 0 ? (
           <div>
-            <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
-              <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
-              <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
-              {verdict.word === 'not_tested' ? null : (
-                <Difference high={verdict.high} low={verdict.low} />
-              )}
-            </dl>
+            {verdict.word === 'not_tested' && small ? null : (
+              <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
+                <Share
+                  name="Right without it"
+                  share={verdict.passed_without}
+                  color="var(--bar)"
+                  text={small ? `${small.right} of ${tasks.length}` : undefined}
+                />
+                {small && small.right < tasks.length ? (
+                  <Share
+                    name="Of the others, right each time with it"
+                    share={small.held / (tasks.length - small.right)}
+                    color="var(--series-1)"
+                    text={`${small.held} of ${tasks.length - small.right}`}
+                  />
+                ) : null}
+                {verdict.passed_with === undefined ? null : (
+                  <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
+                )}
+                {verdict.word === 'not_tested' ||
+                verdict.low === undefined ||
+                verdict.high === undefined ? null : (
+                  <Difference high={verdict.high} low={verdict.low} />
+                )}
+              </dl>
+            )}
             <table
               aria-label="Tasks of the test"
               className="mt-2.5 w-full table-fixed border-separate border-spacing-0"
@@ -113,10 +148,14 @@ export function SkillAnswer({
                       {task.name}
                     </th>
                     <td className={`${TD} ${NUMBER} text-fg-2`}>
-                      {task.passed_without} of {task.runs}
+                      {task.passed_without} of {task.runs_without}
                     </td>
                     <td className={`${TD} ${NUMBER} font-medium`}>
-                      {task.passed_with} of {task.runs}
+                      {task.runs_with > 0 ? (
+                        `${task.passed_with} of ${task.runs_with}`
+                      ) : (
+                        <span className="font-normal text-fg-3">not tried</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -147,6 +186,12 @@ export function SkillAnswer({
             <>
               <p className="m-0 mt-2.5">To test it again:</p>
               <Command text={result.again} />
+              {long_test && verdict?.advice === 'keep' ? (
+                <>
+                  <p className="m-0 mt-2.5">The long test also finds a smaller difference:</p>
+                  <Command text={long_test} />
+                </>
+              ) : null}
             </>
           )}
         </div>
@@ -192,26 +237,33 @@ const REQUESTS: Record<string, string> = {
   'about something else': 'is about something else',
 };
 
-const differenceOf = ({
-  passed_with,
-  passed_without,
-  runs,
-}: {
-  passed_with: number;
-  passed_without: number;
-  runs: number;
-}) => Math.abs(passed_with - passed_without) / Math.max(1, runs);
+type TaskCount = NonNullable<SkillResult['verdict']>['tasks'][number];
+
+const differenceOf = ({ passed_with, passed_without, runs_with, runs_without }: TaskCount) =>
+  runs_with === 0 || runs_without === 0
+    ? 0
+    : Math.abs(passed_with / runs_with - passed_without / runs_without);
 
 const points = (part: number) => `${part > 0 ? '+' : ''}${Math.round(100 * part)}`;
 
-function Share({ color, name, share }: { color: string; name: string; share: number }) {
+function Share({
+  color,
+  name,
+  share,
+  text = `${Math.round(100 * share)}%`,
+}: {
+  color: string;
+  name: string;
+  share: number;
+  text?: string;
+}) {
   return (
     <>
       <dt className="text-fg-2">{name}</dt>
       <span aria-hidden="true">
         <Bar color={color} share={share} />
       </span>
-      <dd className={`m-0 font-medium ${NUMBER}`}>{Math.round(100 * share)}%</dd>
+      <dd className={`m-0 font-medium ${NUMBER}`}>{text}</dd>
     </>
   );
 }
@@ -266,6 +318,7 @@ export function SkillNotTested({
 
 function WithTest({ test }: { test: CodingSkillTest }) {
   const { command, fewest_runs = 0, most_runs = 0, name, runs_done = 0, state, why } = test;
+  const { usual_runs } = test;
   if (state === 'invalid') {
     return (
       <>
@@ -284,7 +337,11 @@ function WithTest({ test }: { test: CodingSkillTest }) {
           ? `A test has started: ${runs_done} of at most ${plural(most_runs, 'run')} are done. The same command goes on with it.`
           : state === 'over'
             ? `The last test stopped: ${why ?? 'it can’t go on'}. This starts a new one.`
-            : `A test is ready. It takes ${fewest_runs} to ${plural(most_runs, 'run')} of Claude Code. Start it in a terminal:`}
+            : `A test is ready. It takes ${
+                usual_runs
+                  ? `usually ${fewest_runs} to ${usual_runs} runs of Claude Code, and at most ${most_runs}`
+                  : `${fewest_runs} to ${plural(most_runs, 'run')} of Claude Code`
+              }. Start it in a terminal:`}
       </p>
       <Command text={command} />
       <p className="m-0 mt-1.5">{PRICE}</p>

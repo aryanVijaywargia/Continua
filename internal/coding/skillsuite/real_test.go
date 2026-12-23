@@ -36,6 +36,7 @@ func TestRealClaude(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = os.RemoveAll(home) })
 			test := readyIn(t, home, isPersonal, nil)
+			test.Thorough = isPersonal
 			for name, value := range map[string]string{
 				"HOME": test.Home, "ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": "stand-in-key-4711", "ANTHROPIC_AUTH_TOKEN": "",
 				"CLAUDE_CODE_OAUTH_TOKEN": "", "CLAUDE_CONFIG_DIR": "", "HTTPS_PROXY": "", "HTTP_PROXY": "", "NO_PROXY": "*", "XDG_CACHE_HOME": "",
@@ -52,6 +53,7 @@ func TestRealClaude(t *testing.T) {
 			require.NoError(t, err)
 			t.Log(r.Text())
 			assert.Equal(t, verdict.Helps, r.Verdict.Word)
+			assert.Equal(t, isPersonal, !r.IsSmall())
 			assert.Zero(t, r.Broken)
 			assert.Zero(t, r.Refused)
 		})

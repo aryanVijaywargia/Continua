@@ -8,6 +8,13 @@ const NOTES = [
 ];
 
 type Verdict = NonNullable<CodingSkillTestResult['verdict']>;
+const ADVICE: Record<Verdict['word'], Verdict['advice']> = {
+  helps: 'keep',
+  hurts: 'drop',
+  not_needed: 'drop',
+  cant_tell: 'not_sure',
+  not_tested: 'not_sure',
+};
 type Made = Pick<Verdict, 'word' | 'says' | 'low' | 'high' | 'cost_says'> & {
   /** For each task its name and the right runs of four, without the skill and with it. */
   tasks: Array<[string, number, number]>;
@@ -18,17 +25,59 @@ function verdictOf({ tasks, ...made }: Made): Verdict {
     tasks.reduce((sum, task) => sum + task[place], 0) / (4 * tasks.length);
   return {
     ...made,
+    advice: ADVICE[made.word],
+    limits: [],
     passed_without: part(1),
     passed_with: part(2),
     tasks: tasks.map(([name, passed_without, passed_with]) => ({
       name,
-      runs: 4,
+      runs_without: 4,
+      runs_with: 4,
       passed_without,
       passed_with,
       opened: 4,
     })),
   };
 }
+
+/** A small test. Each task has its name, then the right runs and all of them, without the skill and with it. */
+const smallOf = (
+  daysAgo: number,
+  runs: number,
+  made: Pick<Verdict, 'word' | 'says' | 'limits'> & {
+    small: NonNullable<Verdict['small']>;
+    tasks: Array<[string, number, number, number, number]>;
+  },
+  more: Partial<CodingSkillTestResult> = {}
+): CodingSkillTestResult => ({
+  model: 'claude-opus-5-6',
+  again: '',
+  long_test: 'continua skills test my-skill --model claude-opus-5-6 --thorough',
+  finished_at: new Date(Date.now() - daysAgo * DAY).toISOString(),
+  skill_changed: false,
+  test_changed: false,
+  runs,
+  broken: 0,
+  refused: 0,
+  notes: [
+    `${runs} runs with Claude Code 2.1.357, 0 of them broken and not counted.`,
+    `With a paid API key these runs would cost about $${(runs * 0.074).toFixed(2)}. On a plan they use a part of its limit.`,
+  ],
+  verdict: {
+    ...made,
+    advice: ADVICE[made.word],
+    passed_without: made.small.right / made.tasks.length,
+    tasks: made.tasks.map(([name, passed_without, runs_without, passed_with, runs_with]) => ({
+      name,
+      runs_without,
+      runs_with,
+      passed_without,
+      passed_with,
+      opened: runs_with,
+    })),
+  },
+  ...more,
+});
 
 const resultOf = (
   daysAgo: number,
@@ -61,12 +110,16 @@ const testOf = (
   skill_in_project: false,
   promise: 'The result has the form that the team reads.',
   tasks: 8,
-  fewest_runs: 32,
-  most_runs: 128,
+  fewest_runs: 8,
+  usual_runs: 24,
+  most_runs: 29,
   ...more,
   results: (more.results ?? []).map((result) => ({
     ...result,
-    again: `continua skills test ${skill} --model ${result.model} --again`,
+    again: `continua skills test ${skill} --model ${result.model}${result.long_test ? '' : ' --thorough'} --again`,
+    ...(result.long_test
+      ? { long_test: `continua skills test ${skill} --model ${result.model} --thorough` }
+      : {}),
   })),
 });
 
@@ -115,21 +168,29 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
           },
         }
       ),
-      resultOf(
+      smallOf(
         3,
+        20,
         {
           word: 'helps',
-          says: ['The skill helps with these tasks.', 'It did better in 6 of 6 tasks.', AGAIN],
-          cost_says: "A run with it costs about 14% more, of a plan's limit or in money.",
-          low: 0.4,
-          high: 0.81,
+          says: [
+            'The skill helps with these tasks.',
+            '4 of 8 tasks went wrong without it. With it, 3 came right, each time that it was tried.',
+          ],
+          limits: [
+            'How sure is this? Of 40 skills that change nothing, at most 1 gets this answer.',
+            'The tasks that work without it were tried only once with it, so harm that it does now and then does not show.',
+          ],
+          small: { right: 4, rescued: 4, held: 3, broke: 0 },
           tasks: [
-            ['breaking-change', 0, 4],
-            ['two-fixes', 0, 4],
-            ['revert', 1, 4],
-            ['new-setting', 1, 3],
-            ['rename', 1, 3],
-            ['only-docs', 2, 4],
+            ['breaking-change', 0, 2, 2, 2],
+            ['two-fixes', 0, 2, 2, 2],
+            ['revert', 0, 2, 2, 2],
+            ['new-setting', 1, 2, 1, 1],
+            ['rename', 1, 1, 1, 1],
+            ['only-docs', 1, 1, 1, 1],
+            ['update-packages', 1, 1, 1, 1],
+            ['small-fix', 1, 1, 1, 1],
           ],
         },
         { model: 'claude-sonnet-5-6' }
@@ -139,22 +200,27 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
   testOf('review-diff', 'finished', {
     promise: 'A review finds the faults that matter.',
     results: [
-      resultOf(6, {
+      smallOf(6, 10, {
         word: 'not_needed',
         says: [
           'The agent does these tasks as well without the skill.',
-          'Most tasks work without the skill, so there is little that it could make better.',
+          '2 of 8 tasks went wrong without it, and with it all of them again.',
         ],
-        cost_says: "A run with it costs about 18% more, of a plan's limit or in money.",
-        low: -0.09,
-        high: 0.06,
+        limits: [
+          'How sure is this? A test with few runs sees only a large difference. A skill that brings 60% right to 90% gets this answer in about 1 of 10 tests, and one that brings 80% to 98% in up to half of them.',
+          'Before you delete a skill that you like: the long test, with --thorough, also finds a smaller difference.',
+          'The test looks only for help. It would not see that the skill does harm in tasks that work without it.',
+        ],
+        small: { right: 6, rescued: 0, held: 0, broke: 0 },
         tasks: [
-          ['missing-check', 4, 4],
-          ['lost-error', 4, 4],
-          ['wrong-order', 4, 3],
-          ['open-file', 4, 4],
-          ['old-name', 3, 4],
-          ['race', 4, 4],
+          ['missing-check', 1, 1, 0, 0],
+          ['lost-error', 1, 1, 0, 0],
+          ['wrong-order', 0, 1, 0, 1],
+          ['open-file', 1, 1, 0, 0],
+          ['old-name', 1, 1, 0, 0],
+          ['race', 0, 1, 0, 1],
+          ['double-write', 1, 1, 0, 0],
+          ['slow-query', 1, 1, 0, 0],
         ],
       }),
     ],
@@ -205,7 +271,7 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
       ),
     ],
   }),
-  testOf('go-tests', 'started', { runs_done: 41 }),
+  testOf('go-tests', 'started', { runs_done: 13 }),
 ];
 
 const KINDS = {

@@ -6866,20 +6866,26 @@ export interface components {
             promise?: string;
             /** @description How many tasks it has. A test that only asks if the agent opens the skill has none. */
             tasks?: number;
-            /** @description How many runs of the agent a new test takes at least */
+            /** @description How many runs of the agent the test of `command` takes at least */
             fewest_runs?: number;
+            /** @description What a small test seldom goes above. Absent for the other kinds. */
+            usual_runs?: number;
             most_runs?: number;
             /** @description How many runs are done, for `started` and `over` */
             runs_done?: number;
             /** @description The last result of each model, the newest first. One about the skill and the test as they are now goes before
-             *     a newer one from before a change. A model can have two: one with a verdict, and one of a check that only
-             *     looked if the agent opens the skill.
+             *     a newer one from before a change. A model can have three: one of a small test, one of a long test, which is
+             *     the surer one, and one of a check that only looked if the agent opens the skill.
              *      */
             results: components["schemas"]["CodingSkillTestResult"][];
         };
         CodingSkillTestResult: {
             /** @description What the user runs in a terminal to test it again with this model */
             again: string;
+            /** @description What starts the long test, which also finds a smaller difference. Only a small test has it, and only when a
+             *     long one can say more.
+             *      */
+            long_test?: string;
             model: string;
             /** Format: date-time */
             finished_at: string;
@@ -6899,32 +6905,63 @@ export interface components {
         };
         /** @description What the tasks showed */
         CodingSkillVerdict: {
+            /**
+             * @description What to do with the skill. It is about these tasks and this model.
+             *
+             *     - `keep`: it helps
+             *     - `drop`: try to work without it
+             *     - `not_sure`: this test has no answer
+             *
+             * @enum {string}
+             */
+            advice: "keep" | "drop" | "not_sure";
             /** @enum {string} */
             word: "helps" | "hurts" | "not_needed" | "cant_tell" | "not_tested";
             /** @description Sentences for the user, the answer first and then the reasons */
             says: string[];
+            /** @description Sentences that say how sure the answer of a small test is, and what the test does not see */
+            limits: string[];
+            small?: components["schemas"]["CodingSkillSmallCount"];
             /** @description What a run with the skill costs, compared with one without it */
             cost_says?: string;
             /**
              * Format: double
-             * @description The part of the runs without the skill that did the task right, from 0 to 1
+             * @description The part of the runs without the skill that did the task right, from 0 to 1. In a small test, only the first
+             *     run of each task counts.
+             *
              */
             passed_without: number;
-            /** Format: double */
-            passed_with: number;
+            /**
+             * Format: double
+             * @description The same with the skill. A small test has neither it nor a range, because it goes on only with some tasks.
+             */
+            passed_with?: number;
             /**
              * Format: double
              * @description The difference is most likely between `low` and `high`, from -1 to 1
              */
-            low: number;
+            low?: number;
             /** Format: double */
-            high: number;
+            high?: number;
             tasks: components["schemas"]["CodingSkillTaskCount"][];
+        };
+        /** @description What a small test saw, in tasks. Only a small test has it. */
+        CodingSkillSmallCount: {
+            /** @description Done right without the skill, at the first try */
+            right: number;
+            /** @description Went wrong without the skill and came right with it, at the first try */
+            rescued: number;
+            /** @description Those of `rescued` in which the skill made the difference each time that it was tried */
+            held: number;
+            /** @description Those of `right` that went wrong with the skill */
+            broke: number;
         };
         CodingSkillTaskCount: {
             name: string;
-            /** @description How many runs each side had */
-            runs: number;
+            /** @description How many runs it had without the skill */
+            runs_without: number;
+            /** @description How many it had with the skill. In a small test, a task can have none. */
+            runs_with: number;
             passed_without: number;
             passed_with: number;
             /** @description In how many runs with the skill the agent opened it */
