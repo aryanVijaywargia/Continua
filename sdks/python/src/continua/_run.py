@@ -1068,6 +1068,8 @@ class Call:
                 self.waits = True
                 answer = yield from self._decision(gate)
                 self.waits = False
+            if answer["action"] == "deny" and answer.get("recorded") and self._kind != "mcp":
+                answer = {**answer, "gate": (yield from self._recorded_gate(answer["seq"]))}
         except NetworkError as error:
             raise NetworkError(
                 f"{error.message}. {self._key} did not run", error.retry_count, error
@@ -1099,7 +1101,7 @@ class Call:
             return Recorded(self._recorded(answer))
         if answer.get("recorded") and self._kind == "mcp":
             return Failed(answer["reason"])
-        gate = answer.get("gate") or (yield from self._gate_of(answer["seq"]))
+        gate = answer.get("gate")
         if gate is not None and gate["status"] == "rejected":
             self._error = GateRejectedError(
                 self._key, answer["reason"], gate["id"], gate["decision"].get("comment")
@@ -1108,21 +1110,27 @@ class Call:
             self._error = CallDeniedError(self._key, answer["reason"])
         raise self._error
 
-    def _gate_of(self, seq: int) -> Flow[dict[str, Any] | None]:
-        """Return the gate of a denied call that came without it.
+    def _recorded_gate(self, seq: int) -> Flow[dict[str, Any] | None]:
+        """Return the gate that denied the call in an earlier pass, or in the run of the fork.
 
-        A pass after the one that got the rejection gets only the recorded reason. It must raise
-        the same error, because the program can handle a rejection and go on.
+        The recorded denial has only its reason. The call must raise the same error as before,
+        because the program can handle a rejection and go on.
         """
-        journal = self.owner.journal
+        journal, run_id = self.owner.journal, self.owner.run_id
         try:
-            step = yield from journal.request("GET", f"/v1/runs/{self.owner.run_id}/steps/{seq}")
-            if "gate_id" not in step:
-                return None
-            gate: dict[str, Any] = yield from journal.request("GET", f"/v1/gates/{step['gate_id']}")
-            return gate
-        except ContinuaError as error:
-            logger.debug("Continua: the gate of the step %s could not be read: %s", seq, error)
+            while True:
+                step = yield from journal.request("GET", f"/v1/runs/{run_id}/steps/{seq}")
+                if "gate_id" in step:
+                    gate: dict[str, Any] = yield from journal.request(
+                        "GET", f"/v1/gates/{step['gate_id']}"
+                    )
+                    return gate
+                if "source" not in step:
+                    return None
+                run_id, seq = step["source"]["run_id"], step["source"]["seq"]
+        except JournalError as error:
+            # The source of a fork can be deleted.
+            logger.debug("Continua: the gate of %s could not be read: %s", self._key, error)
             return None
 
     def _differs(self, before: dict[str, Any] | None) -> Flow[bool]:

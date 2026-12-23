@@ -973,3 +973,60 @@ def test_a_pass_sees_an_undo_that_began_before_it_took_the_run(
         with run:
             pass
         assert journal.status == "completed"
+
+
+GATE = {"id": "g1", "status": "rejected", "decision": {"verdict": "reject", "comment": "no"}}
+
+
+def rejected_step(journal: FakeJournal, status: str) -> None:
+    """Give the run a step that a user rejected in an earlier pass."""
+    step = {"step_key": "act#1", "seq": 1, "client_call_id": "before", "pass_id": "before"}
+    journal.steps.append(
+        {**step, "status": status, "effect_hint": "write", "error": "it was rejected"}
+    )
+
+    def lookup(path: str) -> httpx.Response | None:
+        if path.endswith("/steps/1"):
+            return httpx.Response(200, json={"seq": 1, "gate_id": "g1"})
+        return httpx.Response(200, json=GATE) if path == "/v1/gates/g1" else None
+
+    journal.before = lookup
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        ("failed", continua.GateRejectedError),
+        # The denial is about the step of another call, so its gate says nothing about this one.
+        ("in_doubt", continua.CallDeniedError),
+    ],
+)
+def test_only_the_rejected_call_raises_the_rejection(
+    journal: FakeJournal, status: str, error: type[Exception]
+) -> None:
+    @continua.tool
+    def act() -> None:
+        raise AssertionError("it does not run")
+
+    rejected_step(journal, status)
+    with pytest.raises(continua.CallDeniedError) as denied, continua.run("a", key="k"):
+        act()
+    assert type(denied.value) is error
+
+
+def test_a_rejection_that_cannot_be_read_is_no_other_denial(journal: FakeJournal) -> None:
+    @continua.tool
+    def act() -> None:
+        raise AssertionError("it does not run")
+
+    rejected_step(journal, "failed")
+    lookup = journal.before
+
+    def away(path: str) -> httpx.Response | None:
+        if path.endswith("/steps/1"):
+            raise httpx.ConnectError("away")
+        return lookup(path)
+
+    journal.before = away
+    with pytest.raises(continua.NetworkError), continua.run("a", key="k", timeout=0.2):
+        act()

@@ -6,11 +6,13 @@ They are skipped when CONTINUA_BIN is not set. To run them: make e2e-sqlite
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import signal
 import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -100,12 +102,11 @@ class Agent:
             process.kill()
         return process.returncode, errors
 
-    def killed_at_the_gate(self, server: str) -> dict[str, Any]:  # noqa: F811
+    def killed_at_the_gate(self, server: str, after: int = 0) -> dict[str, Any]:  # noqa: F811
         """Run the program until it waits for the approval, and kill it there."""
         process = self.start()
         try:
-            gate = pending_gate(server, "travel", self.key)
-            time.sleep(0.2)  # it asks for the decision now
+            gate = pending_gate(server, "travel", self.key, after)
         finally:
             process.kill()
             process.communicate()
@@ -122,12 +123,13 @@ def agent(tmp_path: Path, key: str) -> Agent:  # noqa: F811
     return Agent(tmp_path, key)
 
 
-def pending_gate(server: str, name: str, key: str) -> dict[str, Any]:  # noqa: F811
+def pending_gate(server: str, name: str, key: str, after: int = 0) -> dict[str, Any]:  # noqa: F811
+    """Wait for a gate of the run. A pass that takes it over gives it a step after the last one."""
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         for gate in get(server, "/v1/gates?status=pending")["gates"]:
             run = get(server, f"/v1/runs/{gate['run_id']}")
-            if (run["name"], run.get("run_key")) == (name, key):
+            if (run["name"], run.get("run_key")) == (name, key) and gate["seq"] > after:
                 waiting: dict[str, Any] = gate
                 return waiting
         time.sleep(0.05)
@@ -167,11 +169,11 @@ def test_a_rejection_survives_a_restart_of_the_script(server: str, agent: Agent)
 
 def test_a_script_that_starts_again_waits_on_the_same_gate(server: str, agent: Agent) -> None:  # noqa: F811
     first = agent.killed_at_the_gate(server)
-    second = agent.killed_at_the_gate(server)
-    assert first["id"] == second["id"]
+    second = agent.killed_at_the_gate(server, after=first["seq"])
     waiting = agent.start()
-    time.sleep(0.5)
-    decide(server, second, "approve")
+    third = pending_gate(server, "travel", agent.key, after=second["seq"])
+    assert first["id"] == second["id"] == third["id"]
+    decide(server, third, "approve")
     _, errors = waiting.communicate(timeout=30)
     assert waiting.returncode == 0, errors
     assert agent.done() == ["book 1", "pay 50", "mail"]
@@ -211,6 +213,32 @@ def test_an_approval_is_not_for_other_arguments(server: str, agent: Agent) -> No
         waiting.communicate()
     assert other["id"] != gate["id"]
     assert agent.done() == ["book 1"]
+
+
+def test_a_fork_gets_the_rejection_of_its_source(server: str, key: str) -> None:  # noqa: F811
+    done: list[str] = []
+
+    @continua.tool
+    def pay(amount: int) -> None:
+        done.append(f"pay {amount}")
+
+    def program(key: str) -> str:
+        with continua.run("forked", key=key) as run:
+            with pytest.raises(continua.GateRejectedError) as rejected:
+                pay(50)
+            assert rejected.value.comment == "too much"
+        return run.run_id
+
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(contextvars.copy_context().run, program, key)
+        decide(server, pending_gate(server, "forked", key), "reject", comment="too much")
+        run_id = first.result(30)
+    for _ in range(2):  # a fork, and a fork of the fork
+        run_id = post(server, f"/v1/runs/{run_id}/fork", {})["run"]["id"]
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("CONTINUA_RUN_ID", run_id)
+            assert program(key) == run_id
+    assert done == []
 
 
 async def test_a_call_that_waits_does_not_run_after_the_undo_began(
