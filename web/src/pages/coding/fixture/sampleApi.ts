@@ -921,7 +921,7 @@ const withoutText = (step: CodingStep): CodingStep => ({
 });
 
 /** How often something was used in each quarter of an hour, the first one first. */
-function overTime(steps: readonly CodingStep[]): CodingExtension['uses_over_time'] {
+function overTime(steps: readonly CodingStep[]) {
   const quarter = 15 * 60_000;
   const uses = new Map<number, number>();
   for (const step of steps) {
@@ -949,7 +949,6 @@ function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExt
   return {
     ...extension,
     listed_sessions: listed.length,
-    uses_over_time: uses.map(({ step }) => ({ at: step.started_at, uses: 1 })),
     used_sessions: new Set(uses.map(({ built }) => built)).size,
     uses: uses.length,
     failed: uses.filter(({ step }) => step.mark === 'error').length,
