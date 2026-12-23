@@ -38,7 +38,8 @@ const TRENDS: Record<CodingEffectNumber['trend'], { bar: string; word: string }>
   lower: { bar: 'var(--ok)', word: 'Less than before' },
   higher: { bar: 'var(--alarm)', word: 'More than before' },
   same: { bar: 'var(--fg-2)', word: 'About the same' },
-  unknown: { bar: 'var(--fg-2)', word: 'No clear difference' },
+  // The two can be far apart: only what it is from is not clear.
+  unknown: { bar: 'var(--fg-2)', word: 'No clear answer' },
 };
 
 /** Of which projects the sessions count, when it is not one with a name. */

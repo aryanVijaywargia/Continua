@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 const (
 	// maxNamed is how many things a title names, and maxNear how many other changes a sentence has.
 	maxNamed, maxNear = 3, 3
+	// maxNamedTogether is how many the title of several changes names. Its parts have the others.
+	maxNamedTogether = 2
 	// fewSessions is how many sessions each side of a change needs for an answer.
 	fewSessions = 10
 	// quietSessions is how many sessions without any other change the advice asks for. Of the made-up changes
@@ -200,7 +203,7 @@ func (e *Effect) decides(n *Number) bool {
 // judge sets the verdict.
 func (e *Effect) judge() {
 	var less, more []string
-	same, unknown, gone, stillFails, gradual := 0, 0, 0, false, false
+	same, unknown, gone, stillFails, gradual, isLarge := 0, 0, 0, false, false, false
 	before, after, showing := e.Before, e.After, ""
 	if e.Problems.SessionsBefore > 0 && e.Problems.SessionsAfter > 0 {
 		before, after = e.Problems.SessionsBefore, e.Problems.SessionsAfter
@@ -228,6 +231,7 @@ func (e *Effect) judge() {
 			gone += flag(n.Kind == NumberProblem && n.After == 0)
 		case coding.TrendUnknown:
 			unknown++
+			isLarge = isLarge || math.Abs(n.After-n.Before) >= manyMore
 		}
 	}
 	e.Verdict = VerdictUnknown
@@ -264,6 +268,8 @@ func (e *Effect) judge() {
 		e.Says = "The problem did not come back, but it was rare before too. So nobody can say if the change is the reason."
 	case same > 0 && unknown == 0:
 		e.Verdict, e.Says = VerdictSame, "There is no big difference since then."
+	case isLarge:
+		e.Says = "Nobody can say. There is a difference, but it can be chance or other work."
 	default:
 		e.Says = fmt.Sprintf("There is no clear difference in the %s since then. A small one takes more sessions to see.", sessions(after))
 	}
@@ -320,18 +326,24 @@ func titleOf(c *coding.Change) string {
 	}
 	switch c.Kind {
 	case coding.ChangeSeveral:
-		things := thingsIn(c.Together)
+		names, things := thingsIn(c.Together)
 		within := "at about the same time"
 		if days := daysOf(c); days > 1 {
 			within = fmt.Sprintf("within %d days", days)
 		}
-		switch {
+		names = names[:min(maxNamedTogether, len(names))]
+		if more := things - len(names); len(names) == 0 {
+			names = []string{counted(more, "thing")}
+		} else if more > 0 {
+			names = append(names, counted(more, "more thing"))
+		}
+		switch what := listed(names); {
 		case things == 1 && c.Elsewhere == 0:
-			return "1 thing changed more than once " + within
+			return what + " changed more than once " + within
 		case things == 1:
-			return "1 thing changed here, and " + counted(c.Elsewhere, "change") + " came elsewhere " + within
+			return what + " changed here, and " + counted(c.Elsewhere, "change") + " came elsewhere " + within
 		default:
-			return fmt.Sprintf("%d things changed %s", things, within)
+			return what + " changed " + within
 		}
 	case coding.ChangeSuggestion:
 		title := "You made a change because " + problemOf(&c.Answered[0])
@@ -355,27 +367,38 @@ func titleOf(c *coding.Change) string {
 // daysOf is about how many days a change took.
 func daysOf(c *coding.Change) int { return int(math.Round(c.At.Sub(c.From).Hours() / 24)) }
 
-// thingsIn is how many things the changes were about. One that came and then changed is one.
-func thingsIn(changes []*coding.Change) int {
+// thingsIn returns the names of what the changes were about, the first one first, and how many things they are.
+// One that came and then changed is one. A suggestion and a rule have no short name.
+func thingsIn(changes []*coding.Change) (names []string, count int) {
 	type thing struct {
 		coding.Changed
 		project string
 	}
-	of, others := map[thing]bool{}, 0
+	seen := map[thing]bool{}
 	for _, c := range changes {
-		if c.Kind == coding.ChangeSuggestion || c.Kind == coding.ChangeModel {
-			others++
-			continue
+		changed := c.Names
+		switch c.Kind {
+		case coding.ChangeSuggestion:
+			count++
+		case coding.ChangeModel: // The other name is the model of before.
+			changed = c.Names[:1]
 		}
-		for _, name := range c.Names {
+		for _, name := range changed {
 			it := thing{Changed: name}
 			if name.Kind == "file" { // Each project has its own.
 				it.project = c.Repository.ID
 			}
-			of[it] = true
+			if seen[it] {
+				continue
+			}
+			seen[it] = true
+			count++
+			if shown := shownName(name); name.Kind != coding.KindRule && !slices.Contains(names, shown) {
+				names = append(names, shown)
+			}
 		}
 	}
-	return len(of) + others
+	return names, count
 }
 
 func isOrAre(c *coding.Change) string {

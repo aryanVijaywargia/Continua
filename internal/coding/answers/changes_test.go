@@ -40,7 +40,7 @@ func TestEffect_Verdict(t *testing.T) {
 		"it is smaller, but worse": {coding.Change{Kind: coding.ChangeRemoved, Problems: higher, Setup: lower}, VerdictWorse, "It is worse since then: more went wrong."},
 		"it is smaller, and nobody knows if it is worse": {
 			coding.Change{Kind: coding.ChangeSwitchedOff, Problems: compared(0.1, 0.4, 12, coding.TrendUnknown), Setup: lower}, VerdictUnknown,
-			"There is no clear difference in the 12 sessions since then. A small one takes more sessions to see.",
+			"Nobody can say. There is a difference, but it can be chance or other work.",
 		},
 		"others came with it": {
 			coding.Change{Problems: unknown, Crowded: true}, VerdictUnknown,
@@ -225,7 +225,7 @@ func TestEffect_Several(t *testing.T) {
 		}
 	}
 	e := effectOf(several(added, model))
-	assert.Equal(t, "3 things changed at about the same time", e.Title)
+	assert.Equal(t, "`maps`, `forms` and 1 more thing changed at about the same time", e.Title)
 	assert.Equal(t, []string{"The skills `maps` and `forms` are new", "`new` became the main model, after `older`"}, e.Parts)
 	assert.Equal(t, VerdictBetter, e.Verdict)
 	assert.Equal(t, "It is better since then: less went wrong. Nobody can say which of these changes did it.", e.Says)
@@ -238,11 +238,18 @@ func TestEffect_Several(t *testing.T) {
 	assert.Equal(t, VerdictSame, effectOf(c).Verdict)
 
 	c.At = at(7)
-	assert.Equal(t, "3 things changed within 3 days", titleOf(c))
+	assert.Equal(t, "`old`, `maps` and 1 more thing changed within 3 days", titleOf(c))
+
+	// A suggestion and a rule have no short name.
+	suggestion := &coding.Change{Kind: coding.ChangeSuggestion, Answered: []coding.Answered{{Finding: &coding.Finding{}}}}
+	rule := &coding.Change{Kind: coding.ChangeSwitchedOff, Names: []coding.Changed{{Kind: coding.KindRule, Name: "Bash(a very long rule)"}}}
+	assert.Equal(t, "2 things changed at about the same time", titleOf(several(suggestion, rule)))
+	assert.Equal(t, "`new` and 1 more thing changed at about the same time", titleOf(several(suggestion, model)))
+	assert.Equal(t, "`old` and `new` changed at about the same time", titleOf(several(gone, model)))
 
 	again := &coding.Change{Kind: coding.ChangeInstructions, Names: []coding.Changed{{Kind: "file", Name: "CLAUDE.md"}}}
 	e = effectOf(several(again, again))
-	assert.Equal(t, "1 thing changed more than once at about the same time", e.Title)
+	assert.Equal(t, "CLAUDE.md changed more than once at about the same time", e.Title)
 	assert.Equal(t, []string{"An agent changed CLAUDE.md"}, e.Parts)
 
 	off := &coding.Change{Kind: coding.ChangeSwitchedOff, Names: gone.Names, Until: at(20), Before: 20, After: 20}
@@ -262,13 +269,13 @@ func TestEffect_Several(t *testing.T) {
 	}
 	everywhere := &coding.Change{Kind: again.Kind, Names: again.Names, Scope: coding.ScopeAllProjects}
 	e = effectOf(several(in("shop"), in("other"), everywhere, in("shop")))
-	assert.Equal(t, "3 things changed at about the same time", e.Title)
+	assert.Equal(t, "CLAUDE.md and 2 more things changed at about the same time", e.Title)
 	assert.Equal(t, []string{"An agent changed CLAUDE.md in shop", "An agent changed CLAUDE.md in other", "An agent changed CLAUDE.md for all projects"}, e.Parts)
 
 	c = several(gone)
 	c.At, c.Elsewhere, c.Crowded, c.Problems.Trend, c.Setup.Trend = at(9), 2, true, coding.TrendUnknown, coding.TrendUnknown
 	e = effectOf(c)
-	assert.Equal(t, "1 thing changed here, and 2 changes came elsewhere within 5 days", e.Title)
+	assert.Equal(t, "`old` changed here, and 2 changes came elsewhere within 5 days", e.Title)
 	assert.Equal(t, "Nobody can say, because other changes came so close to these that too few sessions show these alone.", e.Says)
 }
 

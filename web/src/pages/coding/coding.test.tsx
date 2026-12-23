@@ -158,7 +158,7 @@ describe('Did it help?', () => {
       'You switched off 7 skills such as logo-lab, slides-kit and tax-forms for all projects',
       'claude-opus-5-6 became the main model, after claude-sonnet-5-6',
       'You made a change because make lint failed',
-      '9 things changed within 3 days',
+      'tide-tables, chart-colors and 7 more things changed within 3 days',
       'The skill release-notes is new',
     ]);
     const several = within(rows[3].closest('li')!);

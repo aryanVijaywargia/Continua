@@ -127,7 +127,7 @@ const PLANNED: readonly Planned[] = [
     kind: 'several',
     agent: 'codex',
     scope: 'all_projects',
-    title: '9 things changed within 3 days',
+    title: '`tide-tables`, `chart-colors` and 7 more things changed within 3 days',
     parts: [
       'The skills `tide-tables` and `chart-colors` are new',
       'The MCP server `notes` is gone',
