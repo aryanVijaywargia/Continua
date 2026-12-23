@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Folder, Pin, Plus, Search, X } from 'lucide-react';
-import { zoomOf } from '../../../utils/zoomOf';
+import { windowHeightFor, zoomOf } from '../../../utils/zoomOf';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, isUnused, useProjectLook, type Project } from '../projectLook';
 import { plural, shortAge } from '../words';
@@ -261,7 +261,7 @@ function usePlaceBelow(anchor: HTMLElement) {
     const measure = () => {
       const zoom = zoomOf(anchor);
       const { bottom, left } = anchor.getBoundingClientRect();
-      const height = window.innerHeight / zoom;
+      const height = windowHeightFor(anchor);
       const top = Math.max(EDGE, Math.min(bottom / zoom + 4, height - ROOM - EDGE));
       setPlace({ left: left / zoom, top, maxHeight: height - top - EDGE });
     };

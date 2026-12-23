@@ -176,6 +176,11 @@
     }
   }
 
+  /* A dialog in a page: zooms multiply, and the page around it has one already. */
+  .logbook .logbook {
+    zoom: 1;
+  }
+
   html.dark .logbook {
     --ground: #0e0f12;
     --rail: #0a0b0d;

@@ -1098,6 +1098,18 @@ describe('the projects in the side menu', () => {
     }
   });
 
+  it('keeps the list of projects in the window, also where everything is drawn bigger', async () => {
+    const { user } = open('/agents');
+    // On the button, because jsdom does not hand such a value down.
+    (await screen.findByRole('button', { name: /^Projects: / })).style.setProperty('--zoom', '1.2');
+    await openPicker(user);
+    // The 768 px of the window are 640 in the code, and 12 stay free below the list.
+    expect(screen.getByRole('dialog', { name: 'Choose projects' })).toHaveStyle({
+      maxHeight: '616px',
+      top: '12px',
+    });
+  });
+
   it('opens the first project that is not in a temporary folder', async () => {
     const api = changedApi(({ repository }) => {
       if (repository.name === 'quill-parser') repository.temporary = true;
