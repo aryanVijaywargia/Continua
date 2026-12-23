@@ -550,6 +550,21 @@ func TestReader_SkillsByTheirFolder(t *testing.T) {
 			},
 			nil, []string{"notes", "pdf", "also pdf"},
 		},
+		"read by a program without an end": {
+			[]string{
+				user(0, "go"), runs(1, readsTwo), returns(1, 1, scriptOutput("running with cell ID 7")),
+				runs(3, "for (const f of await list()) text(await tools.exec_command({cmd: `cat ${f}`}))"), commandItem(4, "e1", "cat /s/skills/pdf/SKILL.md", 0), returns(5, 3, scriptOutput("completed", "x")),
+			},
+			nil, []string{"notes", "pdf", "also pdf"},
+		},
+		"read by a program with an item after its end": {
+			[]string{user(0, "go"), runs(1, readsTwo), returns(2, 1, scriptOutput("completed", "x")), commandItem(3, "e1", "cat /s/skills/pdf/SKILL.md", 0)},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read by one of two programs at once": {
+			[]string{user(0, "go"), runs(1, readsTwo), runs(2, "for (const f of ['README.md']) text(await tools.exec_command({cmd: `cat ${f}`}))"), commandItem(3, "e1", "cat /s/skills/pdf/SKILL.md", 0)},
+			nil, []string{"notes", "also pdf"},
+		},
 		"read by a program with one call": {
 			[]string{user(0, "go"), runs(1, "const p = '/s/skills/pdf/SKILL.md'; text(await tools.exec_command({cmd: `cat ${p}`}))"), commandItem(1, "e1", "cat /s/skills/pdf/SKILL.md", 0), returns(2, 1, scriptOutput("completed", "x"))},
 			nil, []string{"pdf"},

@@ -93,6 +93,8 @@ type text struct {
 	start, end int
 	value      string
 	ok         bool
+	// parts are the places of the code in a template.
+	parts []span
 }
 
 // argumentsOf returns the literals in the object at the offset from.
@@ -225,7 +227,10 @@ func patternEnd(source string, start int) int {
 }
 
 // readText reads the string literal that starts at the offset.
-func readText(source string, start int) text {
+func readText(source string, start int) text { return readNested(source, start, 0) }
+
+// readNested reads a string literal in the code of depth templates.
+func readNested(source string, start, depth int) text {
 	quote := source[start]
 	t := text{start: start, ok: true}
 	var value strings.Builder
@@ -241,7 +246,9 @@ func readText(source string, start int) text {
 			i += 1 + n
 		case quote == '`' && strings.HasPrefix(source[i:], "${"):
 			t.ok = false
-			i += 2
+			end := partEnd(source, i+2, depth+1)
+			t.parts = append(t.parts, span{i + 2, end})
+			i = end + 1
 		default:
 			value.WriteByte(source[i])
 			i++
@@ -252,6 +259,29 @@ func readText(source string, start int) text {
 	}
 	t.end, t.value = i+1, value.String()
 	return t
+}
+
+// partEnd returns the place of the brace that ends the code in a template, or the end.
+func partEnd(source string, from, depth int) int {
+	if depth > maxDepth {
+		return len(source)
+	}
+	braces := 0
+	for i := from; i < len(source); i++ {
+		switch c := source[i]; {
+		case c == '"' || c == '\'' || c == '`':
+			i = readNested(source, i, depth).end - 1
+		case c == '/' && beforePattern.MatchString(source[max(from, i-200):i]):
+			i = patternEnd(source, i) - 1
+		case c == '{':
+			braces++
+		case c == '}' && braces == 0:
+			return i
+		case c == '}':
+			braces--
+		}
+	}
+	return len(source)
 }
 
 // codePoint is the long form of a character in a string.

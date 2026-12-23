@@ -119,19 +119,26 @@ func (r *reader) skillsOfProgram(id, source string, skills []string) []string {
 			}
 		}
 	}
-	if len(skills) > 0 {
-		r.state.Read = append(r.state.Read[max(0, len(r.state.Read)-maxPrograms+1):], programSkills{ID: id, Skills: skills})
-	}
+	r.state.Read = append(r.state.Read[max(0, len(r.state.Read)-maxPrograms+1):], programSkills{ID: id, Skills: skills})
 	return skills
 }
 
 // notCounted returns the skills of an item without those that the program counts which ran it.
+// That is the last program before the item, or one that started together with it.
 func (r *reader) notCounted(skills []string, i *itemStep) []string {
-	for _, program := range r.state.Read {
+	if len(skills) == 0 {
+		return nil
+	}
+	message := ""
+	for _, program := range slices.Backward(r.state.Read) {
 		s := r.Step(program.ID)
-		if s == nil || i.start.Before(s.Start.Add(-time.Second)) || !s.End.IsZero() && i.start.After(s.End) {
+		if s == nil || i.start.Before(s.Start) {
 			continue
 		}
+		if message != "" && s.Message != message {
+			break
+		}
+		message = s.Message
 		skills = slices.DeleteFunc(skills, func(skill string) bool { return slices.Contains(program.Skills, skill) })
 	}
 	return skills

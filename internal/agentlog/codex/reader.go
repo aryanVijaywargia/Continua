@@ -74,7 +74,7 @@ type state struct {
 	Running  map[string]string     `json:"running,omitempty"`
 	Cells    map[string]waitingFor `json:"cells,omitempty"`
 	Waits    map[string]waitingFor `json:"waits,omitempty"`
-	// Read has the last programs that read the files of skills.
+	// Read has the last programs, with the skills whose files they read.
 	Read []programSkills `json:"read,omitempty"`
 	// Stopped is a program that the user interrupted, until the next turn.
 	Stopped string `json:"stopped,omitempty"`
@@ -114,10 +114,10 @@ const (
 	fromTask  promptForm = "task"
 )
 
-// programSkills has the skills whose files the commands of a program print.
+// programSkills has the skills whose files the commands of a program print, often none.
 type programSkills struct {
 	ID     string   `json:"id"`
-	Skills []string `json:"skills"`
+	Skills []string `json:"skills,omitempty"`
 }
 
 // maxPrograms is how many programs of each kind the state keeps.

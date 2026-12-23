@@ -38,6 +38,30 @@ func TestCommandsOf(t *testing.T) {
 		"two calls":                   {"const a = await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md'}); const b = await tools.exec_command({cmd: 'cat SKILL.md', workdir: '/s/skills/b'}); text(a); text(b)", []string{"a", "b"}},
 		"another part is not known":   {list + "for (const f of files) text(await tools.exec_command({cmd: `sed -n '1,${max}p' '${f}'`}))", []string{"a", "b"}},
 		"two loops with one name":     {list + "for (const f of files) { text(f) }\nfor (const f of ['/s/skills/c/SKILL.md']) { text(await tools.exec_command({cmd: `cat ${f}`})) }", []string{"c"}},
+		"a loop with a number":        {list + "for (let i = 0; i < files.length; i++) { const r = await tools.exec_command({cmd: `cat ${files[i]}`}); text(r.output) }", []string{"a", "b"}},
+		"a loop through the numbers":  {list + "for (const i in files) text(await tools.exec_command({cmd: `cat ${files[i]}`}))", []string{"a", "b"}},
+		"entries":                     {list + "for (const [i, f] of files.entries()) text(await tools.exec_command({cmd: `echo ${i}; cat ${f}`}))", []string{"a", "b"}},
+		"entries of an object":        {"const m = {a: '/s/skills/a/SKILL.md', // first\n b: '/s/skills/b/SKILL.md'}; for (const [n, f] of Object.entries(m)) text(await tools.exec_command({cmd: `cat ${f}`}))", []string{"a", "b"}},
+		"values of an object":         {"const m = {a: '/s/skills/a/SKILL.md'}; await Promise.all(Object.values(m).map(f => tools.exec_command({cmd: `cat ${f}`})))", []string{"a"}},
+		"a filter and a split":        {"for (const n of 'a b '.split(' ').filter(Boolean)) text(await tools.exec_command({cmd: `cat /s/skills/${n}/SKILL.md`}))", []string{"a", "b"}},
+		"a default folder":            {"const run = async (cmd, workdir = '/w') => { const r = await tools.exec_command({cmd, workdir}); text(r.output) }; await run('cat /s/skills/a/SKILL.md'); await run('cat SKILL.md', '/s/skills/b')", []string{"a", "b"}},
+		"a default number":            {"async function read(p, n = 200) { return tools.exec_command({cmd: `sed -n '1,${n}p' ${p}`}) }\ntext(await read('/s/skills/a/SKILL.md'))", []string{"a"}},
+		"a second argument":           {"const run = (label, cmd) => tools.exec_command({cmd}).then(r => text(label + r.output)); await run('x', 'cat /s/skills/a/SKILL.md')", []string{"a"}},
+		"named arguments":             {"const run = ({cmd, workdir = '/w'}) => tools.exec_command({cmd, workdir}); text(await run({cmd: 'cat /s/skills/a/SKILL.md'}))", []string{"a"}},
+		"a function in a variable":    {"const read = async function(p) { return tools.exec_command({cmd: `cat ${p}`}) }; text(await read('/s/skills/a/SKILL.md'))", []string{"a"}},
+		"a function for the path":     {"const skill = n => `/s/skills/${n}/SKILL.md`; for (const n of ['a', 'b']) text(await tools.exec_command({cmd: `cat ${skill(n)}`}))", []string{"a", "b"}},
+		"a function that quotes":      {list + "const shq = s => \"'\" + s.replace(/'/g, \"'\\\\''\") + \"'\"; for (const f of files) text(await tools.exec_command({cmd: `cat ${shq(f)}`}))", []string{"a", "b"}},
+		"a template in a template":    {list + "text(await tools.exec_command({cmd: `cat ${files.map(f => `'${f}'`).join(' ')}`}))", []string{"a", "b"}},
+		"a quoted part":               {"const c = 'cd /s/skills/a && cat SKILL.md'; text(await tools.exec_command({cmd: `bash -lc ${JSON.stringify(c)}`}))", []string{"a"}},
+		"a comment before a field":    {"text(await tools.exec_command({\n // read\n cmd: 'cat /s/skills/a/SKILL.md'}))", []string{"a"}},
+		"other options":               {"const base = {max_output_tokens: 9}; text(await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md', ...base}))", []string{"a"}},
+		"a list that is not known":    {"for (const x of ALL_TOOLS) text(await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md'}))", []string{"a"}},
+		"a list of lists":             {"const s = [['a'], ['b']].flatMap(x => x); for (const n of s) text(await tools.exec_command({cmd: `cat /s/skills/${n}/SKILL.md`}))", []string{"a", "b"}},
+		"a main function":             {"async function main() { text(await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md'})) }\nawait main()", []string{"a"}},
+		"no semicolons":               {"const files = [\n  '/s/skills/a/SKILL.md',\n  '/s/skills/b/SKILL.md',\n]\nconst out = await Promise.all(\n  files\n    .map(async (f) => {\n      const r = await tools.exec_command({ cmd: `cat ${f}` })\n      return r.output\n    })\n)\ntext(out)", []string{"a", "b"}},
+		"a name in another block":     {"const p = '/s/skills/a/SKILL.md'; function g() { const p = '/s/skills/b/SKILL.md'; return p }\ntext(await tools.exec_command({cmd: `cat ${p}`}))", []string{"a"}},
+		"a name that hides another":   {list + "for (const f of files) { const f = 'README.md'; text(await tools.exec_command({cmd: `cat ${f}`})) }", nil},
+		"a main that nobody uses":     {"const main = async () => { await tools.exec_command({cmd: 'cat /s/skills/a/SKILL.md'}) }; text(1)", nil},
 		"only their size":             {list + "for (const f of files) text(await tools.exec_command({cmd: `wc -l ${JSON.stringify(f)}`}))", nil},
 		"only the names":              {list + "for (const f of files) text(await tools.exec_command({cmd: `ls ${f}`}))", nil},
 		"only in a text":              {list + "text(files.join(' ')); text(await tools.exec_command({cmd: 'cat README.md'}))", nil},
@@ -73,6 +97,14 @@ func TestCommandsOf_StopsInALargeProgram(t *testing.T) {
 		"const f = p => f(p) + tools.exec_command({cmd: p}); f('SKILL.md')",
 		"/* SKILL.md */" + strings.Repeat("for (const a of [1,2,3,4]) {", 1500) + "tools.exec_command({cmd: a})",
 		"/* SKILL.md */ tools.exec_command({cmd: " + strings.Repeat("`${", 9000) + "a",
+		"/* SKILL.md */" + strings.Repeat("const a = (", 400) + strings.Repeat("\n", 58000),
+		"/* SKILL.md */ const f = p => tools.exec_command({cmd: p});" + strings.Repeat("f(\n", 70) + strings.Repeat("\n", 60000),
+		"/* SKILL.md */ const a=[" + strings.Repeat("1,", 30000) + "1];" + strings.Repeat("tools.exec_command({cmd: a[0]});", 64),
+		"/* SKILL.md */ a = b +" + strings.Repeat("\n+", 30000) + "\ntools.exec_command({cmd: a})",
+		"/* SKILL.md */ const {" + strings.Repeat("a:{", 20000) + "} = x; tools.exec_command({cmd: a})",
+		"/* SKILL.md */" + strings.Repeat("`${", 20000),
+		"/* SKILL.md */ tools.exec_command({cmd: " + strings.Repeat("a(", 20000),
+		"/* SKILL.md */ tools.exec_command({cmd: a" + strings.Repeat("[0]", 20000) + "})",
 		"/* SKILL.md */" + strings.Repeat("const x = p => p;\n", 3500) + "tools.exec_command({cmd: x})",
 		"/* SKILL.md */ const v0 = '" + strings.Repeat("x", 1000) + "';" + doubled + "tools.exec_command({cmd: v9})",
 		"/* SKILL.md */ tools.exec_command({cmd: ['" + strings.Repeat("x", 1000) + "']" + strings.Repeat(".map(a => a"+strings.Repeat("+a", 60)+")", 10) + ".join('')})",
@@ -80,7 +112,7 @@ func TestCommandsOf_StopsInALargeProgram(t *testing.T) {
 	} {
 		start := time.Now()
 		assert.LessOrEqual(t, len(commandsOf(source)), maxCommands)
-		assert.Less(t, time.Since(start), 2*time.Second, source[:60])
+		assert.Less(t, time.Since(start), 5*time.Second, source[:60]) // It is well below 1 s without -race.
 	}
 }
 

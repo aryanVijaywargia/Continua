@@ -1,7 +1,9 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,92 +20,97 @@ const (
 	maxProgram  = 64 << 10
 	maxCommands = 64
 	// maxWork is how many bytes of code the reader looks at in one program, each time counted.
-	maxWork  = 8 << 20
-	maxDepth = 12
+	maxWork = 8 << 20
 	// maxDeclared bounds how many names, loops and functions it knows.
 	maxDeclared = 400
+	maxDepth    = 16
 	// unknown is in the place of a part of a command that is not known. No name has it.
 	unknown = "$unknown"
 )
 
-// value is a value of a program: a text, a list or an object.
+// value is a value of a program: a text, a number, a list or an object. One that is not known
+// is empty.
 type value struct {
-	text   string
-	isText bool
-	list   []value
-	isList bool
-	fields map[string]value
+	text     string
+	isText   bool
+	isNumber bool
+	list     []value
+	isList   bool
+	fields   map[string]value
 }
 
 func textValue(text string) value { return value{text: text, isText: true} }
 
-// scope has the values of the names that a loop or a function gives.
-type scope map[string]value
+func numberValue(n int) value { return value{text: strconv.Itoa(n), isText: true, isNumber: true} }
 
-// evaluator finds the values of a program that has no other input than its own text.
-type evaluator struct {
-	source, code string
-	texts        []text
-	declared     map[string][]declaration
-	binders      []binder
-	found        map[string][][]int
-	work         int
-}
+func (v value) isKnown() bool { return v.isText || v.isList || v.fields != nil }
 
-// spend reports whether the reader can look at this many more bytes.
-func (e *evaluator) spend(size int) bool {
-	e.work += size
-	return e.work <= maxWork
-}
-
-// places returns where a pattern with this name in it is.
-func (e *evaluator) places(before, name, after string) [][]int {
-	key := before + " " + name
-	at, ok := e.found[key]
-	if !ok && e.spend(16*len(e.code)) {
-		at = regexp.MustCompile(before+regexp.QuoteMeta(name)+after).FindAllStringIndex(e.code+" ", maxCommands)
-		e.found[key] = at
+func (v value) orUnknown() string {
+	if v.isText {
+		return v.text
 	}
-	return at
+	return unknown
 }
 
-// declaration is `const name = value`.
+func (v value) at(i int) value {
+	if i >= 0 && i < len(v.list) {
+		return v.list[i]
+	}
+	return value{}
+}
+
+// entries returns the keys of a list or an object, and their values.
+func (v value) entries() (keys, values []value) {
+	for i := range v.list {
+		keys, values = append(keys, numberValue(i)), append(values, v.list[i])
+	}
+	for _, name := range slices.Sorted(maps.Keys(v.fields)) {
+		keys, values = append(keys, textValue(name)), append(values, v.fields[name])
+	}
+	return keys, values
+}
+
+// span is a part of the code.
+type span struct{ start, end int }
+
+// scope has the values that loops and functions give to names.
+type scope map[string]bound
+
+// bound is a value that a name has from this place on.
+type bound struct {
+	value
+	from int
+}
+
+// declaration is `const pattern = value`. Its names are known until the end of its block.
 type declaration struct {
-	pattern    string
-	from       int
-	start, end int
+	pattern, value span
+	until          int
 }
 
-// binder is a loop or a function that gives values to names in its body.
-type binder struct {
-	pattern    string
-	start, end int
-	// list is where a loop has its list, and name that of a function which others call.
-	listStart, listEnd int
-	name               string
+// block is the body of a loop or a function, and the names that it gets.
+type block struct {
+	body   span
+	params []span
+	// list is what a loop or `.map()` goes through, and keys is true for one that gets its keys.
+	list   span
+	isLoop bool
+	keys   bool
+	// from is the start of a function, and name what the program calls it.
+	from int
+	name string
 }
 
-const (
-	word    = `[A-Za-z_$][\w$]*`
-	pattern = `(?:` + word + `|\[[\w$\s,]*\]|\{[\w$\s,:]*\})`
-)
-
-var (
-	declares  = regexp.MustCompile(`(?:^|[^\w$.])(?:const|let|var)\s+(` + pattern + `)\s*=\s*`)
-	forOf     = regexp.MustCompile(`\bfor\s*(?:await\s*)?\(\s*(?:const|let|var)\s+(` + pattern + `)\s+of\s+`)
-	eachOf    = regexp.MustCompile(`\.\s*(?:map|forEach|flatMap)\s*\(\s*(?:async\s*)?(?:\(\s*(` + pattern + `)\s*(?:,\s*[\w$]+\s*)*\)|(` + word + `))\s*=>`)
-	arrow     = regexp.MustCompile(`(?:^|[^\w$.])(?:const|let|var)\s+(` + word + `)\s*=\s*(?:async\s*)?(?:\(\s*(` + pattern + `)\s*(?:,\s*[\w$]+\s*)*\)|(` + word + `))\s*=>`)
-	function  = regexp.MustCompile(`\bfunction\s+(` + word + `)\s*\(\s*(` + pattern + `)\s*(?:,\s*[\w$]+\s*)*\)`)
-	execCall  = regexp.MustCompile(`\btools\s*\.\s*exec_command\s*\(`)
-	onlyWord  = regexp.MustCompile(`^` + word + `$`)
-	member    = regexp.MustCompile(`^(.*[\w$)\]])\s*\.\s*(` + word + `)$`)
-	atIndex   = regexp.MustCompile(`^(.*[\w$)\]])\s*\[\s*(\d+)\s*\]$`)
-	quotes    = regexp.MustCompile(`(?i)^(?:JSON\s*\.\s*stringify|[\w$]*(?:quote|escape)[\w$]*|q|sh|esc)\s*\(`)
-	joined    = regexp.MustCompile(`\.\s*join\s*\(\s*`)
-	mapped    = regexp.MustCompile(`\.\s*map\s*\(\s*`)
-	oneArrow  = regexp.MustCompile(`^(?:\(\s*(` + pattern + `)\s*\)|(` + word + `))\s*=>\s*`)
-	fieldName = regexp.MustCompile(`^\s*["']?([\w$-]+)["']?\s*:`)
-)
+// evaluator finds the values in a program that has no other input than its own text.
+type evaluator struct {
+	// code has quotes in the place of texts, and shown has the texts, but no comments.
+	source, code, shown string
+	texts               []text
+	declared            map[string][]declaration
+	blocks              []block
+	assigned, called    map[string][][]int
+	work                int
+}
 
 // commandsOf returns the shell commands that a program runs, one for each round of its loops. A
 // part that is not known has the text unknown.
@@ -113,79 +120,209 @@ func commandsOf(source string) (commands []programCommand) {
 	}
 	e := newEvaluator(source)
 	for _, call := range execCall.FindAllStringIndex(e.code, maxCommands) {
-		end := closing(e.code, call[1]-1)
+		args := span{call[1], closing(e.code, call[1]-1)}
 		for _, in := range e.scopesAt(call[0], 0) {
-			args := e.value(call[1], end, in, 0).fields
-			if cmd := args["cmd"]; cmd.isText && len(commands) < maxCommands {
-				commands = append(commands, programCommand{cmd.text, args["workdir"].text})
+			fields := e.value(args, in, 0).fields
+			if cmd := fields["cmd"]; cmd.isText && len(commands) < maxCommands {
+				commands = append(commands, programCommand{cmd.text, fields["workdir"].text})
 			}
 		}
 	}
 	return commands
 }
 
+const word = `[A-Za-z_$][\w$]*`
+
+var (
+	execCall = regexp.MustCompile(`\btools\s*\.\s*exec_command\s*\(`)
+	declares = regexp.MustCompile(`(?:^|[^\w$.])(?:const|let|var)\s`)
+	loopHead = regexp.MustCompile(`\bfor\s*(?:await\s*)?\(\s*$`)
+	loopKind = regexp.MustCompile(`^\s*(of|in)\b`)
+	upTo     = regexp.MustCompile(`^\s*;\s*` + word + `\s*<\s*([^;]*?)\s*\.\s*length\s*;`)
+	function = regexp.MustCompile(`(?:^|[^\w$.])function\s*(` + word + `)?\s*\(`)
+	arrow    = regexp.MustCompile(`=>`)
+	nameOf   = regexp.MustCompile(`(` + word + `)\s*=\s*(?:async\s*)?$`)
+	eachOf   = regexp.MustCompile(`\.\s*(?:map|forEach|flatMap)\s*\(\s*(?:async\s*)?$`)
+
+	startWord  = regexp.MustCompile(`^` + word)
+	endWord    = regexp.MustCompile(word + `$`)
+	onlyWord   = regexp.MustCompile(`^` + word + `$`)
+	onlyNumber = regexp.MustCompile(`^\d{1,9}$`)
+	awaits     = regexp.MustCompile(`^await\b`)
+	member     = regexp.MustCompile(`\s*\??\.\s*(` + word + `)$`)
+	fieldName  = regexp.MustCompile(`^\s*["']?([\w$-]+)["']?\s*:`)
+	givesBack  = regexp.MustCompile(`(?:^|[^\w$.])return\b`)
+	quotes     = regexp.MustCompile(`(?i)^(?:[\w$]*(?:quote|escape)[\w$]*|q|sh|esc)$`)
+)
+
 func newEvaluator(source string) *evaluator {
-	e := &evaluator{source: source, declared: map[string][]declaration{}, found: map[string][][]int{}}
-	e.code, e.texts = codeOf(source)
-	for _, at := range declares.FindAllStringSubmatchIndex(e.code, maxDeclared) {
-		d := declaration{pattern: e.code[at[2]:at[3]], from: at[0], start: at[1], end: statementEndAt(e.code, at[1])}
-		for _, name := range namesOf(d.pattern) {
-			e.declared[name] = append(e.declared[name], d)
+	e := &evaluator{source: source, declared: map[string][]declaration{}, assigned: map[string][][]int{}, called: map[string][][]int{}}
+	code, shown := []byte(source), []byte(source)
+	e.read(code, shown, span{0, len(source)}, 0)
+	e.code, e.shown = string(code), string(shown)
+	slices.SortFunc(e.texts, func(a, b text) int { return a.start - b.start })
+	for _, at := range declares.FindAllStringIndex(e.code, maxDeclared) {
+		e.declare(at[1])
+	}
+	for _, at := range arrow.FindAllStringIndex(e.code, maxDeclared) {
+		end := trimmedEnd(e.code, at[0])
+		start := e.nameStart(end)
+		params := []span{{start, end}}
+		if end > 0 && e.code[end-1] == ')' {
+			start = opening(e.code, end-1)
+			params = e.split(span{start + 1, end - 1}, ',')
 		}
-	}
-	for _, at := range forOf.FindAllStringSubmatchIndex(e.code, maxDeclared) {
-		head := closing(e.code, strings.IndexByte(e.code[at[0]:], '(')+at[0])
-		e.binders = append(e.binders, binder{
-			pattern: e.code[at[2]:at[3]], start: head, end: bodyEnd(e.code, head+1), listStart: at[1], listEnd: head,
-		})
-	}
-	for _, at := range eachOf.FindAllStringSubmatchIndex(e.code, maxDeclared) {
-		open := strings.IndexByte(e.code[at[0]:], '(') + at[0]
-		e.binders = append(e.binders, binder{
-			pattern: firstGroup(e.code, at[2:]), start: at[1], end: closing(e.code, open), listStart: e.operandStart(at[0]), listEnd: at[0],
-		})
-	}
-	for _, at := range arrow.FindAllStringSubmatchIndex(e.code, maxDeclared) {
-		e.binders = append(e.binders, binder{name: e.code[at[2]:at[3]], pattern: firstGroup(e.code, at[4:]), start: at[1], end: bodyEnd(e.code, at[1])})
+		e.addFunction(start, "", params, span{at[1], bodyEnd(e.code, at[1])})
 	}
 	for _, at := range function.FindAllStringSubmatchIndex(e.code, maxDeclared) {
-		e.binders = append(e.binders, binder{name: e.code[at[2]:at[3]], pattern: e.code[at[4]:at[5]], start: at[1], end: bodyEnd(e.code, at[1])})
+		name := ""
+		if at[2] >= 0 {
+			name = e.code[at[2]:at[3]]
+		}
+		end := closing(e.code, at[1]-1)
+		start := at[0] + strings.Index(e.code[at[0]:at[1]], "function")
+		e.addFunction(start, name, e.split(span{at[1], end}, ','), span{end, bodyEnd(e.code, end+1)})
 	}
-	slices.SortStableFunc(e.binders, func(a, b binder) int { return a.start - b.start })
+	slices.SortStableFunc(e.blocks, func(a, b block) int { return a.body.start - b.body.start })
 	return e
 }
 
-// codeOf returns a program with quotes in the place of its texts, templates with code included.
-func codeOf(source string) (code string, texts []text) {
-	code, texts = splitTexts(source)
-	out := []byte(code)
+// read puts quotes in the place of the texts in a part of the code. The code in a template stays.
+func (e *evaluator) read(code, shown []byte, s span, depth int) {
+	blanked, texts := splitTexts(e.source[s.start:s.end])
+	copy(code[s.start:], blanked)
+	copy(shown[s.start:], blanked)
 	for _, t := range texts {
+		t.start, t.end = t.start+s.start, t.end+s.start
+		copy(shown[t.start:t.end], e.source[t.start:t.end])
 		for i := t.start; i < t.end; i++ {
-			out[i] = '"'
+			code[i] = '"'
 		}
+		inner := t.parts
+		t.parts = nil
+		for _, part := range inner {
+			part = span{part.start + s.start, part.end + s.start}
+			if depth < maxDepth {
+				t.parts = append(t.parts, part)
+				code[part.start-1], code[part.end] = '{', '}'
+				e.read(code, shown, part, depth+1)
+			}
+		}
+		e.texts = append(e.texts, t)
 	}
-	return string(out), texts
 }
 
-func firstGroup(code string, groups []int) string {
-	for i := 0; i+1 < len(groups); i += 2 {
-		if groups[i] >= 0 {
-			return code[groups[i]:groups[i+1]]
+// declare notes the names after `const`, and the loop when it is that of one.
+func (e *evaluator) declare(at int) {
+	before := endOf(e.code[:at])
+	before = strings.TrimRight(before, " \t\r\n")
+	before = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(before, "const"), "let"), "var")
+	isLoop := loopHead.MatchString(before)
+	for range maxCommands {
+		pattern := e.patternAt(at)
+		if pattern.start == pattern.end {
+			return
 		}
+		rest := pattern.end + len(e.code[pattern.end:]) - len(strings.TrimLeft(e.code[pattern.end:], " \t\r\n"))
+		if kind := loopKind.FindStringSubmatchIndex(e.code[pattern.end:]); isLoop && kind != nil {
+			head := closingAfter(e.code, pattern.end)
+			e.blocks = append(e.blocks, block{
+				body: span{head, bodyEnd(e.code, head+1)}, params: []span{pattern},
+				isLoop: true, list: span{pattern.end + kind[1], head}, keys: e.code[pattern.end+kind[2]] == 'i',
+			})
+			return
+		}
+		if rest >= len(e.code) || e.code[rest] != '=' {
+			return
+		}
+		d := declaration{pattern: pattern, value: span{rest + 1, endOfStatement(e.code, rest+1)}}
+		d.until = closingAfter(e.code, d.value.end)
+		names := scope{}
+		e.bind(pattern, value{}, names, 0, 0)
+		for name := range names {
+			e.declared[name] = append(e.declared[name], d)
+		}
+		if isLoop {
+			head := d.until
+			if list := upTo.FindStringSubmatchIndex(e.code[d.value.end:head]); list != nil {
+				e.blocks = append(e.blocks, block{
+					body: span{head, bodyEnd(e.code, head+1)}, params: []span{pattern},
+					isLoop: true, list: span{d.value.end + list[2], d.value.end + list[3]}, keys: true,
+				})
+			}
+			return
+		}
+		if d.value.end >= len(e.code) || e.code[d.value.end] != ',' {
+			return
+		}
+		at = d.value.end + 1
 	}
-	return ""
 }
 
-// closing returns the offset of the bracket that ends the one at the offset, or the end.
-func closing(code string, open int) int {
+// patternAt returns `name`, `[a, b]` or `{a, b: c}` at this place.
+func (e *evaluator) patternAt(at int) span {
+	start := at + len(e.code[at:]) - len(strings.TrimLeft(e.code[at:], " \t\r\n"))
+	if start < len(e.code) && (e.code[start] == '[' || e.code[start] == '{') {
+		return span{start, min(closing(e.code, start)+1, len(e.code))}
+	}
+	return span{start, start + len(startWord.FindString(e.code[start:]))}
+}
+
+// nameStart returns the start of the name that ends here.
+func (e *evaluator) nameStart(end int) int {
+	return end - len(endWord.FindString(endOf(e.code[:end])))
+}
+
+func (e *evaluator) addFunction(start int, name string, params []span, body span) {
+	b := block{from: start, name: name, params: params, body: body}
+	before := endOf(e.code[:start])
+	if async := strings.TrimSuffix(strings.TrimRight(before, " \t\r\n"), "async"); len(async) < len(strings.TrimRight(before, " \t\r\n")) {
+		b.from -= len(before) - len(async)
+	}
+	if each := eachOf.FindStringIndex(before); each != nil {
+		end := start - len(before) + each[0]
+		b.isLoop, b.list = true, span{e.operandStart(end), end}
+	} else if found := nameOf.FindStringSubmatch(before); found != nil && name == "" {
+		b.name = found[1]
+	}
+	e.blocks = append(e.blocks, b)
+}
+
+// operandStart returns the start of the value that ends here, such as the list before `.map(`.
+func (e *evaluator) operandStart(end int) int {
+	for {
+		end = trimmedEnd(e.code, end)
+		start := end
+		for start > 0 && (e.code[start-1] == ']' || e.code[start-1] == ')') {
+			start = opening(e.code, start-1)
+		}
+		start = e.nameStart(start)
+		before := trimmedEnd(e.code, start)
+		if start == end || before == 0 || e.code[before-1] != '.' {
+			return start
+		}
+		end = before - 1
+		if end > 0 && e.code[end-1] == '?' {
+			end--
+		}
+	}
+}
+
+func trimmedEnd(code string, end int) int { return len(strings.TrimRight(code[:end], " \t\r\n")) }
+
+// closing returns the place of the bracket that ends the one at this place, or the end.
+func closing(code string, open int) int { return closingAfter(code, open+1) }
+
+// closingAfter returns the place of the first bracket that ends one before this place.
+func closingAfter(code string, from int) int {
 	depth := 0
-	for i := open; i < len(code); i++ {
+	for i := from; i < len(code); i++ {
 		switch code[i] {
 		case '{', '(', '[':
 			depth++
 		case '}', ')', ']':
 			depth--
-			if depth == 0 {
+			if depth < 0 {
 				return i
 			}
 		}
@@ -193,21 +330,38 @@ func closing(code string, open int) int {
 	return len(code)
 }
 
-// bodyEnd returns the end of the block or the statement that starts at the offset.
+// opening returns the place of the bracket that the one at this place ends, or 0.
+func opening(code string, end int) int {
+	depth := 0
+	for i := end; i > 0; i-- {
+		switch code[i] {
+		case '}', ')', ']':
+			depth++
+		case '{', '(', '[':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+// bodyEnd returns the end of the block or the statement that starts here.
 func bodyEnd(code string, from int) int {
 	from = min(from, len(code))
 	start := from + len(code[from:]) - len(strings.TrimLeft(code[from:], " \t\r\n"))
 	if start < len(code) && code[start] == '{' {
 		return closing(code, start)
 	}
-	return statementEndAt(code, start)
+	return endOfStatement(code, start)
 }
 
-// statementEndAt returns the end of the statement or of the part of a list that starts here.
-func statementEndAt(code string, from int) int {
-	depth := 0
+// endOfStatement returns the end of the statement, or of the part of a list, that starts here.
+func endOfStatement(code string, from int) int {
+	depth, last := 0, -1
 	for i := from; i < len(code); i++ {
-		switch code[i] {
+		switch c := code[i]; c {
 		case '{', '(', '[':
 			depth++
 		case '}', ')', ']':
@@ -219,112 +373,118 @@ func statementEndAt(code string, from int) int {
 			if depth == 0 {
 				return i
 			}
+		case ' ', '\t', '\r':
+			continue
 		case '\n':
-			before, after := strings.TrimRight(code[from:i], " \t\r\n"), strings.TrimLeft(code[i:], " \t\r\n")
-			goesOn := after != "" && strings.IndexByte(".+?:&|)", after[0]) >= 0
-			if depth == 0 && !goesOn && !strings.HasSuffix(before, "+") && !strings.HasSuffix(before, "=>") && strings.TrimSpace(after) != "" && before != "" {
+			next := i + len(code[i:]) - len(strings.TrimLeft(code[i:], " \t\r\n"))
+			switch {
+			case depth > 0 || last < 0 || next == len(code):
+			case strings.IndexByte("+=?:&|.", code[last]) >= 0 || strings.HasSuffix(code[from:last+1], "=>"):
+			case strings.IndexByte("+?:&|.", code[next]) >= 0:
+			default:
 				return i
 			}
+			i = next - 1
+			continue
 		}
+		last = i
 	}
 	return len(code)
 }
 
-// operandStart returns the start of the list before `.map(`.
-func (e *evaluator) operandStart(end int) int {
-	i := len(strings.TrimRight(e.code[:end], " \t\r\n"))
-	if i > 0 && e.code[i-1] == ']' {
-		depth := 0
-		for i--; i >= 0; i-- {
-			switch e.code[i] {
-			case ']', ')', '}':
-				depth++
-			case '[', '(', '{':
-				depth--
-			}
+// spend reports whether the reader can look at this many more bytes.
+func (e *evaluator) spend(size int) bool {
+	e.work += size
+	return e.work <= maxWork
+}
+
+// places returns where a pattern with this name in it is.
+func (e *evaluator) places(known map[string][][]int, before, name, after string) [][]int {
+	at, ok := known[name]
+	if !ok && e.spend(16*len(e.code)) {
+		at = regexp.MustCompile(before+regexp.QuoteMeta(name)+after).FindAllStringIndex(e.code+" ", maxCommands)
+		known[name] = at
+	}
+	return at
+}
+
+// split returns the parts of the code between the separators that are in no bracket.
+func (e *evaluator) split(s span, separator byte) (parts []span) {
+	depth, from := 0, s.start
+	for i := s.start; i < s.end; i++ {
+		switch c := e.code[i]; c {
+		case '{', '(', '[':
+			depth++
+		case '}', ')', ']':
+			depth--
+		case separator:
 			if depth == 0 {
-				return i
+				parts = append(parts, span{from, i})
+				from = i + 1
 			}
 		}
-		return end
 	}
-	for i > 0 && (e.code[i-1] == '.' || e.code[i-1] == '$' || e.code[i-1] == '_' || isAlphanumeric(e.code[i-1])) {
-		i--
-	}
-	return i
+	return append(parts, span{from, max(from, s.end)})
 }
 
-func isAlphanumeric(c byte) bool {
-	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+func (e *evaluator) trim(s span) span {
+	code := e.code[s.start:max(s.start, s.end)]
+	start := s.start + len(code) - len(strings.TrimLeft(code, " \t\r\n"))
+	return span{start, max(start, trimmedEnd(e.code, s.end))}
 }
 
-// namesOf returns the names in `name`, `[a, b]` or `{a, b: c}`.
-func namesOf(pattern string) (names []string) {
-	for name := range bindAll(pattern, value{}) {
-		names = append(names, name)
+// bind gives the names of a pattern their parts of a value, from the place at.
+func (e *evaluator) bind(pattern span, v value, to scope, at, depth int) {
+	if depth > maxDepth || !e.spend(pattern.end-pattern.start+32) {
+		return
 	}
-	return names
-}
-
-// bindAll returns the names of a pattern with their parts of a value.
-func bindAll(pattern string, v value) scope {
-	names := scope{}
+	name := e.split(pattern, '=')[0]
+	if name.end < pattern.end && !v.isKnown() && at > 0 {
+		v = e.value(span{name.end + 1, pattern.end}, to, depth+1)
+	}
+	name = e.trim(name)
+	code := e.code[name.start:name.end]
 	switch {
-	case strings.HasPrefix(pattern, "["):
-		for i, name := range strings.Split(strings.Trim(pattern, "[] \t\r\n"), ",") {
-			if name = strings.TrimSpace(name); name != "" {
-				names[name] = v.at(i)
-			}
+	case code == "":
+	case code[0] == '[':
+		for i, part := range e.split(span{name.start + 1, name.end - 1}, ',') {
+			e.bind(part, v.at(i), to, at, depth+1)
 		}
-	case strings.HasPrefix(pattern, "{"):
-		for _, part := range strings.Split(strings.Trim(pattern, "{} \t\r\n"), ",") {
-			field, name, renamed := strings.Cut(part, ":")
-			if !renamed {
-				name = field
+	case code[0] == '{':
+		for _, part := range e.split(span{name.start + 1, name.end - 1}, ',') {
+			field := e.trim(span{part.start, min(e.split(part, ':')[0].end, e.split(part, '=')[0].end)})
+			inner := part
+			if field.end < part.end {
+				if after := e.trim(span{field.end, part.end}); e.code[after.start] == ':' {
+					inner.start = after.start + 1
+				}
 			}
-			if name = strings.TrimSpace(name); name != "" {
-				names[name] = v.fields[strings.TrimSpace(field)]
-			}
+			e.bind(inner, v.fields[e.code[field.start:field.end]], to, at, depth+1)
 		}
-	case pattern != "":
-		names[pattern] = v
+	case onlyWord.MatchString(code):
+		to[code] = bound{v, at}
 	}
-	return names
-}
-
-func (v value) at(i int) value {
-	if i < len(v.list) {
-		return v.list[i]
-	}
-	return value{}
 }
 
 // scopesAt returns what the loops and functions around a place give to their names, once for each
 // round and call.
 func (e *evaluator) scopesAt(at, depth int) []scope {
 	scopes := []scope{{}}
-	if depth > maxDepth || !e.spend(32*len(e.binders)) {
+	if depth > maxDepth || !e.spend(32*len(e.blocks)) {
 		return nil
 	}
-	for i := range e.binders {
-		b := &e.binders[i]
-		if at < b.start || at >= b.end {
+	for i := range e.blocks {
+		b := &e.blocks[i]
+		if at < b.body.start || at >= b.body.end {
 			continue
 		}
 		var next []scope
 		for _, outer := range scopes {
-			for _, v := range e.given(b, outer, depth) {
+			for _, args := range e.given(b, outer, depth) {
 				if len(next) >= maxCommands || !e.spend(32*(len(outer)+1)) {
 					break
 				}
-				inner := scope{}
-				for name, known := range outer {
-					inner[name] = known
-				}
-				for name, part := range bindAll(b.pattern, v) {
-					inner[name] = part
-				}
-				next = append(next, inner)
+				next = append(next, e.enter(b, args, outer, depth))
 			}
 		}
 		scopes = next
@@ -332,75 +492,157 @@ func (e *evaluator) scopesAt(at, depth int) []scope {
 	return scopes
 }
 
-// given returns the values of the rounds of a loop, or of the calls of a function.
-func (e *evaluator) given(b *binder, outer scope, depth int) []value {
-	if b.name == "" {
-		return e.value(b.listStart, b.listEnd, outer, depth+1).list
+// enter returns the values of the names in a block that gets these arguments.
+func (e *evaluator) enter(b *block, args []value, outer scope, depth int) scope {
+	inner := maps.Clone(outer)
+	for i, param := range b.params {
+		e.bind(param, (value{list: args}).at(i), inner, b.body.start, depth+1)
 	}
-	var values []value
-	for _, call := range e.places(`(?:^|[^\w$.])`, b.name, `\s*\(`) {
-		if call[1] > b.start && call[0] < b.end || strings.HasSuffix(strings.TrimRight(e.code[:call[0]+1], " \t\r\n"), "function") {
-			continue
-		}
-		end := min(closing(e.code, call[1]-1), statementEndAt(e.code, call[1]))
-		for _, in := range e.scopesAt(call[1], depth+1) {
-			values = append(values, e.value(call[1], end, in, depth+1))
-		}
-	}
-	for _, call := range e.places(`\.\s*(?:map|forEach|flatMap)\s*\(\s*`, b.name, `\s*\)`) {
-		for _, in := range e.scopesAt(call[0], depth+1) {
-			values = append(values, e.value(e.operandStart(call[0]), call[0], in, depth+1).list...)
-		}
-	}
-	return values
+	return inner
 }
 
-// value returns the value of the code between two places, or one that is not known.
-func (e *evaluator) value(start, end int, in scope, depth int) value {
-	if depth > maxDepth || start >= end || !e.spend(end-start+32) {
+// given returns the arguments of each round of a loop, or of each call of a function. When these
+// are not known, it returns one without arguments, because the commands of the block still run.
+func (e *evaluator) given(b *block, outer scope, depth int) (all [][]value) {
+	if b.isLoop {
+		return e.rounds(b.list, b.keys, outer, depth)
+	}
+	if b.name == "" {
+		return [][]value{nil}
+	}
+	uses := e.places(e.called, `(?:^|[^\w$.])`, b.name, `(?:\s*[(),;]|\s|\]|\}|$)`)
+	others := 0
+	for _, use := range uses {
+		start := use[0] + strings.Index(e.code[use[0]:], b.name)
+		end := start + len(b.name)
+		rest := strings.TrimLeft(e.code[end:], " \t\r\n")
+		before := endOf(e.code[:start])
+		switch {
+		case start >= b.body.start && start < b.body.end, strings.HasPrefix(rest, "=") && !strings.HasPrefix(rest, "=="),
+			strings.HasSuffix(strings.TrimRight(before, " \t\r\n"), "function"):
+		case strings.HasPrefix(rest, "("):
+			open := len(e.code) - len(rest)
+			args := span{open + 1, closing(e.code, open)}
+			if !e.spend(args.end - args.start) {
+				return all
+			}
+			for _, in := range e.scopesAt(start, depth+1) {
+				all = append(all, e.values(args, in, depth))
+			}
+		case eachOf.MatchString(before):
+			list := start - len(before) + eachOf.FindStringIndex(before)[0]
+			for _, in := range e.scopesAt(start, depth+1) {
+				all = append(all, e.rounds(span{e.operandStart(list), list}, false, in, depth)...)
+			}
+		default:
+			others++
+		}
+	}
+	if len(all) == 0 && others > 0 {
+		return [][]value{nil}
+	}
+	return all
+}
+
+// rounds returns the arguments of each round through a list: its part and the number of it.
+func (e *evaluator) rounds(list span, isKeys bool, in scope, depth int) (all [][]value) {
+	of := e.value(list, in, depth+1)
+	if !of.isKnown() {
+		return [][]value{nil}
+	}
+	keys, values := of.entries()
+	for i := range keys[:min(len(keys), maxCommands)] {
+		if isKeys {
+			all = append(all, []value{keys[i]})
+		} else {
+			all = append(all, []value{values[i], keys[i]})
+		}
+	}
+	return all
+}
+
+// values returns the values of a list of arguments.
+func (e *evaluator) values(s span, in scope, depth int) (all []value) {
+	for _, part := range e.split(s, ',') {
+		part = e.trim(part)
+		code := e.code[part.start:part.end]
+		if strings.HasPrefix(code, "...") {
+			if of := e.value(span{part.start + 3, part.end}, in, depth+1); e.spend(32 * len(of.list)) {
+				all = append(all, of.list...)
+			}
+		} else if code != "" {
+			all = append(all, e.value(part, in, depth+1))
+		}
+	}
+	return all
+}
+
+// value returns the value of a part of the code, or one that is not known.
+func (e *evaluator) value(s span, in scope, depth int) value {
+	if depth > maxDepth || s.start >= s.end || !e.spend(s.end-s.start+32) {
 		return value{}
 	}
-	for start < end && isSpace(e.code[start]) {
-		start++
+	s = e.trim(s)
+	code := e.code[s.start:s.end]
+	if awaits.MatchString(code) {
+		s = e.trim(span{s.start + len("await"), s.end})
+		code = e.code[s.start:s.end]
 	}
-	for start < end && isSpace(e.code[end-1]) {
-		end--
+	if parts := e.split(s, '+'); len(parts) > 1 {
+		return e.sum(parts, in, depth)
 	}
-	code := e.code[start:end]
-	if parts := e.split(start, end, '+'); len(parts) > 1 {
-		texts := make([]value, len(parts))
-		for i, part := range parts {
-			texts[i] = e.value(part[0], part[1], in, depth+1)
-		}
-		return e.join(texts, "")
-	}
-	if t := e.textAt(start); t != nil && t.end == end {
+	if t := e.textAt(s.start); t != nil && t.end == s.end {
 		return e.textOf(t, in, depth)
 	}
-	if code == "" {
+	switch {
+	case code == "":
+		return value{}
+	case onlyNumber.MatchString(code):
+		return value{text: code, isText: true, isNumber: true}
+	case onlyWord.MatchString(code):
+		return e.named(code, s.start, in, depth)
+	}
+	switch isWhole := closing(e.code[:s.end], s.start) == s.end-1; {
+	case code[0] == '[' && isWhole:
+		return value{isList: true, list: e.values(span{s.start + 1, s.end - 1}, in, depth)}
+	case code[0] == '{' && isWhole:
+		return e.objectOf(span{s.start + 1, s.end - 1}, in, depth)
+	case code[0] == '(' && isWhole:
+		return e.value(span{s.start + 1, s.end - 1}, in, depth+1)
+	}
+	if m := member.FindStringSubmatchIndex(endOf(code)); m != nil {
+		shift := s.end - len(endOf(code))
+		return e.value(span{s.start, shift + m[0]}, in, depth+1).fields[e.code[shift+m[2]:shift+m[3]]]
+	}
+	open := max(s.start, opening(e.code, s.end-1))
+	inner, before := span{open + 1, s.end - 1}, e.trim(span{s.start, open})
+	if open == s.start {
 		return value{}
 	}
-	switch isWhole := closing(e.code, start) == end-1; {
-	case code[0] == '[' && isWhole:
-		return e.listOf(start+1, end-1, in, depth)
-	case code[0] == '{' && isWhole:
-		return e.objectOf(start+1, end-1, in, depth)
-	case code[0] == '(' && isWhole:
-		return e.value(start+1, end-1, in, depth+1)
-	case onlyWord.MatchString(code):
-		return e.named(code, start, in, depth)
-	}
-	if open := quotes.FindStringIndex(code); len(open) == 2 && closing(e.code, start+open[1]-1) == end-1 {
-		inner := e.value(start+open[1], end-1, in, depth+1)
-		if !inner.isText {
-			return value{}
+	switch code[len(code)-1] {
+	case ']':
+		of, key := e.value(before, in, depth+1), e.value(inner, in, depth+1)
+		if i, err := strconv.Atoi(key.text); err == nil && of.isList {
+			return of.at(i)
 		}
-		return e.quote(inner.text)
+		return of.fields[key.text]
+	case ')':
+		return e.result(before, inner, in, depth)
 	}
-	return e.partOf(start, end, in, depth)
+	return value{}
 }
 
-func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+func (e *evaluator) sum(parts []span, in scope, depth int) value {
+	values, isNumber := make([]value, len(parts)), true
+	for i, part := range parts {
+		values[i] = e.value(part, in, depth+1)
+		isNumber = isNumber && values[i].isNumber
+	}
+	if isNumber {
+		return value{}
+	}
+	return e.join(values, "")
+}
 
 // join returns one text of several.
 func (e *evaluator) join(values []value, separator string) value {
@@ -415,156 +657,182 @@ func (e *evaluator) join(values []value, separator string) value {
 	return textValue(strings.Join(texts, separator))
 }
 
-func (e *evaluator) quote(text string) value {
-	if !e.spend(len(text)) {
+// quote returns a text as JSON, which a shell reads as that text.
+func (e *evaluator) quote(v value) value {
+	if !v.isText || !e.spend(len(v.text)) {
 		return value{}
 	}
-	quoted, _ := json.Marshal(text) // A text is always valid.
-	return textValue(string(quoted))
+	var out bytes.Buffer
+	to := json.NewEncoder(&out)
+	to.SetEscapeHTML(false)
+	_ = to.Encode(v.text) // A text is always valid.
+	return textValue(strings.TrimSuffix(out.String(), "\n"))
 }
 
-func (v value) orUnknown() string {
-	if v.isText {
-		return v.text
+// result returns what a call gives back.
+func (e *evaluator) result(called, args span, in scope, depth int) value {
+	code := e.code[called.start:called.end]
+	if onlyWord.MatchString(code) {
+		return e.call(called, e.values(args, in, depth), in, depth)
 	}
-	return unknown
-}
-
-// partOf returns the value of `a.b`, `a[0]`, `a.join(" ")` and `a.map(b => c)`.
-func (e *evaluator) partOf(start, end int, in scope, depth int) value {
-	code := e.code[start:end]
-	if m := member.FindStringSubmatchIndex(code); m != nil {
-		of := e.value(start, start+m[3], in, depth+1)
-		return of.fields[code[m[4]:m[5]]]
-	}
-	if m := atIndex.FindStringSubmatchIndex(code); m != nil {
-		of := e.value(start, start+m[3], in, depth+1)
-		i, _ := strconv.Atoi(code[m[4]:m[5]])
-		return of.at(i)
-	}
-	if m := lastCall(joined, e.code, start, end); m != nil {
-		of := e.value(start, m[0], in, depth+1)
-		separator := e.value(m[1], end-1, in, depth+1)
-		if !of.isList || !separator.isText {
-			return value{}
-		}
-		return e.join(of.list, separator.text)
-	}
-	if m := lastCall(mapped, e.code, start, end); m != nil {
-		of := e.value(start, m[0], in, depth+1)
-		return value{isList: of.isList, list: e.mapList(of.list, m[1], end-1, in, depth)}
-	}
-	return value{}
-}
-
-// lastCall returns the place of a method whose call ends this code.
-func lastCall(method *regexp.Regexp, code string, start, end int) []int {
-	found := method.FindAllStringIndex(code[start:end], maxCommands)
-	for _, m := range slices.Backward(found) {
-		from, to := start+m[0], start+m[1]
-		open := from + strings.IndexByte(code[from:to], '(')
-		if closing(code, open) == end-1 {
-			return []int{from, to}
-		}
-	}
-	return nil
-}
-
-func (e *evaluator) mapList(list []value, start, end int, in scope, depth int) (mapped []value) {
-	head := oneArrow.FindStringSubmatchIndex(e.code[start:end])
-	for _, v := range list[:min(len(list), maxCommands)] {
-		switch code := strings.TrimSpace(e.code[start:end]); {
-		case head != nil:
-			inner := scope{}
-			for name, known := range in {
-				inner[name] = known
-			}
-			for name, part := range bindAll(firstGroup(e.code[start:end], head[2:]), v) {
-				inner[name] = part
-			}
-			mapped = append(mapped, e.value(start+head[1], end, inner, depth+1))
-		case v.isText && quotes.MatchString(code+"("):
-			mapped = append(mapped, e.quote(v.text))
-		default:
-			mapped = append(mapped, value{})
-		}
-	}
-	return mapped
-}
-
-// named returns the value of a name: that of a loop or a function, or the last one that the
-// program gave it before this place. A name that gets another value later is not known.
-func (e *evaluator) named(name string, at int, in scope, depth int) value {
-	if v, ok := in[name]; ok {
-		return v
-	}
-	declared := e.declared[name]
-	if len(declared) == 0 || len(e.places(`(?:^|[^.\w$])`, name, `\s*(?:[-+*/|&?]{0,2}=)[^=>]`)) > len(declared) {
+	m := member.FindStringSubmatchIndex(endOf(code))
+	if m == nil {
 		return value{}
 	}
-	for _, d := range slices.Backward(declared) {
-		if d.from < at && at >= d.end {
-			v := e.value(d.start, d.end, in, depth+1)
-			return bindAll(d.pattern, v)[name]
+	shift := called.end - len(endOf(code))
+	receiver, method := e.trim(span{called.start, shift + m[0]}), e.code[shift+m[2]:shift+m[3]]
+	switch object := e.code[receiver.start:receiver.end]; {
+	case object == "JSON" && method == "stringify", object == "path" && method == "normalize":
+		v := (value{list: e.values(args, in, depth)}).at(0)
+		if method == "normalize" {
+			return v
+		}
+		return e.quote(v)
+	case object == "Object":
+		return entriesOf((value{list: e.values(args, in, depth)}).at(0), method)
+	}
+	of := e.value(receiver, in, depth+1)
+	switch method {
+	case "map", "flatMap":
+		return e.mapped(of, e.trim(args), method == "flatMap", in, depth)
+	case "entries", "values", "keys":
+		return entriesOf(of, method)
+	case "filter":
+		if arg := e.trim(args); e.code[arg.start:arg.end] == "Boolean" {
+			return of
+		}
+	case "join":
+		if separator := (value{list: e.values(args, in, depth)}).at(0); of.isList && separator.isText {
+			return e.join(of.list, separator.text)
+		}
+	case "split":
+		if separator := (value{list: e.values(args, in, depth)}).at(0); of.isText && separator.text != "" {
+			return listOf(strings.SplitN(of.text, separator.text, maxCommands))
+		}
+	case "trim":
+		of.text = strings.TrimSpace(of.text)
+		return of
+	case "replace", "replaceAll":
+		// Programs replace quotes to quote a path, and a path seldom has one.
+		if strings.Contains(e.source[args.start:args.end], "'") && !strings.Contains(of.text, "'") {
+			return of
 		}
 	}
 	return value{}
 }
 
-func (e *evaluator) listOf(start, end int, in scope, depth int) value {
+func listOf(texts []string) value {
 	list := value{isList: true}
-	for _, part := range e.split(start, end, ',') {
-		code := e.code[part[0]:part[1]]
-		if spread := strings.Index(code, "..."); spread >= 0 && strings.TrimSpace(code[:spread]) == "" {
-			of := e.value(part[0]+spread+3, part[1], in, depth+1)
-			if e.spend(32 * len(of.list)) {
-				list.list = append(list.list, of.list...)
-			}
-			continue
+	for _, text := range texts {
+		list.list = append(list.list, textValue(text))
+	}
+	return list
+}
+
+func entriesOf(of value, method string) value {
+	if !of.isKnown() || of.isText {
+		return value{}
+	}
+	keys, values := of.entries()
+	switch method {
+	case "keys":
+		return value{isList: true, list: keys}
+	case "values":
+		return value{isList: true, list: values}
+	case "entries":
+		for i := range keys {
+			keys[i] = value{isList: true, list: []value{keys[i], values[i]}}
 		}
-		if strings.TrimSpace(code) != "" {
-			list.list = append(list.list, e.value(part[0], part[1], in, depth+1))
+		return value{isList: true, list: keys}
+	}
+	return value{}
+}
+
+func (e *evaluator) mapped(of value, by span, isFlat bool, in scope, depth int) value {
+	list := value{isList: of.isList}
+	for i, v := range of.list[:min(len(of.list), maxCommands)] {
+		result := e.call(by, []value{v, numberValue(i)}, in, depth)
+		if isFlat && result.isList && e.spend(32*len(result.list)) {
+			list.list = append(list.list, result.list...)
+		} else {
+			list.list = append(list.list, result)
 		}
 	}
 	return list
 }
 
-func (e *evaluator) objectOf(start, end int, in scope, depth int) value {
-	object := value{fields: map[string]value{}}
-	for _, part := range e.split(start, end, ',') {
-		code := strings.TrimSpace(e.code[part[0]:part[1]])
-		// The name can be quoted, and code has no quoted text.
-		if name := fieldName.FindStringSubmatchIndex(e.source[part[0]:part[1]]); name != nil {
-			key := e.source[part[0]+name[2] : part[0]+name[3]]
-			object.fields[key] = e.value(part[0]+name[1], part[1], in, depth+1)
+// call returns what a function gives back for these arguments. The function is there or has
+// a name.
+func (e *evaluator) call(by span, args []value, in scope, depth int) value {
+	name := e.code[by.start:by.end]
+	for i := range e.blocks {
+		b := &e.blocks[i]
+		if b.from != by.start && (b.name == "" || b.name != name) || b.isLoop && b.from == 0 {
 			continue
 		}
-		if onlyWord.MatchString(code) {
-			object.fields[code] = e.named(code, part[0], in, depth+1)
-		} else if code != "" { // `...more` and `[key]: x` can set any field.
-			object.fields = map[string]value{}
+		if !e.spend(b.body.end-b.body.start) || depth > maxDepth {
+			return value{}
+		}
+		inner, body := e.enter(b, args, in, depth), e.trim(b.body)
+		if e.code[body.start:body.end] == "" {
+			return value{}
+		}
+		if first := e.code[body.start]; first == '{' || first == ')' {
+			found := givesBack.FindAllStringIndex(e.code[body.start:body.end], 2)
+			if len(found) != 1 {
+				break
+			}
+			body.start += found[0][1]
+			body.end = min(body.end, endOfStatement(e.code, body.start))
+		}
+		if v := e.value(body, inner, depth+1); v.isKnown() {
+			return v
+		}
+		break
+	}
+	first := (value{list: args}).at(0)
+	switch {
+	case name == "String":
+		return first
+	case quotes.MatchString(name), strings.Join(strings.Fields(name), "") == "JSON.stringify":
+		return e.quote(first)
+	}
+	return value{}
+}
+
+// named returns the value of a name: that of the loop, the function or the declaration that is
+// the last one around this place. A name that gets another value later is not known.
+func (e *evaluator) named(name string, at int, in scope, depth int) value {
+	given, isGiven := in[name]
+	for _, d := range slices.Backward(e.declared[name]) {
+		if d.value.end > at || d.until <= at || isGiven && d.pattern.start < given.from {
+			continue
+		}
+		if len(e.places(e.assigned, `(?:^|[;{})\n])\s*`, name, `\s*(?:[-+*/|&?]{0,2}=)[^=>]`)) > 0 {
+			return value{}
+		}
+		names := scope{}
+		e.bind(d.pattern, e.value(d.value, in, depth+1), names, d.value.end, depth+1)
+		return names[name].value
+	}
+	return given.value
+}
+
+func (e *evaluator) objectOf(s span, in scope, depth int) value {
+	object := value{fields: map[string]value{}}
+	for _, part := range e.split(s, ',') {
+		part = e.trim(part)
+		code := e.code[part.start:part.end]
+		// The name can be quoted, and code has no quoted text.
+		if name := fieldName.FindStringSubmatchIndex(e.shown[part.start:part.end]); name != nil {
+			object.fields[e.shown[part.start+name[2]:part.start+name[3]]] = e.value(span{part.start + name[1], part.end}, in, depth+1)
+		} else if strings.HasPrefix(code, "...") {
+			maps.Copy(object.fields, e.value(span{part.start + 3, part.end}, in, depth+1).fields)
+		} else if onlyWord.MatchString(code) {
+			object.fields[code] = e.named(code, part.start, in, depth+1)
 		}
 	}
 	return object
-}
-
-// split returns the parts of the code between the separators that are in no bracket.
-func (e *evaluator) split(start, end int, separator byte) (parts [][2]int) {
-	depth, from := 0, start
-	for i := start; i < end; i++ {
-		switch c := e.code[i]; c {
-		case '{', '(', '[':
-			depth++
-		case '}', ')', ']':
-			depth--
-		case separator:
-			if depth == 0 {
-				parts = append(parts, [2]int{from, i})
-				from = i + 1
-			}
-		}
-	}
-	return append(parts, [2]int{from, end})
 }
 
 func (e *evaluator) textAt(start int) *text {
@@ -584,17 +852,16 @@ func (e *evaluator) textOf(t *text, in scope, depth int) value {
 		return value{}
 	}
 	var out strings.Builder
+	parts := t.parts
 	for i := t.start + 1; i < t.end-1; {
 		switch rest := e.source[i : t.end-1]; {
 		case rest[0] == '\\' && len(rest) > 1:
 			i += 1 + max(1, unescape(&out, rest[1:]))
-		case strings.HasPrefix(rest, "${"):
-			end := closing(rest, 1)
-			v := e.inTemplate(rest[2:max(2, end)], t.start, in, depth)
-			if text := v.orUnknown(); e.spend(len(text)) {
+		case len(parts) > 0 && i == parts[0].start-len("${"):
+			if text := e.value(parts[0], in, depth+1).orUnknown(); e.spend(len(text)) {
 				out.WriteString(text)
 			}
-			i += min(end+1, len(rest))
+			i, parts = parts[0].end+1, parts[1:]
 		default:
 			out.WriteByte(rest[0])
 			i++
@@ -602,19 +869,3 @@ func (e *evaluator) textOf(t *text, in scope, depth int) value {
 	}
 	return textValue(out.String())
 }
-
-// inTemplate returns the value of an expression in a template. The names are those of the place
-// where the template is.
-func (e *evaluator) inTemplate(source string, at int, in scope, depth int) value {
-	inner := &evaluator{source: source, work: e.work}
-	inner.code, inner.texts = codeOf(source)
-	known := scope{}
-	for _, name := range names.FindAllString(inner.code, maxCommands) {
-		known[name] = e.named(name, at, in, depth+1)
-	}
-	v := inner.value(0, len(source), known, depth+1)
-	e.work = max(e.work, inner.work)
-	return v
-}
-
-var names = regexp.MustCompile(word)
