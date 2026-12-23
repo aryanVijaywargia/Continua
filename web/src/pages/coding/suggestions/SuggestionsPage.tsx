@@ -13,11 +13,12 @@ import {
   LoadError,
   PAGE,
   PageTitle,
+  PICKED_CARD,
   Sentence,
   STACK,
   Waiting,
 } from '../kit';
-import { BESIDE, ROOMY } from '../findings/look';
+import { ROOMY } from '../findings/look';
 import { useDecideCoding } from '../queries';
 import { Stats } from '../sessions/SessionPeek';
 import { plainSentence, plural, shortAge } from '../words';
@@ -43,6 +44,14 @@ export function SuggestionsPage() {
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const note = outdated ? <Updating /> : null;
   const [saved, setSaved] = useState<CodingDecisionRequest>();
+  const isPending = findingsQuery.isPending || claimsQuery.isPending;
+  const isListed = !failed && !isPending && open.length > 0;
+  const before = (
+    <>
+      <Decided findings={findings} />
+      <Noted claims={noted} />
+    </>
+  );
 
   return (
     <SavedContext.Provider value={setSaved}>
@@ -57,7 +66,7 @@ export function SuggestionsPage() {
             error={failed.error}
             onRetry={() => void failed.refetch()}
           />
-        ) : findingsQuery.isPending || claimsQuery.isPending ? (
+        ) : isPending ? (
           <>
             <Waiting className="h-[104px]" />
             <div className={LIST_AND_ONE}>
@@ -74,14 +83,11 @@ export function SuggestionsPage() {
             </p>
           </Card>
         ) : (
-          <ToDecide note={note} suggestions={open} />
+          <ToDecide note={note} suggestions={open}>
+            {before}
+          </ToDecide>
         )}
-        <div
-          className={`grid items-start gap-3 ${noted.length > 0 ? 'min-[1500px]:grid-cols-2' : ''}`}
-        >
-          <Decided findings={findings} />
-          <Noted claims={noted} />
-        </div>
+        {isListed ? null : before}
         {saved ? (
           <Saved
             key={saved.ids.join() + saved.state}
@@ -172,7 +178,16 @@ const TYPE_ORDER: readonly SuggestionType[] = ['problem', 'cost', 'repeated', 'c
 const NONE = '';
 
 /** The list, and the open one: beside it, or below its title when there is no room. */
-function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonly Suggestion[] }) {
+function ToDecide({
+  children,
+  note,
+  suggestions,
+}: {
+  /** Stands below the open one, or below the list when there is no room beside it. */
+  children: ReactNode;
+  note: ReactNode;
+  suggestions: readonly Suggestion[];
+}) {
   const isWide = useMediaQuery(WIDE);
   const [chosen, setType] = useState<SuggestionType>();
   const types = TYPE_ORDER.filter((one) => suggestions.some((each) => typeOf(each) === one));
@@ -187,14 +202,19 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
   const shown =
     picked === NONE && !isWide ? undefined : (listed.find(({ id }) => id === picked) ?? listed[0]);
   const clicked = useRef<HTMLElement>();
+  const article = useRef<HTMLElement>(null);
   const pick = (id: string, row: HTMLElement) => {
     clicked.current = row;
     navigate({ hash, search }, { replace: true, state: { picked: id } });
   };
   // The one that closes above it can take the clicked title out of view.
   useEffect(() => {
-    clicked.current?.scrollIntoView({ block: 'nearest' });
+    if (!clicked.current) return;
+    clicked.current.scrollIntoView({ block: 'nearest' });
     clicked.current = undefined;
+    // Beside the list, its start can be above the view.
+    const open = article.current;
+    if (open && open.getBoundingClientRect().top < 0) open.scrollIntoView();
   }, [shown?.id]);
   // The browser looks for the place of a link before the suggestions are here.
   useEffect(() => {
@@ -207,10 +227,11 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
   const detail = shown ? (
     <article
       key={shown.id}
+      ref={article}
       id={shown.id}
       tabIndex={-1}
       aria-label={plainSentence(shown.title)}
-      className={isWide ? `min-w-0 rounded-[10px] ${BESIDE} ${BELOW_BAR}` : 'px-2 pb-5'}
+      className={isWide ? `min-w-0 rounded-[10px] ${BELOW_BAR}` : 'px-2 pb-5'}
     >
       {isWide ? (
         <Card className={ROOMY}>
@@ -234,7 +255,7 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
 
   return (
     <div className={LIST_AND_ONE}>
-      <Card labelledBy="to-decide">
+      <Card labelledBy="to-decide" className={PICKED_CARD}>
         <CardHead id="to-decide" title="To decide" note={note}>
           <span className="text-xs text-fg-3 max-md:hidden">sessions with it</span>
         </CardHead>
@@ -292,7 +313,10 @@ function ToDecide({ note, suggestions }: { note: ReactNode; suggestions: readonl
           })}
         </ul>
       </Card>
-      {isWide ? detail : null}
+      <div className={STACK}>
+        {isWide ? detail : null}
+        {children}
+      </div>
     </div>
   );
 }

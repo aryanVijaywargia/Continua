@@ -364,10 +364,10 @@ function Row({
           <Where item={item} />
         </div>
         <div className="min-w-0">
-          <p className="m-0 max-w-[90ch] max-[1499px]:mt-1 break-words leading-[1.5] text-fg-2">
+          <p className="m-0 max-w-[76ch] max-[1499px]:mt-1 break-words leading-[1.5] text-fg-2">
             <Sentence>{item.says}</Sentence>
           </p>
-          <details className="mt-1 max-w-[90ch] text-xs leading-[1.5]">
+          <details className="mt-1 max-w-[76ch] text-xs leading-[1.5]">
             <summary className={`w-fit cursor-pointer ${TEXT_LINK} max-md:py-1.5`}>
               What Continua changes
             </summary>

@@ -373,7 +373,7 @@ function RequestSteps({
     <section aria-label={`Request ${request.number}`}>
       <div className="px-4 pb-2.5 pt-3.5">
         {prompt ? (
-          <p className="m-0 max-w-[80ch] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
+          <p className="m-0 max-w-[76ch] whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">
             {place ? <FoundText place={place} scrollTo={scrollTo} text={prompt} /> : prompt}
           </p>
         ) : null}
