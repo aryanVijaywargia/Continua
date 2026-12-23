@@ -1158,19 +1158,26 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 }
 
 const upsertRepository = `-- name: UpsertRepository :exec
-INSERT INTO repositories (id, name, path) VALUES (?, ?, ?)
+INSERT INTO repositories (id, name, path, temporary) VALUES (?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE
-SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path)
+SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path),
+    temporary = coalesce(excluded.temporary, repositories.temporary)
 `
 
 type UpsertRepositoryParams struct {
-	ID   string
-	Name *string
-	Path *string
+	ID        string
+	Name      *string
+	Path      *string
+	Temporary *int64
 }
 
 func (q *Queries) UpsertRepository(ctx context.Context, arg UpsertRepositoryParams) error {
-	_, err := q.exec(ctx, q.upsertRepositoryStmt, upsertRepository, arg.ID, arg.Name, arg.Path)
+	_, err := q.exec(ctx, q.upsertRepositoryStmt, upsertRepository,
+		arg.ID,
+		arg.Name,
+		arg.Path,
+		arg.Temporary,
+	)
 	return err
 }
 

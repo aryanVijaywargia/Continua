@@ -66,6 +66,14 @@ type SaidPassed struct {
 	CheckSeq    *int64
 }
 
+type SameProject struct {
+	Project    string
+	Other      string
+	Same       int64
+	AnsweredAt int64
+	Automatic  int64
+}
+
 type Session struct {
 	ID                   int64
 	Agent                string

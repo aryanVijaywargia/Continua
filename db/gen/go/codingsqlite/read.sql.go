@@ -587,7 +587,7 @@ const listSessionRows = `-- name: ListSessionRows :many
 SELECT sessions.id, sessions.agent, sessions.public_id, sessions.main_key, sessions.file_name, sessions.repository, sessions.agent_version, sessions.first_unshared_at, sessions.last_message_at, sessions.shares_messages, sessions.started_at, sessions.last_activity_at, sessions.length_us, sessions.longest_command_us, sessions.input_tokens, sessions.cache_write_tokens, sessions.cache_read_tokens, sessions.output_tokens, sessions.request_count, sessions.step_count, sessions.unmarked_failures, sessions.blocked_calls, sessions.compactions, sessions.subagent_output_tokens, sessions.continued_from, sessions.inherited_steps, sessions.follows_key, sessions.machine, sessions.cost_nanos, sessions.unpriced_answers, sessions.failed_check_source, sessions.failed_check_seq, sessions.failed_again, sessions.failed_again_source, sessions.failed_again_seq, sessions.said_wrongly, sessions.said_wrongly_source, sessions.said_wrongly_seq, sessions.main_nanos, sessions.setup_nanos, sessions.lost_nanos, sessions.long_nanos, sessions.setup_tokens, sessions.lost_times, sessions.lost_by_pause, sessions.lost_by_model, sessions.long_source, sessions.long_seq, sessions.lost_source, sessions.lost_seq,
        main.missing AS main_missing,
        (SELECT count(*) FROM sources WHERE sources.session = sessions.id AND sources.subagent_id <> '') AS subagents,
-       project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       project.id AS project_id, project.name AS project_name, project.path AS project_path, project.temporary AS project_temporary,
        repositories.name AS folder_name, repositories.path AS folder_path,
        machines.name AS machine_name,
        CAST(coalesce(title.text, (
@@ -609,17 +609,18 @@ ORDER BY sessions.last_activity_at DESC, sessions.public_id
 `
 
 type ListSessionRowsRow struct {
-	Session     Session
-	MainMissing *int64
-	Subagents   int64
-	ProjectID   *string
-	ProjectName *string
-	ProjectPath *string
-	FolderName  *string
-	FolderPath  *string
-	MachineName *string
-	Title       string
-	Branch      *string
+	Session          Session
+	MainMissing      *int64
+	Subagents        int64
+	ProjectID        *string
+	ProjectName      *string
+	ProjectPath      *string
+	ProjectTemporary *int64
+	FolderName       *string
+	FolderPath       *string
+	MachineName      *string
+	Title            string
+	Branch           *string
 }
 
 // Every session, because the filters count the values of all of them. The title is the one
@@ -689,6 +690,7 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.ProjectID,
 			&i.ProjectName,
 			&i.ProjectPath,
+			&i.ProjectTemporary,
 			&i.FolderName,
 			&i.FolderPath,
 			&i.MachineName,

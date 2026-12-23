@@ -145,7 +145,7 @@ func (db *DB) Overview(ctx context.Context) (*Overview, error) {
 	for _, row := range projects {
 		project, ok := joined[row.Project]
 		if !ok {
-			project = repositoryNamed(row.Project, deref(row.Name), deref(row.Path))
+			project = repositoryNamed(row.Project, deref(row.Name), deref(row.Path), row.Temporary)
 		}
 		if as, ok := named[project.ID]; ok {
 			project = as // With what tells it from another one of its name.

@@ -34,7 +34,7 @@ WHERE model = sqlc.arg(model) AND quarter >= CAST(sqlc.arg(since) AS INTEGER) AN
 -- name: ListSessionTotals :many
 -- As ListSessionRows without a title and a branch, because the texts are large.
 SELECT sqlc.embed(sessions),
-       project.id AS project_id, project.name AS project_name, project.path AS project_path,
+       project.id AS project_id, project.name AS project_name, project.path AS project_path, project.temporary AS project_temporary,
        repositories.name AS folder_name, repositories.path AS folder_path
 FROM sessions
 LEFT JOIN repositories ON repositories.id = sessions.repository

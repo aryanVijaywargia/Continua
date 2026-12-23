@@ -179,9 +179,10 @@ func (q *Queries) HideCommands(ctx context.Context) error {
 }
 
 const hideRepositories = `-- name: HideRepositories :exec
-UPDATE repositories SET name = NULL, path = NULL, remote = NULL
+UPDATE repositories SET name = NULL, path = NULL, remote = iif(remote IS NULL, NULL, 'hidden')
 `
 
+// What had an address stays one project with what it was joined with, and does not say the address.
 func (q *Queries) HideRepositories(ctx context.Context) error {
 	_, err := q.exec(ctx, q.hideRepositoriesStmt, hideRepositories)
 	return err
@@ -206,15 +207,16 @@ func (q *Queries) HideTexts(ctx context.Context) error {
 }
 
 const listAllowedProjects = `-- name: ListAllowedProjects :many
-SELECT DISTINCT project_consents.project, repositories.name, repositories.path
+SELECT DISTINCT project_consents.project, repositories.name, repositories.path, repositories.temporary
 FROM project_consents LEFT JOIN repositories ON repositories.id = project_consents.project
 ORDER BY project_consents.project
 `
 
 type ListAllowedProjectsRow struct {
-	Project string
-	Name    *string
-	Path    *string
+	Project   string
+	Name      *string
+	Path      *string
+	Temporary *int64
 }
 
 func (q *Queries) ListAllowedProjects(ctx context.Context) ([]ListAllowedProjectsRow, error) {
@@ -226,7 +228,12 @@ func (q *Queries) ListAllowedProjects(ctx context.Context) ([]ListAllowedProject
 	items := []ListAllowedProjectsRow{}
 	for rows.Next() {
 		var i ListAllowedProjectsRow
-		if err := rows.Scan(&i.Project, &i.Name, &i.Path); err != nil {
+		if err := rows.Scan(
+			&i.Project,
+			&i.Name,
+			&i.Path,
+			&i.Temporary,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

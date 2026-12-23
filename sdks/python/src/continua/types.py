@@ -2834,6 +2834,10 @@ class CodingRepository(BaseModel):
         None,
         description="Only when another project has the same name and the `path` of this one is not known any\nmore: the time of its last session\n",
     )
+    temporary: bool | None = Field(
+        None,
+        description="True for a folder that is made for a short time, such as that of a test run, else absent.\nA list can show such projects in one group.\n",
+    )
 
 
 class CodingProject(BaseModel):
@@ -2841,40 +2845,13 @@ class CodingProject(BaseModel):
     sessions: int
     last_activity_at: AwareDatetime
     joined: list[CodingRepository] = Field(
-        ..., description="The folders that the user said are this project too"
-    )
-
-
-class Because(Enum):
-    """
-    `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-    the same name, and the folder of `project` is gone and was last used before `other` was.
-    Nobody asks this about a folder whose path is not known any more.
-
-    """
-
-    same_address = "same_address"
-    moved = "moved"
-
-
-class CodingAlikeProjects(BaseModel):
-    """
-    A question to the user: are these two one project? With a yes, `project` joins `other`, which was
-    used last.
-
-    """
-
-    project: str = Field(..., description="The id of a project in the list")
-    other: str = Field(..., description="The id of a project in the list")
-    because: Because = Field(
         ...,
-        description="`same_address`: both have the same address on a server, such as GitHub. `moved`: they have\nthe same name, and the folder of `project` is gone and was last used before `other` was.\nNobody asks this about a folder whose path is not known any more.\n",
+        description="The other folders of this project, such as a second copy of its repository",
     )
 
 
 class CodingProjectList(BaseModel):
     projects: list[CodingProject]
-    alike: list[CodingAlikeProjects]
 
 
 class CodingSameProject(BaseModel):
@@ -5195,6 +5172,10 @@ class CodingSession(BaseModel):
         description="The task: the title that the agent or the user gave, else the first prompt in one\nline. Private text, and absent when the session has neither.\n",
     )
     repository: CodingRepository
+    folder: CodingRepository | None = Field(
+        None,
+        description="Only when the project has several folders, such as two copies of a repository: the one that\nthe session was in\n",
+    )
     machine: CodingMachine
     branch: str | None = Field(None, description="Private text")
     started_at: AwareDatetime = Field(

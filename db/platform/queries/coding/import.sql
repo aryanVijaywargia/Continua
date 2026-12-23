@@ -75,9 +75,10 @@ SET repository = (
 WHERE sessions.id = ?;
 
 -- name: UpsertRepository :exec
-INSERT INTO repositories (id, name, path) VALUES (?, ?, ?)
+INSERT INTO repositories (id, name, path, temporary) VALUES (?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE
-SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path);
+SET name = coalesce(excluded.name, repositories.name), path = coalesce(excluded.path, repositories.path),
+    temporary = coalesce(excluded.temporary, repositories.temporary);
 
 -- name: ProjectOf :one
 SELECT project FROM repositories WHERE id = ?;

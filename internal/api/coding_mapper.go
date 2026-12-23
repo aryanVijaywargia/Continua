@@ -69,6 +69,7 @@ func codingRepository(repository *coding.Repository) CodingRepository {
 	return CodingRepository{
 		Id: repository.ID, Name: repository.Name, Path: present(homePath(repository.Path)),
 		Parent: present(homePath(repository.Parent)), LastUsedAt: present(repository.LastUsed),
+		Temporary: present(repository.Temporary),
 	}
 }
 
@@ -111,6 +112,10 @@ func (s *Server) codingSession(session *coding.Session) CodingSession {
 	if session.LongestCommand != nil {
 		ms := session.LongestCommand.Milliseconds()
 		mapped.LongestWaitMs = &ms
+	}
+	if session.Copy != nil {
+		folder := codingRepository(session.Copy)
+		mapped.Folder = &folder
 	}
 	if from := session.ContinuedFrom; from != nil {
 		mapped.ContinuedFrom = &CodingSessionLink{

@@ -155,12 +155,6 @@ const (
 	GeminiCli  CodingAgentId = "gemini_cli"
 )
 
-// Defines values for CodingAlikeProjectsBecause.
-const (
-	Moved       CodingAlikeProjectsBecause = "moved"
-	SameAddress CodingAlikeProjectsBecause = "same_address"
-)
-
 // Defines values for CodingCheckVerdict.
 const (
 	CodingCheckVerdictFailed  CodingCheckVerdict = "failed"
@@ -1943,26 +1937,6 @@ type CodingAgentVersion struct {
 	Version      string `json:"version"`
 }
 
-// CodingAlikeProjects A question to the user: are these two one project? With a yes, `project` joins `other`, which was
-// used last.
-type CodingAlikeProjects struct {
-	// Because `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-	// the same name, and the folder of `project` is gone and was last used before `other` was.
-	// Nobody asks this about a folder whose path is not known any more.
-	Because CodingAlikeProjectsBecause `json:"because"`
-
-	// Other The id of a project in the list
-	Other string `json:"other"`
-
-	// Project The id of a project in the list
-	Project string `json:"project"`
-}
-
-// CodingAlikeProjectsBecause `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
-// the same name, and the folder of `project` is gone and was last used before `other` was.
-// Nobody asks this about a folder whose path is not known any more.
-type CodingAlikeProjectsBecause string
-
 // CodingChange defines model for CodingChange.
 type CodingChange struct {
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
@@ -2873,7 +2847,7 @@ type CodingProblemKind string
 
 // CodingProject defines model for CodingProject.
 type CodingProject struct {
-	// Joined The folders that the user said are this project too
+	// Joined The other folders of this project, such as a second copy of its repository
 	Joined         []CodingRepository `json:"joined"`
 	LastActivityAt time.Time          `json:"last_activity_at"`
 
@@ -2885,8 +2859,7 @@ type CodingProject struct {
 
 // CodingProjectList defines model for CodingProjectList.
 type CodingProjectList struct {
-	Alike    []CodingAlikeProjects `json:"alike"`
-	Projects []CodingProject       `json:"projects"`
+	Projects []CodingProject `json:"projects"`
 }
 
 // CodingProjectPart defines model for CodingProjectPart.
@@ -2982,6 +2955,10 @@ type CodingRepository struct {
 	// Path The folder, with `~` for the home folder. Private text, which goes away with the old
 	// text of its sessions.
 	Path *string `json:"path,omitempty"`
+
+	// Temporary True for a folder that is made for a short time, such as that of a test run, else absent.
+	// A list can show such projects in one group.
+	Temporary *bool `json:"temporary,omitempty"`
 }
 
 // CodingRequest One prompt of the user, and what the agent did until the next one. Its tokens and facts
@@ -3081,6 +3058,10 @@ type CodingSession struct {
 
 	// Facts What is worth a look, the most important first. A list shows the first one.
 	Facts []CodingFact `json:"facts"`
+
+	// Folder Only when the project has several folders, such as two copies of a repository: the one that
+	// the session was in
+	Folder *CodingRepository `json:"folder,omitempty"`
 
 	// Found Where the text of a search is in a session. Only in a list that was asked for with `q`,
 	// and absent for a session that has the text only in its title, repository, branch or id.
