@@ -32,10 +32,14 @@ func (s *Server) ListGates(w http.ResponseWriter, r *http.Request, params ListGa
 	if !ok || !validGateFilter(w, params.Status, params.Kind) {
 		return
 	}
+	if err := enumParamError("order", params.Order, GateOrderNewest, GateOrderExpiry); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
 	limit, offset := normalizePagination(params.Limit, params.Offset)
 	list, err := reads.ListGates(r.Context(), journal.GateFilter{
 		ProjectID: projectID, Status: (*journal.GateStatus)(params.Status), Kind: (*journal.GateKind)(params.Kind),
-		RunID: params.RunId, Limit: int(limit), Offset: int(offset),
+		RunID: params.RunId, ByExpiry: params.Order != nil && *params.Order == GateOrderExpiry, Limit: int(limit), Offset: int(offset),
 	})
 	if err != nil {
 		writeEngineV2Error(w, r, err)

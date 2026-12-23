@@ -133,7 +133,7 @@ jobs:
       # With -race, internal/engine/calls takes 7 to 10 minutes on these runners, and the
       # default limit of a package is 10.
       - name: Run tests
-        run: go test -v -race -timeout 20m -coverprofile=coverage.out ./...
+        run: go test -v -race -timeout 30m -coverprofile=coverage.out ./...
         env:
           DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}
           TEST_DATABASE_URL: ${{ matrix.store == 'postgres' && 'postgres://continua:continua@localhost:5432/continua_test?sslmode=disable' || '' }}

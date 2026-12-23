@@ -18,8 +18,7 @@ import (
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// The policy is stored, read back as it was sent, and used by the test endpoint. The response
-// of the store says that a verdict is not enforced.
+// The policy is stored, read back as it was sent, and used by the test endpoint.
 func TestPolicyEndpoints(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "continua.db")
@@ -47,11 +46,7 @@ func TestPolicyEndpoints(t *testing.T) {
 	stored := decodeJSONBody[Policy](t, rec)
 	assert.Equal(t, int64(1), stored.Version)
 	assert.WithinDuration(t, time.Now(), *stored.CreatedAt, time.Minute)
-	require.Len(t, *stored.Warnings, 1)
-	warning := (*stored.Warnings)[0]
-	assert.Equal(t, "verdict_not_enforced", warning.Code)
-	assert.Equal(t, "servers.payments.tools[0].verdict", *warning.Rule)
-	assert.Contains(t, warning.Message, "does not enforce it yet")
+	assert.Empty(t, *stored.Warnings)
 
 	assert.Equal(t, stored, decodeJSONBody[Policy](t, call(router, http.MethodGet, "/v1/policy", "")))
 
@@ -162,9 +157,7 @@ func TestTheExampleOfThePolicyPage(t *testing.T) {
 	_, router := newEngineServer(t, filepath.Join(t.TempDir(), "continua.db"))
 	rec := call(router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": `+string(example)+`}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	for _, w := range *decodeJSONBody[Policy](t, rec).Warnings {
-		assert.Equal(t, policy.WarningVerdictNotEnforced, w.Code, w.Message)
-	}
+	assert.Empty(t, *decodeJSONBody[Policy](t, rec).Warnings)
 	rec = call(router, http.MethodPost, "/v1/policy:test", `{"server": "github", "tool": "merge_pull_request", "args": {"base": "main"}}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, PolicyVerdictRequireApproval, decodeJSONBody[PolicyTestResponse](t, rec).Verdict)

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -95,8 +96,8 @@ func TestRunStopsWithItsCommand(t *testing.T) {
 }
 
 // A change of the command that comes while `continua run` is stopped is old when the SIGCONT
-// comes: `continua run` passes the SIGCONT on, and does not stop again. On Linux the command
-// also sends a change when it goes on (#744).
+// comes: `continua run` passes the SIGCONT on, and does not stop again (#744). The test sends a
+// change itself, so that one waits for sure: macOS does not send one when the command goes on.
 func TestRunGoesOnAfterAnOldChange(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	_, server := startServerProcess(t)
@@ -108,6 +109,7 @@ func TestRunGoesOnAfterAnOldChange(t *testing.T) {
 		state, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
 		return err == nil && strings.HasPrefix(string(state), "T")
 	}, 30*time.Second, 5*time.Millisecond, "the command stops again")
+	require.NoError(t, a.cmd.Process.Signal(syscall.SIGCHLD))
 	require.NoError(t, a.cmd.Process.Signal(syscall.SIGCONT))
 	assert.Equal(t, "awake\n", a.next())
 	assert.Equal(t, 4, a.exit())
@@ -119,14 +121,15 @@ func startScript(t *testing.T, server, script string) (a *testAgent, pid int) {
 	t.Helper()
 	t.Setenv("CONTINUA_ENDPOINT", server)
 	a = startAgent(t, nil, "run", "command", "--", "sh", "-c", script)
+	command := a.deadline()
 	pid, err := strconv.Atoi(strings.TrimSpace(a.next()))
 	require.NoError(t, err)
+	command.Store(int64(pid))
 	t.Cleanup(func() {
 		if t.Failed() {
 			_ = syscall.Kill(pid, syscall.SIGKILL) // a stopped process does not end with its parent
 		}
 	})
-	a.deadline(pid)
 	return a, pid
 }
 
@@ -152,8 +155,10 @@ func (a *testAgent) waitStopped() {
 // the test would wait for the timeout of the package, which shows no reason.
 const jobDeadline = 2 * time.Minute
 
-// deadline fails the test after jobDeadline, and kills the agent and the processes of pids.
-func (a *testAgent) deadline(pids ...int) {
+// deadline fails the test after jobDeadline, and kills the agent and its command. The test stores
+// the pid of the command once it knows it.
+func (a *testAgent) deadline() (command *atomic.Int64) {
+	command = new(atomic.Int64)
 	done, over := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(over)
@@ -161,15 +166,17 @@ func (a *testAgent) deadline(pids ...int) {
 		case <-done:
 		case <-time.After(jobDeadline):
 			a.t.Errorf("the test is not done after %s: a process of the job stays stopped. The test kills them", jobDeadline)
-			for _, pid := range append(pids, a.cmd.Process.Pid) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+			if pid := command.Load(); pid != 0 {
+				_ = syscall.Kill(int(pid), syscall.SIGKILL)
 			}
+			_ = a.cmd.Process.Kill()
 		}
 	}()
 	a.t.Cleanup(func() {
 		close(done)
 		<-over
 	})
+	return command
 }
 
 // A user can end the wait for a continua that does not come back.

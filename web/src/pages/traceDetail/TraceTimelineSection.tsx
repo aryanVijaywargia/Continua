@@ -54,8 +54,8 @@ export function TraceTimelineSection({ onOpenStep }: { onOpenStep: (spanId: stri
   );
 
   const rows = useMemo<TimelineRow[]>(
-    () => buildTimelineRows(events, traceStartMs),
-    [events, traceStartMs]
+    () => buildTimelineRows(events, traceStartMs, spanIndex),
+    [events, spanIndex, traceStartMs]
   );
 
   const counts = useMemo(() => {

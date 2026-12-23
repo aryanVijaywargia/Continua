@@ -11,12 +11,13 @@ import (
 
 // The JSON-RPC methods that the shim looks at.
 const (
-	methodInitialize  = "initialize"
-	methodInitialized = "notifications/initialized"
-	methodCancelled   = "notifications/cancelled"
-	methodListen      = "subscriptions/listen"
-	methodToolsList   = "tools/list"
-	methodToolsCall   = "tools/call"
+	methodInitialize   = "initialize"
+	methodInitialized  = "notifications/initialized"
+	methodToolsChanged = "notifications/tools/list_changed"
+	methodCancelled    = "notifications/cancelled"
+	methodListen       = "subscriptions/listen"
+	methodToolsList    = "tools/list"
+	methodToolsCall    = "tools/call"
 )
 
 // The JSON-RPC errors that the shim answers with.
@@ -165,6 +166,8 @@ type requestMeta struct {
 	Traceparent     string               `json:"traceparent"`
 	Tracestate      *string              `json:"tracestate"`
 	Baggage         *string              `json:"baggage"`
+	// ProgressToken is a string or a number, or nil when the client wants no progress.
+	ProgressToken json.RawMessage `json:"progressToken"`
 }
 
 func (m *message) meta() requestMeta {

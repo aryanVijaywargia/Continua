@@ -191,6 +191,8 @@ interface ErrorBody {
   code?: string;
   message?: string;
   detail?: unknown;
+  /** The stored gate, in the 409 of a decision on a gate that is closed. */
+  gate?: unknown;
 }
 
 /**
@@ -207,7 +209,7 @@ async function readErrorResponse(response: Response): Promise<ApiError> {
       response.status,
       body.code || 'error',
       body.message || 'Request failed',
-      body.detail
+      body.detail ?? body.gate
     );
   }
 
@@ -782,6 +784,31 @@ export async function forkRun(runId: string, request: ForkRunRequest): Promise<F
 /** "Go live": the replay run drops the rest of its replay set. */
 export async function releaseRun(runId: string): Promise<Run> {
   return fetchAPI<Run>(`/v1/runs/${encodeURIComponent(runId)}/release`, withJsonBody());
+}
+
+export type GateList = components['schemas']['GateList'];
+
+/** The pending gates of the page's project with their arguments, the first to expire first. */
+export async function fetchPendingGates(limit: number): Promise<GateList> {
+  return fetchExactAPI<GateList>(`/v1/gates?status=pending&order=expiry&limit=${limit}`);
+}
+
+/** How many gates of the page's project wait for a decision. It does not start the engine. */
+export async function fetchPendingGateCount(): Promise<number> {
+  const { count } = await fetchAPI<components['schemas']['GateCount']>(
+    '/v1/gates/count?status=pending'
+  );
+  return count;
+}
+
+/**
+ * The gate as the server has it, when it refused a decision because the gate has one, expired
+ * or was cancelled. Undefined for each other error.
+ */
+export function closedGateOf(error: unknown): Gate | undefined {
+  return error instanceof ApiError && (error.code === 'gate_decided' || error.code === 'gate_closed')
+    ? (error.detail as Gate | undefined)
+    : undefined;
 }
 
 /** Records a decision on a gate. The same decision_id again changes nothing. */

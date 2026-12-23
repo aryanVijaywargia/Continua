@@ -151,12 +151,35 @@ describe('buildTimelineRows', () => {
           event_type: 'log',
         }),
       ],
-      TRACE_START_MS
+      TRACE_START_MS,
+      new Map()
     );
 
     expect(rows.map((row) => row.id)).toEqual(['early', 'late']);
     expect(rows[0]?.offsetMs).toBe(0);
     expect(rows[1]?.offsetMs).toBe(2000);
+  });
+
+  it('shows the request, the decision, the actor and the comment of an approval (#599)', () => {
+    const approval = createSpan({
+      span_id: 'gate',
+      name: 'approval: github/merge',
+      error_message: 'Rejected by local: not on a Friday\nsee the runbook',
+    });
+    const event = { span_id: approval.span_id, span_name: approval.name, source: 'synthetic' as const };
+    const rows = buildTimelineRows(
+      [
+        createTimelineEvent({ ...event, id: 'asked', event_type: 'span_started' }),
+        createTimelineEvent({ ...event, id: 'answered', event_type: 'span_completed' }),
+      ],
+      TRACE_START_MS,
+      new Map([[approval.span_id, approval]])
+    );
+
+    expect(rows.map(({ message, meta }) => [message, meta])).toEqual([
+      ['Span started · approval: github/merge', undefined],
+      ['Span completed · approval: github/merge', 'Rejected by local: not on a Friday'],
+    ]);
   });
 });
 

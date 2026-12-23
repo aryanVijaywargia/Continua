@@ -456,11 +456,22 @@ describe('the gate dialog', () => {
   });
 
   it('keeps the dialog open with the reason when the gate was decided already', async () => {
+    const decided = gate({
+      status: 'rejected',
+      decision: {
+        decision_id: 'd-1',
+        verdict: 'reject',
+        scope: 'once',
+        comment: 'Not twice.',
+        decided_by: 'local',
+        decided_at: '2026-12-16T10:03:00.000Z',
+      },
+    });
     serve({
       runs: [SOURCE, forkRun([gate()])],
       decide: () =>
         jsonResponse(
-          { code: 'gate_decided', message: `gate ${GATE_ID} has decision d-1 already`, gate: gate() },
+          { code: 'gate_decided', message: `gate ${GATE_ID} has decision d-1 already`, gate: decided },
           409
         ),
     });
@@ -469,7 +480,29 @@ describe('the gate dialog', () => {
     await user.click(dialog.getByRole('radio', { name: /^Run live/ }));
     await user.click(dialog.getByRole('button', { name: 'Decide' }));
 
-    expect(await dialog.findByRole('alert')).toHaveTextContent('has decision d-1 already');
+    const alert = await dialog.findByRole('alert');
+    expect(alert).toHaveTextContent('Your decision was not stored.');
+    expect(alert).toHaveTextContent(/Decided: Reject, by local, .* Comment: Not twice\./);
+    expect(dialog.queryByRole('button', { name: 'Decide' })).toBeNull();
+  });
+
+  it('takes no decision when a poll says that the open gate expired', async () => {
+    const run = forkRun([gate()]);
+    serve({
+      runs: [SOURCE, run],
+      decide: () => {
+        run.gates = [gate({ status: 'expired' })];
+        return jsonResponse({ code: 'invalid_request', message: 'Another problem.' }, 400);
+      },
+    });
+    const { dialog, user } = await openGate([gate()]);
+    await user.click(dialog.getByRole('radio', { name: /^Run live/ }));
+    await user.click(dialog.getByRole('button', { name: 'Decide' }));
+
+    await waitFor(() =>
+      expect(dialog.getByRole('alert')).toHaveTextContent('It expired before a decision.')
+    );
+    expect(dialog.queryByRole('button', { name: 'Decide' })).toBeNull();
   });
 
   it('shows the decision of a gate that is no longer pending', async () => {
@@ -583,5 +616,27 @@ describe('the gate dialog', () => {
     await user.click(gates.getByRole('link', { name: ARMED_ID }));
 
     expect(router.state.location.search).toBe(`?run=${ARMED_ID}`);
+  });
+
+  it('links the run whose call left an approval of the policy', async () => {
+    const adopted = gate({
+      kind: 'approval',
+      run_id: SHIM_RUN_ID,
+      origin_run_id: ARMED_ID,
+      policy_version: 1,
+      candidates: undefined,
+    });
+    serve({
+      runs: [
+        SOURCE,
+        { ...RUN, id: SHIM_RUN_ID, status: 'waiting_gate', ended_at: undefined, steps: [], gates: [adopted] },
+      ],
+    });
+
+    renderTraceRoutes([`/engine/runs?run=${SHIM_RUN_ID}`]);
+    const gates = within(await (await findPanel()).findByRole('region', { name: 'Gates' }));
+    expect(gates.getByText(/Opened by run/)).toBeInTheDocument();
+    expect(gates.queryByText(/holds this write/)).not.toBeInTheDocument();
+    expect(gates.getByRole('link', { name: ARMED_ID })).toBeInTheDocument();
   });
 });

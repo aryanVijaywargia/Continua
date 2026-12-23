@@ -226,6 +226,12 @@ const (
 	GateKindInDoubt    GateKind = "in_doubt"
 )
 
+// Defines values for GateOrder.
+const (
+	GateOrderExpiry GateOrder = "expiry"
+	GateOrderNewest GateOrder = "newest"
+)
+
 // Defines values for GateScope.
 const (
 	GateScopeOnce        GateScope = "once"
@@ -1401,14 +1407,15 @@ type CallBeginResponse struct {
 
 	// Diverged For `replay`. True when the step has a `step_name` and ran with other arguments than
 	// this call has. A caller that sees it warns: the name can stand for two steps.
-	Diverged *bool `json:"diverged,omitempty"`
+	Diverged *bool      `json:"diverged,omitempty"`
+	Effect   StepEffect `json:"effect"`
 
 	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 	Gate          *Gate       `json:"gate,omitempty"`
 
-	// HoldForMs For `wait`. How long to hold the agent's call before it returns the error
-	// that tells the agent to retry.
+	// HoldForMs For `wait`. How long to hold the agent's call, from its arrival, before it returns the
+	// error that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.
 	HoldForMs *int64 `json:"hold_for_ms,omitempty"`
 
 	// IdempotencyKey For `execute`. The caller sends it upstream in `_meta`.
@@ -1878,10 +1885,14 @@ type Gate struct {
 	// OriginRunId The run that opened the gate. Adoption does not change it. For an `approval` gate
 	// that an armed fork opened to hold the write of a shim without a run of its own, it is
 	// the fork: bind, release or cancel it to end the hold.
-	OriginRunId   openapi_types.UUID `json:"origin_run_id"`
-	PolicyRule    *string            `json:"policy_rule,omitempty"`
-	PolicyVersion *int64             `json:"policy_version,omitempty"`
-	RequestedAt   time.Time          `json:"requested_at"`
+	OriginRunId openapi_types.UUID `json:"origin_run_id"`
+
+	// PolicyRule The place of its rule. Absent when a default asks for it.
+	PolicyRule *string `json:"policy_rule,omitempty"`
+
+	// PolicyVersion The policy version that asks for an approval of the call, also on a `divergence` gate
+	PolicyVersion *int64    `json:"policy_version,omitempty"`
+	RequestedAt   time.Time `json:"requested_at"`
 
 	// RunId The run of the step that holds the gate. A retried call that adopts the gate becomes its holder.
 	RunId  openapi_types.UUID `json:"run_id"`
@@ -1995,6 +2006,9 @@ type GateList struct {
 	Gates []Gate `json:"gates"`
 	Total int    `json:"total"`
 }
+
+// GateOrder defines model for GateOrder.
+type GateOrder string
 
 // GateScope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
 // the run. `run_tool`: this tool for the rest of the run.
@@ -2203,8 +2217,8 @@ type Policy struct {
 	//
 	// - `version`: the version of the format, 1.
 	// - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-	//   `write`). Without them: `allow`, `24h`, `deny`, `write`.
+	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+	//   `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
 	// - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
 	//   A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
 	//   (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2214,9 +2228,12 @@ type Policy struct {
 	// - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
 	//   match, with the same case.
 	// - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-	// - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-	//   write.
+	// - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+	//   server. `hold_for` is how long the agent's call waits for a decision before the agent
+	//   gets an error that tells it to repeat the call. Make it shorter than the time that the
+	//   agent waits for a tool. It has no effect for the server `sdk`.
+	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2249,7 +2266,8 @@ type Policy struct {
 	// - `exists`: `value` is true (the default) or false. An argument that is null exists.
 	//
 	// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-	// have the path (`exists` can), or have a value of another type than `value` there. When a
+	// have the path (`exists` can), or have a value of another type than `value` there. No
+	// comparison can be evaluated when the arguments have a key twice in one object. When a
 	// `when` depends on such a comparison, the call gets the strictest of the results with and
 	// without the rule: `deny` before `require_approval` before `allow`, and `write` before
 	// `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -2259,9 +2277,8 @@ type Policy struct {
 	// Version The stored version. 0 means no policy is stored, and `doc` is the built-in default.
 	Version int64 `json:"version"`
 
-	// Warnings The linter's warnings on the document, such as a verdict that is not enforced yet,
-	// a write tool with no undo and no approval, or an irreversible tool that the policy
-	// allows
+	// Warnings The linter's warnings on the document, such as a write tool with no undo and no
+	// approval, or an irreversible tool that the policy allows
 	Warnings *[]PolicyWarning `json:"warnings,omitempty"`
 }
 
@@ -2269,8 +2286,8 @@ type Policy struct {
 //
 //   - `version`: the version of the format, 1.
 //   - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-//     `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-//     `write`). Without them: `allow`, `24h`, `deny`, `write`.
+//     `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+//     `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
 //   - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
 //     A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
 //     (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2280,9 +2297,12 @@ type Policy struct {
 //   - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
 //     match, with the same case.
 //   - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-//   - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-//   - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-//     write.
+//   - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+//     server. `hold_for` is how long the agent's call waits for a decision before the agent
+//     gets an error that tells it to repeat the call. Make it shorter than the time that the
+//     agent waits for a tool. It has no effect for the server `sdk`.
+//   - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+//     tool. Without either, a tool is a write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
 //   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
 //   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2315,7 +2335,8 @@ type Policy struct {
 // - `exists`: `value` is true (the default) or false. An argument that is null exists.
 //
 // A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-// have the path (`exists` can), or have a value of another type than `value` there. When a
+// have the path (`exists` can), or have a value of another type than `value` there. No
+// comparison can be evaluated when the arguments have a key twice in one object. When a
 // `when` depends on such a comparison, the call gets the strictest of the results with and
 // without the rule: `deny` before `require_approval` before `allow`, and `write` before
 // `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -2350,7 +2371,7 @@ type PolicyTestRequest struct {
 	// Args The call's arguments (any valid JSON)
 	Args interface{} `json:"args"`
 
-	// ReadOnlyHint The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.
+	// ReadOnlyHint The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read.
 	ReadOnlyHint *bool  `json:"read_only_hint,omitempty"`
 	Server       string `json:"server"`
 	Tool         string `json:"tool"`
@@ -2382,7 +2403,7 @@ type PolicyVerdict string
 
 // PolicyWarning defines model for PolicyWarning.
 type PolicyWarning struct {
-	// Code `verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,
+	// Code `no_effect`, `idempotent_pattern`, `write_without_undo`,
 	// `irreversible_allowed` or `invalid_policy`
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -2425,8 +2446,8 @@ type PutPolicyRequest struct {
 	//
 	// - `version`: the version of the format, 1.
 	// - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-	//   `write`). Without them: `allow`, `24h`, `deny`, `write`.
+	//   `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+	//   `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
 	// - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
 	//   A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
 	//   (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2436,9 +2457,12 @@ type PutPolicyRequest struct {
 	// - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
 	//   match, with the same case.
 	// - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-	// - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-	// - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-	//   write.
+	// - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+	//   server. `hold_for` is how long the agent's call waits for a decision before the agent
+	//   gets an error that tells it to repeat the call. Make it shorter than the time that the
+	//   agent waits for a tool. It has no effect for the server `sdk`.
+	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
 	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2471,7 +2495,8 @@ type PutPolicyRequest struct {
 	// - `exists`: `value` is true (the default) or false. An argument that is null exists.
 	//
 	// A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-	// have the path (`exists` can), or have a value of another type than `value` there. When a
+	// have the path (`exists` can), or have a value of another type than `value` there. No
+	// comparison can be evaluated when the arguments have a key twice in one object. When a
 	// `when` depends on such a comparison, the call gets the strictest of the results with and
 	// without the rule: `deny` before `require_approval` before `allow`, and `write` before
 	// `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -2901,7 +2926,9 @@ type RunStep struct {
 	// ignores. The canonical JSON is RFC 8785 with two differences: an integer that a
 	// double cannot hold keeps all its digits, so two large ids are two calls, and
 	// `null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library
-	// can therefore differ: use the hash in the server's answers.
+	// can therefore differ: use the hash in the server's answers. Arguments that have a
+	// key twice in one object hash as their text, because tools do not agree on which value
+	// counts.
 	ArgsHash     *string `json:"args_hash,omitempty"`
 	Attempt      int32   `json:"attempt"`
 	ClientCallId *string `json:"client_call_id,omitempty"`
@@ -2969,10 +2996,14 @@ type RunStep struct {
 	// The server checks a value that is stored by hash when it reads it. An operation that
 	// needs one whose bytes changed answers `500` with code `payload_damaged`: the same
 	// request fails again, until a call records the same value again.
-	Output        *PayloadRef `json:"output,omitempty"`
-	PassId        *string     `json:"pass_id,omitempty"`
-	PolicyRule    *string     `json:"policy_rule,omitempty"`
-	PolicyVersion *int64      `json:"policy_version,omitempty"`
+	Output *PayloadRef `json:"output,omitempty"`
+	PassId *string     `json:"pass_id,omitempty"`
+
+	// PolicyRule The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did.
+	PolicyRule *string `json:"policy_rule,omitempty"`
+
+	// PolicyVersion The policy version that gave the call its verdict and effect. Absent when no policy was asked.
+	PolicyVersion *int64 `json:"policy_version,omitempty"`
 
 	// Resumed True when a new pass of the run got this step's recorded result or error
 	Resumed *bool              `json:"resumed,omitempty"`
@@ -4269,8 +4300,11 @@ type ListGatesParams struct {
 	Status    *GateStatus         `form:"status,omitempty" json:"status,omitempty"`
 	Kind      *GateKind           `form:"kind,omitempty" json:"kind,omitempty"`
 	RunId     *openapi_types.UUID `form:"run_id,omitempty" json:"run_id,omitempty"`
-	Limit     *int                `form:"limit,omitempty" json:"limit,omitempty"`
-	Offset    *int                `form:"offset,omitempty" json:"offset,omitempty"`
+
+	// Order `newest`, or `expiry` for an inbox: the gate that expires first comes first
+	Order  *GateOrder `form:"order,omitempty" json:"order,omitempty"`
+	Limit  *int       `form:"limit,omitempty" json:"limit,omitempty"`
+	Offset *int       `form:"offset,omitempty" json:"offset,omitempty"`
 }
 
 // CountGatesParams defines parameters for CountGates.
@@ -4583,7 +4617,7 @@ type ServerInterface interface {
 	// Resolve the run of a call, then begin it
 	// (POST /v1/calls:resolve)
 	ResolveCall(w http.ResponseWriter, r *http.Request)
-	// Withdraw a call whose begin got no answer
+	// Withdraw a call that the executor does not wait for any more
 	// (POST /v1/calls:withdraw)
 	WithdrawCall(w http.ResponseWriter, r *http.Request)
 	// Register an executor
@@ -4934,7 +4968,7 @@ func (_ Unimplemented) ResolveCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Withdraw a call whose begin got no answer
+// Withdraw a call that the executor does not wait for any more
 // (POST /v1/calls:withdraw)
 func (_ Unimplemented) WithdrawCall(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -7091,6 +7125,14 @@ func (siw *ServerInterfaceWrapper) ListGates(w http.ResponseWriter, r *http.Requ
 	err = runtime.BindQueryParameter("form", true, false, "run_id", r.URL.Query(), &params.RunId)
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "run_id", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "order" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "order", r.URL.Query(), &params.Order)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "order", Err: err})
 		return
 	}
 

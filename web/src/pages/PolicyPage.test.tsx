@@ -78,10 +78,10 @@ function policyOf(...rules: string[]): string {
   return readRawJson(`{"servers":{"s":{"tools":[${rules.join(',')}]}}}`).formatted;
 }
 
-function notEnforced(index: number): PolicyWarning {
+function warningAbout(index: number): PolicyWarning {
   return {
-    code: 'verdict_not_enforced',
-    message: `not enforced ${index}`,
+    code: 'no_effect',
+    message: `no effect ${index}`,
     rule: `servers.s.tools[${index}].verdict`,
   };
 }
@@ -128,24 +128,14 @@ describe('PolicyPage', () => {
     expect(document.title).toBe('Policy · Continua');
   });
 
-  it('says in one place that verdicts are not enforced', async () => {
-    fakeServer({ get: () => policyResponse(0, BUILT_IN) });
-    await openPolicyPage();
-
-    expect(screen.getAllByText(/not enforce/)).toHaveLength(1);
-    expect(screen.getByRole('region', { name: 'Verdicts are not enforced' })).toHaveTextContent(
-      'This policy does not protect you today.'
-    );
-  });
-
   it('stores the example as the first policy, with its warnings', async () => {
     const server = fakeServer({
       get: () => policyResponse(0, BUILT_IN),
       put: () =>
         policyResponse(1, JSON.stringify(JSON.parse(examplePolicy)), [
           {
-            code: 'verdict_not_enforced',
-            message: 'The verdict deny is not enforced.',
+            code: 'no_effect',
+            message: 'The verdict deny has no effect.',
             rule: 'servers.github.tools[2].verdict',
           },
         ]),
@@ -215,7 +205,7 @@ describe('PolicyPage', () => {
 
   it('moves a mark only with its whole rule', async () => {
     fakeServer({
-      get: () => policyResponse(3, policyOf(RULE_A, RULE_B), [notEnforced(0), notEnforced(1)]),
+      get: () => policyResponse(3, policyOf(RULE_A, RULE_B), [warningAbout(0), warningAbout(1)]),
     });
     const { editor, type } = await openPolicyPage();
     const marked = () => rulesOfFindings(editor, 'Warnings');
@@ -237,7 +227,7 @@ describe('PolicyPage', () => {
 
   it('gives no line to one of two equal rules when it is not certain which it is', async () => {
     fakeServer({
-      get: () => policyResponse(3, policyOf(RULE_A, RULE_A), [notEnforced(0), notEnforced(1)]),
+      get: () => policyResponse(3, policyOf(RULE_A, RULE_A), [warningAbout(0), warningAbout(1)]),
     });
     const { editor, type } = await openPolicyPage();
     type(policyOf('{"match":"get_*"}', RULE_A, RULE_A));

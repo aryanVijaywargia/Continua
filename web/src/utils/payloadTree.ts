@@ -1,4 +1,5 @@
 import { compactJson } from './safeJson';
+import { visibleText } from './visibleText';
 
 export const INITIAL_COLLAPSE_DEPTH = 2;
 export const INITIAL_COLLAPSE_CHILD_COUNT = 200;
@@ -101,10 +102,10 @@ export function describeCollection(node: ObjectNode | ArrayNode): string {
 
 export function formatLeafValueForDisplay({ isJsonText, value }: PrimitiveNode): string {
   if (typeof value === 'string' && !isJsonText) {
-    return `"${value}"`;
+    return `"${visibleText(value)}"`;
   }
 
-  return String(value);
+  return visibleText(String(value));
 }
 
 export function formatLeafValueForClipboard(

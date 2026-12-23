@@ -129,14 +129,14 @@ test: test-go test-js ## Run all tests
 
 test-go: ## Run Go tests (the store, ingest and API suites on SQLite; tests that need Postgres skip)
 	@echo "==> Running Go tests..."
-	go test -v -race -timeout 20m ./...
+	go test -v -race -timeout 30m ./...
 
 # The local database that test-go-postgres uses. The tests apply the migrations.
 TEST_DATABASE_URL ?= postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
 
 test-go-postgres: ## Run the Go tests on Postgres at TEST_DATABASE_URL, the tests that need it included
 	@echo "==> Running Go tests on Postgres..."
-	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race -timeout 20m ./...
+	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race -timeout 30m ./...
 
 test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."

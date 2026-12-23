@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 
-/** The runs list with nothing to show: why, and what to do about it. */
+/** A list of the engine with nothing to show: why, and what to do about it. */
 export function EmptyRunsState({
   body,
   children,
@@ -9,10 +9,10 @@ export function EmptyRunsState({
   state,
   title,
 }: {
-  body: string;
+  body: ReactNode;
   children?: ReactNode;
   icon: LucideIcon;
-  state: 'empty-project' | 'filter-no-matches';
+  state: 'empty-project' | 'filter-no-matches' | 'engine-unavailable';
   title: string;
 }) {
   return (

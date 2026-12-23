@@ -132,8 +132,13 @@ GET  /v1/payloads/{sha256}
 POST /v1/executors
 GET  /v1/executors/{id}
 GET  /v1/executors/{id}/attach
+GET  /v1/gates                         (order=expiry: the gate that expires first comes first)
+GET  /v1/gates/count
+GET  /v1/gates/{id}
+GET  /v1/gates/{id}/wait               (long poll until the gate is decided or expires)
+POST /v1/gates/{id}/decision           (the first decision wins)
 GET  /v1/policy
-PUT  /v1/policy                        (store a version; its verdicts are not enforced yet)
+PUT  /v1/policy                        (store a version, for the runs that begin after it)
 POST /v1/policy:test                   (what the active policy says about a call)
 ```
 
@@ -141,7 +146,8 @@ The console shows the runs and their steps on the
 [Engine runs](/debugger/engine-runs#engine-v2-runs) page.
 
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
-does not change that span.
+does not change that span. A gate is a child span of its call, from the request to the decision,
+with the verdict, the actor, the comment, the scope, the policy version and the rule.
 
 The journal stores a value over 16 KiB, or one that nests over 500 levels deep, once, by its
 SHA-256, and runs, steps and gates refer to it. When the engine starts, and then every 24 hours,
@@ -154,14 +160,22 @@ Know these limits:
   dies before it reports the result, or when it reports that the answer is lost, the step is
   `in_doubt`. The first equal call of the run opens a gate of kind `in_doubt` on the step, and
   that call and each later equal call wait on this gate: check the system that the tool writes
-  to. The agent gets an error that says that the earlier call may have run, that it must not
-  make it another way, and that it must ask you, because no caller can hold a call until the
-  decision yet. When the gate expires, each equal call is denied with the same warning. The process can still report the result late. That
+  to, and decide. The shim holds the call of the agent for 50 seconds, or the
+  [`hold_for`](/guides/agents/policy#how-long-a-call-waits) of the policy. After that the agent
+  gets an error that says that the earlier call may have run, that it must not make it another
+  way, and that it can repeat the call after the decision. When the gate expires, each equal call is denied with the same warning. The process can still report the result late. That
   cancels the gate, and an agent that then makes the call again gets this result, and the call
-  does not run. A decision on the gate does not settle the step yet: when no result arrives,
-  the call stays held in this run, also when you start the agent again. For an SDK step, this
+  does not run. Without a decision and without a result, the call stays held in this run, also
+  when you start the agent again. For an SDK step, this
   is so for each write with the same step name. A read that may have run runs again, with no
   gate. So does a tool that the [policy](/guides/agents/policy) marks `idempotent: true`.
+- **The policy decides before a call runs.** A call that it denies does not run, and its step is
+  `failed` with the reason. A call that needs an approval waits on a gate of kind `approval`, held
+  by the shim or by the Python SDK. The policy version of the run counts, also for a call that takes
+  the approval of an earlier run over.
+- **One approval runs one call.** A call that waits for an approval did not run. When its agent
+  stops waiting or ends, the approval stays in the inbox, and the next equal call to the same
+  server takes it over, also in another run or project. Two equal calls that wait at the same time need two approvals.
 - **One agent process is one pass.** An agent can open an MCP session for each call. All
   sessions of one agent process are one pass: a result that one of them got is used up for all
   of them, and each further equal write runs. When a session ends, or the agent cancels a call,
@@ -310,7 +324,9 @@ continua run --name nightly -- python agent.py
 ```
 
 - **The command does not change.** It keeps the terminal, its input and output, its signals,
-  job control (Ctrl-Z and `fg`) and its exit code.
+  job control (Ctrl-Z and `fg`) and its exit code. One case is different: a command that stops
+  in the first moment after `fg` can go on at once, because `continua run` passes the continue
+  signal of `fg` on to it. Stop it again then.
 - **The run ends with the command.** It is `completed` after the exit code 0, `cancelled` after
   a signal such as Ctrl-C, and `failed` after any other end. When Continua restarts at that
   moment, `continua run` waits up to 5 seconds for it. A run stays open when Continua is gone
@@ -335,7 +351,7 @@ Continua finds the run of each call. The first of these rules that applies decid
 2. When the agent does not know the outcome of an equal write yet, the run of that write. So a
    new run never hides a call that may have run. This rule has no time limit: an equal write
    in another conversation of the same agent process, for example days later in a desktop
-   client, goes to that run and is denied until the outcome is known.
+   client, goes to that run and waits there until the outcome is known or you decide.
 3. The run of the trace in the `traceparent` of its `_meta`.
 4. The run of `continua run`. `CONTINUA_RUN_ID` has it. Many clients do not give this variable
    to an MCP server, so `continua mcp wrap` also sends the process IDs and the start times of the
@@ -354,7 +370,18 @@ Continua finds the run of each call. The first of these rules that applies decid
 A trace that has no run gets one only when it is the first trace of a connection. An agent that
 starts a trace for each call does not get a run for each call. A run that keeps a call with a
 new trace takes that trace in, so rule 3 finds the run for that trace later, also after 10
-minutes. Runs of one agent process have the same `capture_group`. A call cannot join a run of
+minutes.
+
+A trace has one run, and a run owns a trace that it took in like its own trace:
+
+- A call of another agent process with that trace joins the run. An equal write gets the recorded
+  result and does not run.
+- Under `continua run`, a call with a trace that another run owns goes to that run, because rule 3
+  comes before rule 4. The calls of the agent without a trace go to the run of `continua run`.
+- After the run that owns the trace ended, each call with that trace gets `409 run_ended`, and the
+  agent is told that the call did not run. Give the agent another trace, or none.
+
+Runs of one agent process have the same `capture_group`. A call cannot join a run of
 another project, and not one that ended.
 
 ## Contracts and generation

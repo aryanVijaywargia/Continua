@@ -22,6 +22,7 @@ import { fetchProjects, type Project } from '../api/client';
 import { useAIEnabled } from '../hooks/useAIEnabled';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTheme } from '../hooks/useTheme';
+import { PendingGatesBadge } from '../pages/approvals/PendingGatesBadge';
 import type { InvestigateState } from '../pages/InvestigatePage';
 import { BrandMark } from './BrandMark';
 import { CommandPalette, type CommandPaletteCommand } from './CommandPalette';
@@ -68,6 +69,11 @@ const ENGINE_RUNS_NAV: NavItem = {
   path: '/engine/runs',
   label: 'Runs',
   icon: <path d="M4.5 3v10l8-5z" />,
+};
+const APPROVALS_NAV: NavItem = {
+  path: '/approvals',
+  label: 'Approvals',
+  icon: <path d="M2.5 9.5h3l1 2h3l1-2h3M2.5 9.5v4h11v-4M5.5 4.5l2 2 3.5-4" />,
 };
 const ENGINE_POLICY_NAV: NavItem = {
   path: '/engine/policy',
@@ -254,6 +260,14 @@ export function AppShell() {
           ]
         : []),
       go('go-engine-runs', 'Go to Engine runs', '/engine/runs', ['navigate', 'engine', 'runs']),
+      go('go-approvals', 'Go to Approvals', APPROVALS_NAV.path, [
+        'navigate',
+        'engine',
+        'gates',
+        'inbox',
+        'approve',
+        'reject',
+      ]),
       go('go-engine-policy', 'Go to Policy', ENGINE_POLICY_NAV.path, [
         'navigate',
         'engine',
@@ -457,7 +471,15 @@ function ProjectSelect({
 const RAIL_LINK_CLASS =
   'flex items-center gap-[9px] rounded-[3px] px-2 py-[7px] text-fg-2 hover:bg-hover aria-[current=page]:bg-sel aria-[current=page]:font-semibold aria-[current=page]:text-fg aria-[current=page]:shadow-[inset_3px_0_0_var(--mark)]';
 
-function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
+function RailLink({
+  badge,
+  item,
+  projectId,
+}: {
+  badge?: ReactNode;
+  item: NavItem;
+  projectId?: string;
+}) {
   return (
     <NavLink
       to={buildProjectPath(item.path, projectId)}
@@ -475,6 +497,7 @@ function RailLink({ item, projectId }: { item: NavItem; projectId?: string }) {
         {item.icon}
       </svg>
       {item.label}
+      {badge}
     </NavLink>
   );
 }
@@ -505,6 +528,11 @@ function RailNav({
           </span>
         </div>
         <RailLink item={ENGINE_RUNS_NAV} projectId={projectId} />
+        <RailLink
+          badge={<PendingGatesBadge projectId={projectId} />}
+          item={APPROVALS_NAV}
+          projectId={projectId}
+        />
         <RailLink item={ENGINE_POLICY_NAV} projectId={projectId} />
       </div>
       <div className="mt-auto flex flex-col gap-px">

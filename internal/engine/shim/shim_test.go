@@ -30,8 +30,8 @@ const testTimeout = 20 * time.Second
 
 // continuaRequest is one request that the shim sent to continua.
 type continuaRequest struct {
-	// op is register, attach, poll, begin, complete, cancelled, abandon, withdraw, catalog or recorded
-	// tools. A completion without an end is cancelled.
+	// op is register, attach, poll, begin, claim, complete, cancelled, abandon, withdraw, catalog
+	// or recorded tools. A completion without an end is cancelled.
 	op   string
 	path string
 	body []byte
@@ -67,6 +67,7 @@ func (f *fakeContinua) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}[r.URL.Path]
 	for suffix, name := range map[string]string{
 		"/attach": "attach", ":begin": "begin", ":complete": "complete", ":abandon": "abandon", ":withdraw": "withdraw",
+		":claim": "claim",
 	} {
 		if strings.HasSuffix(r.URL.Path, suffix) {
 			op = name
@@ -102,6 +103,8 @@ func (f *fakeContinua) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	case "begin":
 		_, _ = fmt.Fprintf(w, `{"run_id":%q,"seq":%d,"action":"execute"}`, f.run, seq)
+	case "claim":
+		w.WriteHeader(http.StatusNoContent) // no decision
 	case "recorded tools":
 		apiFailure(w, http.StatusNotFound, "not_found") // the run does not replay
 	default:
