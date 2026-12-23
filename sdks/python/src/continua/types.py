@@ -5539,6 +5539,10 @@ class CodingSkillTestResult(BaseModel):
     )
     test_changed: bool
     runs: int = Field(..., description="How many runs of the agent it took")
+    broken: int = Field(..., description="How many of them broke and don't count")
+    refused: int = Field(
+        ..., description="How many calls of the agent the lock around the runs refused"
+    )
     notes: list[str] = Field(..., description="Sentences about the runs")
     verdict: CodingSkillVerdict | None = None
     opening: CodingSkillOpening | None = None

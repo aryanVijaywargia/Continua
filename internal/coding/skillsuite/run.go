@@ -164,8 +164,11 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	case err != nil:
 		return nil, err
 	}
-	if after, err := skilltest.State(ctx, t.Suite.Project); err != nil || after != before {
-		t.Say("The project is not as it was before the test. If nobody worked in it, tell the makers of Continua: a run must not reach it.")
+	if after, err := skilltest.State(ctx, t.Suite.Project); err != nil {
+		t.Say(fmt.Sprintf("Continua can't see if the project is as it was before the test: %v", err))
+	} else if changed := skilltest.Changed(before, after); len(changed) > 0 {
+		t.Say(fmt.Sprintf("This changed in your project while the test ran: %s. The runs work in copies, so it was most likely you or another "+
+			"program, and the result still counts. If you know nothing about it, please tell the makers of Continua.", Plain(list(changed))))
 	}
 	r.FinishedAt = time.Now().UTC()
 	if err := t.write(r); err != nil {
@@ -209,7 +212,46 @@ func (t *Test) plan(name string, tasks []string) *skilltest.Plan {
 	return &skilltest.Plan{
 		Tasks: tasks, Seed: seedOf(t.Folder + name), AtOnce: t.AtOnce, Log: filepath.Join(t.Folder, name+".jsonl"),
 		About: []string{name, filepath.Base(t.Folder)}, // Its name is made from all that must stay the same.
+		Note:  t.sayProgress(name, time.Now()),
 	}
+}
+
+// pause is how long nothing is said about the runs. The first one says that they work.
+const pause = 30 * time.Second
+
+// parts are the names of the parts of a test, which are those of their files, for the person.
+var parts = map[string]string{"requests": "Opening check", "tasks-1": "First round", "tasks-2": "Second round"}
+
+// sayProgress says now and then how many runs of a part are done, so that nobody thinks that the test hangs.
+func (t *Test) sayProgress(part string, began time.Time) func(done, of int) {
+	last, before, goesOn := time.Time{}, 0, false
+	return func(done, of int) {
+		if of != before && before > 0 {
+			t.Say(fmt.Sprintf("There is no clear answer after %d runs, so %d more follow.", before, of-before))
+		}
+		goesOn = goesOn || before == 0 && done > 1 // The time of the runs from before is not known.
+		before = of
+		if done < of && time.Since(last) < pause {
+			return
+		}
+		last = time.Now()
+		after := ""
+		if !goesOn {
+			after = ", after " + tookText(time.Since(began))
+		}
+		t.Say(fmt.Sprintf("%s: %d of %d runs are done%s.", parts[part], done, of, after))
+	}
+}
+
+func tookText(took time.Duration) string {
+	if took < time.Minute {
+		return fmt.Sprintf("%d seconds", int(took.Seconds()))
+	}
+	minutes := int(took.Minutes())
+	if minutes == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", minutes)
 }
 
 func seedOf(text string) (seed uint64) {
@@ -225,9 +267,9 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 	for i := range t.Suite.Tasks {
 		names = append(names, t.Suite.Tasks[i].Name)
 	}
-	round := func(name string, look func(*verdict.Test) (*verdict.Verdict, error)) (*skilltest.Played, error) {
+	round := func(name string, look func(*verdict.Test) (*verdict.Verdict, error), looks ...int) (*skilltest.Played, error) {
 		plan := t.plan(name, names)
-		plan.Look = look
+		plan.Look, plan.Looks = look, looks
 		played, err := plan.Play(ctx, func(ctx context.Context, spec skilltest.Spec) (*skilltest.Result, error) {
 			return t.task(ctx, name, spec)
 		})
@@ -236,7 +278,7 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 		}
 		return played, err
 	}
-	played, err := round("tasks-1", verdict.First)
+	played, err := round("tasks-1", verdict.First, 2, 3, 4)
 	if err != nil {
 		return err
 	}
@@ -244,7 +286,7 @@ func (t *Test) rounds(ctx context.Context, r *Report) error {
 	if played.Word == verdict.Helps || played.Word == verdict.Hurts {
 		first = played.Word
 		t.Say("The first round has a clear result. New runs have to show it again before it counts.")
-		if played, err = round("tasks-2", func(test *verdict.Test) (*verdict.Verdict, error) { return verdict.Confirm(test, first, 1) }); err != nil {
+		if played, err = round("tasks-2", func(test *verdict.Test) (*verdict.Verdict, error) { return verdict.Confirm(test, first, 1) }, 2, 4); err != nil {
 			return err
 		}
 	}

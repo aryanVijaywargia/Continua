@@ -55,6 +55,33 @@ func TestPlay(t *testing.T) {
 		assert.Contains(t, slices.Collect(maps.Values(first)), true)
 		assert.Contains(t, slices.Collect(maps.Values(first)), false)
 	})
+	t.Run("it says how far it is", func(t *testing.T) {
+		p, notes, broke := plan(), [][2]int{}, false
+		p.Note = func(done, of int) { notes = append(notes, [2]int{done, of}) }
+		p.Look = func(test *verdict.Test) (*verdict.Verdict, error) {
+			if len(test.Tasks[0].With) < 3 {
+				return &verdict.Verdict{Word: verdict.GoOn}, nil
+			}
+			return &verdict.Verdict{Word: verdict.CantTell}, nil
+		}
+		p.AtOnce = 1
+		_, err := p.Play(t.Context(), func(ctx context.Context, spec Spec) (*Result, error) {
+			if !broke {
+				broke = true
+				return &Result{Broken: Stopped}, nil
+			}
+			return helper(ctx, spec)
+		})
+		require.NoError(t, err)
+		require.Len(t, notes, 36, "not for the one that broke")
+		assert.Equal(t, []int{2, 2, 4, 4}, func() (next []int) {
+			for number := range 4 {
+				next = append(next, (&Plan{Looks: []int{2, 4}}).next(number+1))
+			}
+			return next
+		}(), "a round that has to confirm the first one")
+		assert.Equal(t, [][2]int{{1, 24}, {13, 24}, {24, 24}, {25, 36}, {36, 36}}, [][2]int{notes[0], notes[12], notes[23], notes[24], notes[35]})
+	})
 	t.Run("two at the same time", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("no lock there")
@@ -251,12 +278,16 @@ func TestPlan_Openings(t *testing.T) {
 		}
 	}
 	look := func(opened func(Spec) *Result) *Opened {
-		p := &Plan{Tasks: tasks, AtOnce: 3, Log: filepath.Join(t.TempDir(), "log.jsonl")}
+		p, last := &Plan{Tasks: tasks, AtOnce: 3, Log: filepath.Join(t.TempDir(), "log.jsonl")}, [2]int{}
+		p.Note = func(done, of int) { last = [2]int{done, of} }
 		got, err := p.Openings(t.Context(), kinds, func(_ context.Context, spec Spec) (*Result, error) {
 			assert.True(t, spec.With)
 			return opened(spec), nil
 		})
 		require.NoError(t, err)
+		if got.Reach != verdict.NoReach {
+			assert.Equal(t, [2]int{len(got.Results), len(got.Results)}, last)
+		}
 		return got
 	}
 	got := look(func(spec Spec) *Result { return &Result{Opened: spec.Task <= "l"} })

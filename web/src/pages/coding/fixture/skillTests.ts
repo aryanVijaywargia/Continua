@@ -41,6 +41,8 @@ const resultOf = (
   skill_changed: false,
   test_changed: false,
   runs: 128,
+  broken: 1,
+  refused: 0,
   notes: NOTES,
   verdict: verdictOf(made),
   ...more,
@@ -77,7 +79,7 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
         2,
         {
           word: 'helps',
-          says: ['The skill helps with these tasks.', AGAIN],
+          says: ['The skill helps with these tasks.', 'It did better in 7 of 8 tasks.', AGAIN],
           cost_says: 'A run with it costs about as much as one without it.',
           low: 0.31,
           high: 0.72,
@@ -93,6 +95,12 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
           ],
         },
         {
+          refused: 29,
+          notes: [
+            NOTES[0],
+            'The lock refused 29 calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.',
+            NOTES[1],
+          ],
           opening: {
             says: ['The agent opens the skill when a request needs it.'],
             requests: [
@@ -111,7 +119,7 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
         3,
         {
           word: 'helps',
-          says: ['The skill helps with these tasks.', AGAIN],
+          says: ['The skill helps with these tasks.', 'It did better in 6 of 6 tasks.', AGAIN],
           cost_says: "A run with it costs about 14% more, of a plan's limit or in money.",
           low: 0.4,
           high: 0.81,
@@ -156,7 +164,11 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
     results: [
       resultOf(1, {
         word: 'hurts',
-        says: ['The skill makes the result worse in these tasks.', AGAIN],
+        says: [
+          'The skill makes the result worse in these tasks.',
+          'It did worse in 6 of 6 tasks.',
+          AGAIN,
+        ],
         cost_says: 'It is not clear if a run with it costs more or less.',
         low: -0.66,
         high: -0.19,

@@ -37,6 +37,7 @@ func (p *Plan) Openings(ctx context.Context, kinds map[string]verdict.RequestKin
 				specs = append(specs, Spec{Task: task, With: true, Number: number})
 			}
 		}
+		g.of += len(specs)
 		if err := g.round(ctx, number, specs); err != nil {
 			return nil, err
 		}

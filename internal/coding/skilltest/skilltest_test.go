@@ -143,15 +143,41 @@ func TestCopy(t *testing.T) {
 	after, err := State(t.Context(), project)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
-	put(t, project, "new.go", "package main // Changed.\n")
-	after, err = State(t.Context(), project)
+}
+
+func TestState(t *testing.T) {
+	project := newProject(t)
+	put(t, project, "same.txt", "a")
+	put(t, project, "again.txt", "a")
+	put(t, project, "old name.txt", "a")
+	for _, folder := range []string{project, filepath.Join(project, "docs")} { // A project can be a part of a repository.
+		require.NoError(t, os.MkdirAll(folder, 0o700))
+		before, err := State(t.Context(), folder)
+		require.NoError(t, err)
+		put(t, project, "again.txt", "a") // Written again, with the same text.
+		after, err := State(t.Context(), folder)
+		require.NoError(t, err)
+		assert.Empty(t, Changed(before, after))
+	}
+	before, err := State(t.Context(), project)
 	require.NoError(t, err)
-	assert.NotEqual(t, before, after, "a file that Git does not have counts too")
-	before = after
+	put(t, project, "same.txt", "b")
+	put(t, project, "new file.txt", "a")
 	put(t, project, "main.go", "package main // Changed.\n")
+	require.NoError(t, os.Remove(filepath.Join(project, "old name.txt")))
+	require.NoError(t, os.Remove(filepath.Join(project, "CLAUDE.md")))
+	require.NoError(t, os.RemoveAll(filepath.Join(project, "docs")))
+	put(t, project, "docs", "a folder before")
+	gitIn(t, project, "tag", "v1")
+	gitIn(t, project, "update-ref", "refs/remotes/origin/main", "HEAD") // As an editor does that asks the server.
+	after, err := State(t.Context(), project)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"CLAUDE.md", "docs", "docs/deploy.txt", "main.go", "new file.txt", "old name.txt", "refs/tags/v1", "same.txt"}, Changed(before, after))
+	before = after
+	gitIn(t, project, "checkout", "-q", "--detach")
 	after, err = State(t.Context(), project)
 	require.NoError(t, err)
-	assert.NotEqual(t, before, after)
+	assert.Equal(t, []string{"HEAD"}, Changed(before, after))
 }
 
 // TestCopy_linkedSkill has a skill that is a link to its files, and one that came with git clone.

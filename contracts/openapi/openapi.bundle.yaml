@@ -13314,6 +13314,8 @@ components:
         - skill_changed
         - test_changed
         - runs
+        - broken
+        - refused
         - notes
       properties:
         again:
@@ -13332,6 +13334,12 @@ components:
         runs:
           type: integer
           description: How many runs of the agent it took
+        broken:
+          type: integer
+          description: How many of them broke and don't count
+        refused:
+          type: integer
+          description: How many calls of the agent the lock around the runs refused
         notes:
           type: array
           description: Sentences about the runs

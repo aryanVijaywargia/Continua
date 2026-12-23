@@ -43,7 +43,7 @@ func codingSkillTest(test *skillsuite.Known) CodingSkillTest {
 func codingSkillTestResult(result *skillsuite.Result) CodingSkillTestResult {
 	mapped := CodingSkillTestResult{
 		Model: result.Model, FinishedAt: result.FinishedAt, SkillChanged: result.SkillChanged, TestChanged: result.TestChanged,
-		Runs: result.Runs, Notes: result.Notes(),
+		Runs: result.Runs, Broken: result.Broken, Refused: result.Refused, Notes: result.Notes(),
 	}
 	if v := result.Verdict; v != nil {
 		mapped.Verdict = &CodingSkillVerdict{
