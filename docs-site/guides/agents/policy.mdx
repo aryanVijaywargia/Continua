@@ -177,7 +177,9 @@ servers:
 - A recorded result answers a call with other ignored values. The agent gets the result of the first
   call, with the ignored values of that one.
 - **An approval is only for the arguments that the request shows, the ignored ones too.** When the
-  agent makes the call again with another request ID after the hold, it asks again.
+  agent makes the call again with another request ID after the hold, it asks again. The decision on
+  a write that a replay does not know, in a run whose policy needs no approval for it, also counts for
+  the call with the new ID.
 - When you decide that a call that may have run runs again, it runs with the arguments that the
   request shows. These are those of the first call, with its request ID. So does a call of a tool
   with `idempotent: true` that runs again without a decision.
