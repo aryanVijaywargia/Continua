@@ -80,8 +80,11 @@ func TestSessions_TitleWithEscapes(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]string{
 		"<task>\nDon&#39;t show &quot;a &lt; b &amp;&amp; c&quot;\n</task>": `Don't show "a < b && c"`,
-		"What does &amp;lt; mean?":          "What does &lt; mean?",
-		"Open /list?a=1&copy=2&lt=3 & wait": "Open /list?a=1&copy=2&lt=3 & wait",
+		"Don&#039;t &#x3C;b&#x3e;":                          "Don't <b>",
+		strings.Repeat("it&#39;s ", 60):                     strings.Repeat("it's ", 60)[:199] + "…",
+		"Try password=&quot;" + "hunter2" + "abc&quot; now": "",
+		"What does &amp;lt; mean?":                          "What does &lt; mean?",
+		"Open /list?a=1&copy=2&lt=3 & wait":                 "Open /list?a=1&copy=2&lt=3 & wait",
 	} {
 		db := openTestDB(t)
 		titled, prompted := newHistory("/home/dev/shop", start).prompt("x").answer(1), newHistory("/home/dev/shop", start).prompt(text).answer(1)
@@ -90,8 +93,18 @@ func TestSessions_TitleWithEscapes(t *testing.T) {
 		page, err := db.Sessions(context.Background(), &SessionQuery{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Sessions, 2)
-		assert.Equal(t, []string{want, want}, []string{page.Sessions[0].Title, page.Sessions[1].Title})
+		titles := []string{page.Sessions[0].Title, page.Sessions[1].Title}
+		if want == "" {
+			assert.NotContains(t, strings.Join(titles, " "), "hunter2")
+			continue
+		}
+		assert.Contains(t, titles, want)
+		for _, title := range titles { // The stored title was cut before.
+			start, cut := strings.CutSuffix(title, "…")
+			assert.True(t, title == want || cut && strings.HasPrefix(want, start), title)
+		}
 	}
+	assert.Equal(t, strings.Repeat("a", 197)+"…", sessionTitle(clean(agentlog.Title, strings.Repeat("a", 197)+"&#39;s more").text))
 }
 
 func TestClean_ATitleIsOneShortLine(t *testing.T) {
