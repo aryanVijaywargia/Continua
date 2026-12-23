@@ -93,24 +93,8 @@ export function useProjects() {
   return { projects, isError, isFetching, refetch };
 }
 
-/** A project that nobody used for so long is folded away. */
-export const UNUSED_DAYS = 30;
+/** After so many days the list says when a project was used. */
+const UNUSED_DAYS = 30;
 
 export const isUnused = (lastUsed: string) =>
   Date.now() - Date.parse(lastUsed) >= UNUSED_DAYS * 86_400_000;
-
-/** Splits off the projects that few people look for. A pinned one is never among them. */
-export function splitProjects(projects: readonly Project[], pins: readonly string[]) {
-  const isAside = ({ id }: Project) => !pins.includes(id);
-  // With nothing else to show, they are the list.
-  const temporary = projects.every((project) => project.temporary)
-    ? []
-    : projects.filter((project) => project.temporary && isAside(project));
-  const unused = projects.filter(
-    (project) => !project.temporary && isUnused(project.lastUsed) && isAside(project)
-  );
-  const shown = projects.filter(
-    (project) => !temporary.includes(project) && !unused.includes(project)
-  );
-  return { shown, temporary, unused };
-}

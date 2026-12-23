@@ -32,7 +32,7 @@ export function SideMenu() {
   return (
     <div className="flex flex-1 flex-col gap-3 max-[1103px]:pt-3">
       <ProjectPicker />
-      <nav aria-label="Sections" className="flex flex-col gap-px border-t border-line pt-3">
+      <nav aria-label="Sections" className="flex flex-col gap-px">
         <Section to={PATHS.home} icon={Home} end>
           Home
         </Section>

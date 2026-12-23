@@ -1,46 +1,40 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
-import { Search } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { ChevronsUpDown, Folder } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { focusPage } from '../focusPage';
 import { Waiting } from '../kit';
-import { fullName, splitProjects, useProjects } from '../projectLook';
+import { ProjectIcon, ProjectName } from '../ProjectIcon';
+import { fullName, useProjectLook, useProjects } from '../projectLook';
 import { useScopeName } from '../useScopeName';
 import { useCodingView } from '../view';
 import { PATHS } from '../words';
 import { NotLoaded } from './NotLoaded';
-import { ProjectList } from './ProjectList';
 import { ProjectPopover } from './ProjectPopover';
 import { useKept } from './useKept';
 
 const isIds = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((id) => typeof id === 'string');
 const NO_PINS: string[] = [];
-/** While nobody knows how many projects there are. */
-const MANY_LINES = 10;
+const keyOf = (ids: readonly string[]) => [...ids].sort().join();
+/** The icons of more projects than this say nothing. */
+const ICONS = 3;
 
-/** What every page is about: all projects, one or several of them. */
+/** What every page is about: a button that says it, and opens the list of projects. */
 export function ProjectPicker() {
   const { projects: chosen, setProjects } = useCodingView();
   const { isError, isFetching, projects: known, refetch } = useProjects();
   const scopeName = useScopeName();
+  const lookOf = useProjectLook();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [pins, setPins] = useKept('continua_coding_pins', isIds, NO_PINS);
   const [isOpen, setIsOpen] = useState(false);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
-  const close = (backToButton: boolean) => {
-    setIsOpen(false);
-    if (backToButton) button?.focus();
-  };
+  /** What was chosen when the list opened, and what is now. */
+  const choice = useRef({ before: '', now: '' });
 
   if (!known) {
-    if (!isError) {
-      return (
-        <div>
-          <Waiting className="mb-px h-[30px] max-[1103px]:h-10" />
-          <Room lines={MANY_LINES} />
-        </div>
-      );
-    }
+    if (!isError) return <Waiting className="h-[34px] max-[1103px]:h-10" />;
     return <NotLoaded what="projects" onRetry={() => void refetch()} retrying={isFetching} />;
   }
   if (known.length === 0) return null;
@@ -48,21 +42,25 @@ export function ProjectPicker() {
   const isPinned = ({ id }: { id: string }) => pins.includes(id);
   const projects = [...known.filter(isPinned), ...known.filter((project) => !isPinned(project))];
   const picked = projects.filter(({ id }) => chosen.includes(id));
-  const name = picked.length === 1 ? fullName(picked[0]) : scopeName;
+  const [only] = picked;
   const choose = (ids: string[]) => {
+    choice.current.now = keyOf(ids);
     setProjects(ids);
-    // The page of one session is about that session, so there the choice would change nothing.
-    if (pathname.startsWith(`${PATHS.sessions}/`)) navigate(PATHS.sessions);
   };
-  const only = (id?: string) => choose(id === undefined ? [] : [id]);
   /** All of them, one by one, is the same as no filter. */
   const toggle = (id: string) => {
     const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
     choose(known.every((project) => next.includes(project.id)) ? [] : next);
   };
-  // Of all projects, so that a choice of them moves nothing.
-  const { shown, temporary, unused } = splitProjects(projects, pins);
-  const lines = 1 + shown.length + [temporary, unused].filter(({ length }) => length > 0).length;
+  const close = (backToButton: boolean) => {
+    setIsOpen(false);
+    const { before, now } = choice.current;
+    if (now !== before && pathname.startsWith(`${PATHS.sessions}/`)) {
+      // The page of one session is about that session, so there the choice would change nothing.
+      navigate(PATHS.sessions);
+      focusPage();
+    } else if (backToButton) button?.focus();
+  };
 
   return (
     <div role="group" aria-label="Projects">
@@ -71,22 +69,34 @@ export function ProjectPicker() {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
-        aria-label={`Projects: ${name}`}
-        onClick={() => setIsOpen(true)}
-        className="mb-px flex min-h-[30px] w-full items-center justify-between rounded-[6px] px-2 text-left text-xs font-medium text-fg-3 hover:bg-hover hover:text-fg aria-expanded:bg-hover max-[1103px]:min-h-[40px]"
+        aria-label={`Projects: ${picked.length === 1 ? fullName(only) : scopeName}`}
+        onClick={() => {
+          choice.current = { before: keyOf(chosen), now: keyOf(chosen) };
+          setIsOpen(true);
+        }}
+        className="flex min-h-[34px] w-full items-center gap-[9px] rounded-[6px] border border-line bg-raised px-[7px] text-left text-[13px] font-medium text-fg hover:bg-hover aria-expanded:bg-hover max-[1103px]:min-h-[40px]"
       >
-        Projects
-        <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        {picked.length === 0 ? (
+          <Folder aria-hidden="true" strokeWidth={1.75} className="h-4 w-4 shrink-0" />
+        ) : (
+          <span className="flex shrink-0">
+            {picked.slice(0, ICONS).map(({ id, name }) => (
+              <span
+                key={id}
+                className="flex rounded-[25%] bg-raised [&+&]:-ml-0.5 [&+&]:ring-2 [&+&]:ring-raised"
+              >
+                <ProjectIcon name={name} tint={lookOf(id).tint} />
+              </span>
+            ))}
+          </span>
+        )}
+        {picked.length === 1 ? (
+          <ProjectName name={only.name} hint={only.hint} />
+        ) : (
+          <span className="truncate">{scopeName}</span>
+        )}
+        <ChevronsUpDown aria-hidden="true" className="ml-auto h-3.5 w-3.5 shrink-0 text-fg-3" />
       </button>
-      <Room lines={lines}>
-        <ProjectList
-          chosen={chosen}
-          pins={pins}
-          projects={projects}
-          onOnly={only}
-          onToggle={toggle}
-        />
-      </Room>
       {isOpen && button ? (
         <ProjectPopover
           anchor={button}
@@ -94,7 +104,7 @@ export function ProjectPicker() {
           chosen={chosen}
           pins={pins}
           onOnly={(id) => {
-            only(id);
+            choose(id === undefined ? [] : [id]);
             close(true);
           }}
           onToggle={toggle}
@@ -104,20 +114,6 @@ export function ProjectPicker() {
           onClose={close}
         />
       ) : null}
-    </div>
-  );
-}
-
-/** The room for the list. It keeps its height, so that the menu below it never moves. */
-function Room({ children, lines }: { children?: ReactNode; lines: number }) {
-  return (
-    <div
-      data-room=""
-      style={{ '--lines': lines } as CSSProperties}
-      // A line has 30 or 40 px and one to the next, and a focus ring needs 3 at each end.
-      className="-mx-1 overflow-y-auto px-1 py-[3px] [scrollbar-width:thin] max-[1103px]:h-[min(calc(var(--lines)*41px+6px),calc(38*var(--vh)))] min-[1104px]:h-[min(calc(var(--lines)*31px+6px),300px,max(150px,calc(100*var(--vh)-545px)))]"
-    >
-      {children}
     </div>
   );
 }
