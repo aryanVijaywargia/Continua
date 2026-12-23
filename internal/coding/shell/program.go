@@ -122,9 +122,18 @@ func unwrap(words []string) []string {
 	return words
 }
 
-// withoutVersion turns `vitest@latest` into `vitest`.
+// programName is the name of a program without its folder. What only the shell can fill in stays as it
+// is written: the slash in `$(dirname /a/b)` is not between a folder and a program.
+func programName(word string) string {
+	if strings.Contains(word, "$") && strings.LastIndexAny(word, ")}") > strings.LastIndex(word, "/") {
+		return word
+	}
+	return path.Base(word)
+}
+
+// withoutVersion turns `vitest@latest` into `vitest`, and leaves the folder `toolchain@v1.2/bin`.
 func withoutVersion(name string) string {
-	if at := strings.LastIndex(name, "@"); at > 0 {
+	if at := strings.LastIndex(name, "@"); at > strings.LastIndex(name, "/")+1 {
 		return name[:at]
 	}
 	return name

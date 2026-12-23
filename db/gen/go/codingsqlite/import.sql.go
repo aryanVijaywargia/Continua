@@ -1212,8 +1212,8 @@ func (q *Queries) UpdateSource(ctx context.Context, arg UpdateSourceParams) erro
 const upsertCommand = `-- name: UpsertCommand :exec
 INSERT INTO commands (
     source, seq, command, program, subcommand, normalized, evidence, reads_only, exit_code, error_class,
-    check_tool, check_verdict, feeds_pipe, check_version, check_by_main, ran_nothing
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    check_tool, check_verdict, feeds_pipe, check_version, check_by_main, ran_nothing, main_failed
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (source, seq) DO UPDATE
 SET evidence = excluded.evidence,
     exit_code = excluded.exit_code,
@@ -1223,7 +1223,8 @@ SET evidence = excluded.evidence,
     feeds_pipe = excluded.feeds_pipe,
     check_version = excluded.check_version,
     check_by_main = excluded.check_by_main,
-    ran_nothing = excluded.ran_nothing
+    ran_nothing = excluded.ran_nothing,
+    main_failed = excluded.main_failed
 `
 
 type UpsertCommandParams struct {
@@ -1243,6 +1244,7 @@ type UpsertCommandParams struct {
 	CheckVersion int64
 	CheckByMain  int64
 	RanNothing   int64
+	MainFailed   int64
 }
 
 func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) error {
@@ -1263,6 +1265,7 @@ func (q *Queries) UpsertCommand(ctx context.Context, arg UpsertCommandParams) er
 		arg.CheckVersion,
 		arg.CheckByMain,
 		arg.RanNothing,
+		arg.MainFailed,
 	)
 	return err
 }

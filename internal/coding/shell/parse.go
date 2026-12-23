@@ -8,7 +8,6 @@ package shell
 
 import (
 	"maps"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -88,7 +87,7 @@ type Line struct {
 
 // Parse reads a line.
 func Parse(line string) *Line {
-	p := parser{printer: syntax.NewPrinter(), codes: map[string][]span{}, inners: new(int)}
+	p := parser{printer: syntax.NewPrinter(), variables: map[string]variable{}, inners: new(int)}
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
@@ -101,12 +100,19 @@ type parser struct {
 	inner     []Command
 	pipelines int
 	depth     int
-	// last is the pipeline whose result $? has, and codes the commands whose result is in a
-	// variable.
-	last  pipeline
-	codes map[string][]span
+	// last is the pipeline whose result $? has.
+	last      pipeline
+	variables map[string]variable
 	// inners counts how often the line had something inside another command.
 	inners *int
+}
+
+// variable is what the line itself gives a variable of the shell.
+type variable struct {
+	// result has the commands whose exit code it is.
+	result []span
+	// value is "" when the line does not say it, or says two of them.
+	value string
 }
 
 // span is the commands from first up to end, without end itself.
@@ -178,7 +184,7 @@ func (p *parser) inside(read func(p *parser)) {
 	if *p.inners > maxInners {
 		return
 	}
-	inner := parser{printer: p.printer, depth: p.depth, codes: map[string][]span{}, inners: p.inners}
+	inner := parser{printer: p.printer, depth: p.depth, variables: map[string]variable{}, inners: p.inners}
 	read(&inner)
 	p.inner = slices.Concat(p.inner, inner.commands, inner.inner)
 }
@@ -285,9 +291,9 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	case *syntax.BinaryCmd:
 		p.binary(cmd, at, set)
 	case *syntax.Subshell:
-		inner, codes, first := *set, maps.Clone(p.codes), len(p.commands)
+		inner, variables, first := *set, maps.Clone(p.variables), len(p.commands)
 		p.statements(cmd.Stmts, at, &inner)
-		p.codes = codes
+		p.variables = variables
 		if inner.errexit || slices.ContainsFunc(p.commands[first:], func(c Command) bool { return c.Program == "exit" }) {
 			p.last = pipeline{parts: []span{{first, len(p.commands)}}} // Any command can end it.
 		}
@@ -334,7 +340,7 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 	}
 	first := len(p.commands)
 	if isPipe { // Each part has its own shell.
-		codes := maps.Clone(p.codes)
+		variables := maps.Clone(p.variables)
 		p.statement(cmd.X, left, set)
 		parts, middle := []span{{first, len(p.commands)}}, len(p.commands)
 		if x, ok := cmd.X.Cmd.(*syntax.BinaryCmd); ok && (x.Op == syntax.Pipe || x.Op == syntax.PipeAll) {
@@ -342,7 +348,7 @@ func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
 		}
 		p.statement(cmd.Y, right, set)
 		p.last = pipeline{parts: append(parts, span{middle, len(p.commands)}), any: set.pipefail}
-		p.codes = codes
+		p.variables = variables
 		return
 	}
 	p.statement(cmd.X, left, set)
@@ -406,7 +412,7 @@ func (p *parser) resultOf(code string) []span {
 	switch {
 	case !strings.EqualFold(name[1], "PIPESTATUS"):
 		if name[1] != "?" {
-			return p.codes[name[1]]
+			return p.variables[name[1]].result
 		}
 		return p.last.result()
 	case name[1] == "pipestatus": // That of zsh, which counts from 1.
@@ -421,12 +427,71 @@ func (p *parser) resultOf(code string) []span {
 	return slices.Concat(parts[index:index+1], p.last.others)
 }
 
-func (p *parser) assign(variables []*syntax.Assign) {
-	for _, variable := range variables {
-		if variable.Name != nil && variable.Value != nil {
-			p.codes[variable.Name.Value] = p.resultOf(p.word(variable.Value))
+func (p *parser) assign(assigns []*syntax.Assign) {
+	for _, set := range assigns {
+		if set.Name != nil && set.Value != nil {
+			name := set.Name.Value
+			next := variable{result: p.resultOf(p.word(set.Value)), value: p.valueOf(set)}
+			if before, ok := p.variables[name]; ok && before.value != next.value {
+				next.value = "" // Which one it is can depend on a condition.
+			}
+			p.variables[name] = next
 		}
 	}
+}
+
+var (
+	variableWord = regexp.MustCompile(`^\$(?:(\w+)|\{(\w+)\})$`)
+	// whichProgram looks for the folder of a program.
+	whichProgram = regexp.MustCompile(`^\$\((?:which|command -v|type -[pP]) ([\w./+-]+)( 2> ?/dev/null)?\)$`)
+	substitution = regexp.MustCompile(`\$\([^()]*\)`)
+	// onlyShell is a part of a value that only the shell can fill in, and that can have spaces.
+	onlyShell = regexp.MustCompile(`\$\([^)]|\$\{\w*[^\w}]`)
+)
+
+// valueOf returns the value that a variable gets, or "" when the line does not say it.
+func (p *parser) valueOf(set *syntax.Assign) string {
+	text := p.word(set.Value)
+	if set.Append {
+		return ""
+	}
+	if name := variableWord.FindStringSubmatch(text); name != nil {
+		return p.variables[name[1]+name[2]].value
+	}
+	if which := whichProgram.FindStringSubmatch(text); which != nil {
+		return which[1]
+	}
+	// In `$(git rev-parse --show-toplevel)/bin/lint` the program is known, and its folder is not.
+	text = substitution.ReplaceAllString(text, "$$()")
+	if words := strings.Fields(text); len(words) == 0 || onlyShell.MatchString(text) || strings.Contains(programName(words[0]), "$") {
+		return ""
+	}
+	return text
+}
+
+// filledIn returns the words of a command, whose program can be in a variable of the line.
+func (p *parser) filledIn(words []string, args []*syntax.Word) []string {
+	words = unwrap(words)
+	if len(words) == 0 {
+		return words
+	}
+	name := variableWord.FindStringSubmatch(words[0])
+	if name == nil {
+		return words
+	}
+	value := strings.Fields(p.variables[name[1]+name[2]].value)
+	if len(value) == 0 {
+		return words
+	}
+	// unwrap only removes words at the start.
+	switch args[len(args)-len(words)].Parts[0].(type) {
+	case *syntax.ParamExp:
+	case *syntax.DblQuoted: // The shell does not split it.
+		value = []string{p.variables[name[1]+name[2]].value}
+	default:
+		return words
+	}
+	return append(value, words[1:]...)
 }
 
 // expectFailure notes the commands that have to fail for this last statement to go well, as in
@@ -466,7 +531,7 @@ func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
 	for _, word := range call.Args {
 		words = append(words, p.word(word))
 	}
-	p.run(words, at, set)
+	p.run(p.filledIn(words, call.Args), at, set)
 }
 
 // run reads a program and its arguments.
@@ -475,7 +540,7 @@ func (p *parser) run(words []string, at place, set *options) {
 	if len(words) == 0 {
 		return
 	}
-	program := path.Base(words[0])
+	program := programName(words[0])
 	if program == "set" {
 		set.apply(words[1:])
 	}

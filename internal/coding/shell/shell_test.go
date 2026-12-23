@@ -34,6 +34,28 @@ func TestMain_FindsTheProgramThatDoesTheWork(t *testing.T) {
 		"(cd web; vite build) 2>&1 | tail -3":                       {"vite", "build"},
 		"cat <<'EOF' > run.sh\ngo test ./...\nEOF\nchmod +x run.sh": {"cat", ""},
 		"\\ls": {"ls", ""},
+		// The folder of a program can have a version.
+		"env GOFLAGS=-v /go/toolchain@v0.0.1-go1.26.0/bin/go test ./...": {"go", "test"},
+		"npx vitest@latest run":          {"vitest", ""},
+		"npx --yes @scope/tool@1.2 init": {"tool", ""},
+		// A variable that the line sets.
+		"H=/opt/tools/bin/herder; $H list":                     {"herder", ""},
+		"export H=/opt/bin/go && cd api && \"$H\" test ./...":  {"go", "test"},
+		"D=/opt/tools; H=$D/bin/go\ntimeout 60 ${H} vet ./...": {"go", "vet"},
+		`T="npx --yes tsc"; $T --noEmit`:                       {"tsc", ""},
+		`T="/opt/My Tools/lint"; "$T" --all`:                   {"lint", ""},
+		"GO=$(which go) && $GO build ./...":                    {"go", "build"},
+		"L=$(git rev-parse --show-toplevel)/bin/lint; $L all":  {"lint", ""},
+		"A=/opt/bin/go; B=$A; (cd api; $B test)":               {"go", "test"},
+		"$(git rev-parse --show-toplevel)/bin/lint all":        {"lint", ""},
+		"H=/a/go; $H test; H=/a/go; $H vet":                    {"go", "test"},
+		"$H list":                                              {"$H", ""},
+		"$(dirname /a/b) list":                                 {"$(dirname /a/b)", ""},
+		"H=/a/x; [ -x /b/y ] && H=/b/y; $H list":               {"$H", ""},
+		"H=$(cat tool || echo go); $H list":                    {"$H", ""},
+		"H=${1:-/a/x}; $H list":                                {"$H", ""},
+		"H=/a/x; H+=y; $H list":                                {"$H", ""},
+		"H=/a/x go; $H list":                                   {"go", ""},
 	} {
 		main := Parse(line).Main()
 		if assert.NotNil(t, main, line) {
@@ -918,5 +940,47 @@ func TestEveryday(t *testing.T) {
 		"echo a > b": false, "npm install": false, "npm ci": false, "": false, "git push": false, "(": false,
 	} {
 		assert.Equal(t, harmless, Parse(line).IsHarmless(), line)
+	}
+}
+
+func TestMainFailed(t *testing.T) {
+	one := 1
+	for name, c := range map[string]struct {
+		line, output string
+		want         bool
+	}{
+		"alone":                                {"cat a", "", true},
+		"alone, with a here-document":          {"python3 - <<'EOF'\nraise ValueError\nEOF", "ValueError", true},
+		"after a change of folder":             {"cd api && python3 load.py", "ValueError: no", true},
+		"a file that the program looks for":    {"cd api && python3 load.py", "FileNotFoundError: [Errno 2] No such file or directory: 'x'", true},
+		"no such folder":                       {"cd api && python3 load.py", "bash: line 1: cd: api: No such file or directory", false},
+		"no such folder, in zsh":               {"cd api && python3 load.py", "(eval):cd:1: no such file or directory: api", false},
+		"no such environment":                  {"source env/bin/activate && python3 load.py", "bash: env/bin/activate: No such file or directory", false},
+		"only the change of folder":            {"cd api", "bash: cd: api: No such file or directory", true},
+		"with a text at the end":               {"git push && echo done", "rejected", true},
+		"with a pipe that shows less":          {"set -o pipefail; git push | tail -5", "rejected", true},
+		"the last one, after others":           {"ls; python3 load.py", "ValueError", true},
+		"another one is last":                  {"python3 load.py; cat out.txt", "", false},
+		"another one is last, with its name":   {"python3 load.py; cat out.txt", "cat: out.txt: No such file or directory", false},
+		"a text is last":                       {"git push; echo done", "rejected", false},
+		"one of two":                           {"mkdir out && cp a out", "", false},
+		"one of two, and the error has a name": {"mkdir out && cp a out", "mkdir: out: No such file or directory", true},
+		"one of two, and it is the other name": {"mkdir out && cp a out", "cp: a: No such file or directory", false},
+		"in one that ends at the first error":  {"set -e\ncat a\nls b", "", false},
+		"the program is not there":             {"deploy now && git push", "bash: line 1: deploy: command not found", true},
+		"the program is not there, in zsh":     {"deploy now && git push", "zsh: command not found: deploy", true},
+		"another program is not there":         {"deploy now && lint", "bash: line 1: lint: command not found", false},
+		"a pipe hides it":                      {"python3 load.py | grep x", "", false},
+		"nothing waits for it":                 {"npm start & sleep 1", "", false},
+		"a file is not there":                  {"[ -f x ] && python3 load.py", "", false},
+		"a file is not there, in bash":         {"[[ -f x ]] && python3 load.py", "", false},
+		"it ends with an error itself":         {"python3 load.py && exit 1", "", false},
+		"it should fail":                       {"! python3 load.py", "", false},
+		"it should fail, says the end":         {"python3 load.py; [ $? -ne 0 ]", "", false},
+		"no program":                           {"X=1", "", false},
+		"no shell":                             {"if (", "syntax error", false},
+	} {
+		assert.Equal(t, c.want, Parse(c.line).MainFailed(Result{Output: c.output, Marked: true, ExitCode: &one}), name)
+		assert.False(t, Parse(c.line).MainFailed(Result{Output: c.output}), name)
 	}
 }

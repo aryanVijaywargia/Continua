@@ -67,6 +67,57 @@ func (l *Line) ErrorClass(result Result) ErrorClass {
 	return ""
 }
 
+var (
+	// harmless commands do not fail in a line that the shell understands.
+	harmless = []string{":", "echo", "export", "printf", "pwd", "set", "shopt", "sleep", "trap", "true", "umask", "unset"}
+	// loud commands only prepare, and say so when they fail.
+	loud = []string{".", "cd", "popd", "pushd", "source"}
+	// saysLoud is such a message, also for the file of `source`, before which there is no name.
+	saysLoud = regexp.MustCompile(`(?i)(^|[\s:])(cd|popd|pushd|source|\.):|^(/\S*/)?\w*sh: .*no such file`)
+)
+
+// MainFailed reports whether the main command of the line is why the history marks it as failed: no
+// other command can be, or the error has its name.
+func (l *Line) MainFailed(result Result) bool {
+	main := l.Main()
+	if main == nil || !result.Marked {
+		return false
+	}
+	_, says := errorLine(result.Output)
+	if main.isNamedBy(says) {
+		return true
+	}
+	if !main.decides || main.hasToFail {
+		return false
+	}
+	// A condition such as `[[ ]]` is no command, and fails without a word.
+	for when := main.after; when != nil; when = when.before {
+		if when.first == when.last {
+			return false
+		}
+	}
+	for i := range l.Commands {
+		c := &l.Commands[i]
+		if c == main || !c.decides || c.shortens() || slices.Contains(harmless, c.Program) {
+			continue
+		}
+		if !slices.Contains(loud, c.Program) || saysLoud.MatchString(says) {
+			return false
+		}
+	}
+	return true
+}
+
+// isNamedBy reports whether an error starts with the name of the program, or is that of a shell which
+// does not find it.
+func (c *Command) isNamedBy(says string) bool {
+	if says == "" || c.Program == "" {
+		return false
+	}
+	name := regexp.QuoteMeta(c.Program)
+	return regexp.MustCompile(`^(\S*/)?` + name + `: |: (\S*/)?` + name + `: (command )?not found$|command not found: (\S*/)?` + name + `$`).MatchString(says)
+}
+
 func (r *Result) class() ErrorClass {
 	if permission.MatchString(r.Output) {
 		return Permission

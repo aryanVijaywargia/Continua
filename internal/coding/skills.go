@@ -209,6 +209,9 @@ func (db *DB) readSkillRows(ctx context.Context) (*skillRows, error) {
 func mainModels(rows []codingsqlite.ListModelOutputRow) map[int64]codingsqlite.ListModelOutputRow {
 	most := map[int64]codingsqlite.ListModelOutputRow{}
 	for _, row := range rows {
+		if modelOf(row.Model) == "" {
+			continue
+		}
 		if before, ok := most[row.Session]; !ok || row.OutputTokens > before.OutputTokens {
 			most[row.Session] = row
 		}

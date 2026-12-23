@@ -7194,7 +7194,8 @@ export interface components {
             runs: number;
             /** @description How many runs failed. A test, build, lint or type check failed when its output or its mark
              *     shows it, also when a pipe hid the failure, and not when another command of the line failed.
-             *     Another command failed when the line has an error mark, and counts for its main command. A
+             *     Each line is a run of its main command. That one failed when the line has an error mark and
+             *     no other command of the line can be the reason, or when the error starts with its name. A
              *     search that found nothing and a comparison that found a difference did not fail.
              *      */
             failed: number;

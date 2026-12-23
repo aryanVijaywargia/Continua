@@ -4,13 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	codingschema "github.com/continua-ai/continua/db/schema/coding"
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
@@ -118,6 +121,45 @@ func TestTools_Commands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, commands[:1], first)
 	assertActivity(t, db)
+}
+
+// A line with several commands is a run of its main one, and a failure of that one only when it failed.
+func TestTools_OtherCommandsOfTheLine(t *testing.T) {
+	db := openTestDB(t)
+	h := day(3, "a").
+		sh("cat a.txt; ls b", "ls: b: No such file or directory", agentlog.Failed).sh("cat a.txt", "cat: a.txt: No such file or directory", agentlog.Failed).
+		sh("mkdir out && cp a out", "", agentlog.Failed).sh("pwd && ls b", "ls: b: No such file or directory", agentlog.Failed).
+		sh("cd api && python3 load.py", "ValueError", agentlog.Failed).sh("python3 load.py; cat out.txt", "", agentlog.Failed).
+		sh("env A=1 /go/toolchain@v0.0.1-go1.26.0/bin/go test ./cart", failOutput, agentlog.Failed).
+		sh("H=/opt/bin/herder; $H list", "no", agentlog.Failed).sh("$H list", "no", agentlog.Failed).
+		sh("python3 $SCRIPT", "no", agentlog.Failed)
+	store(t, db, mainFile("a"), &h.Batch)
+
+	_, commands := toolsOf(t, db, &Filter{})
+	assert.Equal(t, map[string]string{
+		"cat": "1 of 2", "python3 load.py": "1 of 2", "go test": "1 of 1", "herder": "1 of 1", "python3": "1 of 1",
+	}, ranAs(commands))
+	assertActivity(t, db)
+}
+
+// What an older version stored of a file that is gone cannot be read again. A line with one command says
+// enough.
+func TestTools_CommandsOfOlderVersions(t *testing.T) {
+	db, ctx := openTestDB(t), context.Background()
+	h := day(3, "a").sh("git push", "no", agentlog.Failed).sh("git push && ls", "no", agentlog.Failed).sh("cat a\nls b", "no", agentlog.Failed).
+		sh("npm ci", "ok", agentlog.OK).sh("cat $(ls a)", "no", agentlog.Failed)
+	store(t, db, mainFile("a"), &h.Batch)
+	migration, err := fs.ReadFile(codingschema.Migrations, "0019_main_failed.sql")
+	require.NoError(t, err)
+	_, update, found := strings.Cut(string(migration), "\n\n")
+	require.True(t, found)
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE commands SET main_failed = 0; UPDATE settings SET totals_version = 4;" + update)
+		return err
+	}))
+	require.NoError(t, db.updateTotals(ctx))
+	_, commands := toolsOf(t, db, &Filter{})
+	assert.Equal(t, map[string]string{"git push": "1 of 2"}, ranAs(commands))
 }
 
 // The last failure can be in a subagent, and the numbers of all sessions add up.
@@ -266,15 +308,16 @@ func TestTools_CommandsWithMissingValues(t *testing.T) {
 				marks (mark) AS (VALUES (NULL), ('ok'), ('error'), ('denied'), ('interrupted')),
 				classes (error_class) AS (VALUES (NULL), ('no_match'), ('permission'), ('timeout')),
 				exits (exit_code) AS (VALUES (NULL), (0), (1), (2)),
-				checks (check_tool, check_verdict) AS (VALUES (NULL, NULL), ('go test', 'failed'), ('go test', 'unknown'), ('make', 'failed'), ('make', 'passed'))
-			SELECT row_number() OVER () + 1000 AS n, * FROM programs, subcommands, marks, classes, exits, checks;
+				checks (check_tool, check_verdict) AS (VALUES (NULL, NULL), ('go test', 'failed'), ('go test', 'unknown'), ('make', 'failed'), ('make', 'passed')),
+				mains (main_failed) AS (VALUES (0), (1))
+			SELECT row_number() OVER () + 1000 AS n, * FROM programs, subcommands, marks, classes, exits, checks, mains;
 			INSERT INTO steps (source, seq, request, source_id, kind, name, message, started_at, ended_at, mark, is_command,
 					input_tokens, cache_write_tokens, cache_read_tokens, output_tokens)
 				SELECT steps.source, n, 1, 'call-' || n, 'TOOL', 'Bash', steps.message, steps.started_at + n * 900000000,
 					iif(n % 2, NULL, steps.started_at + n * 900000000 + 1000), every.mark, 1, 0, 0, 0, 0
 				FROM every, steps WHERE steps.is_command = 1;
-			INSERT INTO commands (source, seq, program, subcommand, reads_only, exit_code, error_class, check_tool, check_verdict, feeds_pipe, check_version)
-				SELECT commands.source, n, every.program, every.subcommand, 0, every.exit_code, every.error_class, every.check_tool, every.check_verdict, 0, 1
+			INSERT INTO commands (source, seq, program, subcommand, reads_only, exit_code, error_class, check_tool, check_verdict, feeds_pipe, check_version, main_failed)
+				SELECT commands.source, n, every.program, every.subcommand, 0, every.exit_code, every.error_class, every.check_tool, every.check_verdict, 0, 1, every.main_failed
 				FROM every, commands;`)
 		if err != nil {
 			return err
