@@ -661,6 +661,7 @@ describe('the charts of Home', () => {
   });
 
   it('keep the number that is picked in the link of a column', async () => {
+    setClockToNoon();
     const { router, user } = open('/agents?look=wrong');
     const wrong = await findChart('Sessions with a problem');
     await user.click(within(wrong).getAllByRole('button', { name: /: [1-9]\d* of \d+/ })[0]);
@@ -1032,6 +1033,7 @@ describe('the session list', () => {
   });
 
   it('shows the time and the model of a link as filters that a click takes out', async () => {
+    setClockToNoon();
     keepView({ period: 'today' });
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 25);
