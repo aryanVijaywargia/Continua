@@ -376,7 +376,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 		session := &sessions[i]
 		*session = Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), AgentVersion: deref(row.AgentVersion),
-			Title: oneLine(rows[i].Title), Branch: deref(rows[i].Branch),
+			Title: sessionTitle(rows[i].Title), Branch: deref(rows[i].Branch),
 			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].ProjectTemporary, rows[i].FolderName, rows[i].FolderPath),
 			Machine:    Machine{ID: deref(row.Machine), Name: deref(rows[i].MachineName)},
 			StartedAt:  timeOf(deref(row.StartedAt)), LastActivity: timeOf(deref(row.LastActivityAt)),
@@ -594,6 +594,12 @@ func factsOf(steps []notableStep, output, bySubagents int64) []Fact {
 	}
 	return facts
 }
+
+// escapes has what a program writes for these characters in a prompt with tags, or in a title.
+var escapes = strings.NewReplacer("&#39;", "'", "&#x27;", "'", "&apos;", "'", "&quot;", `"`, "&#34;", `"`, "&lt;", "<", "&gt;", ">", "&amp;", "&")
+
+// sessionTitle is a stored title, or a first prompt in its place, as a person reads it.
+func sessionTitle(text string) string { return shorten(escapes.Replace(oneLine(text)), maxTitle) }
 
 // oneLine returns the first line of a text that has words.
 func oneLine(text string) string {
