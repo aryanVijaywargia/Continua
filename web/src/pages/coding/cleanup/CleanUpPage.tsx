@@ -53,6 +53,7 @@ const GROUPS: ReadonlyArray<{ reason: Reason; title: string; lead: string }> = [
 
 const KINDS: Record<CodingSetupItem['kind'], string> = {
   mcp_server: 'MCP server',
+  plugin: 'Plugin',
   rule: 'Rule',
   skill: 'Skill',
 };

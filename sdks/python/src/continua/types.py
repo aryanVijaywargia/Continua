@@ -3447,6 +3447,7 @@ class CodingEffectNumber(BaseModel):
 class Kind8(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
+    plugin = "plugin"
     rule = "rule"
 
 
@@ -3473,7 +3474,7 @@ class State4(Enum):
 
 class CodingSetupItem(BaseModel):
     """
-    A skill, an MCP server or a rule of an instruction file. An item of `items` has a `change`
+    A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
 
     """

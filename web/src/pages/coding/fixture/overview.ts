@@ -287,6 +287,8 @@ function unusedExtensions(sessions: readonly BuiltSession[]): CodingClaim[] {
     const newest = group.reduce((a, b) => (a.started_at > b.started_at ? a : b));
     return LISTED_EXTENSIONS[agent]
       .map(extensionOf)
+      // Of a plugin only the whole can go, and that is a part of Clean up.
+      .filter(({ name }) => !name.includes(':'))
       .filter((extension) => !steps.some((step) => isUseOf(extension, step)))
       .map((extension): CodingClaim => {
         const { kind, name } = extension;

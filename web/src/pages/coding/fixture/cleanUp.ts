@@ -14,8 +14,6 @@ const inUserSettings =
   'Continua switches it off in ~/.claude/settings.json. The files of the skill stay, and new sessions start without it.';
 const unusedSays = (what: string, sessions: number) =>
   `The ${what} was there in ${sessions} sessions in all your projects over 27 days, and no session used it.`;
-const plugin =
-  'It comes with a plugin. Type /plugin in Claude Code to switch the whole plugin off.';
 const { quill, tidepool } = REPOSITORIES;
 
 const ruleOut =
@@ -64,9 +62,25 @@ const PLANNED: readonly Planned[] = [
   },
   skill('pdf-forms'),
   skill('brand-colors'),
-  ...['design-kit:poster', 'design-kit:icons', 'design-kit:palette'].map((name) =>
-    skill(name, { change: undefined, by_hand: plugin })
-  ),
+  {
+    id: 'setup-design-kit',
+    kind: 'plugin',
+    reason: 'unused',
+    agent: 'claude_code',
+    name: 'design-kit',
+    says: 'The plugin `design-kit` was there in 31 sessions over 27 days with 3 skills, and no session used anything of it.',
+    change:
+      'Continua switches it off in ~/.claude/settings.json. The plugin stays installed, and new sessions start without it.',
+  },
+  {
+    id: 'setup-claude_ai_Whiteboard',
+    kind: 'mcp_server',
+    reason: 'unused',
+    agent: 'claude_code',
+    name: 'claude_ai_Whiteboard',
+    says: unusedSays('MCP server `claude_ai_Whiteboard`', 31),
+    by_hand: 'It comes from claude.ai. Type /mcp in Claude Code to switch it off.',
+  },
   {
     id: 'setup-rule-seed',
     kind: 'rule',

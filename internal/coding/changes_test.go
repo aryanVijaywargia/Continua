@@ -266,6 +266,28 @@ func TestChanges_SwitchedOff(t *testing.T) {
 	assert.False(t, c.Open)
 }
 
+func TestChanges_SwitchedOffPlugin(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(50, 40, func(i int, h *history) {
+		h.lists(agentlog.Skill, "tides")
+		if i < 20 {
+			h.lists(agentlog.Skill, "draw-kit:icons", "draw-kit:maps").lists(agentlog.MCPServer, "plugin_draw-kit_board")
+		}
+	})...)
+	other := day(60, "x").lists(agentlog.Skill, "tides")
+	other.Folder = "/home/dev/other"
+	store(t, db, mainFile("other"), &other.Batch)
+	execute(t, db, `INSERT INTO setup_changes (item, agent, kind, name, project, subject, state, at)
+		VALUES ('kit', 'claude_code', 'plugin', 'draw-kit', '', '', 'off', ?)`, day(30, "").at.Add(-time.Minute).UnixMicro())
+	for _, filter := range []*Filter{{}, {Projects: []string{RepositoryIn("/home/dev/shop").ID}}} {
+		changes := changesOf(t, db, filter)
+		require.Len(t, changes, 1, "that its parts are gone from the lists is no second change")
+		assert.Equal(t, ChangeSwitchedOff, changes[0].Kind)
+		assert.Equal(t, []Changed{{KindPlugin, "draw-kit"}}, changes[0].Names)
+	}
+	assert.Empty(t, changesOf(t, db, &Filter{Projects: []string{RepositoryIn("/home/dev/other").ID}}), "it never had the plugin")
+}
+
 func TestChanges_Instructions(t *testing.T) {
 	db := openTestDB(t)
 	storeAll(t, db, daily(50, 40, func(i int, h *history) {

@@ -262,7 +262,7 @@ func named(names []coding.Changed) string {
 	}
 	var parts []string
 	for _, kind := range []struct{ kind, one string }{
-		{string(agentlog.Skill), "skill"}, {string(agentlog.MCPServer), "MCP server"}, {coding.KindRule, "rule"}, {"file", "file"},
+		{string(agentlog.Skill), "skill"}, {string(agentlog.MCPServer), "MCP server"}, {coding.KindPlugin, "plugin"}, {coding.KindRule, "rule"}, {"file", "file"},
 	} {
 		all := of[kind.kind]
 		shown := listed(all[:min(maxNamed, len(all))])
