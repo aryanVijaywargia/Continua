@@ -241,7 +241,7 @@ func Run(signalled, killed context.Context, cfg *Config) (exitCode int, err erro
 	s := newShim(cfg, log, executor, passID)
 	if cfg.URL != "" {
 		s.upstream = newRemote(s, cfg.URL, cfg.Header)
-	} else if s.upstream, err = startChild(cfg.Argv, cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
+	} else if s.upstream, err = startChild(cfg.Argv, "", cfg.Stderr, s.fromUpstream, s.upstreamEnded); err != nil {
 		s.stop()
 		return 0, fmt.Errorf("start the MCP server %s: %w", cfg.Server, err)
 	}

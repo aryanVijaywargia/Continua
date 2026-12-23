@@ -5112,8 +5112,8 @@ export interface components {
          *     - `idempotent`: true for a tool that is safe to send again. See beginCall.
          *     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
          *     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
-         *       write completes, its `undo` is filled and stored as the `undo_spec` of the step. Nothing
-         *       runs it yet. `server` is that of the rule by default, and `idempotent` is false.
+         *       write completes, its `undo` is filled and stored as the `undo_spec` of the step.
+         *       undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
          *
          *     A text in the `args` of an `undo` can have templates: `{{args PATH}}` for the arguments
          *     that went upstream, and `{{result PATH}}` for the result, without the space. PATH is as in

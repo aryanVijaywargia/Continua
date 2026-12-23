@@ -19,7 +19,7 @@ import (
 func startScript(t *testing.T, script string, log *os.File) (c *child, output *bytes.Buffer) {
 	t.Helper()
 	output = &bytes.Buffer{}
-	c, err := startChild([]string{"sh", "-c", script}, log, func(line []byte) { output.Write(line) }, func() {})
+	c, err := startChild([]string{"sh", "-c", script}, "", log, func(line []byte) { output.Write(line) }, func() {})
 	require.NoError(t, err)
 	t.Cleanup(func() { killGroup(c.cmd.Process) })
 	return c, output

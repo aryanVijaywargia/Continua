@@ -210,7 +210,10 @@ func settled(
 	if err := setUndoState(ctx, tx, original, state); err != nil {
 		return journal.Step{}, err
 	}
-	return updated, closeSpan(ctx, tx, run, &updated, output)
+	if err := closeSpan(ctx, tx, run, &updated, output); err != nil {
+		return journal.Step{}, err
+	}
+	return updated, nil
 }
 
 // rejected is the error of a compensation in doubt whose gate a user rejected.

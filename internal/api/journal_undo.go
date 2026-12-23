@@ -2,14 +2,13 @@ package api
 
 import (
 	"net/http"
-	"regexp"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/engine/shim"
 	"github.com/continua-ai/continua/internal/engine/undo"
 )
 
@@ -124,17 +123,11 @@ func (s *Server) MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, 
 // undoCommand returns the command that runs the undo of the run in the shell of the user.
 func undoCommand(project string, runID uuid.UUID) string {
 	command := "continua engine undo --run " + runID.String()
-	switch {
-	case project == middleware.DefaultProjectName:
+	if project == middleware.DefaultProjectName {
 		return command
-	case plainWord.MatchString(project):
-		return command + " --project " + project
 	}
-	return command + " --project '" + strings.ReplaceAll(project, "'", `'\''`) + "'"
+	return command + " --project=" + shim.ShellWord(project)
 }
-
-// plainWord is a text that a shell takes as it is.
-var plainWord = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
 func (s *Server) writeUndoPlan(w http.ResponseWriter, r *http.Request, projectID uuid.UUID, plan *undo.Plan, err error) {
 	if err != nil {

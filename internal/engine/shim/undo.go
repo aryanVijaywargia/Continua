@@ -174,7 +174,7 @@ func (u *undos) failed(m *message, sent bool, cause error) bool {
 // upstreamEnded fails every compensation: a stdio upstream has ended.
 func (u *undos) upstreamEnded() {
 	u.mu.Lock()
-	var lost []*message
+	lost := make([]*message, 0, len(u.sent))
 	for _, c := range u.sent {
 		lost = append(lost, &c.message)
 	}

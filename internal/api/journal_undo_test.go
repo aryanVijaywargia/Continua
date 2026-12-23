@@ -158,7 +158,7 @@ func TestTheCommandOfAnUndo(t *testing.T) {
 	id := uuid.New()
 	want := "continua engine undo --run " + id.String()
 	assert.Equal(t, want, undoCommand("default", id))
-	assert.Equal(t, want+" --project my-app_1.0", undoCommand("my-app_1.0", id))
-	assert.Equal(t, want+` --project 'it'\''s $mine'`, undoCommand("it's $mine", id))
-	assert.Equal(t, want+" --project '-x'", undoCommand("-x", id))
+	assert.Equal(t, want+" --project=my-app_1.0", undoCommand("my-app_1.0", id))
+	assert.Equal(t, want+` --project='it'\''s $mine'`, undoCommand("it's $mine", id))
+	assert.Equal(t, want+" --project=-x", undoCommand("-x", id))
 }
