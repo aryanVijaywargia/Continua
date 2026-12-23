@@ -13,8 +13,9 @@ import logging
 import re
 import sys
 import time
+from collections.abc import Iterator
 from datetime import timedelta
-from typing import Any, TypeVar
+from typing import Any, NoReturn, TypeVar
 
 from ._journal import Flow, encode
 from ._run import Call, Recorded, check_json, current_pass, text_of
@@ -37,8 +38,11 @@ _PATHS = {
 _WITHOUT = "To ask the model without the journal, use the client from before wrap."
 _MAX_VALUE = 8 << 20  # the largest value that the journal stores
 _MAX_PROBLEM = 1000  # characters of an answer that is an error
+# The headers that have no secret, and how long the value of another one is at least.
+_NO_SECRET = re.compile(r"accept|connection$|content-|host$|user-agent$|x-stainless-", re.I)
+_MIN_SECRET = 6
 
-_BLANK_LINE = re.compile(rb"\r\n\r\n|\n\n|\r\r")
+_BLANK_LINE = re.compile(rb"(?:\r\n|\n|\r(?!\n)){2}")
 _LINE_END = re.compile(r"\r\n|\n|\r")
 _LAST_EVENTS = ("message_stop", "response.completed", "response.incomplete")
 _ERROR_EVENTS = ("error", "response.failed")
@@ -81,7 +85,17 @@ def wrap(client: T) -> T:
     journaled.__dict__ = http.__dict__
     journaled._original = http
     wrapped: T = object.__new__(_client_type(kind))
-    wrapped.__dict__ = original.copy(http_client=journaled).__dict__
+    # Not with copy(), which loses some options in some versions. The parts that the client made
+    # when they were first used, such as client.messages, belong to the original.
+    wrapped.__dict__ = {
+        name: value
+        for name, value in original.__dict__.items()
+        if not isinstance(getattr(kind, name, None), functools.cached_property)
+    }
+    state: Any = wrapped
+    state._client = journaled
+    if hasattr(state, "_middleware_chain"):  # it belongs to the original too
+        state._middleware_chain = state._build_middleware_chain()
     return wrapped
 
 
@@ -97,6 +111,23 @@ class _Stop(BaseException):
         self.error = error
 
 
+def _raise(error: BaseException) -> NoReturn:
+    """Raise what the program gets for an error of the client."""
+    stops: list[_Stop] = []
+
+    def only_stops(error: BaseException) -> bool:
+        if isinstance(error, _Stop):
+            stops.append(error)
+            return True
+        # A group of a task group, for example of a middleware. Python 3.10 has no class for it.
+        errors = getattr(error, "exceptions", ())
+        return bool(errors) and all(map(only_stops, errors))
+
+    if not only_stops(error):
+        raise error
+    raise stops[0].error from stops[0].error.__cause__
+
+
 @functools.cache
 def _client_type(base: type[Any]) -> type[Any]:
     """Return a type whose copies, such as those of ``with_options``, are wrapped too."""
@@ -108,8 +139,8 @@ def _client_type(base: type[Any]) -> type[Any]:
             async def request(self, *args: Any, **kwargs: Any) -> Any:
                 try:
                     return await super().request(*args, **kwargs)
-                except _Stop as stop:
-                    raise stop.error from stop.error.__cause__
+                except BaseException as error:
+                    _raise(error)
 
         return JournaledAsyncClient
 
@@ -117,8 +148,8 @@ def _client_type(base: type[Any]) -> type[Any]:
         def request(self, *args: Any, **kwargs: Any) -> Any:
             try:
                 return super().request(*args, **kwargs)
-            except _Stop as stop:
-                raise stop.error from stop.error.__cause__
+            except BaseException as error:
+                _raise(error)
 
     return JournaledClient
 
@@ -138,11 +169,14 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
             drive = answer.call.owner.journal.drive
             try:
                 for chunk in self._response.iter_bytes():
-                    if answer.feed(chunk):
+                    for part in answer.split(chunk):
                         # Before the program gets the end: it can stop to read then.
-                        drive(answer.end_stream())
-                    yield chunk
+                        if answer.is_at_end:
+                            drive(answer.end_stream())
+                        yield part
+                rest = answer.rest()
                 drive(answer.end_stream())
+                yield rest
             except Exception as error:
                 raise drive(answer.failed(error)) from error.__cause__
 
@@ -159,10 +193,13 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
             drive = answer.call.owner.journal.adrive
             try:
                 async for chunk in self._response.aiter_bytes():
-                    if answer.feed(chunk):
-                        await drive(answer.end_stream())
-                    yield chunk
+                    for part in answer.split(chunk):
+                        if answer.is_at_end:
+                            await drive(answer.end_stream())
+                        yield part
+                rest = answer.rest()
                 await drive(answer.end_stream())
+                yield rest
             except Exception as error:
                 raise (await drive(answer.failed(error))) from error.__cause__
 
@@ -174,17 +211,22 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
         # Not in the state that it has in common with the original.
         __slots__ = ("_original",)
 
-        def send(self, request: Any, **options: Any) -> Any:
+        # A property, so that a send in the state of the original does not take its place. The
+        # original uses that one.
+        @property
+        def send(self) -> Any:
+            return self._send
+
+        def _send(self, request: Any, **options: Any) -> Any:
             call = _start(provider, request)
             if call is None:
                 return self._original.send(request, **options)
             answer = _Answer(call, request, library)
             drive = call.owner.journal.drive
             try:
-                recorded = drive(answer.begin())
-                if recorded is not None:
-                    return recorded
-                response = self._original.send(request, **{**options, "stream": True})
+                response = drive(answer.begin())
+                if response is None:
+                    response = self._original.send(request, **{**options, "stream": True})
                 if answer.is_stream(response):
                     return answer.relay(response, Body(answer, response))
                 response.read()
@@ -202,17 +244,22 @@ def _http_type(base: type[Any], provider: str) -> type[Any]:
     class JournaledAsyncHTTP(base):  # type: ignore[misc]
         __slots__ = ("_original",)
 
-        async def send(self, request: Any, **options: Any) -> Any:
+        # A property, so that a send in the state of the original does not take its place. The
+        # original uses that one.
+        @property
+        def send(self) -> Any:
+            return self._send
+
+        async def _send(self, request: Any, **options: Any) -> Any:
             call = _start(provider, request)
             if call is None:
                 return await self._original.send(request, **options)
             answer = _Answer(call, request, library)
             drive = call.owner.journal.adrive
             try:
-                recorded = await drive(answer.begin())
-                if recorded is not None:
-                    return recorded
-                response = await self._original.send(request, **{**options, "stream": True})
+                response = await drive(answer.begin())
+                if response is None:
+                    response = await self._original.send(request, **{**options, "stream": True})
                 if answer.is_stream(response):
                     return answer.relay(response, AsyncBody(answer, response))
                 await response.aread()
@@ -274,7 +321,12 @@ class _Answer:
         self.call = call
         self._request = request
         self._library = library
-        self._streams = json.loads(request.content).get("stream") is True
+        body = json.loads(request.content)
+        self._streams = body.get("stream") is True
+        # A chat can ask for more than one answer. Which of them started, and which ended.
+        self._started_choices = set(range(body["n"] if isinstance(body.get("n"), int) else 1))
+        self._ended_choices: set[Any] = set()
+        self._is_recorded = False
         self._relayed: Any = None
         self._started = time.monotonic()
         # What came of a stream after the last complete event, and where to look for its end.
@@ -290,9 +342,8 @@ class _Answer:
         """Return the recorded answer as a response, or None when the model has to answer."""
         answer = yield from self.call.begin()
         if isinstance(answer, Recorded):
-            response = self._revive(answer.value)
-            self.call.close()
-            return response
+            self._is_recorded = True
+            return self._revive(answer.value)
         if self.call.over:
             raise ContinuaError(f"The block of the run ended. {self.call.step!r} did not run.")
         self.call.started = True
@@ -315,7 +366,7 @@ class _Answer:
         return response
 
     def is_stream(self, response: Any) -> bool:
-        return self._streams and response.is_success
+        return self._streams and bool(response.is_success)
 
     def relay(self, response: Any, body: Any) -> Any:
         """Return the response with a body that records what the program reads."""
@@ -332,6 +383,9 @@ class _Answer:
 
     def end(self, response: Any) -> Flow[None]:
         """Record an answer that came in one piece."""
+        if self._is_recorded:
+            self.call.close()
+            return
         value = None
         if response.is_success:
             try:
@@ -339,21 +393,39 @@ class _Answer:
                 problem = _unfit(value, "the answer")
             except ValueError:
                 problem = "The answer is not JSON"
+            if isinstance(value, dict) and (
+                value.get("error") or value.get("status") in ("failed", "cancelled")
+            ):
+                problem = json.dumps(value.get("error") or value)
         else:
-            problem = f"HTTP {response.status_code}: {response.text[:_MAX_PROBLEM]}"
+            problem = f"HTTP {response.status_code}: {response.text}"
         yield from self._record(value, problem)
 
-    def feed(self, chunk: bytes) -> bool:
-        """Take a part of a stream. Return True once, when the end is in it."""
-        if self._ended:
-            return False
+    def split(self, chunk: bytes) -> Iterator[bytes]:
+        """Return the events that end in a part of a stream.
+
+        The program gets one event at a time, for a new answer as for a recorded one. So how far
+        it reads does not depend on how the answer comes, and is the same in a resume.
+        """
         self._rest += chunk
-        while not self._ended and (end := _BLANK_LINE.search(self._rest, self._from)):
-            self._take(bytes(self._rest[: end.start()]))
+        while end := _BLANK_LINE.search(self._rest, self._from):
+            event = bytes(self._rest[: end.end()])
             del self._rest[: end.end()]
             self._from = 0
+            if not self._ended:
+                self._take(event)
+            yield event
         self._from = max(0, len(self._rest) - 3)
-        return self._ended
+
+    def rest(self) -> bytes:
+        """Return what came after the last event."""
+        rest = bytes(self._rest)
+        if not self._ended and rest.strip():
+            # The end can be in it, but the clients do not read an event without a blank line.
+            before = len(self._events)
+            self._take(rest)
+            del self._events[before:]
+        return rest
 
     def _take(self, block: bytes) -> None:
         event, lines = None, []
@@ -377,34 +449,56 @@ class _Answer:
             event = data.get("type") or event
             choices = data.get("choices")
             for choice in choices if isinstance(choices, list) else []:
-                if isinstance(choice, dict) and choice.get("finish_reason"):
-                    self._complete = True  # the tokens used can come after it
+                if not isinstance(choice, dict):
+                    continue
+                self._started_choices.add(choice.get("index", 0))
+                if choice.get("finish_reason"):
+                    self._ended_choices.add(choice.get("index", 0))
+            # The number of tokens can come after it.
+            self._complete = self._ended_choices >= self._started_choices
+            # The last event of the older completions of Anthropic.
+            self._ended = event == "completion" and bool(data.get("stop_reason"))
+            self._complete |= self._ended
         if event in _ERROR_EVENTS or isinstance(data, dict) and data.get("error"):
-            self._problem = json.dumps(data)[:_MAX_PROBLEM]
+            self._problem = json.dumps(data)
             self._ended = True
         elif event in _LAST_EVENTS or data == "[DONE]":
             self._complete = self._ended = True
+
+    @property
+    def is_at_end(self) -> bool:
+        """Whether the last event is there, and not recorded yet."""
+        return self._ended and not self.call.over
 
     def end_stream(self) -> Flow[None]:
         """Record a stream that was read to its end."""
         if self.call.over:
             return
-        if not self._ended and self._rest.strip():
-            self._take(bytes(self._rest))
-        self._ended = True
+        if self._is_recorded:
+            self.call.close()
+            return
+        yield from self._record(*self._stream())
+
+    def _stream(self) -> tuple[Any, str | None]:
         value = {"events": self._events}
         problem = self._problem or _unfit(value, "the answer")
         if not self._complete and problem is None:
             problem = "The stream ended before the answer was complete"
-        yield from self._record(value, problem)
+        return value, problem
 
     def close_stream(self) -> None:
         """Account for a stream that the program does not read any more."""
-        self._ended = True
+        if not self.call.over:
+            value, problem = self._stream()
+            if problem is not None:
+                self.call.close(ContinuaError("The stream was not read to its end"))
+            elif self._is_recorded:
+                self.call.close()
+            else:  # the program has the answer, and not what comes after it
+                self.call.returned(value)
+                self.call.close(later=True)
         self._events, self._rest = [], bytearray()
         self._relayed.elapsed = timedelta(seconds=time.monotonic() - self._started)
-        if not self.call.over:
-            self.call.close(ContinuaError("The stream was not read to its end"))
 
     def _record(self, value: Any, problem: str | None) -> Flow[None]:
         if self.call.over:
@@ -412,15 +506,23 @@ class _Answer:
         if problem is None:
             self.call.returned(value)
         else:
-            logger.debug("Continua: %s failed: %s", self.call.step, problem)
-            self.call.refused(problem)
+            self.call.refused(self._without_secrets(problem))
         yield from self.call.settle()
         self.call.close()
+
+    def _without_secrets(self, text: str) -> str:
+        """Remove the values of the headers. An error can say which value was wrong."""
+        for name, value in self._request.headers.items():
+            for part in value.split():
+                if len(part) >= _MIN_SECRET and not _NO_SECRET.match(name):
+                    text = text.replace(part, "***")
+        return text[:_MAX_PROBLEM]
 
     def failed(self, error: Exception) -> Flow[Exception]:
         """Record an error, and return the one that the program gets."""
         if not self.call.over and not isinstance(error, ContinuaError):
-            self.call.refused(f"{type(error).__name__}: {text_of(error)}", error)
+            text = self._without_secrets(f"{type(error).__name__}: {text_of(error)}")
+            self.call.refused(text, error)
             try:
                 yield from self.call.settle()
             except Exception as raised:
@@ -431,6 +533,6 @@ class _Answer:
 
 def _event_text(event: dict[str, Any]) -> str:
     data = event["data"]
-    lines = _LINE_END.split(data) if isinstance(data, str) else [encode(data)]
+    lines = _LINE_END.split(data) if isinstance(data, str) else [json.dumps(data)]
     name = "" if event.get("event") is None else f"event: {event['event']}\n"
     return name + "".join(f"data: {line}\n" for line in lines) + "\n"

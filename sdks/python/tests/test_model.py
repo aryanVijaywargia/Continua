@@ -306,24 +306,168 @@ async def test_a_request_that_is_too_large(
     assert [step["status"] for step in journal.steps] == ["failed"]
 
 
-@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r", "\n\r\n"])
 @pytest.mark.parametrize("size", [1, 2, 3, 7, 1000])
 def test_the_parts_of_a_stream_can_have_each_size(line_end: str, size: int) -> None:
     class Request:
         content = b'{"stream": true}'
 
-    events = [*anthropic_events("H\u00e4llo \u2028 you"), (None, "a\nb")]
-    end = events.pop()
-    body = b": hello\n\n" + sse([end, *events]).replace(b"data: a\nb", b"data: a\ndata: b")
-    body = body.replace(b"\n", line_end.encode())
-    call: Any = None
-    answer = _model._Answer(call, Request, None)
-    ended = [answer.feed(body[i : i + size]) for i in range(0, len(body), size)]
-    assert ended.count(True) == 1
-    assert ended[-1]
-    assert [(e["event"], e["data"]) for e in answer._events] == [(None, "a\nb"), *events]
+    def split(body: bytes, size: int) -> tuple[Any, list[bytes]]:
+        call: Any = None
+        answer = _model._Answer(call, Request, None)
+        parts = [body[i : i + size] for i in range(0, len(body), size)]
+        return answer, [event for part in parts for event in answer.split(part)]
+
+    events = [(None, "a\nb"), *anthropic_events("H\u00e4llo \u2028 you")]
+    body = b": hello\n\n" + sse(events).replace(b"data: a\nb", b"data: a\ndata: b")
+    if line_end == "\n\r\n":  # a server that mixes them
+        body = body.replace(b"\n\n", b"\n\r\n")
+    else:
+        body = body.replace(b"\n", line_end.encode())
+    answer, parts = split(body, size)
+    assert (b"".join(parts) + answer.rest()).strip() == body.strip()
+    assert [(e["event"], e["data"]) for e in answer._events] == events
+    assert answer._ended and answer._complete
     revived = "".join(_model._event_text(event) for event in answer._events)
-    again = _model._Answer(call, Request, None)
-    again.feed(revived.encode())
-    assert again._events == answer._events
-    assert json.loads(json.dumps(answer._events)) == answer._events
+    assert "\u2028" not in revived, "httpx takes it for the end of a line"
+    assert split(revived.encode(), 1000)[0]._events == answer._events
+
+
+@pytest.mark.parametrize("kind", ["OpenAI", "AsyncOpenAI"])
+async def test_a_resume_leaves_a_stream_where_the_first_pass_did(
+    journal: FakeJournal, model: Model, kind: str
+) -> None:
+    """Then the next equal request gets the answer that it got before."""
+    client = continua.wrap(model.client(kind))
+
+    async def agent() -> list[str]:
+        async with continua.run("agent", key="k"):
+            stream = client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
+            if kind == "OpenAI":
+                next(stream)
+                stream.close()
+            else:
+                stream = await stream
+                await anext(stream)
+                await stream.close()
+            found.append(await ask(client, "chat stream"))
+            raise RuntimeError("crash")
+
+    found: list[str] = []
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match="crash"):
+            await agent()
+    assert found == ["answer 2"] * 3
+    assert len(model.requests) == 2
+
+
+def test_a_program_that_leaves_a_stream_at_the_finish(journal: FakeJournal, model: Model) -> None:
+    """It has the whole answer then."""
+    client = continua.wrap(model.client("OpenAI"))
+    for _ in range(2):
+        text = ""
+        with pytest.raises(RuntimeError, match="crash"), continua.run("agent", key="k"):
+            stream = client.chat.completions.create(model="m", messages=MESSAGES, stream=True)
+            for chunk in stream:
+                text += chunk.choices[0].delta.content or ""
+                if chunk.choices[0].finish_reason:
+                    break
+            stream.close()
+            crash()
+        assert text == "answer 1"
+    assert [step["status"] for step in journal.steps] == ["completed"]
+
+
+@pytest.mark.parametrize("way", ["error", "failed", "half"])
+async def test_a_bad_answer_with_a_good_status(
+    journal: FakeJournal, model: Model, way: str
+) -> None:
+    half = [*chat_events("Hi you")[:2], chat_events("")[2]]
+    half.append((None, {**half[0][1], "choices": [{"index": 1, "delta": {"content": "a"}}]}))
+    answers = {
+        "error": lambda library: library.Response(200, json={"error": {"message": "busy"}}),
+        "failed": lambda library: library.Response(200, json={"id": "r", "status": "failed"}),
+        "half": lambda library: library.Response(200, content=sse(half)),
+    }
+    model.instead = lambda number, library: answers[way](library) if number == 1 else None
+    client = continua.wrap(model.client("OpenAI"))
+    with continua.run("agent", key="k"):
+        for _ in range(2):
+            if way == "error":
+                client.chat.completions.create(model="m", messages=MESSAGES)
+            elif way == "failed":
+                client.responses.create(model="m", input="Hello")
+            else:
+                list(client.chat.completions.create(model="m", messages=MESSAGES, stream=True))
+    assert [step["status"] for step in journal.steps] == ["failed", "completed"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_no_secret_goes_to_the_journal(journal: FakeJournal, model: Model, kind: str) -> None:
+    def fail(number: int, library: Any) -> Any:
+        if number == 1:
+            raise library.LocalProtocolError("Illegal header value b'Bearer sk-secret\\n'")
+        return library.Response(401, json={"error": {"message": "The key sk-secret is wrong"}})
+
+    model.instead = fail
+    client = continua.wrap(model.client(kind, max_retries=0).with_options(api_key="sk-secret"))
+    errors: Any = (openai.APIError, anthropic.APIError)
+    async with continua.run("agent", key="k"):
+        for _ in range(2):
+            with pytest.raises(errors):
+                await ask(client)
+    assert len(journal.steps) == 2
+    assert "Illegal header value" in journal.steps[0]["error"]
+    assert "HTTP 401" in journal.steps[1]["error"]
+    assert "sk-secret" not in json.dumps(journal.requests)
+
+
+async def test_a_group_of_errors_does_not_hide_the_error_of_the_journal(
+    journal: FakeJournal, model: Model
+) -> None:
+    client = continua.wrap(model.client("AsyncAnthropic"))
+
+    class Group(BaseException):
+        exceptions: tuple[BaseException, ...] = ()
+
+    group = Group()
+    group.exceptions = (_model._Stop(continua.ContinuaError("away")),)
+    with pytest.raises(continua.ContinuaError, match="away"):
+        _model._raise(group)
+    group.exceptions = (*group.exceptions, KeyboardInterrupt())
+    with pytest.raises(Group):
+        _model._raise(group)
+    assert client is not None
+
+
+async def test_the_options_of_an_azure_client(journal: FakeJournal, model: Model) -> None:
+    options = {"azure_endpoint": "https://a.test", "azure_deployment": "d", "api_version": "v"}
+    client = model.client("AzureOpenAI", **options)
+    client.chat  # noqa: B018 - the wrapped client must not use this one
+    paths = []
+
+    def see(number: int, library: Any) -> None:
+        paths.append(model.paths[-1])
+
+    model.instead = see
+    with continua.run("agent", key="k"):
+        for asked in (client, continua.wrap(client)):
+            asked.chat.completions.create(model="m", messages=MESSAGES)
+            asked.responses.create(model="m", input="Hello")
+    assert paths[:2] == paths[2:]
+    assert len(journal.steps) == 2
+
+
+async def test_a_send_that_a_user_replaced(journal: FakeJournal, model: Model) -> None:
+    client = model.client("OpenAI")
+    seen = []
+    send = client._client.send
+
+    def patched(request: Any, **options: Any) -> Any:
+        seen.append(request)
+        return send(request, **options)
+
+    client._client.send = patched
+    with continua.run("agent", key="k"):
+        assert await ask(continua.wrap(client)) == "answer 1"
+    assert len(seen) == len(journal.steps) == 1

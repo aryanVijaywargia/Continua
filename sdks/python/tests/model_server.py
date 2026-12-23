@@ -137,12 +137,14 @@ class Model:
 
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
+        self.paths: list[str] = []
         # Returns another answer to the request with the number, or None. It can raise.
         self.instead: Callable[[int, Any], Any] = lambda number, library: None
 
     def __call__(self, request: Any) -> Any:
         library = importlib.import_module(type(request).__module__.partition(".")[0])
         self.requests.append(json.loads(request.content))
+        self.paths.append(request.url.path)
         number = len(self.requests)
         instead = self.instead(number, library)
         if instead is not None:

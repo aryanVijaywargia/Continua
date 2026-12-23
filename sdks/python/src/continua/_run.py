@@ -833,8 +833,11 @@ class Call:
         _current_call.set(self._before)
         self.close(error)
 
-    def close(self, error: BaseException | None = None) -> None:
-        """Account for the end of the call. ``error`` is what broke it off, if anything."""
+    def close(self, error: BaseException | None = None, later: bool = False) -> None:
+        """Account for the end of the call. ``error`` is what broke it off, if anything.
+
+        With ``later``, the next request to the server brings the outcome, which nobody sent yet.
+        """
         if self.over:
             return
         self.over = True
@@ -849,6 +852,8 @@ class Call:
         # back. Then the next equal call gets it, and does not run.
         delivered = error is None or error is self._error
         unsent = [] if delivered else self._undelivered()
+        if later and self._end is not None:
+            unsent = [self._end]
         abandoned = self._end is not None and self._end[1].endswith(":abandon")
         unknown = self._end is not None and "outcome_unknown" in self._end[2]
         broken_read = (
