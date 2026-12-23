@@ -74,6 +74,12 @@ func TestPlay(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Len(t, notes, 36, "not for the one that broke")
+		assert.Equal(t, []int{2, 2, 4, 4}, func() (next []int) {
+			for number := range 4 {
+				next = append(next, (&Plan{Looks: []int{2, 4}}).next(number+1))
+			}
+			return next
+		}(), "a round that has to confirm the first one")
 		assert.Equal(t, [][2]int{{1, 24}, {13, 24}, {24, 24}, {25, 36}, {36, 36}}, [][2]int{notes[0], notes[12], notes[23], notes[24], notes[35]})
 	})
 	t.Run("two at the same time", func(t *testing.T) {

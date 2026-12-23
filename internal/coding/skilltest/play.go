@@ -81,13 +81,22 @@ type Plan struct {
 	Log string
 	// Look is verdict.First, or verdict.Confirm for the round after it.
 	Look func(*verdict.Test) (*verdict.Verdict, error)
+	// Looks are after how many runs of a task on each side Look can have a word: 2, 3 and 4, or fewer of them.
+	Looks []int
 	// Note, when it is there, hears after each run that counts how many are done, and how many it takes at least to an
 	// answer. That number grows when the answer is not clear. Only one call at a time.
 	Note func(done, of int)
 }
 
-// firstLook is after how many runs of a task on each side the rule can have a word.
-const firstLook = 2
+// next is the number of runs of a task on each side at the next look, when this one is about to run.
+func (p *Plan) next(number int) int {
+	for _, look := range p.Looks {
+		if look >= number {
+			return look
+		}
+	}
+	return max(number, 2)
+}
 
 // Played is a finished test.
 type Played struct {
@@ -110,7 +119,7 @@ func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result
 				specs = append(specs, Spec{Task: task, With: with, Number: number})
 			}
 		}
-		g.of = len(specs) * max(number, firstLook)
+		g.of = len(specs) * p.next(number)
 		if err := g.round(ctx, number, specs); err != nil {
 			return nil, err
 		}

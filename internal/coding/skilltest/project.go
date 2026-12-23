@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Copied says what a copy has.
@@ -274,13 +275,19 @@ const largestRead = 8 << 20
 // State is what a repository has now: a mark for each branch and tag, for HEAD, and for each file that is not as in
 // its last commit. When Changed finds something after a run, the run reached the real project, or somebody worked in it.
 func State(ctx context.Context, project string) (map[string]string, error) {
-	wrong := func(err error) (map[string]string, error) {
+	state, err := stateOf(ctx, project)
+	if err != nil {
 		return nil, fmt.Errorf("read the state of the project: %w", err)
 	}
+	return state, nil
+}
+
+func stateOf(ctx context.Context, project string) (map[string]string, error) {
 	state := map[string]string{}
-	refs, err := git(ctx, project, "for-each-ref", "--format=%(refname) %(objectname)")
+	// Not those of a remote, which an editor asks for now and then.
+	refs, err := git(ctx, project, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags", "refs/stash")
 	if err != nil {
-		return wrong(err)
+		return nil, err
 	}
 	for line := range strings.Lines(string(refs)) {
 		name, mark, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -288,18 +295,18 @@ func State(ctx context.Context, project string) (map[string]string, error) {
 	}
 	head, err := git(ctx, project, "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD")
 	if err != nil {
-		return wrong(err)
+		return nil, err
 	}
 	state["HEAD"] = string(head)
 	top, err := git(ctx, project, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return wrong(err)
+		return nil, err
 	}
 	root := strings.TrimSuffix(string(top), "\n")
 	// The names of this are from the top of the repository, also when the project is a folder in it.
 	files, err := git(ctx, project, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--no-renames")
 	if err != nil {
-		return wrong(err)
+		return nil, err
 	}
 	for entry := range strings.SplitSeq(string(files), "\x00") {
 		fields := map[string]int{"1": 9, "u": 11, "?": 2}[strings.SplitN(entry, " ", 2)[0]]
@@ -310,7 +317,7 @@ func State(ctx context.Context, project string) (map[string]string, error) {
 		name := parts[fields-1]
 		mark, err := markOf(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
-			return wrong(err)
+			return nil, err
 		}
 		state[name] = strings.Join(parts[:fields-1], " ") + " " + mark
 	}
@@ -320,7 +327,7 @@ func State(ctx context.Context, project string) (map[string]string, error) {
 // markOf is what a file has in it, without reading a large one.
 func markOf(name string) (string, error) {
 	info, err := os.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) { // Its folder can be a file now.
 		return "gone", nil
 	}
 	if err != nil {

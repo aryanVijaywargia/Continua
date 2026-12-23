@@ -166,10 +166,13 @@ func TestState(t *testing.T) {
 	put(t, project, "main.go", "package main // Changed.\n")
 	require.NoError(t, os.Remove(filepath.Join(project, "old name.txt")))
 	require.NoError(t, os.Remove(filepath.Join(project, "CLAUDE.md")))
+	require.NoError(t, os.RemoveAll(filepath.Join(project, "docs")))
+	put(t, project, "docs", "a folder before")
 	gitIn(t, project, "tag", "v1")
+	gitIn(t, project, "update-ref", "refs/remotes/origin/main", "HEAD") // As an editor does that asks the server.
 	after, err := State(t.Context(), project)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"CLAUDE.md", "main.go", "new file.txt", "old name.txt", "refs/tags/v1", "same.txt"}, Changed(before, after))
+	assert.Equal(t, []string{"CLAUDE.md", "docs", "docs/deploy.txt", "main.go", "new file.txt", "old name.txt", "refs/tags/v1", "same.txt"}, Changed(before, after))
 	before = after
 	gitIn(t, project, "checkout", "-q", "--detach")
 	after, err = State(t.Context(), project)
