@@ -31,7 +31,11 @@ it uses a part of the limit of their plan, or costs money with an API key.
 7. Check the result, not the way to it. A check that accepts only one wording fails good answers. `right` is
    a good answer in full, and `wrong` is the mistake that an agent without the skill would most likely make.
 8. Give each task a name that tells somebody who did not write the test what it is about.
-9. Don't look at results and then change tasks until the skill wins.
+9. The side without the skill still has the other skills and each CLAUDE.md. A rule that one of them has too makes no
+   difference, so read them and build tasks on what only this skill says.
+10. Try each `right` for real: put it in a copy of the project, build it and run its tests. Then think of a few other
+    good answers, with other names or with a changed line instead of a new one. The checks must pass them too.
+11. Don't look at results and then change tasks until the skill wins.
 
 ## The test
 
@@ -74,8 +78,11 @@ A task passes when all its checks hold. A check has one condition:
 | `"most_added": 30` | the run added at most so many lines that are not empty |
 
 `"file"` is the path in the project. Without it, `has`, `lacks`, `matches`, `matches_not` and `most_added` look at all
-lines that the run added. So a bad line that was there before and stays is seen only with `"file"`. When the file has
-more of them, which have nothing to do with the task, say with `most` how many may be left. No check can run a command, so a test can't yet say if the tests of the project pass.
+lines that the run added, in all files together, but no pattern goes from one file into the next. `"in"` takes only some
+of the files: `["*_test.go"]` those in any folder, `["web/tests/"]` all in this one. A bad line that was there before
+and stays is seen only with `"file"`. When the file has more of them, which have nothing to do with the task, say with
+`most` how many may be left. A pattern can go over several lines with `(?s)`. No check can run a command, so a test
+can't yet say if the tests of the project pass.
 
 `right` and `wrong` have each file that such an answer writes. For a new file that is its whole text. For one that the
 project has, only what changes is enough, and a list can have several changes. They are done one after
@@ -87,6 +94,22 @@ the other. The text to replace must then be in the file exactly once, so take th
   "shop/old.go": null
 }
 ```
+
+## When the skill says "do this too"
+
+Many skills ask for more than the request does, such as a test with each change. Then the promise names it, the request
+leaves it out, a check looks for it, and `wrong` does only what was asked. For "Orders of 100 euros or more need no
+shipping costs" and the promise "Each change comes with a test at its limits":
+
+```json
+"checks": [
+  {"file": "shop/shipping.go", "has": "100"},
+  {"in": ["*_test.go"], "matches": "\\b(99|100)\\b"}
+]
+```
+
+Check only what the skill says in clear words. If it doesn't say which cases a test needs, a check for one of them
+fails good answers.
 
 ## Does the agent open the skill at all?
 

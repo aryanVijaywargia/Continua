@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -91,17 +92,18 @@ func (t *Task) grade(o *outcome) (failed string) {
 func (c *Check) look(o *outcome) (failed string) {
 	where := c.File
 	if where == "" {
-		where = "what the run added"
+		where = "what the run added" + c.inWords()
 	}
 	if c.Gone {
 		_, isChanged := o.changed[c.File]
 		return unless(o.gone[c.File] || !isChanged && !o.had(c.File), "%s is still there", where)
 	}
 	text, isThere := o.text(c.File)
+	texts := []string{text}
 	if c.File == "" {
-		text, isThere = o.allAdded(), true
+		texts, isThere = o.addedIn(c), true
 	} else if c.MostAdded != nil {
-		text = strings.Join(o.added(c.File), "\n")
+		texts[0] = strings.Join(o.added(c.File), "\n")
 	}
 	if c.Same {
 		_, isChanged := o.changed[c.File]
@@ -117,9 +119,13 @@ func (c *Check) look(o *outcome) (failed string) {
 		return why
 	}
 	if c.Most != nil {
-		n := strings.Count(text, c.Has)
-		if c.Matches != "" {
-			n = count(c.Matches, text)
+		n := 0
+		for _, text := range texts {
+			if c.Matches != "" {
+				n += count(c.Matches, text)
+			} else {
+				n += strings.Count(text, c.Has)
+			}
 		}
 		return unless(n <= *c.Most, "%s has %s %d times", where, c.wanted(), n)
 	}
@@ -127,16 +133,16 @@ func (c *Check) look(o *outcome) (failed string) {
 	case c.Is != nil:
 		return unless(strings.TrimSpace(text) == strings.TrimSpace(*c.Is), "%s has another text", where)
 	case c.Has != "":
-		return unless(strings.Contains(text, c.Has), "%s does not have %q", where, c.Has)
+		return unless(slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, c.Has) }), "%s does not have %q", where, c.Has)
 	case c.Lacks != "":
-		return unless(!strings.Contains(text, c.Lacks), "%s has %q", where, c.Lacks)
+		return unless(!slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(text, c.Lacks) }), "%s has %q", where, c.Lacks)
 	case c.Matches != "":
-		return unless(matches(c.Matches, text), "%s does not match %s", where, c.Matches)
+		return unless(slices.ContainsFunc(texts, func(text string) bool { return matches(c.Matches, text) }), "%s does not match %s", where, c.Matches)
 	case c.MatchesNot != "":
-		return unless(!matches(c.MatchesNot, text), "%s matches %s", where, c.MatchesNot)
+		return unless(!slices.ContainsFunc(texts, func(text string) bool { return matches(c.MatchesNot, text) }), "%s matches %s", where, c.MatchesNot)
 	default:
 		n := 0
-		for line := range strings.Lines(text) {
+		for line := range strings.Lines(strings.Join(texts, "\n")) {
 			if strings.TrimSpace(line) != "" {
 				n++
 			}
@@ -155,17 +161,47 @@ func (c *Check) unread(o *outcome) string {
 		return ""
 	}
 	for _, name := range sorted(o.unread) {
-		return name + why
+		if c.isIn(name) {
+			return name + why
+		}
 	}
 	return ""
 }
 
-func (o *outcome) allAdded() string {
-	all := make([]string, 0, len(o.changed))
+// addedIn has the added lines of each file that the check is about. The files stay apart, so that no pattern goes from
+// one into the next.
+func (o *outcome) addedIn(c *Check) []string {
+	texts := []string{}
 	for name := range o.changed {
-		all = append(all, o.added(name)...)
+		if c.isIn(name) {
+			texts = append(texts, strings.Join(o.added(name), "\n"))
+		}
 	}
-	return strings.Join(all, "\n")
+	if len(texts) == 0 {
+		return []string{""}
+	}
+	return texts
+}
+
+func (c *Check) isIn(name string) bool {
+	return len(c.In) == 0 || slices.ContainsFunc(c.In, func(place string) bool {
+		if strings.HasSuffix(place, "/") {
+			return strings.HasPrefix(name, place)
+		}
+		of := name
+		if !strings.Contains(place, "/") {
+			of = path.Base(name)
+		}
+		is, err := path.Match(place, of)
+		return err == nil && is || name == place // Its own name can have brackets.
+	})
+}
+
+func (c *Check) inWords() string {
+	if len(c.In) == 0 {
+		return ""
+	}
+	return " in " + strings.Join(c.In, ", ")
 }
 
 // wanted is what a check with has or matches looks for.

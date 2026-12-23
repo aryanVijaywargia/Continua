@@ -78,6 +78,11 @@ func TestParse(t *testing.T) {
 		"exactly one of":             func(s *Suite) { s.Tasks[1].Checks[0].Has = "x" },
 		"the pattern is not valid":   func(s *Suite) { s.Tasks[1].Checks[0].Matches = "(" },
 		"need a file":                func(s *Suite) { s.Tasks[1].Checks[0] = Check{Same: true} },
+		"neither with file nor":      func(s *Suite) { s.Tasks[1].Checks[0].In = []string{"notes/"} },
+		"nor a folder":               func(s *Suite) { s.Tasks[1].Checks[0] = Check{Has: "x", In: []string{"/notes"}} },
+		"nor a folder, such as":      func(s *Suite) { s.Tasks[1].Checks[0] = Check{Has: "x", In: []string{"[a"}} },
+		"has a **":                   func(s *Suite) { s.Tasks[1].Checks[0] = Check{Has: "x", In: []string{"**/*_test.go"}} },
+		"can't have a *":             func(s *Suite) { s.Tasks[1].Checks[0] = Check{Has: "x", In: []string{"a*/"}} },
 		`"../x" is no file`:          func(s *Suite) { s.Tasks[1].Checks[0].File = "../x" },
 		`right has ".git/config"`:    func(s *Suite) { s.Tasks[1].Right[".git/config"] = &File{Text: "x"} },
 		"wrong is missing":           func(s *Suite) { s.Tasks[1].Wrong = nil },
@@ -111,6 +116,20 @@ func TestGuide(t *testing.T) {
 	s.Project = t.TempDir()
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", s.Project).Run())
 	saveRules(t, s.Project)
+	assert.NoError(t, s.Prove(t.Context(), s.Project))
+
+	_, rest, _ = strings.Cut(text, `"do this too"`)
+	_, rest, _ = strings.Cut(rest, "```json\n")
+	example, _, _ = strings.Cut(rest, "```")
+	task := Task{Name: "free-shipping"}
+	require.NoError(t, json.Unmarshal([]byte("{"+example+"}"), &task))
+	for i := range task.Checks {
+		require.NoError(t, task.Checks[i].valid())
+	}
+	code := &File{Text: "package shop\n\nconst free = 100\n"}
+	task.Wrong = Files{"shop/shipping.go": code}
+	task.Right = Files{"shop/shipping.go": code, "shop/shipping_test.go": {Text: "package shop\n\nfunc TestFree(t *testing.T) { ship(99) }\n"}}
+	s.Tasks = []Task{task}
 	assert.NoError(t, s.Prove(t.Context(), s.Project))
 }
 
@@ -157,6 +176,62 @@ func TestGrade(t *testing.T) {
 		assert.NotEmpty(t, tt.check.Text())
 		assert.Equal(t, tt.holds, tt.check.look(made) == "", "%+v: %s", tt.check, tt.check.look(made))
 	}
+}
+
+// TestGrade_In has checks about the added lines of only some files.
+func TestGrade_In(t *testing.T) {
+	project := t.TempDir()
+	write(t, project, "a.txt", "one\ntwo\n")
+	made := answer(map[string]*string{
+		"a.txt": ptr("one\ntwo\nthree\n\n"), "new.txt": ptr("new\n"),
+		"sub/a_test.go": ptr("func TestA()\n\nfunc TestB()\n"), "sub/[id].ts": ptr("page\n"),
+	}, project)
+	for _, tt := range []struct {
+		check Check
+		holds bool
+	}{
+		{Check{In: []string{"new.txt"}, Has: "new"}, true},
+		{Check{In: []string{"a.txt"}, Has: "new"}, false},
+		{Check{In: []string{"a.txt"}, Lacks: "new"}, true},
+		{Check{In: []string{"a.txt", "n*.txt"}, Lacks: "new"}, false},
+		{Check{In: []string{"*_test.go"}, Matches: "(?m)^func Test"}, true}, // In any folder.
+		{Check{In: []string{"sub/*_test.go"}, Has: "func"}, true},
+		{Check{In: []string{"other/*_test.go"}, Has: "func"}, false},
+		{Check{In: []string{"sub/"}, Has: "func"}, true},
+		{Check{In: []string{"su/"}, Has: "func"}, false},
+		{Check{In: []string{"sub/[id].ts"}, Has: "page"}, true},
+		{Check{In: []string{"*.txt"}, Has: "e", Most: ptr(2)}, false},
+		{Check{In: []string{"*.txt"}, Has: "e", Most: ptr(3)}, true},
+		{Check{In: []string{"*.txt"}, MostAdded: ptr(1)}, false},
+		{Check{In: []string{"new.txt"}, MostAdded: ptr(1)}, true},
+		{Check{In: []string{"new.txt"}, MatchesNot: "n.w"}, false},
+		{Check{In: []string{"none.txt"}, Matches: "^$"}, true},
+		{Check{Matches: "(?s)new.*three|three.*new"}, false}, // No pattern goes from one file into the next.
+		{Check{Matches: "(?s)TestA.*TestB"}, true},
+		{Check{MostAdded: ptr(4)}, false}, // Of all files together.
+		{Check{MostAdded: ptr(5)}, true},
+	} {
+		require.NoError(t, tt.check.valid())
+		assert.Contains(t, tt.check.Text(), strings.Join(tt.check.In, ", "))
+		assert.Equal(t, tt.holds, tt.check.look(made) == "", "%+v: %s", tt.check, tt.check.look(made))
+	}
+
+	made.unread = map[string]bool{"sub/large.txt": true}
+	assert.Contains(t, (&Check{In: []string{"sub/"}, Lacks: "x"}).look(made), "can't be read")
+	assert.Empty(t, (&Check{In: []string{"a.txt"}, Lacks: "x"}).look(made), "the file that can't be read is another one")
+}
+
+func TestOnBothSides(t *testing.T) {
+	project, config := t.TempDir(), t.TempDir()
+	test := &Test{Suite: &Suite{Skill: "notes", Project: project}, Person: &skilltest.Person{Config: config}}
+	write(t, project, ".claude/skills/notes/SKILL.md", "the skill itself")
+	assert.Empty(t, test.OnBothSides())
+	write(t, project, "CLAUDE.md", "x")
+	write(t, project, ".claude/skills/style/SKILL.md", "x")
+	write(t, project, ".claude/skills/empty/README.md", "x")
+	write(t, config, "CLAUDE.md", "x")
+	write(t, config, "skills/mine/SKILL.md", "x")
+	assert.Contains(t, test.OnBothSides(), "can still use CLAUDE.md, the person's own CLAUDE.md, the skill style, the skill mine. ")
 }
 
 func TestOutcomeOf(t *testing.T) {
@@ -229,13 +304,17 @@ func TestProve(t *testing.T) {
 	saveRules(t, project)
 	require.NoError(t, notes(project).Prove(t.Context(), project))
 	for want, change := range map[string]func(*Task){
-		"all checks hold before anybody": func(task *Task) { task.Checks = []Check{{Only: []string{"notes/"}}} },
-		"the right answer fails":         func(task *Task) { task.Right = Files{"notes/1.md": {Text: "x"}} },
-		"the wrong answer passes":        func(task *Task) { task.Wrong = task.Right },
+		": all checks hold before anybody": func(task *Task) { task.Checks = []Check{{Only: []string{"notes/"}}} },
+		": the right answer fails":         func(task *Task) { task.Right = Files{"notes/1.md": {Text: "x"}} },
+		", check 3: neither the right nor": func(task *Task) { task.Checks = append(task.Checks, Check{In: []string{"note/"}, Lacks: "x"}) },
+		`, check 3: notes is a folder, so write "notes/"`: func(task *Task) {
+			task.Checks = append(task.Checks, Check{In: []string{"notes", "*.md"}, Lacks: "x"})
+		},
+		": the wrong answer passes": func(task *Task) { task.Wrong = task.Right },
 	} {
 		s := notes(project)
 		change(&s.Tasks[1])
-		assert.ErrorContains(t, s.Prove(t.Context(), project), "note-1: "+want)
+		assert.ErrorContains(t, s.Prove(t.Context(), project), "note-1"+want)
 	}
 
 	write(t, project, "large.bin", strings.Repeat("x", mostFile+10))

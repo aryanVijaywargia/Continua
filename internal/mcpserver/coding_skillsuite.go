@@ -87,10 +87,12 @@ type savedSkillTest struct {
 	Fewest  int    `json:"fewest_runs,omitempty"`
 	Usual   int    `json:"usual_runs,omitempty"`
 	Most    int    `json:"most_runs,omitempty"`
-	Next    string `json:"next"`
+	// OnBothSides names what the side without the skill still has.
+	OnBothSides string `json:"on_both_sides,omitempty"`
+	Next        string `json:"next"`
 }
 
-func (a *savedSkillTest) shorten() bool { return cutLongest(&a.Problem) }
+func (a *savedSkillTest) shorten() bool { return cutLongest(&a.Problem, &a.OnBothSides) }
 
 func skillTest(ctx context.Context, q *question, args json.RawMessage) (answer, error) {
 	var in struct {
@@ -212,8 +214,9 @@ func saveSkillTest(ctx context.Context, q *question, name string, test json.RawM
 		result.Next = "The test is saved, but it can't start like this. Repair what problem says and call the tool again with the same name. If it is about the setup of the user, tell them."
 		return result, nil
 	}
+	result.OnBothSides = skillsuite.Plain(t.OnBothSides())
 	result.Works, result.Command = true, (&skillsuite.Known{Name: name}).Command()
-	result.Next = "The checks work. Tell the user in two sentences what the tasks are and how many runs it takes, and give them the command. " + startSkillTest
+	result.Next = "The checks work. If on_both_sides names something that has the rules of the skill too, change the tasks that need only those. Then tell the user in two sentences what the tasks are and how many runs it takes, and give them the command. " + startSkillTest
 	return result, nil
 }
 
