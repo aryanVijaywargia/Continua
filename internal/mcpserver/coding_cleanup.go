@@ -171,10 +171,7 @@ func (s *server) cleanUp(ctx context.Context, req *mcp.CallToolRequest) (result 
 	if err != nil {
 		return nil, nil, "", err
 	}
-	// The stored path is not there when the user hides the text.
-	here := *project
-	here.Path = folder
-	scope := &answers.SetupScope{Places: &s.Coding.Places, Projects: []coding.Repository{here}}
+	scope := s.setupOf(project)
 	found, err := answers.CleanUp(ctx, db, scope)
 	if err != nil {
 		return nil, nil, "", err

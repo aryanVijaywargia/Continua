@@ -100,9 +100,16 @@ type Item struct {
 }
 
 // Is is true for the item that a history calls so. In the names of tools, Claude Code writes an
-// underscore for each letter that they cannot have.
+// underscore for each letter that they cannot have, and Codex also for a dash.
 func (i *Item) Is(agent agentlog.Agent, kind agentlog.ExtensionKind, name string) bool {
-	return i.Agent == agent && i.Kind == kind && (i.Name == name || kind == agentlog.MCPServer && ToolName(i.Name) == ToolName(name))
+	if i.Agent != agent || i.Kind != kind || kind != agentlog.MCPServer {
+		return i.Agent == agent && i.Kind == kind && i.Name == name
+	}
+	mine, other := ToolName(i.Name), ToolName(name)
+	if agent == agentlog.Codex {
+		mine, other = strings.ReplaceAll(mine, "-", "_"), strings.ReplaceAll(other, "-", "_")
+	}
+	return mine == other
 }
 
 var notInToolNames = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
