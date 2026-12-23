@@ -221,9 +221,11 @@ func (s *Server) ListCodingRepairFiles(w http.ResponseWriter, r *http.Request, p
 		writeRepairError(w, err)
 		return
 	}
+	files := mapAll(targets, func(target *answers.RepairTarget) string { return target.File })
+	inGit := agentsetup.InGit(r.Context(), files)
 	writeJSON(w, http.StatusOK, CodingRepairFileList{
 		Files: mapAll(targets, func(target *answers.RepairTarget) CodingRepairPlace {
-			return CodingRepairPlace{Skill: target.Skill, Path: homePaths(target.File), InGit: agentsetup.IsInGit(r.Context(), target.File)}
+			return CodingRepairPlace{Skill: target.Skill, Path: homePaths(target.File), InGit: inGit[target.File]}
 		}),
 		Linked: append([]string{}, linked...),
 	})
@@ -246,9 +248,12 @@ func (s *Server) GetCodingRepair(w http.ResponseWriter, r *http.Request, id stri
 	}
 	mapped := codingRepair(found)
 	if found.State == coding.RepairReady {
+		inGit := agentsetup.InGit(r.Context(), mapAll(found.Files, func(file *coding.RepairFile) string { return file.File }))
 		for i := range mapped.Files {
-			isInGit := agentsetup.IsInGit(r.Context(), found.Files[i].File)
-			mapped.Files[i].InGit = &isInGit
+			if mapped.Files[i].Before != nil { // A new file has no text that somebody could miss.
+				has := inGit[found.Files[i].File]
+				mapped.Files[i].InGit = &has
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, mapped)

@@ -7297,8 +7297,9 @@ export interface components {
             after: string;
             /** @description False also for a file that the user left out */
             saved: boolean;
-            /** @description Whether a Git repository keeps this file. When not, only `undo` brings the old text
-             *     back. Only for a repair that is `ready`, and not in the answer of a change.
+            /** @description Whether a Git repository has the text of `before`. When not, only `undo` brings it
+             *     back. Only for a repair that is `ready`, not in the answer of a change, and not for a
+             *     new file.
              *      */
             in_git?: boolean;
         };
@@ -7306,7 +7307,8 @@ export interface components {
             skill: string;
             /** @description Where the file is, from the home folder with `~` */
             path: string;
-            /** @description Whether a Git repository keeps this file. It does not when Git ignores the file.
+            /** @description Whether a Git repository has the present text of this file. It does not when Git
+             *     ignores the file, or when the file changed since somebody added it.
              *      */
             in_git: boolean;
         };
@@ -7575,8 +7577,9 @@ export interface components {
             /** @description The file of the repository where `change` belongs, such as `CLAUDE.md` */
             where?: string;
             /** @description Whether `add_advice` can write `change` into that file. It can't when Continua does not
-             *     know the folder of the project or may not read it, for chats without a project, and
-             *     when `change` asks for a line that somebody has to write.
+             *     know the folder of the project or may not read it, for chats without a project, when
+             *     `change` asks for a line that somebody has to write, when the file is a link to
+             *     another place, and when it has the line already.
              *      */
             can_add: boolean;
             /** @description The finding to draft from. Absent when there is none. */

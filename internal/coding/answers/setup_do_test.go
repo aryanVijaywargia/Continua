@@ -2,6 +2,7 @@ package answers
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -60,6 +61,7 @@ func TestAddAdvice(t *testing.T) {
 	assert.Equal(t, madeUpRules+"\n"+agentsetup.AdviceHeading+"\n\n- "+claim.Change+"\n", s.read(t, "harbor/CLAUDE.md"))
 	assert.Equal(t, coding.DecisionApplied, state())
 	assert.Contains(t, do(t, db, scope, AddAdvice, claim.ID)[0].Problem, "CLAUDE.md has this sentence already.")
+	assert.False(t, scope.CanAdd(claim), "it is there")
 
 	cleaning, err := CleanUp(ctx, db, scope)
 	require.NoError(t, err)
@@ -88,6 +90,21 @@ func TestAddAdvice(t *testing.T) {
 	assert.False(t, none.CanAdd(claim))
 	assert.NotEmpty(t, do(t, db, &none, AddAdvice, claim.ID)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))
+}
+
+func TestCanAddOf(t *testing.T) {
+	s := newMadeUpSetup(t)
+	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, s.project)}
+	finding := &coding.Finding{Agent: "claude_code", Repository: scope.Projects[0], Change: "Run `make check`."}
+	assert.True(t, scope.CanAddOf(finding))
+	finding.Review.Verdict = "wrong"
+	assert.False(t, scope.CanAddOf(finding))
+	finding.Review.Verdict = ""
+	rules := filepath.Join(s.project, "CLAUDE.md")
+	require.NoError(t, os.Remove(rules))
+	s.write(t, "shared/CLAUDE.md", "# Shared\n")
+	require.NoError(t, os.Symlink(filepath.Join(s.root, "shared/CLAUDE.md"), rules))
+	assert.False(t, scope.CanAddOf(finding), "it is a link to another place")
 }
 
 func TestInstructionsFor(t *testing.T) {

@@ -102,6 +102,9 @@ func TestCodingRepairs(t *testing.T) {
 	assert.False(t, getCoding[CodingRepairFileList](t, router, files+"?skill=tides").Files[0].InGit, "nobody added it")
 	git("add", "SKILL.md")
 	assert.True(t, getCoding[CodingRepairFileList](t, router, files+"?skill=tides").Files[0].InGit)
+	require.NoError(t, os.WriteFile(file, []byte(before+"\n"), 0o600))
+	assert.False(t, getCoding[CodingRepairFileList](t, router, files+"?skill=tides").Files[0].InGit, "Git has another text")
+	require.NoError(t, os.WriteFile(file, []byte(before), 0o600))
 
 	refused(codingRequestTo(router, http.MethodPost, repairs, tides), http.StatusForbidden, "remote_change")
 	for _, body := range []string{`{"kind":"only_name","skills":["tides"]}`, `{"kind":"gone","skills":[]}`} {
@@ -122,6 +125,11 @@ func TestCodingRepairs(t *testing.T) {
 	require.Len(t, ready.Files, 1)
 	assert.Equal(t, CodingRepairFile{Skill: "tides", Path: "~/.claude/skills/tides/SKILL.md", Before: present(before), After: strings.Replace(before, "table.md", "tides.md", 1), InGit: present(true)}, ready.Files[0])
 	assert.Equal(t, []CodingRepairFile{}, getCoding[CodingRepairList](t, router, repairs).Repairs[0].Files)
+
+	git("rm", "-q", "--cached", "SKILL.md")
+	again := getCoding[CodingRepair](t, router, target).Files[0]
+	require.NotNil(t, again.InGit)
+	assert.False(t, *again.InGit)
 
 	text := func() string {
 		data, err := os.ReadFile(file)

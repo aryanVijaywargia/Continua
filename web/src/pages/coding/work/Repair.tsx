@@ -79,7 +79,9 @@ export function RepairPreview({
     <div className={BOX}>
       <p role="status" className="m-0 font-medium">
         {files.length === 0
-          ? 'There is nothing to repair any more.'
+          ? linked.length > 0
+            ? 'Continua can’t repair these. Copy the prompt for your agent.'
+            : 'There is nothing to repair any more.'
           : `${name} will work on a copy of ${files.length === 1 ? 'this file' : `these ${files.length} files`}.`}
       </p>
       {files.length > 0 ? (
@@ -111,19 +113,16 @@ export function RepairPreview({
   );
 }
 
-/** Git brings a file back that it has. For the others, there is only the undo of Continua. */
+/** Git brings a text back that it has. For the others, there is only the undo of Continua. */
 function NotInGit({ files }: { files: ReadonlyArray<{ in_git?: boolean }> }) {
+  const known = files.filter(({ in_git }) => in_git !== undefined).length;
   const count = files.filter(({ in_git }) => in_git === false).length;
   if (count === 0) return null;
   const which =
-    count < files.length
-      ? `${plural(count, 'file')} of these ${count === 1 ? 'is' : 'are'}`
-      : count === 1
-        ? 'The file is'
-        : 'The files are';
+    count < known ? `${count} of these ${known} files` : count === 1 ? 'the file' : 'these files';
   return (
     <p className="m-0 mt-2 max-w-[76ch] text-fg-2">
-      {which} not in Git, so only Undo in Continua brings the old text back.
+      Git does not have the present text of {which}. Only Undo in Continua brings it back.
     </p>
   );
 }

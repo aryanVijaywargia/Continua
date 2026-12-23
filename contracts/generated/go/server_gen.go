@@ -2099,8 +2099,9 @@ type CodingClaim struct {
 	Agent CodingAgentId `json:"agent"`
 
 	// CanAdd Whether `add_advice` can write `change` into that file. It can't when Continua does not
-	// know the folder of the project or may not read it, for chats without a project, and
-	// when `change` asks for a line that somebody has to write.
+	// know the folder of the project or may not read it, for chats without a project, when
+	// `change` asks for a line that somebody has to write, when the file is a link to
+	// another place, and when it has the line already.
 	CanAdd bool `json:"can_add"`
 
 	// Change What makes it better for good. Absent when the histories do not show it.
@@ -3214,8 +3215,9 @@ type CodingRepairFile struct {
 	// Before Absent for a new file
 	Before *string `json:"before,omitempty"`
 
-	// InGit Whether a Git repository keeps this file. When not, only `undo` brings the old text
-	// back. Only for a repair that is `ready`, and not in the answer of a change.
+	// InGit Whether a Git repository has the text of `before`. When not, only `undo` brings it
+	// back. Only for a repair that is `ready`, not in the answer of a change, and not for a
+	// new file.
 	InGit *bool `json:"in_git,omitempty"`
 
 	// Path Where the file is, from the home folder with `~`
@@ -3242,7 +3244,8 @@ type CodingRepairList struct {
 
 // CodingRepairPlace defines model for CodingRepairPlace.
 type CodingRepairPlace struct {
-	// InGit Whether a Git repository keeps this file. It does not when Git ignores the file.
+	// InGit Whether a Git repository has the present text of this file. It does not when Git
+	// ignores the file, or when the file changed since somebody added it.
 	InGit bool `json:"in_git"`
 
 	// Path Where the file is, from the home folder with `~`

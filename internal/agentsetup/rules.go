@@ -3,14 +3,18 @@ package agentsetup
 import (
 	"bytes"
 	"context"
+	"crypto/sha1" //nolint:gosec // G505: Git names its texts by it.
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -611,10 +615,30 @@ func (r *reader) wasDefined(project, line string, asked *int, names ...string) b
 // git returns what a command of Git writes, or "" when it fails or takes too long.
 func (r *reader) git(project string, args ...string) string { return git(r.ctx, project, args...) }
 
-// IsInGit reports whether a repository keeps this file, so that Git has its text. A file that Git ignores, or that
-// nobody added yet, is not in it.
-func IsInGit(ctx context.Context, file string) bool {
-	return git(ctx, filepath.Dir(file), "--literal-pathspecs", "ls-files", "--", filepath.Base(file)) != ""
+// InGit returns those of the files whose present text Git has, so that it can bring that back. A file that Git ignores,
+// that nobody added yet or that has other text since is not among them, and none is when Git does not answer in time.
+func InGit(ctx context.Context, files []string) map[string]bool {
+	ctx, cancel := context.WithTimeout(ctx, gitFor)
+	defer cancel()
+	has := map[string]bool{}
+	for _, file := range files {
+		// The answer is "100644 <hash> 0\t<name>". `git diff` says more, but can start programs of the repository.
+		of := strings.Fields(git(ctx, filepath.Dir(file), "--literal-pathspecs", "ls-files", "--stage", "--", filepath.Base(file)))
+		if len(of) < 2 {
+			continue
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			continue
+		}
+		data = append([]byte("blob "+strconv.Itoa(len(data))+"\x00"), data...)
+		hash := fmt.Sprintf("%x", sha1.Sum(data)) //nolint:gosec // G401: the name that Git gives it.
+		if len(of[1]) == 2*sha256.Size {
+			hash = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+		has[file] = of[1] == hash
+	}
+	return has
 }
 
 func git(ctx context.Context, folder string, args ...string) string {
@@ -624,6 +648,7 @@ func git(ctx context.Context, folder string, args ...string) string {
 		"--no-pager", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-C", folder,
 	}, args)...)
 	git.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
+	git.WaitDelay = time.Second
 	out, err := git.Output()
 	if err != nil {
 		return ""

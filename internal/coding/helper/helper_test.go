@@ -51,6 +51,8 @@ func TestStatus(t *testing.T) {
 			want: Status{State: Ready, Pays: PaysOther, Address: "127.0.0.1:8317", Model: "gpt-x"},
 		},
 		"a plan through a proxy": {says: onPlan, settings: `{"env": {"ANTHROPIC_BASE_URL": "https://gate.example.com"}}`, want: Status{State: Ready, Pays: PaysOther, Address: "gate.example.com"}},
+		"the plan of a company":  {says: `{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "enterprise"}`, want: Status{State: Ready, Pays: PaysOther}},
+		"a broken address":       {says: onPlan, settings: `{"env": {"ANTHROPIC_BASE_URL": "https://sk-secret/x@gate.example.com"}}`, want: Status{State: Ready, Pays: PaysOther, Address: "another address"}},
 		"the usual address":      {says: onPlan, settings: `{"env": {"ANTHROPIC_BASE_URL": "https://api.anthropic.com"}}`, want: Status{State: Ready, Pays: PaysPlan}},
 		"a program for the key":  {says: signedOut, settings: `{"apiKeyHelper": "echo k"}`, want: Status{State: Ready, Pays: PaysAPIKey, KeySource: KeyOfAgent}},
 	} {

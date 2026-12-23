@@ -173,12 +173,16 @@ func signIn(ctx context.Context, program string, settings *settings, environment
 	var says struct {
 		LoggedIn   bool   `json:"loggedIn"`
 		AuthMethod string `json:"authMethod"`
+		Plan       string `json:"subscriptionType"`
 	}
 	if json.Unmarshal(out, &says) != nil || !says.LoggedIn {
 		return SignedOut, "", ""
 	}
 	switch says.AuthMethod {
 	case "claude.ai", "oauth_token":
+		if says.Plan == "enterprise" { // Its owner can pay for each use.
+			return Ready, PaysOther, ""
+		}
 		return Ready, PaysPlan, ""
 	case "api_key", "api_key_helper":
 		return Ready, PaysAPIKey, KeyOfAgent
@@ -200,12 +204,17 @@ func valueIn(environment []string, name string) string {
 // addressIn returns the host and the port of a gateway or proxy that the user set, or "".
 func addressIn(environment []string) string {
 	address := valueIn(environment, "ANTHROPIC_BASE_URL")
+	for _, cloud := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		if valueIn(environment, cloud) != "" { // The requests go to the cloud then.
+			return ""
+		}
+	}
 	if address == "" {
 		return ""
 	}
 	parsed, err := url.Parse(address)
 	switch {
-	case err != nil || parsed.Host == "":
+	case err != nil || parsed.Host == "" || strings.Contains(address, "@") && parsed.User == nil: // A part of a secret can be in the wrong place.
 		return "another address"
 	case parsed.Hostname() == "api.anthropic.com":
 		return ""

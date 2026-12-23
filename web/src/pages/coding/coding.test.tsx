@@ -3612,7 +3612,9 @@ describe('the buttons that do it here', () => {
     expect(
       await within(repairs).findByText(/will work on a copy of these \d+ files/)
     ).toBeVisible();
-    expect(repairs).toHaveTextContent('The files are not in Git, so only Undo in Continua');
+    expect(repairs).toHaveTextContent(
+      'Git does not have the present text of these files. Only Undo'
+    );
     await user.click(within(repairs).getByRole('button', { name: 'Cancel' }));
     expect(within(repairs).queryByText(/will work on a copy/)).not.toBeInTheDocument();
     expect(startRepair).not.toHaveBeenCalled();

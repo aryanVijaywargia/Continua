@@ -3828,7 +3828,7 @@ class CodingRepairFile(BaseModel):
     saved: bool = Field(..., description="False also for a file that the user left out")
     in_git: bool | None = Field(
         None,
-        description="Whether a Git repository keeps this file. When not, only `undo` brings the old text\nback. Only for a repair that is `ready`, and not in the answer of a change.\n",
+        description="Whether a Git repository has the text of `before`. When not, only `undo` brings it\nback. Only for a repair that is `ready`, not in the answer of a change, and not for a\nnew file.\n",
     )
 
 
@@ -3839,7 +3839,7 @@ class CodingRepairPlace(BaseModel):
     )
     in_git: bool = Field(
         ...,
-        description="Whether a Git repository keeps this file. It does not when Git ignores the file.\n",
+        description="Whether a Git repository has the present text of this file. It does not when Git\nignores the file, or when the file changed since somebody added it.\n",
     )
 
 
@@ -5381,7 +5381,7 @@ class CodingClaim(BaseModel):
     )
     can_add: bool = Field(
         ...,
-        description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, and\nwhen `change` asks for a line that somebody has to write.\n",
+        description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` asks for a line that somebody has to write, when the file is a link to\nanother place, and when it has the line already.\n",
     )
     finding_id: str | None = Field(
         None, description="The finding to draft from. Absent when there is none."
