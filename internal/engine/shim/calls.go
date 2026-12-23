@@ -756,6 +756,9 @@ func errorText(raw json.RawMessage) string {
 
 // failed handles a request that gets no response. With sent it may have run.
 func (s *shim) failed(m *message, sent bool, cause error) {
+	if s.undos.failed(m, sent, cause) {
+		return
+	}
 	c := s.take(idKey(m.id))
 	if c == nil {
 		if m.method != methodToolsCall { // a tools/call that is not in flight has its answer
