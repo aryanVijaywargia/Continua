@@ -186,8 +186,8 @@ func checkSyncIngestUpgrade(ctx context.Context, conn *pgx.Conn, m *migrate.Migr
 
 // lockMigrations takes MigrationLockKey on a dedicated session and returns it.
 // golang-migrate waits for its own lock with a blocking pg_advisory_lock, and
-// that waiting statement holds a snapshot. The engine's CREATE INDEX
-// CONCURRENTLY migrations wait for every older snapshot, so the lock holder and
+// that waiting statement holds a snapshot. A CREATE INDEX CONCURRENTLY
+// migration waits for every older snapshot, so the lock holder and
 // the waiter deadlock, and Postgres can kill the migration and leave its
 // version dirty. Polling pg_try_advisory_lock holds no snapshot between
 // attempts. It gives up when ctx ends.

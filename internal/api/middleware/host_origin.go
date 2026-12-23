@@ -102,7 +102,7 @@ func isJSONWrite(r *http.Request) bool {
 }
 
 // declaresJSONBody accepts a request without Content-Type only when it has no
-// body: the Python SDK sends engine controls such as cancel that way.
+// body: a POST with nothing to say needs none.
 func declaresJSONBody(r *http.Request) bool {
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {

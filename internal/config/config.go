@@ -285,9 +285,7 @@ func loadBool(key string) (bool, error) {
 	return value, nil
 }
 
-// loadEngineConfig reads the engine settings. Retention windows are
-// validated as a pair because a history window without a projection window
-// would purge history the projector still needs.
+// loadEngineConfig reads the engine settings.
 func loadEngineConfig() (EngineConfig, error) {
 	startGrace, err := loadDuration("ENGINE_START_GRACE", defaultEngineStartGrace)
 	if err != nil {

@@ -17,7 +17,8 @@ import (
 
 // Every trace read returns the same domain struct, with each column converted from
 // its Postgres type: the sqlc reads and the handwritten search scan. Ingest does not
-// write the engine columns, so this test sets them itself, on Postgres only; internal/store/stores_test.go reads the ingest columns on both stores.
+// write the engine columns, so this test sets them itself, on Postgres
+// only; internal/store/stores_test.go reads the ingest columns on both stores.
 func TestTraceReads_ConvertEveryColumn(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()

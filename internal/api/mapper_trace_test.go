@@ -250,3 +250,18 @@ func assertJSONValue(t *testing.T, actual interface{}, expectedJSON string) {
 
 	assert.Equal(t, expectedValue, actualValue)
 }
+
+// A Postgres database can hold traces of the deleted Go engine (#445). Their run is not in
+// the journal, so a link to it would only give an error.
+func TestTraceDetailToAPI_RunIDIsForJournalRuns(t *testing.T) {
+	runID := uuid.New()
+	trace := &store.TraceRead{}
+	trace.EngineRunID = &runID
+	assert.Equal(t, &runID, traceDetailToAPI(trace).RunId)
+	assert.Equal(t, &runID, digestTraceToAPI(trace).RunId)
+
+	definition := "checkout"
+	trace.EngineDefinitionName = &definition
+	assert.Nil(t, traceDetailToAPI(trace).RunId)
+	assert.Nil(t, digestTraceToAPI(trace).RunId)
+}
