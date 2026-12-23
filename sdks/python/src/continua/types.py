@@ -3447,7 +3447,64 @@ class CodingEffectNumber(BaseModel):
     trend: Trend
 
 
+class Group(Enum):
+    """
+    - `fix`: something in it does not work, or the agent does not see when to use it
+    - `try_without`: no session used it
+    - `worth_a_test`: agents open it often, and nothing says whether it helps
+    - `fine`: nothing to do
+
+    """
+
+    fix = "fix"
+    try_without = "try_without"
+    worth_a_test = "worth_a_test"
+    fine = "fine"
+
+
 class Kind8(Enum):
+    """
+    - `gone`: it names a file, a target or a script that is not there
+    - `command_fails`: a command that it says to run does not work
+    - `only_name`: the agent sees its name without its description
+    - `no_description`: it has no description
+    - `unused`: no session used it
+    - `not_tested`: agents open it often, and nothing says whether it helps
+    - `user_starts`: the user starts it
+    - `kept`: no session used it, and the user keeps it
+    - `too_early`: too few sessions had it
+    - `not_opened`: nobody opened it so far
+    - `in_use`: it was opened now and then
+
+    """
+
+    gone = "gone"
+    command_fails = "command_fails"
+    only_name = "only_name"
+    no_description = "no_description"
+    unused = "unused"
+    not_tested = "not_tested"
+    user_starts = "user_starts"
+    kept = "kept"
+    too_early = "too_early"
+    not_opened = "not_opened"
+    in_use = "in_use"
+
+
+class CodingSkillOnModel(BaseModel):
+    model: str
+    sessions: int
+    opened_sessions: int
+
+
+class CodingMissedRequest(BaseModel):
+    session_id: str
+    at: AwareDatetime
+    prompt: str = Field(..., description="The start of the request")
+    words: list[str] = Field(..., description="The words that it shares with the skill")
+
+
+class Kind9(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
     plugin = "plugin"
@@ -3483,7 +3540,7 @@ class CodingSetupItem(BaseModel):
     """
 
     id: str
-    kind: Kind8
+    kind: Kind9
     reason: Reason3 | None = Field(
         None,
         description="- `unused`: no session used it\n- `double`: the same server or the same rule is there two times\n- `missing`: the program of the server is not there any more\n- `old_rule`: the rule names a command or a file that the project does not have any\n  more. It can be better to correct it than to take it out\n",
@@ -3761,7 +3818,7 @@ class StillTrue(Enum):
     unknown = "unknown"
 
 
-class Kind9(Enum):
+class Kind10(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
 
@@ -3771,7 +3828,7 @@ class CodingClaimExtension(BaseModel):
     The skill or the MCP server that the claim is about. Absent when it is about none.
     """
 
-    kind: Kind9
+    kind: Kind10
     name: str = Field(
         ...,
         description="The name of a skill of a plugin starts with that of the plugin and a colon",
@@ -3811,6 +3868,41 @@ class CodingClaimCase(BaseModel):
         None,
         description="The line of the output that shows the failure, or for `said_passed` what the last test\nrun showed. Private text.\n",
     )
+
+
+class CodingTool(BaseModel):
+    name: str
+    agents: list[CodingAgentId]
+    calls: int
+    failed: int = Field(
+        ..., description="How many of the calls the history marks as an error"
+    )
+    median_duration_ms: int | None = Field(
+        None,
+        description="How long a call took that came to an end. Absent when none did.",
+    )
+
+
+class CodingFailingCommand(BaseModel):
+    name: str = Field(
+        ...,
+        description="The program with its subcommand, or the tool of a test, build, lint or type check",
+    )
+    runs: int = Field(
+        ...,
+        description="How often it ran to an end. A call that somebody or something refused or stopped is no run.\n",
+    )
+    failed: int = Field(
+        ...,
+        description="How many runs failed. A test, build, lint or type check failed when its output or its mark\nshows it, also when a pipe hid the failure, and not when another command of the line failed.\nAnother command failed when the line has an error mark, and counts for its main command. A\nsearch that found nothing and a comparison that found a difference did not fail.\n",
+    )
+    last_failed_at: AwareDatetime
+    proof: CodingProof = Field(..., description="The last failed run")
+
+
+class CodingUsesAt(BaseModel):
+    at: AwareDatetime = Field(..., description="When a quarter of an hour starts")
+    uses: int
 
 
 class CodingExtensionUse(BaseModel):
@@ -4754,6 +4846,41 @@ class CodingEffect(BaseModel):
     )
 
 
+class CodingSkillFact(BaseModel):
+    kind: Kind8 = Field(
+        ...,
+        description="- `gone`: it names a file, a target or a script that is not there\n- `command_fails`: a command that it says to run does not work\n- `only_name`: the agent sees its name without its description\n- `no_description`: it has no description\n- `unused`: no session used it\n- `not_tested`: agents open it often, and nothing says whether it helps\n- `user_starts`: the user starts it\n- `kept`: no session used it, and the user keeps it\n- `too_early`: too few sessions had it\n- `not_opened`: nobody opened it so far\n- `in_use`: it was opened now and then\n",
+    )
+    agent: CodingAgentId
+    says: str
+    do: str | None = Field(
+        None, description="What the user can do. Absent when there is nothing to do."
+    )
+    proof: list[CodingProof] | None = None
+
+
+class CodingSkillSeen(BaseModel):
+    agent: CodingAgentId
+    sessions: int = Field(..., description="How many sessions had it")
+    opened_sessions: int
+    by_user: int = Field(..., description="In how many sessions the user started it")
+    by_agent: int = Field(
+        ..., description="In how many sessions the agent opened it itself"
+    )
+    first_listed_at: AwareDatetime
+    last_opened_at: AwareDatetime | None = None
+    models: list[CodingSkillOnModel] = Field(
+        ..., description="The same per model that did most of the work of a session"
+    )
+
+
+class CodingMissedList(BaseModel):
+    looked: int = Field(
+        ..., description="How many requests Continua compared with the skill"
+    )
+    requests: list[CodingMissedRequest]
+
+
 class CodingCleanUp(BaseModel):
     reading: bool = Field(
         ...,
@@ -4887,14 +5014,33 @@ class CodingClaimDetail(BaseModel):
     case_total: int
 
 
+class CodingToolList(BaseModel):
+    built_in: list[CodingTool] = Field(
+        ...,
+        description="The tools that are no MCP server and no skill, the most called first. An agent that reads the\nfile of a skill calls such a tool too, so that call counts here and for the skill.\n",
+    )
+    commands: list[CodingFailingCommand] = Field(
+        ...,
+        description="The shell commands that failed, the one that failed most first. A command whose text is\nhidden or expired is not here, but a test, build, lint or type check stays.\n",
+        max_length=20,
+    )
+
+
 class CodingExtension(BaseModel):
-    kind: Kind9
+    kind: Kind10
     name: str
     listed_sessions: int = Field(
         ..., description="In how many sessions the agent could use it"
     )
     used_sessions: int
     uses: int = Field(..., description="How many calls")
+    failed: int = Field(
+        ..., description="How many of the calls the history marks as an error"
+    )
+    uses_over_time: list[CodingUsesAt] = Field(
+        ...,
+        description="A row for each quarter of an hour with a use, the first one first. They add up to `uses`. A\nskill that a history only says to be in use counts at its last time.\n",
+    )
     last_used_at: AwareDatetime | None = Field(
         None, description="Absent when no use was seen"
     )
@@ -5251,6 +5397,32 @@ class CodingEffects(BaseModel):
     changes: list[CodingEffect]
 
 
+class CodingSkillAdvice(BaseModel):
+    """
+    A skill. The same name in several agents is one.
+    """
+
+    name: str
+    group: Group = Field(
+        ...,
+        description="- `fix`: something in it does not work, or the agent does not see when to use it\n- `try_without`: no session used it\n- `worth_a_test`: agents open it often, and nothing says whether it helps\n- `fine`: nothing to do\n",
+    )
+    facts: list[CodingSkillFact] = Field(
+        ...,
+        description="What Continua knows about it. The first one is the reason for the group.",
+    )
+    files: list[str] = Field(
+        ..., description="Where it is. A skill of a plugin has none."
+    )
+    seen: list[CodingSkillSeen] = Field(
+        ...,
+        description="What the sessions of each agent show. Empty when no session had it.",
+    )
+    clean_up: bool = Field(
+        ..., description="True when `PUT /api/coding/clean-up` can switch it off"
+    )
+
+
 class CodingExtensionList(BaseModel):
     extensions: list[CodingExtension]
     session_count: int = Field(
@@ -5301,3 +5473,17 @@ class RunDigest(BaseModel):
 
 class CodingLatestSessions(BaseModel):
     projects: list[CodingProjectSessions]
+
+
+class CodingSkillList(BaseModel):
+    reading: bool = Field(
+        ...,
+        description="True while Continua has not read all sessions. It does not say what is unused then.\n",
+    )
+    notes: list[CodingSkillFact] = Field(
+        ..., description="What is so for the whole list of an agent"
+    )
+    skills: list[CodingSkillAdvice]
+    built_in: int = Field(
+        ..., description="How many skills of the agents themselves are left out"
+    )

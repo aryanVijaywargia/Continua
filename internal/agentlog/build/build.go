@@ -142,6 +142,17 @@ func (b *Builder) Listed(kind agentlog.ExtensionKind, name string) {
 	}
 }
 
+// Shown notes a skill of the list that the agent got. Of several lists in a file, the best one counts.
+func (b *Builder) Shown(skill string, description bool) {
+	b.Listed(agentlog.Skill, skill)
+	i := slices.IndexFunc(b.Part.Shown, func(s agentlog.Shown) bool { return s.Skill == skill })
+	if i < 0 {
+		b.Part.Shown = append(b.Part.Shown, agentlog.Shown{Skill: skill, Description: description})
+		return
+	}
+	b.Part.Shown[i].Description = b.Part.Shown[i].Description || description
+}
+
 // IsListed reports whether the file has listed the skill or the MCP server so far.
 func (b *Builder) IsListed(kind agentlog.ExtensionKind, name string) bool {
 	extension := agentlog.Extension{Kind: kind, Name: name}

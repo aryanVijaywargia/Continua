@@ -93,6 +93,8 @@ type Item struct {
 	Bytes int
 	// Missing is the program of a server, when that is a path at which there is nothing.
 	Missing string
+	// Skill is only there for a skill.
+	Skill *Skill
 	// starts is the same for two servers that are the same one.
 	starts string
 }
@@ -122,6 +124,24 @@ type Setup struct {
 // cannot be read has nothing in it. The setup is never stored. Others are more projects: only what their
 // hooks and subagents load is read, because something of the user can be in use there.
 func Read(places *Places, projects []string, others ...string) *Setup {
+	return read(places, projects, others, func(r *reader) {
+		for _, project := range projects {
+			r.projectRules(project)
+		}
+	})
+}
+
+// ReadSkills is Read without the rules, and with what is wrong in the text of each skill.
+func ReadSkills(places *Places, projects []string, others ...string) *Setup {
+	return read(places, projects, others, (*reader).checkSkills)
+}
+
+// ReadItems is Read without the rules. It does not ask Git, so it is fast.
+func ReadItems(places *Places, projects []string, others ...string) *Setup {
+	return read(places, projects, others, func(*reader) {})
+}
+
+func read(places *Places, projects, others []string, more func(*reader)) *Setup {
 	ctx, cancel := context.WithTimeout(context.Background(), gitFor)
 	defer cancel()
 	r := reader{places: places, ctx: ctx, Setup: Setup{offSomewhere: map[string]bool{}}}
@@ -138,9 +158,7 @@ func Read(places *Places, projects []string, others ...string) *Setup {
 	if places.CodexFolder != "" {
 		r.codex(projects)
 	}
-	for _, project := range projects {
-		r.projectRules(project)
-	}
+	more(&r)
 	return &r.Setup
 }
 
@@ -328,10 +346,11 @@ func (r *reader) claude(projects []string) {
 // decides.
 func (r *reader) claudeSkills(folder, project, settingsFile string, settings ...*claudeSettings) {
 	for _, skill := range skillsIn(folder) {
-		item := Item{Agent: agentlog.ClaudeCode, Kind: agentlog.Skill, Name: skill.name, Project: project, File: skill.file, Bytes: skill.bytes}
+		item := Item{Agent: agentlog.ClaudeCode, Kind: agentlog.Skill, Name: skill.name, Project: project, File: skill.file, Bytes: skill.bytes, Skill: &skill.Skill}
 		for _, s := range settings {
 			if s.SkillOverrides[skill.name] != "" {
 				item.IsOff = s.hides(skill.name)
+				item.Skill.OnlyName = s.SkillOverrides[skill.name] == "name-only"
 				break
 			}
 		}
@@ -348,10 +367,13 @@ func (r *reader) claudeSkills(folder, project, settingsFile string, settings ...
 type skillFile struct {
 	name, folder, file string
 	bytes              int
+	Skill
 }
 
+var descriptionLine = regexp.MustCompile(`(?m)^description:[ \t]*(\S.*)$`)
+
 // skillsIn returns the skills in a folder.
-func skillsIn(folder string) (skills []skillFile) {
+func skillsIn(folder string) (skills []*skillFile) {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return nil
@@ -365,10 +387,21 @@ func skillsIn(folder string) (skills []skillFile) {
 		if text == nil {
 			continue
 		}
-		var about struct{ Name, Description string }
-		_ = yaml.Unmarshal(frontMatter(text), &about) // Then the folder has the name.
-		skills = append(skills, skillFile{
+		var about struct {
+			Name, Description string
+			WhenToUse         string `yaml:"when_to_use"`
+			OnlyUser          bool   `yaml:"disable-model-invocation"`
+		}
+		matter := frontMatter(text)
+		if yaml.Unmarshal(matter, &about) != nil { // Then the folder has the name.
+			// A description with a colon in it is no YAML, and the agents read it anyway.
+			if line := descriptionLine.FindSubmatch(matter); line != nil && about.Description == "" {
+				about.Description = string(line[1])
+			}
+		}
+		skills = append(skills, &skillFile{
 			name: cmp.Or(about.Name, entry.Name()), folder: entry.Name(), file: file, bytes: len(about.Name) + len(about.Description),
+			Skill: Skill{Description: strings.TrimSpace(about.Description + " " + about.WhenToUse), OnlyUser: about.OnlyUser, text: string(text)},
 		})
 	}
 	return skills
@@ -400,7 +433,8 @@ func (r *reader) codex(projects []string) {
 	}
 	add := func(folder, project string) {
 		for _, skill := range skillsIn(folder) {
-			item := Item{Agent: agentlog.Codex, Kind: agentlog.Skill, Name: skill.name, Project: project, File: skill.file, Bytes: skill.bytes}
+			item := Item{Agent: agentlog.Codex, Kind: agentlog.Skill, Name: skill.name, Project: project, File: skill.file, Bytes: skill.bytes, Skill: &skill.Skill}
+			item.Skill.OnlyUser = onlyUserStarts(filepath.Dir(skill.file))
 			for _, entry := range config.Skills.Config {
 				if entry.Enabled != nil && (entry.Path == skill.file || entry.Path == "" && entry.Name == skill.name) {
 					item.IsOff = !*entry.Enabled

@@ -26,7 +26,7 @@ import (
 var codingCaps = map[string]int{
 	"coding_check_command": 1536, "coding_overview": 4096, "coding_suggestions": 6144,
 	"coding_extensions": 4096, "coding_search": 5120, "coding_open": 6144, "coding_checkup": 4096,
-	"coding_clean_up": 6144, "coding_changes": 4096,
+	"coding_clean_up": 6144, "coding_changes": 4096, "coding_skills": 6144,
 }
 
 // codingFile imports the made-up history with the planted facts.
@@ -303,6 +303,8 @@ func TestCoding_WrongArguments(t *testing.T) {
 		{"coding_changes", `{"offset":-1}`, "offset must not be negative"},
 		{"coding_extensions", `{"name":"heliotrope"}`, "no session of this project had"},
 		{"coding_extensions", `{"kind":"agent"}`, "kind must be one of skill, mcp_server"},
+		{"coding_skills", `{"name":"heliotrope-notes"}`, "this project has no skill"},
+		{"coding_skills", `{"offset":-1}`, "offset must not be negative"},
 		{"coding_search", `{}`, "query needs one to 6 words"},
 		{"coding_search", `{"query":"a b c d e f g"}`, "query needs one to 6 words"},
 		{"coding_check_command", `{}`, "command is missing"},

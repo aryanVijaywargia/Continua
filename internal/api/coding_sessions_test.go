@@ -149,6 +149,20 @@ func TestCodingSessions(t *testing.T) {
 	assert.Equal(t, 1, extensions.SessionCount)
 	require.Len(t, extensions.Extensions, 1)
 	assert.Empty(t, extensions.Extensions[0].UsedBy)
+	assert.Equal(t, []CodingUsesAt{}, extensions.Extensions[0].UsesOverTime, "an empty list, and not null")
+
+	// The check failed, and a pipe hid it.
+	tools := getCoding[CodingToolList](t, router, "/api/coding/tools")
+	started, took := list.Sessions[0].StartedAt.Add(time.Second), int64(2000)
+	assert.Equal(t, CodingToolList{
+		BuiltIn: []CodingTool{{Name: "Bash", Agents: []CodingAgentId{"claude_code"}, Calls: 1, MedianDurationMs: &took}},
+		Commands: []CodingFailingCommand{{
+			Name: "go test", Runs: 1, Failed: 1, LastFailedAt: started,
+			Proof: CodingProof{SessionId: "s1", Step: tools.Commands[0].Proof.Step, At: started},
+		}},
+	}, tools)
+	assert.Equal(t, 2, int(tools.Commands[0].Proof.Step.Seq))
+	assert.Equal(t, CodingToolList{BuiltIn: []CodingTool{}, Commands: []CodingFailingCommand{}}, getCoding[CodingToolList](t, router, "/api/coding/tools?agent=codex"))
 
 	health := getCoding[CodingHealth](t, router, "/api/coding/health")
 	require.Len(t, health.Agents, 1)
@@ -182,7 +196,11 @@ func TestCodingStatus(t *testing.T) {
 	status := getCoding[CodingStatus](t, router, "/api/coding/status")
 	assert.Equal(t, CodingStatusStateReady, status.State)
 	assert.Positive(t, *status.StoredBytes)
-	assert.Equal(t, status.Revision, getCoding[CodingStatus](t, router, "/api/coding/status").Revision, "nothing changed")
+	require.Eventually(t, func() bool { // The first look for new files writes too.
+		last := status.Revision
+		status = getCoding[CodingStatus](t, router, "/api/coding/status")
+		return *status.Revision == *last
+	}, 10*time.Second, 100*time.Millisecond, "nothing changed")
 
 	rec := codingRequestTo(router, http.MethodPut, "/api/coding/settings", `{"hide_text":true,"keep_text_days":30}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -337,11 +355,18 @@ func TestCodingFilters(t *testing.T) {
 		assert.Equal(t, want, getCoding[CodingExtensionList](t, router, "/api/coding/extensions?"+query).SessionCount, query)
 	}
 	assert.Len(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?problem=true").Sessions, 1)
-	for _, path := range []string{"extensions", "findings", "overview", "claims"} {
-		rec := codingRequestTo(router, http.MethodGet, "/api/coding/"+path+"?problem=true", "")
-		assert.Equal(t, http.StatusBadRequest, rec.Code, path)
+	for _, path := range []string{"extensions", "findings", "overview", "claims", "tools"} {
+		for _, query := range []string{"problem=true", "extension=deploy&extension_kind=skill"} {
+			rec := codingRequestTo(router, http.MethodGet, "/api/coding/"+path+"?"+query, "")
+			assert.Equal(t, http.StatusBadRequest, rec.Code, path)
+		}
 	}
-	for _, path := range []string{"sessions", "extensions", "findings"} {
+	for _, query := range []string{"extension=deploy", "extension_kind=skill", "extension=deploy&extension_kind=tool", "extension_kind=tool"} {
+		rec := codingRequestTo(router, http.MethodGet, "/api/coding/sessions?"+query, "")
+		assert.Equal(t, http.StatusBadRequest, rec.Code, query)
+	}
+	assert.Empty(t, getCoding[CodingSessionList](t, router, "/api/coding/sessions?extension=deploy&extension_kind=skill").Sessions, "listed, and not used")
+	for _, path := range []string{"sessions", "extensions", "findings", "tools"} {
 		rec := codingRequestTo(router, http.MethodGet, "/api/coding/"+path+"?from=yesterday", "")
 		assert.Equal(t, http.StatusBadRequest, rec.Code, path)
 	}

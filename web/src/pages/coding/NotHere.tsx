@@ -7,11 +7,14 @@ export function NotHere({
   children,
   linkLabel,
   linkTo,
+  more,
   title,
 }: {
   children: ReactNode;
   linkLabel: string;
   linkTo: string;
+  /** What is known about it all the same. */
+  more?: ReactNode;
   title: string;
 }) {
   return (
@@ -19,6 +22,7 @@ export function NotHere({
       <PageTitle>{title}</PageTitle>
       <Card>
         <p className="m-0 mt-1 text-fg-2">{children}</p>
+        {more}
         <Link to={linkTo} className={`mt-3 ${SECOND_ACTION}`}>
           {linkLabel}
         </Link>

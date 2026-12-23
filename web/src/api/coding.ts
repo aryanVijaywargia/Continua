@@ -31,8 +31,8 @@ export type CodingDraftKind = Schemas['CodingDraftKind'];
 export type CodingEffect = Schemas['CodingEffect'];
 export type CodingEffects = Schemas['CodingEffects'];
 export type CodingEffectNumber = Schemas['CodingEffectNumber'];
-export type CodingExtension = Schemas['CodingExtension'] & {
-  /** Each quarter of an hour in which it was used. The server does not count them yet. */
+export type CodingExtension = Omit<Schemas['CodingExtension'], 'uses_over_time'> & {
+  /** Each quarter of an hour in which it was used. An older server does not count them. */
   uses_over_time?: ReadonlyArray<{ at: string; uses: number }>;
 };
 export type CodingExtensionList = Omit<Schemas['CodingExtensionList'], 'extensions'> & {
@@ -51,7 +51,11 @@ export type CodingHours = Schemas['CodingHours'];
 export type CodingLatestSessions = Schemas['CodingLatestSessions'];
 export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
+export type CodingMissedList = Schemas['CodingMissedList'];
 export type CodingOverview = Schemas['CodingOverview'];
+export type CodingSkillAdvice = Schemas['CodingSkillAdvice'];
+export type CodingSkillFact = Schemas['CodingSkillFact'];
+export type CodingSkillList = Schemas['CodingSkillList'];
 export type CodingSpentOn = Schemas['CodingSpentOn'];
 export type CodingProblem = Schemas['CodingProblem'];
 export type CodingProblemCount = Schemas['CodingProblemCount'];
@@ -91,6 +95,9 @@ export interface CodingFilter {
   from?: string;
   to?: string;
 }
+
+/** What reads the setup counts all time. */
+export type CodingSetupQuery = Pick<CodingFilter, 'agent' | 'project'>;
 
 /** A chart. Hours and days start as they do in the time zone. */
 export interface CodingActivityQuery extends CodingFilter {
@@ -188,14 +195,19 @@ export interface CodingApi {
   reviewFinding(id: string, body: CodingReviewRequest): Promise<CodingFinding>;
   getDraft(findingId: string, kind: CodingDraftKind, signal?: AbortSignal): Promise<CodingDraft>;
   listExtensions(query: CodingFilter, signal?: AbortSignal): Promise<CodingExtensionList>;
+  /** What to do with each skill, from its files and all sessions. */
+  listSkills(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingSkillList>;
+  /** Requests that a skill was maybe made for, and after which nobody opened it. */
+  listMissed(
+    skill: string,
+    query: CodingSetupQuery,
+    signal?: AbortSignal
+  ): Promise<CodingMissedList>;
   getHealth(signal?: AbortSignal): Promise<CodingHealth>;
   /** Says for each change of the setup if it helped. */
   listEffects(query: CodingFilter, signal?: AbortSignal): Promise<CodingEffects>;
   /** Reads the setup of the agents, for some projects and agents. */
-  getCleanUp(
-    query: Pick<CodingFilter, 'agent' | 'project'>,
-    signal?: AbortSignal
-  ): Promise<CodingCleanUp>;
+  getCleanUp(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingCleanUp>;
   /** The only call that changes files of the person. */
   changeSetup(body: CodingSetupRequest): Promise<CodingSetupResults>;
 }
@@ -249,6 +261,8 @@ export const codingServerApi: CodingApi = {
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),
   getDraft: (finding, kind, signal) => get(`findings/${id(finding)}/drafts/${kind}`, {}, signal),
   listExtensions: (query, signal) => get('extensions', query, signal),
+  listSkills: (query, signal) => get('skills', query, signal),
+  listMissed: (skill, query, signal) => get(`skills/${id(skill)}/missed`, query, signal),
   getHealth: (signal) => get('health', {}, signal),
   listEffects: (query, signal) => get('changes', query, signal),
   getCleanUp: (query, signal) => get('clean-up', query, signal),

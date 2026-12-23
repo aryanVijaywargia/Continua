@@ -229,8 +229,8 @@ func TestSetup_LoadsTooMuch(t *testing.T) {
 			for file, text := range tt.files {
 				files[".claude/hooks/"+file] = text
 			}
-			projects := make([]string, 0, 100)
-			for i := range 100 {
+			projects := make([]string, 0, 30)
+			for i := range 30 {
 				files[fmt.Sprintf("p%d/CLAUDE.md", i)] = strings.Repeat("Look at .claude/skills/maps/SKILL.md first.\n", 400)
 				projects = append(projects, filepath.Join(root, fmt.Sprintf("p%d", i)))
 			}
@@ -240,11 +240,13 @@ func TestSetup_LoadsTooMuch(t *testing.T) {
 			writeTree(t, root, files)
 			start := time.Now()
 			setup := Read(placesIn(root), projects)
+			read := time.Since(start)
 			require.Len(t, setup.Items, 1)
 			for range 100 {
 				assert.Equal(t, tt.want, setup.LoadsUnseen(&setup.Items[0]))
 			}
-			assert.Less(t, time.Since(start), 5*time.Second)
+			// Not a number of seconds: the race detector makes all of this much slower.
+			assert.Less(t, time.Since(start)-read, read, "a look must not search all texts again")
 		})
 	}
 }

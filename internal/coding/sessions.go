@@ -197,6 +197,10 @@ type SessionQuery struct {
 	Problem bool
 	// Model picks the sessions with an answer of it in the period.
 	Model string
+	// Extension picks the sessions that used this skill or MCP server in the period, as Extensions counts
+	// them. ExtensionKind says which of the two it is.
+	ExtensionKind agentlog.ExtensionKind
+	Extension     string
 	// Text is in the title, the project, the branch or the ID, or in a stored text.
 	Text string
 	Sort Sort
@@ -234,6 +238,13 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 			return nil, fmt.Errorf("look for the sessions of a model: %w", err)
 		}
 		maps.DeleteFunc(inPeriod, func(id int64, _ bool) bool { return !slices.Contains(ofModel, id) })
+	}
+	if query.Extension != "" {
+		users, err := db.usersOf(ctx, all, query.ExtensionKind, query.Extension, &query.Filter)
+		if err != nil {
+			return nil, err
+		}
+		maps.DeleteFunc(inPeriod, func(id int64, _ bool) bool { return !users[id] })
 	}
 	var inTexts map[int64]*codingsqlite.SearchSessionsRow
 	if query.Text != "" {

@@ -24,6 +24,7 @@ import type {
   CodingLatestSessions,
   CodingSessionList,
   CodingSessionsQuery,
+  CodingSetupQuery,
   CodingSetupRequest,
   CodingStatus,
   CodingStep,
@@ -474,6 +475,11 @@ function showDecision(client: QueryClient, { ids, reason, skill, state }: Coding
 export const useDecideCoding = () =>
   useCodingMutation((api, body: CodingDecisionRequest) => api.decide(body), showDecision);
 
+const setupQuery = ({ agent, project }: CodingFilter): CodingSetupQuery => ({
+  ...(project ? { project } : {}),
+  ...(agent ? { agent } : {}),
+});
+
 /** What came after each change of the setup. */
 export function useCodingEffects(query: CodingFilter) {
   const api = useCodingApi();
@@ -486,10 +492,29 @@ export function useCodingEffects(query: CodingFilter) {
   });
 }
 
-/** What can go from the setup. The server reads the files each time, so it is not asked again on its own. */
-export function useCodingCleanUp({ agent, project }: CodingFilter, enabled = true) {
+/** What to do with each skill. The server reads the files each time, so it is not asked again on its own. */
+export function useCodingSkills(filter: CodingFilter) {
   const api = useCodingApi();
-  const query = { ...(project ? { project } : {}), ...(agent ? { agent } : {}) };
+  const query = setupQuery(filter);
+  return useQuery({
+    queryKey: [...CODING_KEY, 'skills', query],
+    queryFn: ({ signal }) => api.listSkills(query, signal),
+  });
+}
+
+export function useCodingMissed(skill: string, filter: CodingFilter) {
+  const api = useCodingApi();
+  const query = setupQuery(filter);
+  return useQuery({
+    queryKey: [...CODING_KEY, 'missed', skill, query],
+    queryFn: ({ signal }) => api.listMissed(skill, query, signal),
+  });
+}
+
+/** What can go from the setup. The server reads the files each time, so it is not asked again on its own. */
+export function useCodingCleanUp(filter: CodingFilter, enabled = true) {
+  const api = useCodingApi();
+  const query = setupQuery(filter);
   return useQuery({
     queryKey: [...CODING_KEY, 'clean-up', query],
     queryFn: ({ signal }) => api.getCleanUp(query, signal),
