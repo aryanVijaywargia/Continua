@@ -61,7 +61,8 @@ type Override struct {
 // request that is sent again makes one run.
 //
 // With f.UndoAfter, it makes no run before the undo of the later writes of the source ended
-// (undo.ErrNotEnded, #605).
+// (undo.ErrNotEnded, #605). It gives up the later calls that wait for a decision without a caller: a
+// caller that comes back would run its call beside the fork. An equal call takes the gate over.
 func ForkRun(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, sourceID uuid.UUID, f *Fork,
 ) (run journal.Run, err error) {
@@ -96,8 +97,14 @@ func ForkRun(
 			through = &last
 		}
 		if f.UndoAfter {
-			if err := plans.Settled(ctx, tx, source.ID, *through); err != nil {
+			left, err := plans.Settled(ctx, engine, tx, &source, *through)
+			if err != nil {
 				return err
+			}
+			for i := range left {
+				if _, err := abandon(ctx, tx, &source, &left[i]); err != nil {
+					return err
+				}
 			}
 		}
 		fork := &journal.Run{

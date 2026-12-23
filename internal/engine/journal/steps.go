@@ -1004,6 +1004,16 @@ func (r reader) countSteps(ctx context.Context, runIDs []uuid.UUID) (map[uuid.UU
 	return counts, nil
 }
 
+// WaitingProgramSteps returns the calls of an SDK program in the run that wait for a decision, or did
+// not take theirs yet, in seq order.
+func (r reader) WaitingProgramSteps(ctx context.Context, runID uuid.UUID) ([]Step, error) {
+	rows, err := r.q.ListWaitingProgramSteps(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list the waiting steps of the program in run %s: %w", runID, err)
+	}
+	return stepsFromRows(rows)
+}
+
 // runSteps returns the run's steps in seq order.
 func (r reader) runSteps(ctx context.Context, runID uuid.UUID) ([]Step, error) {
 	rows, err := r.q.ListRunSteps(ctx, runID)

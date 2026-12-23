@@ -310,7 +310,7 @@ describe('journal runs on the runs page', () => {
     expect(notice).toHaveTextContent('2 github/merge_pull_request');
     expect(notice).toHaveTextContent('This write may have run');
     expect(notice).toHaveTextContent(
-      'Continua denies the same call in this run until the result arrives'
+      'the same call in this run waits for your decision'
     );
   });
 

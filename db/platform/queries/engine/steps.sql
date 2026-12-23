@@ -43,6 +43,12 @@ SELECT * FROM engine_steps WHERE run_id = ? AND step_key = ?;
 -- name: ListRunSteps :many
 SELECT * FROM engine_steps WHERE run_id = ? ORDER BY seq;
 
+-- name: ListWaitingProgramSteps :many
+-- The calls of an SDK program that wait for a decision, or did not take theirs yet.
+SELECT * FROM engine_steps
+WHERE run_id = sqlc.arg(run_id) AND status = 'awaiting_gate' AND kind NOT IN ('undo', 'mcp')
+ORDER BY seq;
+
 -- name: CountRunSteps :many
 -- One row for each of the runs that has a step.
 SELECT run_id, count(*) AS total,

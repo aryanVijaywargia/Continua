@@ -24,6 +24,9 @@ import { useStepValue } from './usePayloadValue';
 import { useRefreshUndo } from './useUndoPlan';
 import { useUndoStart } from './useUndoStart';
 
+/** The states of a write that changed something, or that may have. */
+const HAPPENED: Array<RunStep['status']> = ['completed', 'running', 'in_doubt', 'replayed'];
+
 /**
  * "Fork from here" and "Edit output and fork" for one step (design 3.6): arms a replay run of
  * the run through the step, with the step's output replaced in the second case. With "Undo the
@@ -59,9 +62,19 @@ export function ForkDialog({
     // The server can know of a later write that this page has not read yet.
     onError: () => (undoFirst ? refreshUndo() : undefined),
   });
-  const laterWrites = run.steps.filter(
-    (later) => later.seq > step.seq && later.effect === 'write' && later.kind !== 'undo'
+  const later = run.steps.filter(
+    ({ effect, kind, seq }) => seq > step.seq && effect === 'write' && kind !== 'undo'
   );
+  const laterWrites = later.filter(({ status }) => HAPPENED.includes(status));
+  // An approval still runs these in this run: calls that wait, and writes in doubt, also undone ones.
+  const undecided = later.filter(
+    ({ seq }) =>
+      !run.ended_at &&
+      run.gates.some(
+        (gate) => gate.run_id === run.id && gate.seq === seq && gate.status === 'pending'
+      )
+  );
+  const waiting = undecided.filter(({ status }) => status !== 'in_doubt');
   const undoState = undoFirst ? undoStateOf(undo) : 'settled';
   const text = outputText ?? (recorded.value === undefined ? '' : formatJson(recorded.value));
 
@@ -181,6 +194,14 @@ export function ForkDialog({
           </label>
         </section>
       ) : null}
+      {waiting.length > 0 ? (
+        <p className="m-0 text-warn">
+          {waiting.map((call) => `Step ${call.seq} (${runStepName(call)})`).join(', ')}{' '}
+          {waiting.length === 1
+            ? 'waits for a decision and did not run. If you approve it, its agent can still run it in this run, also after you fork.'
+            : 'wait for a decision and did not run. If you approve them, their agent can still run them in this run, also after you fork.'}
+        </p>
+      ) : null}
       {undoFirst ? (
         <UndoFirst
           laterWrites={laterWrites}
@@ -188,6 +209,7 @@ export function ForkDialog({
           runTo={runTo}
           seq={step.seq}
           state={undoState}
+          undecided={undecided}
           undo={undo}
         />
       ) : null}
@@ -227,6 +249,7 @@ function UndoFirst({
   runTo,
   seq,
   state,
+  undecided,
   undo,
 }: {
   laterWrites: RunStep[];
@@ -234,6 +257,8 @@ function UndoFirst({
   runTo: (runId: string) => To;
   seq: number;
   state: ReturnType<typeof undoStateOf>;
+  /** The later calls that wait for a decision: an approval runs them after the undo. */
+  undecided: RunStep[];
   undo: ReturnType<typeof useUndoStart>;
 }) {
   const replayed = laterWrites.filter((write) => write.status === 'replayed');
@@ -266,8 +291,11 @@ function UndoFirst({
         <>
           <p role="status" className="m-0">
             {undo.preview.data?.items.length
-              ? `Nothing is left to undo after step ${seq}: each write is undone or skipped, or nothing can undo it. You can arm the fork now.`
-              : `No write after step ${seq} changed something in this run, so there is nothing to undo here.`}
+              ? `Nothing is left to undo after step ${seq}: each write is undone or skipped, or nothing can undo it.`
+              : `No write after step ${seq} changed something in this run, so there is nothing to undo here.`}{' '}
+            {undecided.length > 0
+              ? `Decide on step ${undecided.map(({ seq: waits }) => waits).join(', ')} first${undecided.some(({ status }) => status === 'in_doubt') ? '.' : ', unless the agent of this run has stopped.'}`
+              : 'You can arm the fork now.'}
           </p>
           {plan ?? <UndoItems items={undo.items} label="Undo plan" />}
         </>
