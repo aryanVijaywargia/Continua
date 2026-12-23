@@ -17,10 +17,10 @@ func (c *Change) StandsAlone() bool {
 }
 
 // closeTogether returns the changes with fewer than comparedSessions sessions between them, so that nobody can
-// tell what each one did. One that is close to no other is in no group. A group ends togetherFor after it began
-// and the next change begins another one. No number of a session has a part in that, or a group could end where
+// tell what each one did. One that is close to no other is in no group. A group takes togetherFor at most, and
+// what would make it longer is in another one. No number of a session has a part in that, or a group could end where
 // chance made it look good. Where that parts changes that came close together, the sessions between the two
-// groups are too few for an answer.
+// groups are too few for an answer in the projects that both are in.
 func closeTogether(changes []*Change, sessions map[agentlog.Agent][]*Session) (groups [][]*Change) {
 	rest := slices.Clone(changes)
 	slices.SortFunc(rest, func(a, b *Change) int { return cmp.Or(a.From.Compare(b.From), cmp.Compare(a.ID, b.ID)) })

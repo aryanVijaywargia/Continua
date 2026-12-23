@@ -35,6 +35,7 @@ func TestCloseTogether(t *testing.T) {
 		"in two projects":               {[]*Change{changeOn(10, 10, "shop"), changeOn(10, 10, "other")}, nil},
 		"joined by one for all of them": {[]*Change{changeOn(10, 10, "shop"), changeOn(10, 10, "other"), changeOn(11, 11)}, [][]int{{0, 1, 2}}},
 		"a week each":                   {[]*Change{changeOn(10, 10, "shop"), changeOn(14, 14, "shop"), changeOn(17, 17, "shop"), changeOn(18, 18, "shop"), changeOn(25, 25, "shop"), changeOn(26, 26, "shop")}, [][]int{{0, 1, 2}, {3, 4}}},
+		"one goes on after the week":    {[]*Change{changeOn(20, 20, "shop"), changeOn(24, 29, "shop"), changeOn(26, 26, "shop")}, [][]int{{0, 2}}},
 		"two groups":                    {[]*Change{changeOn(10, 10, "shop"), changeOn(11, 11, "shop"), changeOn(40, 40, "shop"), changeOn(41, 41, "shop")}, [][]int{{0, 1}, {2, 3}}},
 		"one while the other went on":   {[]*Change{changeOn(10, 15, "shop"), changeOn(12, 12, "shop")}, [][]int{{1, 0}}},
 	} {

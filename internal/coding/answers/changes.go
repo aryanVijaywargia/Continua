@@ -243,7 +243,7 @@ func (e *Effect) judge() {
 	case e.Unseen && len(e.Answered) == 0:
 		e.Says = "Nobody can say, because the text of sessions close to it is hidden or deleted. So Continua can't see if the instructions changed too."
 	case e.Crowded && e.Kind == coding.ChangeSeveral:
-		e.Says = "Nobody can say, because other changes came so close before or after these that too few sessions show these alone."
+		e.Says = "Nobody can say, because other changes came so close to these that too few sessions show these alone."
 	case e.Crowded && len(e.Answered) == 0:
 		e.Says = "Nobody can say, because other changes came so close to it that too few sessions show this one alone."
 	case e.Moved:

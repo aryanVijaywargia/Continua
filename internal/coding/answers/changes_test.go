@@ -269,7 +269,7 @@ func TestEffect_Several(t *testing.T) {
 	c.At, c.Elsewhere, c.Crowded, c.Problems.Trend, c.Setup.Trend = at(9), 2, true, coding.TrendUnknown, coding.TrendUnknown
 	e = effectOf(c)
 	assert.Equal(t, "1 thing changed here, and 2 changes came elsewhere within 5 days", e.Title)
-	assert.Equal(t, "Nobody can say, because other changes came so close before or after these that too few sessions show these alone.", e.Says)
+	assert.Equal(t, "Nobody can say, because other changes came so close to these that too few sessions show these alone.", e.Says)
 }
 
 func TestAdvice(t *testing.T) {
