@@ -4,37 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
+	"log/slog"
 
-	"github.com/spf13/cobra"
+	"go.uber.org/fx"
 
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
-
-// openStore opens the platform store that cfg picks, as the server does, and applies
-// its migrations. closeStore releases it.
-func openStore(ctx context.Context, cfg *config.Config) (s store.Store, closeStore func() error, err error) {
-	if cfg.Database.URL == "" {
-		sqliteStore, err := sqlite.Open(ctx, cfg.Database.Path)
-		if err != nil {
-			return nil, nil, err
-		}
-		return sqliteStore, sqliteStore.Close, nil
-	}
-
-	if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
-		return nil, nil, err
-	}
-	pool, err := pg.NewPool(ctx, cfg)
-	if err != nil {
-		return nil, nil, fmt.Errorf("open the database: %w", err)
-	}
-	return pg.New(pool), func() error { pool.Close(); return nil }, nil
-}
 
 // openReadOnlyStore opens the platform store that cfg picks for reads only, and applies
 // no migration: SQLite with sqlite.OpenReadOnly, Postgres on a pool whose transactions
@@ -58,46 +37,27 @@ func openReadOnlyStore(ctx context.Context, cfg *config.Config) (s store.Store, 
 	return pg.New(pool), func() error { pool.Close(); return nil }, nil
 }
 
-func repairTotalsCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "repair-totals",
-		Short: "Recompute the totals of every trace from its spans (SQLite)",
-		Long: `Recompute the span count, tokens, cost and failed spans of every trace from its
-spans, and then the trace's cost, errors and duration. The SQLite store keeps these
-totals as each span is written; run this when a program other than continua, such as a
-sqlite3 shell, changed the spans. The server may keep running: the repair commits a
-batch of traces at a time.
-
-With DATABASE_URL there is nothing to repair: Postgres computes a trace's totals from
-all its spans at each write.`,
-		// Maintenance only, like migrate.
-		Hidden: true,
-		Args:   cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runRepairTotals(cmd.Context(), cmd.OutOrStdout())
-		},
-	}
-}
-
-func runRepairTotals(ctx context.Context, out io.Writer) (err error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	if cfg.Database.URL != "" {
-		return errors.New("repair-totals repairs the SQLite store, and DATABASE_URL is set: " +
-			"Postgres computes a trace's totals from all its spans at each write")
-	}
-
-	s, err := sqlite.Open(ctx, cfg.Database.Path)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, s.Close()) }()
-	repaired, err := s.RepairTraceTotals(ctx)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Repaired the totals of %d traces in %s.\n", repaired, cfg.Database.Path)
-	return nil
+// repairTotals makes the server of serve --repair-totals recompute the totals of every trace
+// from its spans, while it answers requests: the repair commits a batch of traces at a time.
+func repairTotals(lc fx.Lifecycle, db *sqlite.Store) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	lc.Append(fx.StartStopHook(func() {
+		go func() {
+			defer close(done)
+			repaired, err := db.RepairTraceTotals(ctx)
+			if ctx.Err() != nil {
+				slog.Warn("repair_totals_stopped", "repaired_traces", repaired, "hint", "start with --repair-totals again to repair the others")
+				return
+			}
+			if err != nil {
+				slog.Error("repair_totals_failed", "repaired_traces", repaired, "err", err)
+				return
+			}
+			slog.Info("repair_totals_done", "repaired_traces", repaired)
+		}()
+	}, func() {
+		cancel()
+		<-done
+	}))
 }

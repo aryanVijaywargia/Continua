@@ -216,7 +216,7 @@ dev-web: ## Start web UI development server
 # Database Migrations
 # ============================================================================
 
-migrate: ## Apply platform migrations (serve also applies them at start)
+migrate: ## Apply platform migrations (Postgres, DATABASE_URL; serve also applies them at start)
 	@echo "==> Running migrations..."
 	go run ./cmd/continua migrate up
 

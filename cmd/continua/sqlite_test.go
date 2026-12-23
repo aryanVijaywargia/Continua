@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -122,11 +123,10 @@ func TestHealthReportsBuildVersion(t *testing.T) {
 	assert.Equal(t, api.HealthResponse{Status: "ok", Version: "1.2.3-test", AI: true}, health)
 }
 
-// continua demo writes the sample traces to the SQLite file in CONTINUA_HOME, where
-// the server reads them, and a second run adds nothing.
+// continua demo sends the sample traces to a server on SQLite, and a second run adds
+// nothing.
 func TestDemoOnSQLite(t *testing.T) {
 	setSQLiteServeTestEnv(t)
-	t.Setenv("PORT", "8080")
 	t.Setenv("LOG_LEVEL", "")
 
 	out := runDemoCommand(t)
@@ -147,33 +147,24 @@ func TestDemoOnSQLite(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, demoID)
-	assert.Contains(t, out, "http://127.0.0.1:8080/traces?project_id="+demoID)
+	assert.Contains(t, out, "/traces?project_id="+demoID)
 	var traces api.TraceList
 	getJSON(t, handler, "/api/traces?project_id="+demoID, &traces)
 	assert.Len(t, traces.Traces, 3)
 }
 
-// migrate up on SQLite applies the migrations that every start applies; down and force
-// need Postgres.
+// The server applies the SQLite migrations at each start, so migrate needs Postgres.
 func TestMigrateOnSQLite(t *testing.T) {
 	home := setSQLiteServeTestEnv(t)
-
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"migrate", "up"})
-	require.NoError(t, cmd.Execute())
-	require.FileExists(t, filepath.Join(home, "continua.db"))
-
-	for _, args := range [][]string{{"migrate", "down"}, {"migrate", "force", "1"}} {
-		cmd := newRootCmd()
-		cmd.SetArgs(args)
-		err := cmd.Execute()
-		require.Error(t, err, strings.Join(args, " "))
-		assert.Contains(t, err.Error(), "need DATABASE_URL")
+	for _, args := range [][]string{{"migrate", "up"}, {"migrate", "down"}, {"migrate", "force", "1"}} {
+		_, err := runCommand(t, nil, args...)
+		require.ErrorContains(t, err, "DATABASE_URL", strings.Join(args, " "))
 	}
+	assert.NoDirExists(t, home)
 }
 
-// repair-totals recomputes the totals of every trace in the SQLite file from its spans
-// (#522). With DATABASE_URL it refuses: Postgres has nothing to repair.
+// serve --repair-totals recomputes the totals of every trace in the SQLite file from its
+// spans (#522). With DATABASE_URL it refuses: Postgres has nothing to repair.
 func TestRepairTotals(t *testing.T) {
 	home := setSQLiteServeTestEnv(t)
 	t.Setenv("LOG_LEVEL", "")
@@ -193,20 +184,13 @@ func TestRepairTotals(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, want, readTotals())
 
-	var out bytes.Buffer
-	cmd := newRootCmd()
-	cmd.SetArgs([]string{"repair-totals"})
-	cmd.SetOut(&out)
-	require.NoError(t, cmd.Execute())
-	assert.Equal(t, fmt.Sprintf("Repaired the totals of 3 traces in %s.\n", filepath.Join(home, "continua.db")), out.String())
-	assert.Equal(t, want, readTotals())
+	_, stop := startServer(t, serveOptions{out: io.Discard, repairTotals: true})
+	require.Eventually(t, func() bool { return readTotals() == want }, 10*time.Second, 5*time.Millisecond)
+	stop()
 
 	t.Setenv("DATABASE_URL", "postgres://example")
-	cmd = newRootCmd()
-	cmd.SetArgs([]string{"repair-totals"})
-	err = cmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "DATABASE_URL is set")
+	err = newServerApp(serveOptions{out: io.Discard, repairTotals: true}).Err()
+	require.ErrorContains(t, err, "DATABASE_URL is set")
 }
 
 // The start names the store, so a user who forgot DATABASE_URL sees that the server runs

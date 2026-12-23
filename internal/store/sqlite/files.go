@@ -50,7 +50,7 @@ func fileSize(path string) (int64, error) {
 }
 
 // InUse reports whether a connection, in this process or another, has the SQLite file at
-// path open: a server, a command such as continua demo, or a sqlite3 shell. A store opens
+// path open: a server, a command such as continua tools, or a sqlite3 shell. A store opens
 // the file in WAL mode, and a connection in WAL mode holds a shared lock on the file for
 // as long as it is open, idle or not; InUse asks for an exclusive lock without waiting.
 // A connection that opens the file while InUse holds that lock, for a moment, waits for
@@ -67,7 +67,7 @@ func InUse(ctx context.Context, path string) (inUse bool, err error) {
 	}
 	// locking_mode=EXCLUSIVE makes a connection to a WAL file take an exclusive lock on
 	// the file when it first reads it, in place of the shared-memory locks.
-	db, err := sql.Open("sqlite", fileURI(path)+"?mode=rw&_pragma=busy_timeout(0)&_pragma=locking_mode(EXCLUSIVE)")
+	db, err := sql.Open("sqlite", fileURI(path)+"?mode=rw&_pragma=busy_timeout(0)&_pragma=query_only(1)&_pragma=locking_mode(EXCLUSIVE)")
 	if err != nil {
 		return false, fmt.Errorf("open %s: %w", path, err)
 	}
