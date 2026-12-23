@@ -424,4 +424,9 @@ export const LISTED_EXTENSIONS: Record<CodingAgentId, readonly string[]> = {
   ],
   codex: ['mcp:docs', 'mcp:tracker'],
   gemini_cli: ['mcp:browser'],
+  opencode: [],
+  antigravity: [],
+  pi: [],
+  grok: [],
+  cursor: [],
 };

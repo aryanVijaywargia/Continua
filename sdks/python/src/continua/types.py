@@ -2680,6 +2680,11 @@ class CodingAgentId(Enum):
     claude_code = "claude_code"
     codex = "codex"
     gemini_cli = "gemini_cli"
+    opencode = "opencode"
+    antigravity = "antigravity"
+    pi = "pi"
+    grok = "grok"
+    cursor = "cursor"
 
 
 class State(Enum):

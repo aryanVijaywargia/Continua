@@ -25,13 +25,23 @@ export const AGENT_NAMES: Record<CodingAgentId, string> = {
   claude_code: 'Claude Code',
   codex: 'Codex',
   gemini_cli: 'Gemini CLI',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+  pi: 'Pi',
+  grok: 'Grok',
+  cursor: 'Cursor',
 };
 
 /** A mark for each agent, so a chart or a list does not need its color. */
 export const AGENT_MARKS: Record<CodingAgentId, string> = {
   claude_code: '●',
   codex: '■',
-  gemini_cli: '▲',
+  gemini_cli: '▼',
+  opencode: '◆',
+  antigravity: '▲',
+  pi: '✚',
+  grok: '★',
+  cursor: '⬢',
 };
 
 /** The pages of the section. */

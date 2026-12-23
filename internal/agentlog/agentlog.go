@@ -13,10 +13,15 @@ import (
 // Agent names a coding agent, as in the contract.
 type Agent string
 
-// The agents whose histories the packages claudecode and codex read.
+// The agents whose histories the packages with their names read.
 const (
-	ClaudeCode Agent = "claude_code"
-	Codex      Agent = "codex"
+	ClaudeCode  Agent = "claude_code"
+	Codex       Agent = "codex"
+	OpenCode    Agent = "opencode"
+	Antigravity Agent = "antigravity"
+	Pi          Agent = "pi"
+	Grok        Agent = "grok"
+	Cursor      Agent = "cursor"
 )
 
 // Source is one history file: the main file of a session, or the file of a subagent.

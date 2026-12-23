@@ -58,15 +58,6 @@ var (
 	ofHook = regexp.MustCompile(`(?i)\b(tests?|specs?|pass(ed|ing)?|ok|husky|lefthook|lint-staged|pre-(commit|push))\b|[✓✔✅]`)
 	// ofCommit are the lines that Git writes about a commit itself.
 	ofCommit = regexp.MustCompile(`(?m)^(\[[^\]]+\] .*| (create|delete) mode .*| rename .*| \d+ files? changed.*)$`)
-
-	editors = []string{"Edit", "MultiEdit", "NotebookEdit", "Write", "apply_patch"}
-	// runNoTest are the tools that run no test and show no result of one.
-	runNoTest = slices.Concat(editors, slices.DeleteFunc(slices.Clone(changeNothing), func(tool string) bool {
-		// A skill can work in a history that nobody has, and a page can show how the tests ran. The
-		// others have the output of a command that ran beside the agent.
-		return slices.Contains(startAgents, tool) || slices.Contains([]string{"Skill", "WebFetch", "BashOutput", "TaskOutput"}, tool)
-	}))
-	startAgents = []string{"Task", "Agent", "spawn_agent"}
 )
 
 // testCall is a tool call as the search for the last test run sees it.

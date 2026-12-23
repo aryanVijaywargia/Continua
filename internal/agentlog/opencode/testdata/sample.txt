@@ -1,0 +1,59 @@
+
+SESSION "Tide clock is late in winter" in=/home/dev/projects/tide-clock version=2.6.7
+  lists skill release-notes
+  13:00:20 typed: The tide clock is one hour late in winter. Find out why and fix it.
+    LLM made-up-1 2s tokens 1200+0+0>40 | I look at the clock first.
+    TOOL read ok 1s | /home/dev/projects/tide-clock/clock.go | package tide /  / const offset = 1
+    TOOL shell ok 1s exit 0 | git log --oneline -2 | a41c9d0 Add the dial / 77be012 First clock
+    LLM made-up-1 2s tokens 180+0+1200>30 | The offset never changes. I run the tests.
+    TOOL shell error 4s exit 1 go test failed | go test ./... | --- FAIL: TestWinter (0.00s) /     clock_test.go:21: got 14:00, want 13:00 / FAIL / FAIL	tide-clock	0.012s / FAIL /  / Exit code: 1
+    LLM made-up-1 2s tokens 150+0+1380>35 | One helper can count the callers.
+    TOOL subagent ok 9s starts a subagent | Count the callers | There are two callers.
+    LLM made-up-1 2s tokens 120+0+1530>60 | The offset has to come from the harbor.
+    TOOL edit ok 1s | /home/dev/projects/tide-clock/clock.go
+    TOOL shell ok 4s exit 0 go test passed | go test ./... | ok  	tide-clock	0.011s
+    LLM made-up-1 2s tokens 140+0+1650>45 | I check the issue and push.
+    TOOL mcp__tracker__get_issue ok 2s |  | Issue 41: late in winter
+    TOOL mcp__tracker__close_issue error 1s |  | the tracker is closed
+    TOOL shell denied 3s | git push | Permission denied: shell
+    LLM made-up-1 2s tokens 90+0+1790>25 | The clock is right in winter now. The push still needs you.
+  13:01:18 typed: Write the release notes.
+    LLM made-up-1 2s tokens 70+0+1880>15
+    TOOL skill ok 1s skill release-notes | release-notes | --- / name: release-notes / description: Write the release notes. / --- / Group the changes by harbor.
+    LLM made-up-1 2s tokens 60+0+1950>20 | North harbor: the clock is right in winter.
+
+SESSION "And in summer?" in=/home/dev/projects/tide-clock version=2.6.7
+  lists skill release-notes
+  13:00:20 typed: The tide clock is one hour late in winter. Find out why and fix it.
+    LLM made-up-1 2s tokens 1200+0+0>40 | I look at the clock first.
+    TOOL read ok 1s | /home/dev/projects/tide-clock/clock.go | package tide /  / const offset = 1
+    TOOL shell ok 1s exit 0 | git log --oneline -2 | a41c9d0 Add the dial / 77be012 First clock
+    LLM made-up-1 2s tokens 180+0+1200>30 | The offset never changes. I run the tests.
+    TOOL shell error 4s exit 1 go test failed | go test ./... | --- FAIL: TestWinter (0.00s) /     clock_test.go:21: got 14:00, want 13:00 / FAIL / FAIL	tide-clock	0.012s / FAIL /  / Exit code: 1
+    LLM made-up-1 2s tokens 150+0+1380>35 | One helper can count the callers.
+    TOOL subagent ok 9s starts a subagent | Count the callers | There are two callers.
+    LLM made-up-1 2s tokens 120+0+1530>60 | The offset has to come from the harbor.
+    TOOL edit ok 1s | /home/dev/projects/tide-clock/clock.go
+    TOOL shell ok 4s exit 0 go test passed | go test ./... | ok  	tide-clock	0.011s
+    LLM made-up-1 2s tokens 140+0+1650>45 | I check the issue and push.
+    TOOL mcp__tracker__get_issue ok 2s |  | Issue 41: late in winter
+    TOOL mcp__tracker__close_issue error 1s |  | the tracker is closed
+    TOOL shell denied 3s | git push | Permission denied: shell
+    LLM made-up-1 2s tokens 90+0+1790>25 | The clock is right in winter now. The push still needs you.
+  13:01:18 typed: Is it right in summer too?
+    LLM made-up-1 2s tokens 75+0+1880>12 | Yes, the harbor knows both.
+
+SUBAGENT "Count the callers" (general) in=/home/dev/projects/tide-clock version=2.6.7
+  lists skill release-notes
+  13:00:52 asked: Count the callers of Offset.
+    LLM made-up-1 2s tokens 60+0+900>12 | I search for them.
+    TOOL shell ok 1s exit 0 | grep -rn 'Offset(' . | ./clock.go:9: Offset(now) / ./dial.go:4: Offset(t)
+    LLM made-up-1 2s tokens 40+0+960>8 | There are two callers.
+
+SESSION "Rename the flag" in=/home/dev/projects/quill-parser version=1.19.6
+  12:00:20 typed: Rename the flag to --strict.
+    LLM made-up-1 2s tokens 800+0+0>50 | I change it and run the linter.
+    TOOL edit ok 1s | /home/dev/projects/quill-parser/cli.ts
+    TOOL bash error 3s exit 1 eslint failed | npx eslint . | /home/dev/projects/quill-parser/cli.ts /   3:7  error  'exact' is not defined  no-undef /  / ✖ 1 problem (1 error, 0 warnings)
+    LLM made-up-1 2s tokens 90+0+850>20 | I serve the docs to look at them.
+    TOOL bash no_result | npm run docs

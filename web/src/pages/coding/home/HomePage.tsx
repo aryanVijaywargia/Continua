@@ -168,7 +168,7 @@ export function HomePage() {
           <p className="m-0">What these numbers leave out: {overview.not_covered.join(' ')}</p>
         ) : null}
         <p className="m-0">
-          Gemini in Antigravity, Cursor, and a summary written by AI: <Planned />
+          A summary written by AI: <Planned />
         </p>
         <p className="m-0">
           Claude Code and Codex can ask Continua what went wrong before, and what worked instead.{' '}

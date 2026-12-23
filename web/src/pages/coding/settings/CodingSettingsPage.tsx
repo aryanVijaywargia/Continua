@@ -138,17 +138,6 @@ function Agents({ status }: { status: CodingStatus }) {
             </Card>
           );
         })}
-        <div className="flex flex-col justify-between gap-2 rounded-[10px] border border-dashed border-line-strong px-4 py-3">
-          <div>
-            <h2 className="m-0 text-[15px] font-semibold leading-7 text-fg-2">
-              Antigravity and Cursor
-            </h2>
-            <p className="m-0 text-xs text-fg-3">Next on the list.</p>
-          </div>
-          <span>
-            <Planned />
-          </span>
-        </div>
       </div>
       {healthQuery.data ? (
         <p className="m-0 text-xs text-fg-3">

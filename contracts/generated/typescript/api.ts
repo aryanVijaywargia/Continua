@@ -5806,7 +5806,7 @@ export interface components {
          * @description A coding agent whose session histories Continua can read
          * @enum {string}
          */
-        CodingAgentId: "claude_code" | "codex" | "gemini_cli";
+        CodingAgentId: "claude_code" | "codex" | "gemini_cli" | "opencode" | "antigravity" | "pi" | "grok" | "cursor";
         CodingStatus: {
             /**
              * @description `unavailable`: this server cannot have the section, because it stores its data in

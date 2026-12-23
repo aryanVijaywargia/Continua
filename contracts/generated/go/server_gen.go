@@ -150,9 +150,14 @@ const (
 
 // Defines values for CodingAgentId.
 const (
-	ClaudeCode CodingAgentId = "claude_code"
-	Codex      CodingAgentId = "codex"
-	GeminiCli  CodingAgentId = "gemini_cli"
+	Antigravity CodingAgentId = "antigravity"
+	ClaudeCode  CodingAgentId = "claude_code"
+	Codex       CodingAgentId = "codex"
+	Cursor      CodingAgentId = "cursor"
+	GeminiCli   CodingAgentId = "gemini_cli"
+	Grok        CodingAgentId = "grok"
+	Opencode    CodingAgentId = "opencode"
+	Pi          CodingAgentId = "pi"
 )
 
 // Defines values for CodingCheckVerdict.
