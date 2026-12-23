@@ -13,6 +13,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/antigravity"
 	"github.com/continua-ai/continua/internal/agentlog/opencode"
+	"github.com/continua-ai/continua/internal/agentlog/pi"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 )
 
@@ -31,6 +32,9 @@ var wholeSamples = map[agentlog.Agent]wholeSample{
 	agentlog.Antigravity: {samplekit.WriteAntigravity, func(dir string) agentlog.History {
 		return antigravity.NewHistory(filepath.Join(dir, "gemini"))
 	}, 15_470},
+	agentlog.Pi: {samplekit.WritePi, func(dir string) agentlog.History {
+		return pi.NewHistory(filepath.Join(dir, "pi"))
+	}, 17_437},
 }
 
 func TestImporter_WholeHistories(t *testing.T) {

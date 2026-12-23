@@ -55,8 +55,8 @@ func ReadLines[T any](s *Session, name string, take func(*T) (unknown string)) e
 	}
 }
 
-// Folder is a history in a tree of folders, for the History of an agent to embed.
-type Folder struct {
+// Tree is a history in a tree of folders, for the History of an agent to embed.
+type Tree struct {
 	Root string
 	// Find returns the sessions that a look finds. Their Path, Size and ModTime can be those of anything
 	// that changes with the session.
@@ -68,10 +68,10 @@ type Folder struct {
 }
 
 // Folder implements agentlog.History.
-func (f *Folder) Folder() string { return f.Root }
+func (f *Tree) Folder() string { return f.Root }
 
 // Count implements agentlog.History.
-func (f *Folder) Count() (files int, bytes int64) {
+func (f *Tree) Count() (files int, bytes int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	look := &folder.Look{Root: f.Root, Last: f.counted}
@@ -84,7 +84,7 @@ func (f *Folder) Count() (files int, bytes int64) {
 }
 
 // Files implements agentlog.History.
-func (f *Folder) Files(all bool) ([]agentlog.File, error) {
+func (f *Tree) Files(all bool) ([]agentlog.File, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	look := &folder.Look{Root: f.Root, All: all, Last: f.last}
@@ -97,7 +97,7 @@ func (f *Folder) Files(all bool) ([]agentlog.File, error) {
 }
 
 // Packed returns a session as the open file that the last look found at this path.
-func (f *Folder) Packed(path string, s *Session) (folder.File, error) {
+func (f *Tree) Packed(path string, s *Session) (folder.File, error) {
 	f.mu.Lock()
 	file := f.files[path]
 	f.mu.Unlock()

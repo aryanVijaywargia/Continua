@@ -117,7 +117,7 @@ func (r *reader) answer(a *Answer) {
 	r.answers[a.ID] = message
 	s := r.Add(&build.Step{Step: agentlog.Step{
 		SourceID: a.ID, Kind: agentlog.Answer, Name: a.Model, Message: message, Start: a.Start, End: a.End,
-		Tokens: a.Tokens, CacheWriteLong: a.CacheWriteLong,
+		Tokens: a.Tokens, CacheWriteLong: a.CacheWriteLong, Skill: a.Skill,
 	}})
 	r.Text(agentlog.StepTitle, s.Seq, a.Start, a.Text)
 	r.Text(agentlog.Output, s.Seq, a.Start, a.Text)

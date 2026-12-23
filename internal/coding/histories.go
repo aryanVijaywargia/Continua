@@ -8,6 +8,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
 	"github.com/continua-ai/continua/internal/agentlog/opencode"
+	"github.com/continua-ai/continua/internal/agentlog/pi"
 )
 
 // LocalHistories returns the histories that the agents of this user write.
@@ -23,6 +24,7 @@ func LocalHistories() (histories []agentlog.History) {
 	add(historyIn(codex.DefaultFolder, codex.NewHistory))
 	add(historyIn(opencode.DefaultPlaces, opencode.NewHistory))
 	add(historyIn(antigravity.DefaultFolder, antigravity.NewHistory))
+	add(historyIn(pi.DefaultFolder, pi.NewHistory))
 	return histories
 }
 

@@ -70,6 +70,8 @@ type Answer struct {
 	Tokens         agentlog.Tokens
 	CacheWriteLong int64
 	Text           string
+	// Skill is the skill that the user started with the prompt before the answer, or "".
+	Skill string
 }
 
 // Call is one call of a tool.
@@ -190,6 +192,9 @@ func (s *Session) complete() {
 			fill(&a.Start)
 			if a.End.Before(a.Start) {
 				a.End = a.Start
+			}
+			if _, known := first[a.Skill]; a.Skill != "" && !known {
+				first[a.Skill] = nil // Its text came with the prompt.
 			}
 		case e.Call != nil:
 			unique(&e.Call.ID)
