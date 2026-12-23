@@ -46,6 +46,7 @@ import {
   isProblemFact,
   longDuration,
   modelName,
+  NOT_KNOWN,
   PATHS,
   plural,
   problemOf,
@@ -251,11 +252,13 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
       />
       <NumberCard
         name="Tokens"
-        value={formatTokens(all)}
+        value={all === 0 && step_count > 0 ? NOT_KNOWN : formatTokens(all)}
         note={
           all > 0
             ? `${Math.round((100 * tokens.cache_read) / all)}% is the chat, read again`
-            : undefined
+            : step_count > 0
+              ? `${AGENT_NAMES[session.agent]} kept no counts for it`
+              : undefined
         }
       >
         <PartsBar parts={[tokens.cache_read, tokens.cache_write, tokens.input, tokens.output]} />
@@ -266,7 +269,9 @@ function Numbers({ detail: { requests, session } }: { detail: CodingSessionDetai
         note={
           estimated_cost
             ? `list prices of ${estimated_cost.prices_from}`
-            : 'Continua knows no price for the model'
+            : all === 0 && step_count > 0
+              ? 'without tokens there is no cost'
+              : 'Continua knows no price for the model'
         }
       />
     </NumberCards>

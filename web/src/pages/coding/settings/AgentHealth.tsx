@@ -38,7 +38,8 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
         }
       >
         <dl className="m-0 grid grid-cols-[76px_minmax(0,1fr)] gap-y-1">
-          <dt className="text-fg-3">Files</dt>
+          {/* OpenCode has all its sessions in one file. */}
+          <dt className="text-fg-3">{health.agent === 'opencode' ? 'Sessions' : 'Files'}</dt>
           <dd className="m-0 text-fg-2">
             {health.files_read} read
             {health.files_failed > 0 ? (

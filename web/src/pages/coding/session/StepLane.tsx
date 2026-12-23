@@ -5,7 +5,7 @@ import { LoadErrorState } from '../../../components/ui/PageState';
 import { formatDuration, formatTokens } from '../../../utils/format';
 import { CheckResult } from '../parts';
 import { useCodingSteps } from '../queries';
-import { markText, plural, toolName } from '../words';
+import { allTokens, markText, plural, toolName } from '../words';
 import { foldSteps, isSilent } from './foldSteps';
 import { Action } from '../kit';
 import { MAIN_AGENT, type SessionView } from './selection';
@@ -221,8 +221,10 @@ export function SubagentSteps({
           aria-hidden="true"
           className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-90' : ''}`}
         />
-        {subagent.name ?? 'Subagent'}, {plural(subagent.step_count, 'step')},{' '}
-        {formatTokens(subagent.tokens.output)} output
+        {subagent.name ?? 'Subagent'}, {plural(subagent.step_count, 'step')}
+        {allTokens(subagent.tokens) > 0
+          ? `, ${formatTokens(subagent.tokens.output)} output`
+          : null}
       </button>
       {open ? (
         <StepLane

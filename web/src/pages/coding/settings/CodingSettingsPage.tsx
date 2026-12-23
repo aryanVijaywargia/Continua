@@ -16,7 +16,7 @@ import {
 } from '../queries';
 import { COLUMNS, Group, Problem, Row } from '../Row';
 import { useCodingView } from '../view';
-import { AGENT_MARKS, AGENT_NAMES, plural } from '../words';
+import { AGENT_MARKS, AGENT_NAMES, AGENT_NOTES, plural } from '../words';
 import { AgentHealth } from './AgentHealth';
 import { Projects } from './Projects';
 import { StoredText } from './StoredText';
@@ -115,7 +115,7 @@ function Agents({ status }: { status: CodingStatus }) {
                   <span className="break-all font-mono text-[11px]">{source.folder}</span>
                 ) : (
                   `${plural(source.files, 'file')} found, ${formatBytes(source.bytes)}, ${
-                    allowed.length > 0 ? 'only the projects below are read.' : 'not read.'
+                    health && allowed.length > 0 ? 'only the projects below are read.' : 'not read.'
                   }`
                 )}
               </p>
@@ -130,6 +130,9 @@ function Agents({ status }: { status: CodingStatus }) {
                   Read all sessions
                 </Action>
               )}
+              {AGENT_NOTES[source.agent] ? (
+                <p className="m-0 mt-1 text-xs text-fg-3">{AGENT_NOTES[source.agent]}</p>
+              ) : null}
               {health ? (
                 <AgentHealth health={health} />
               ) : source.consented && healthQuery.isPending ? (

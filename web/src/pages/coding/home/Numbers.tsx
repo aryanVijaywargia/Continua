@@ -1,7 +1,7 @@
 import type { CodingActivity, CodingOverview } from '../../../api/coding';
 import { NumberCard, NumberCards, PartsBar, TrendLine } from '../charts/NumberCard';
 import { useCodingView, type Period } from '../view';
-import { allTokens, longDuration } from '../words';
+import { allTokens, longDuration, NOT_KNOWN } from '../words';
 import { moneyText, tokensText } from './amounts';
 import { hasCost, valuesOf } from './chartData';
 import { differenceText, problemShareText } from './compare';
@@ -13,7 +13,6 @@ const NAMES: Record<Question, string> = {
   cost: 'Estimated cost',
   tokens: 'Tokens',
 };
-const NOT_KNOWN = 'Not known';
 
 interface Text {
   value: string;

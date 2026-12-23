@@ -19,7 +19,7 @@ import {
 } from '../kit';
 import { useCodingStatus } from '../queries';
 import { COLUMNS, Fold, Group, Row } from '../Row';
-import { AGENT_NAMES, PATHS } from '../words';
+import { AGENT_NAMES, LIST, PATHS } from '../words';
 import { AGENTS, commandFor, type ConnectAgent } from './agents';
 
 /** How a coding agent can ask Continua by itself. */
@@ -224,7 +224,6 @@ function Permission({ name }: { name: string }) {
   );
 }
 
-const LIST = new Intl.ListFormat('en');
 
 function Text({ children }: { children: ReactNode }) {
   return <p className="m-0 text-fg-2">{children}</p>;

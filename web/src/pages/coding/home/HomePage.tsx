@@ -7,7 +7,7 @@ import { Card, LoadError, PAGE, PageTitle, Planned, STACK, TEXT_LINK, Waiting } 
 import { useCodingOverview } from '../queries';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useAllTime, useCodingView } from '../view';
-import { AGENT_NAMES, PATHS } from '../words';
+import { AGENT_NAMES, LIST, PATHS } from '../words';
 import { Better } from './Better';
 import { Cost } from './Cost';
 import { DoNext } from './DoNext';
@@ -53,6 +53,10 @@ export function HomePage() {
   // Only all the time goes back further than the map of the days.
   const happenings = happeningsOf(view.period === 'all' ? chart.data : days.data, findings);
 
+  const notRead = agents
+    .filter((source) => source.found && !source.consented)
+    .map(({ agent }) => AGENT_NAMES[agent]);
+
   const pick = (next: Question) => {
     // Each number starts with its own first split, and a split by project stays.
     if (next === question) return;
@@ -63,17 +67,15 @@ export function HomePage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Home</PageTitle>
-      {agents
-        .filter((source) => source.found && !source.consented)
-        .map(({ agent }) => (
-          <p key={agent} className="m-0 text-xs">
-            <Link to={PATHS.settings} className={TEXT_LINK}>
-              {projects.length > 0
-                ? `Continua reads only some projects of ${AGENT_NAMES[agent]}`
-                : `Continua can read ${AGENT_NAMES[agent]} too`}
-            </Link>
-          </p>
-        ))}
+      {notRead.length > 0 ? (
+        <p className="m-0 text-xs">
+          <Link to={PATHS.settings} className={TEXT_LINK}>
+            {projects.length > 0
+              ? `Continua does not read all sessions of ${LIST.format(notRead)}`
+              : `Continua can read ${LIST.format(notRead)} too`}
+          </Link>
+        </p>
+      ) : null}
       {isEmpty ? (
         <Card label="What the agents did">
           <p className="m-0 text-fg-2">
