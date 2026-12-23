@@ -347,6 +347,11 @@ export function requestLength(ms: number): string {
   return ms > 0 ? formatDuration(ms) : 'Time not known';
 }
 
+/** How long all agents worked. */
+export function agentTime(ms: number): string {
+  return ms > 0 ? `${longDuration(ms)} of agent time` : 'Agent time not known';
+}
+
 /** How long the agent worked in a session. */
 export function sessionLength(ms: number): string {
   return ms > 0 ? longDuration(ms) : NOT_KNOWN;

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -76,7 +75,7 @@ type copied struct {
 
 func read(path, in string, about summary) (*whole.Session, error) {
 	c := converter{
-		out: &whole.Session{Folder: in, Title: strings.TrimSpace(about.title)}, model: cmp.Or(about.model, "unknown"),
+		out: &whole.Session{Folder: in, Title: strings.TrimSpace(about.title)}, model: cmp.Or(about.model, agentlog.UnknownModel),
 		children: childrenOf(path), hash: sha256.New(),
 	}
 	if err := whole.ReadLines(c.out, path, c.line); err != nil {
@@ -100,11 +99,11 @@ func childrenOf(path string) map[string][]string {
 	files, _ := filepath.Glob(filepath.Join(literal.Replace(filepath.Join(project, transcripts, id, subagentsName)), "*"+suffix))
 	for _, file := range files {
 		var prompt string
-		_ = whole.ReadLines(&whole.Session{}, file, func(l *line) string { // Without it nothing says which call it is of.
-			if l.Role == "user" && prompt == "" {
+		_ = whole.LookFor(file, func(l *line) bool { // Without it nothing says which call it is of.
+			if l.Role == "user" {
 				prompt, _ = asked(l.blocks())
 			}
-			return ""
+			return prompt != ""
 		})
 		if prompt != "" {
 			_, child := place(file)
@@ -266,7 +265,7 @@ func (c *converter) copy() {
 }
 
 // redacted is what Cursor writes for thinking that it does not show.
-var redacted = regexp.MustCompile(`\s*\[REDACTED\]\s*$`)
+var redacted = regexp.MustCompile(`(?:\s*\[REDACTED\])+\s*$`)
 
 func (c *converter) answer(blocks []block) {
 	answer := &whole.Answer{ID: fmt.Sprintf("answer %d", c.lines), Model: c.model}
@@ -357,51 +356,62 @@ func (c *converter) times(file time.Time) {
 	}
 }
 
+var other = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+
 // nameOf returns the name that Cursor has for a folder.
 func nameOf(in string) string { return strings.Trim(other.ReplaceAllString(in, "-"), "-") }
 
-var (
-	other = regexp.MustCompile(`[^a-zA-Z0-9]+`)
-	paths = regexp.MustCompile(`(?:^|[\s"'=:(])((?:/|[A-Za-z]:\\)[^\s"'<>|;&)]+)`)
-	edges = regexp.MustCompile(`[/\\]|$`)
-)
+// inFolder are the arguments with a file or a folder.
+var inFolder = []string{"path", "file_path", "target_file", "working_directory", "target_directory", "target_notebook"}
 
-// folderIn returns the folder with this name for Cursor that a call of a transcript has in it, or "".
-func folderIn(path, name string) (in string, err error) {
-	err = whole.ReadLines(&whole.Session{}, path, func(l *line) string {
-		if in != "" || l.Role != "assistant" {
-			return ""
+// folderIn returns the folder with this name for Cursor in which a call of a transcript has a file, or "".
+// Only an argument for a file says it, or a command: a text can have a path with something at its end.
+func folderIn(path, name string) (in string) {
+	_ = whole.LookFor(path, func(l *line) bool { // What can't be read says nothing, and opening the session shows why.
+		if l.Role != "assistant" {
+			return false
 		}
 		for _, b := range l.blocks() {
 			var input map[string]json.RawMessage
-			if json.Unmarshal(b.Input, &input) != nil {
-				input = map[string]json.RawMessage{"": b.Input}
+			_ = json.Unmarshal(b.Input, &input) // A patch is a text.
+			for _, key := range inFolder {
+				in = cmp.Or(in, above(whole.TextOf(input[key]), name))
 			}
-			for _, key := range slices.Sorted(maps.Keys(input)) {
-				text := whole.TextOf(input[key])
-				if in = cmp.Or(in, above(text, name)); in != "" {
-					return ""
-				}
-				for _, found := range paths.FindAllStringSubmatch(text, -1) {
-					if in = above(found[1], name); in != "" {
-						return ""
-					}
+			for _, found := range patched.FindAllStringSubmatch(whole.TextOf(b.Input), -1) {
+				in = cmp.Or(in, above(strings.TrimSpace(found[1]), name))
+			}
+			if b.Name == "Shell" {
+				for _, found := range inCommand.FindAllStringSubmatch(whole.TextOf(input["command"]), -1) {
+					in = cmp.Or(in, above(found[1], name))
 				}
 			}
 		}
-		return ""
+		return in != ""
 	})
-	return in, err
+	return in
 }
+
+var (
+	inCommand = regexp.MustCompile(`(?:^|[\s"'=(])((?:/|[A-Za-z]:[\\/])[^\s"'<>|;&),:]+)`)
+	windows   = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+	slashes   = regexp.MustCompile(`([\\/])[\\/]+`)
+)
 
 // above returns the folder with this name for Cursor in which a file is, or "".
 func above(file, name string) string {
-	if !strings.HasPrefix(file, "/") && !strings.Contains(file, `:\`) || len(file) > 4096 {
+	isSame := func(in string) bool { return nameOf(in) == name }
+	if windows.MatchString(file) {
+		isSame = func(in string) bool { return strings.EqualFold(nameOf(in), name) } // The letter of the drive can be small.
+	} else if !strings.HasPrefix(file, "/") {
 		return ""
 	}
-	for _, edge := range edges.FindAllStringIndex(file, -1) {
-		if edge[0] > 0 && nameOf(file[:edge[0]]) == name {
-			return file[:edge[0]]
+	file = slashes.ReplaceAllString(file, "$1")
+	for i := 1; i <= len(file) && i <= 4096; i++ {
+		if (i == len(file) || file[i] == '/' || file[i] == '\\') && isSame(file[:i]) {
+			if strings.ContainsRune(`/\*.,:;?!`, rune(file[i-1])) {
+				continue // It is more likely a pattern, or the end of a sentence.
+			}
+			return file[:i]
 		}
 	}
 	return ""

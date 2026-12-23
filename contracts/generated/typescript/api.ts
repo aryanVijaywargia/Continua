@@ -6615,6 +6615,10 @@ export interface components {
             sessions: number;
             /** @description How many of the sessions have a problem */
             with_problems: number;
+            /** @description How many of the sessions are of an agent that keeps no results, such as Cursor, so
+             *     that a problem in them is not known. Absent when there are none.
+             *      */
+            without_results?: number;
             /**
              * Format: int64
              * @description How long the main agents worked, as the `length_ms` of a session. Sessions at the
@@ -7389,6 +7393,10 @@ export interface components {
             calls: number;
             /** @description How many of the calls the history marks as an error */
             failed: number;
+            /** @description How many of the calls are of an agent that keeps no results, such as Cursor, so that
+             *     nobody knows if they failed. Absent when there are none.
+             *      */
+            without_result?: number;
             /**
              * Format: int64
              * @description How long a call took that came to an end. Absent when none did.

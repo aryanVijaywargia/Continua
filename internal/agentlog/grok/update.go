@@ -33,7 +33,9 @@ type update struct {
 		Prompt    *int   `json:"promptIndex"`
 		Synthetic bool   `json:"syntheticPrompt"`
 		Host      bool   `json:"hostTurn"`
-		Tool      struct {
+		// Interjection is true for what the user typed while the agent worked.
+		Interjection bool `json:"interjection"`
+		Tool         struct {
 			Name string `json:"name"`
 		} `json:"x.ai/tool"`
 	} `json:"_meta"`
@@ -114,7 +116,7 @@ func init() {
 		memory_flush_completed memory_dream_queued memory_dream_started memory_dream_completed memory_session_saved relay_sync_status
 		auto_recovery_started auto_recovery_exhausted hook_annotation hook_execution hooks_changed plugins_changed plugin_updates_installed
 		session_status session_summary_generated session_recap session_recap_unavailable session_ended last_turn_summary compaction_checkpoint
-		rewind_marker subagent_spawned subagent_progress task_backgrounded background_tasks scheduled_task_created scheduled_task_fired
+		subagent_progress task_backgrounded background_tasks scheduled_task_created scheduled_task_fired
 		scheduled_task_deleted monitor_event tool_call_delta_chunk image_dropped side_question resume_notice memory_browse memory_files
 		workflow_updated goal_updated pending_interaction interaction_resolved plan_kept plan_cleared plan_executing reasoning_completed
 		response_completed image_compressed model_auto_switched feedback_request`) {

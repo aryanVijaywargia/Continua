@@ -333,3 +333,21 @@ func TestTools_CommandsWithMissingValues(t *testing.T) {
 	require.NoError(t, db.file.ReadDB().QueryRow(`SELECT count(*) FROM command_uses WHERE name = 'git' AND failed = 1`).Scan(&failed))
 	assert.Positive(t, failed)
 }
+
+// Cursor does not say how a call ended, so its calls can't be counted as calls that went well.
+func TestTools_AgentsWithoutResults(t *testing.T) {
+	db := openTestDB(t)
+	claude := newHistory("/home/dev/shop", start).prompt("a").answer(1).call("Read", agentlog.Failed)
+	cursor := newHistory("/home/dev/shop", start.AddDate(0, 0, 1)).prompt("a").answer(1).call("Read", "").call("Read", "").call("Write", "")
+	source := mainFile("two")
+	source.Agent = agentlog.Cursor
+	store(t, db, mainFile("one"), &claude.Batch)
+	store(t, db, source, &cursor.Batch)
+
+	tools, _ := toolsOf(t, db, &Filter{})
+	require.Len(t, tools, 2)
+	for i, want := range []ToolUse{{Name: "Read", Calls: 3, Failed: 1, WithoutResult: 2}, {Name: "Write", Calls: 1, WithoutResult: 1}} {
+		got := tools[i]
+		assert.Equal(t, want, ToolUse{Name: got.Name, Calls: got.Calls, Failed: got.Failed, WithoutResult: got.WithoutResult})
+	}
+}

@@ -246,7 +246,7 @@ func convert(out *whole.Session, steps []step, used usage) {
 			out.Add(whole.Event{Compaction: &whole.Compaction{ID: id, Trigger: "auto", At: at}})
 		case response:
 			c := counted[s.Index]
-			model = cmp.Or(c.model, model, "unknown")
+			model = cmp.Or(c.model, model, agentlog.UnknownModel)
 			text := s.Content
 			if s.Status == "ERROR" {
 				text = cmp.Or(text, s.Error)

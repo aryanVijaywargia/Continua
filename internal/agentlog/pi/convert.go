@@ -169,7 +169,7 @@ func (c *converter) model() string {
 			return answer.Model
 		}
 	}
-	return "unknown"
+	return agentlog.UnknownModel
 }
 
 func (c *converter) message(e *entry, at time.Time) (unknown string) {
@@ -264,7 +264,7 @@ func (c *converter) answer(e *entry, at time.Time) {
 		end = start.Add(took(m.DurationMs))
 	}
 	c.out.Add(whole.Event{Answer: &whole.Answer{
-		ID: e.ID, Copy: e.copyKey(), Model: cmp.Or(m.Model, "unknown"), Start: cmp.Or(start, at), End: end,
+		ID: e.ID, Copy: e.copyKey(), Model: cmp.Or(m.Model, agentlog.UnknownModel), Start: cmp.Or(start, at), End: end,
 		Tokens: m.Usage.counts(), CacheWriteLong: m.Usage.CacheWrite1h, Text: text, Skill: c.skill,
 	}})
 	c.skill = ""

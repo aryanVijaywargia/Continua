@@ -18,7 +18,8 @@ import (
 
 // converter turns the updates of a session into the shape of all agents.
 type converter struct {
-	path  string
+	// paths has the file of each session by its id.
+	paths map[string]string
 	out   *whole.Session
 	model string
 	calls map[string]*whole.Call
@@ -36,16 +37,17 @@ type converter struct {
 	stream string
 	texts  strings.Builder
 	// answers are those of the turn so far, ended is when its last call did, and children are the subagents
-	// that ended in it.
+	// that ended in it. spawned is when each subagent of the session started.
 	answers  []*whole.Answer
 	ended    time.Time
 	children []string
+	spawned  map[string]int64
 }
 
-func read(path string) (*whole.Session, error) {
+func read(path string, paths map[string]string) (*whole.Session, error) {
 	about := summaryOf(path)
 	c := converter{
-		path: path, model: cmp.Or(about.Model, "unknown"), calls: map[string]*whole.Call{}, background: map[string]*whole.Call{},
+		paths: paths, spawned: map[string]int64{}, model: cmp.Or(about.Model, agentlog.UnknownModel), calls: map[string]*whole.Call{}, background: map[string]*whole.Call{},
 		out: &whole.Session{Folder: about.Info.Cwd, Branch: about.Branch, Title: strings.TrimSpace(cmp.Or(about.GeneratedTitle, about.SessionSummary))},
 	}
 	if len(about.Remotes) > 0 {
@@ -84,6 +86,10 @@ func (c *converter) line(l *line) (unknown string) {
 			call.Output, call.ExitCode, call.Cut, call.End = u.Task.Output, u.Task.ExitCode, u.Task.Truncated, at
 			call.Mark = markOf(u.Task.ExitCode)
 		}
+	case "subagent_spawned":
+		c.spawned[u.ChildSessionID] = l.Params.Meta.At
+	case "rewind_marker":
+		c.prompt = nil // The next prompt has the number of the one that it replaces.
 	case "subagent_finished":
 		c.children = append(c.children, u.ChildSessionID)
 	case "auto_compact_completed":
@@ -107,12 +113,18 @@ var reminder = regexp.MustCompile(`</?system-reminder>\n?`)
 
 func (c *converter) asked(u *update, at time.Time) {
 	text := strings.TrimSpace(textOf(u.Content))
-	if c.prompt != nil && u.Meta.Prompt != nil && *u.Meta.Prompt == c.promptIndex && text != "" {
+	if c.prompt != nil && u.Meta.Prompt != nil && *u.Meta.Prompt == c.promptIndex {
 		c.prompt.Text = strings.TrimSpace(c.prompt.Text + "\n" + text) // An image comes in an update of its own.
 		return
 	}
 	c.endAnswer()
-	c.answers, c.children, c.ended, c.prompt = nil, nil, time.Time{}, nil
+	c.prompt = nil
+	if u.Meta.Interjection { // The user typed it during the turn, which goes on.
+		text = typedIn(u.Content, text)
+		c.ended = at
+	} else {
+		c.answers, c.children, c.ended = nil, nil, time.Time{}
+	}
 	sum := sha256.Sum256([]byte(text))
 	id := fmt.Sprintf("prompt %d %x", at.UnixMilli(), sum[:8])
 	prompt := &whole.Prompt{ID: id, Copy: id, At: at, Typed: !u.Meta.Synthetic, Text: text}
@@ -132,6 +144,25 @@ func (c *converter) asked(u *update, at time.Time) {
 		c.prompt, c.promptIndex = prompt, *u.Meta.Prompt
 	}
 	c.out.Add(whole.Event{Prompt: prompt})
+}
+
+var interjected = regexp.MustCompile(`(?s)<user_query>(.*)</user_query>`)
+
+// typedIn returns what the user typed during a turn, without what Grok tells the model about it.
+func typedIn(content json.RawMessage, text string) string {
+	var shown struct {
+		Meta struct {
+			Text string `json:"displayText"`
+		} `json:"_meta"`
+	}
+	_ = json.Unmarshal(content, &shown) // Another version has it only in the text.
+	if shown.Meta.Text != "" {
+		return shown.Meta.Text
+	}
+	if found := interjected.FindStringSubmatch(text); found != nil {
+		return strings.TrimSpace(found[1])
+	}
+	return text
 }
 
 // answerOf finds the answer that an update is a part of.
@@ -270,6 +301,7 @@ func (c *converter) result(u *update, at time.Time) {
 // last answer, and those of the others stay unknown.
 func (c *converter) turn(u *update, at time.Time) {
 	c.endAnswer()
+	c.prompt = nil
 	models := u.Usage.Models
 	if len(models) == 0 && u.Usage.tokens != (tokens{}) {
 		models = map[string]tokens{c.model: u.Usage.tokens}
@@ -298,31 +330,39 @@ func (c *converter) turn(u *update, at time.Time) {
 }
 
 // withoutChildren takes away what the subagents used that a turn waited for: Grok counts it in both sessions.
-// extra is how many answers of the turn were theirs. When they do not add up, the counts stay as they are.
+// extra is how many answers of the turn were theirs. When they have more, the counts stay as they are.
 func (c *converter) withoutChildren(models map[string]tokens, extra int64) map[string]tokens {
 	var calls int64
 	rest := maps.Clone(models)
 	for _, id := range c.children {
-		used, err := usageOf(filepath.Join(filepath.Dir(filepath.Dir(c.path)), filepath.Base(id), updatesFile))
+		path, ok := c.paths[id]
+		if !ok {
+			continue // Its files are gone.
+		}
+		used, err := usageOf(path, c.spawned[id])
 		if err != nil {
-			return models
+			continue
 		}
 		for name, tokens := range used {
 			calls += tokens.Calls
 			rest[name] = rest[name].without(tokens)
 		}
 	}
-	if calls != extra {
+	if calls > extra {
 		return models
 	}
 	return rest
 }
 
-// usageOf returns what all turns of a session used.
-func usageOf(path string) (map[string]tokens, error) {
+// usageOf returns what the turns of a subagent used since it started. One that goes on from another subagent
+// has the turns of that one too, with their times.
+func usageOf(path string, since int64) (map[string]tokens, error) {
 	used := map[string]tokens{}
 	var ignored whole.Session
 	err := whole.ReadLines(&ignored, path, func(l *line) string {
+		if l.Params.Meta.At < since {
+			return ""
+		}
 		for name, more := range l.Params.Update.Usage.Models {
 			sum := used[name]
 			used[name] = tokens{

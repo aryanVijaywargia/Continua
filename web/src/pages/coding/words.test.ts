@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingFact, CodingFinding, CodingSession } from '../../api/coding';
 import { findingFor } from './problemFinding';
-import { differenceText } from './home/compare';
+import { differenceText, problemShareText } from './home/compare';
 import { fullName, hintOf } from './projectLook';
 import {
   factText,
@@ -141,5 +141,15 @@ describe('what the history of an agent leaves out', () => {
     expect(of('codex')).toBe('Continua saw no problem in this session.');
     expect(of('cursor')).toBe('Cursor keeps no results, so Continua cannot see what went wrong.');
     expect(modelName('unknown')).toBe('Model not recorded');
+  });
+});
+
+describe('the share of the sessions with a problem', () => {
+  it('leaves out those whose agent keeps no results', () => {
+    const now = { sessions: 30, with_problems: 5, without_results: 10 };
+    expect(problemShareText(now, { sessions: 20, with_problems: 5 }, '7d')).toEqual({
+      text: '25% of sessions with results, before 25%',
+      isBetter: false,
+    });
   });
 });

@@ -19,6 +19,15 @@ const maxLine = 64 << 20
 // ReadLines passes each record of a file with a JSON object in each line to take, which returns the type of
 // a record that it does not know, or "". A field of another type than the reader expects stays empty.
 func ReadLines[T any](s *Session, name string, take func(*T) (unknown string)) error {
+	return readLines(s, name, func(record *T) (string, bool) { return take(record), false })
+}
+
+// LookFor passes the records of a file to found until it returns true, for a reader that needs only a part.
+func LookFor[T any](name string, found func(*T) bool) error {
+	return readLines(&Session{}, name, func(record *T) (string, bool) { return "", found(record) })
+}
+
+func readLines[T any](s *Session, name string, take func(*T) (unknown string, done bool)) error {
 	file, err := os.Open(name)
 	if err != nil {
 		return err
@@ -47,10 +56,14 @@ func ReadLines[T any](s *Session, name string, take func(*T) (unknown string)) e
 			s.Unknown(agentlog.MissingField, wrongType.Field)
 		}
 		s.Records++
-		if unknown := take(record); unknown != "" {
+		unknown, done := take(record)
+		if unknown != "" {
 			s.Unknown(agentlog.RecordType, unknown)
 		} else {
 			s.Known++
+		}
+		if done {
+			return nil
 		}
 	}
 }
@@ -65,6 +78,24 @@ type Tree struct {
 	mu            sync.Mutex
 	last, counted folder.Seen
 	files         map[string]agentlog.File
+}
+
+// Newest leaves one file of each session: an agent can have written a session again in another place.
+func Newest(files []agentlog.File) []agentlog.File {
+	at := map[string]int{}
+	kept := files[:0]
+	for i := range files {
+		id := files[i].Source.SessionID
+		j, ok := at[id]
+		switch {
+		case !ok:
+			at[id] = len(kept)
+			kept = append(kept, files[i])
+		case files[i].ModTime.After(kept[j].ModTime):
+			kept[j] = files[i]
+		}
+	}
+	return kept
 }
 
 // Folder implements agentlog.History.

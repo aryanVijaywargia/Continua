@@ -76,7 +76,7 @@ func TestRead_WhatTheUserTyped(t *testing.T) {
 func TestRead_OtherLines(t *testing.T) {
 	t.Parallel()
 	s, err := read(write(t, t.TempDir(), "p", "one",
-		said("user", "Fix it."), said("assistant", "I think.\n\n[REDACTED]"), `{"type":"turn_ended","status":"error","error":"No more use\nprivate"}`,
+		said("user", "Fix it."), said("assistant", "I think.\n\n[REDACTED]\n[REDACTED]"), `{"type":"turn_ended","status":"error","error":"No more use\nprivate"}`,
 		`{"type":"metadata","metadata":{"overview":"x"}}`, `{"type":"new"}`, `{"role":"assistant","message":{"content":[{"type":"image"}]}}`,
 	), "", summary{})
 	require.NoError(t, err)
@@ -128,28 +128,71 @@ func TestTimeOf(t *testing.T) {
 }
 
 // Cursor has only a name for the folder of the user, which can be that of more than one.
+func TestAbove(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string]string{
+		"/home/u/my_app.v2/a.go":     "/home/u/my_app.v2",
+		"/home/u/my_app.v2":          "/home/u/my_app.v2",
+		"/home//u/my-app/v2/a.go":    "/home/u/my-app/v2",
+		"/home/u/my/app/v2/*":        "/home/u/my/app/v2",
+		"/home/u/my/app/v2*":         "",
+		"/home/u/my-app-v2.":         "",
+		"/home/u/my-app-v2-old/a.go": "",
+		"home/u/my-app-v2/a.go":      "",
+		`C:\home\u\my-app-v2\a.go`:   "",
+	} {
+		assert.Equal(t, want, above(file, "home-u-my-app-v2"), file)
+	}
+	assert.Equal(t, `C:\Users\kim\app`, above(`C:\Users\kim\app\a.go`, "c-Users-kim-app"))
+	assert.Equal(t, `c:/Users/kim/app`, above(`c:/Users/kim/app/a.go`, "c-Users-kim-app"))
+}
+
 func TestWhere(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	const project = "Users-kim-my-app"
+	chat := write(t, root, project, "a-chat", said("user", "Hello"), said("assistant", "Look at /Users/kim/my/app/x."),
+		called("Task", `{"prompt":"Look at /Users/kim/my-app. Find the tests."}`))
 	h := NewHistory(root)
-	where := func(path string) string {
-		in, err := h.Where(&agentlog.File{Path: path})
+	list := func() (where string, size int64) {
+		files, err := h.Files(true)
 		require.NoError(t, err)
-		return in
+		for i := range files {
+			if files[i].Path == chat {
+				where, err = h.Where(&files[i])
+				require.NoError(t, err)
+				return where, files[i].Size
+			}
+		}
+		require.Fail(t, "the chat is not listed")
+		return "", 0
 	}
-	chat := write(t, root, "Users-kim-my-app-v2", "a-chat", said("user", "Hello"), said("assistant", "Look at /Users/kim/my/app/v2/x."))
-	assert.Empty(t, where(chat), "a text is no proof")
-	write(t, root, "Users-kim-my-app-v2", "work", called("Shell", `{"command":"cd /tmp && cat '/Users/kim/my_app.v2/a.go'"}`))
-	assert.Equal(t, "/Users/kim/my_app.v2", where(chat), "another session of the project says it")
-	assert.Equal(t, "/Users/kim/my_app.v2", where(chat))
-	assert.Equal(t, `c:\Users\kim\app`, where(write(t, root, "c-Users-kim-app", "win", called("Read", `{"path":"c:\\Users\\kim\\app\\a.go"}`))))
-	assert.Empty(t, where(write(t, root, "empty-window", "none", called("Read", `{"path":"/etc/hosts"}`))))
+	where, before := list()
+	assert.Empty(t, where, "a text is no proof")
+	_, same := list()
+	assert.Equal(t, before, same)
 
-	folder := filepath.Join(t.TempDir(), "my-shop")
-	require.NoError(t, os.MkdirAll(folder, 0o700))
-	real, err := filepath.EvalSymlinks(folder)
+	require.NoError(t, os.MkdirAll(filepath.Join(root, project, transcripts, "bad"+suffix), 0o700))
+	write(t, root, project, "work", called("Shell", `{"command":"cd /tmp && cat '/Users/kim/my_app/a.go'"}`))
+	where, after := list()
+	assert.Equal(t, "/Users/kim/my_app", where, "another session of the project says it")
+	assert.NotEqual(t, before, after, "so the chat is read again")
+	write(t, root, project, "a-first", called("Read", `{"path":"/Users/kim/my-app/a.go"}`))
+	where, _ = list()
+	assert.Equal(t, "/Users/kim/my_app", where, "the first answer stays")
+}
+
+// Cursor writes a session that goes on into its new place, and the old file stays.
+func TestFiles_TheNewerOfTwo(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	newer := write(t, root, "p", "one", said("user", "Fix it."), said("assistant", "Done."))
+	older := filepath.Join(root, "p", transcripts, "one"+suffix)
+	require.NoError(t, os.WriteFile(older, []byte(said("user", "Fix it.")+"\n"), 0o600))
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(older, past, past))
+	files, err := NewHistory(root).Files(true)
 	require.NoError(t, err)
-	if nameOf(real) == strings.ReplaceAll(strings.Trim(real, "/"), "/", "-") {
-		assert.Equal(t, real, existing(nameOf(real)))
-	}
+	require.Len(t, files, 1)
+	assert.Equal(t, newer, files[0].Path)
 }

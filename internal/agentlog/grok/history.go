@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -38,6 +39,10 @@ type History struct {
 	// children has what the folder of a parent says about each subagent, by the path of the file. The
 	// lock of the Tree is held when find uses it.
 	children map[string]child
+
+	mu sync.Mutex
+	// paths has the file of each session. A subagent can work in another folder than its parent.
+	paths map[string]string
 }
 
 var (
@@ -83,7 +88,6 @@ func (h *History) find(look *folder.Look) []agentlog.File {
 		}
 	}
 	var sessions []agentlog.File
-	seen := map[string]bool{}
 	children := map[string]child{} // By the id of their session.
 	for _, project := range look.In(nil, named()) {
 		for _, id := range look.In([]string{project}, named()) {
@@ -105,12 +109,19 @@ func (h *History) find(look *folder.Look) []agentlog.File {
 					h.findChildren(look, project, id, named(metaFile), children)
 				}
 			}
-			if session.Path != "" && !seen[id] {
-				seen[id] = true
+			if session.Path != "" {
 				sessions = append(sessions, session)
 			}
 		}
 	}
+	sessions = whole.Newest(sessions)
+	paths := make(map[string]string, len(sessions))
+	for i := range sessions {
+		paths[sessions[i].Source.SessionID] = sessions[i].Path
+	}
+	h.mu.Lock()
+	h.paths = paths
+	h.mu.Unlock()
 	parents := make(map[string]string, len(children))
 	for id := range children {
 		parents[id] = children[id].Parent
@@ -198,7 +209,10 @@ func (h *History) Where(file *agentlog.File) (string, error) {
 
 // Open implements folder.Opener.
 func (h *History) Open(path string) (folder.File, error) {
-	session, err := read(path)
+	h.mu.Lock()
+	paths := h.paths
+	h.mu.Unlock()
+	session, err := read(path, paths)
 	if err != nil {
 		return nil, err
 	}

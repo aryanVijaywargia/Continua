@@ -62,3 +62,14 @@ func TestConverter_NotTyped(t *testing.T) {
 		})
 	}
 }
+
+// In 2.x the summary of a compaction is a text, and in 1.x a mark of an answer.
+func TestConverter_SummaryOfACompaction(t *testing.T) {
+	t.Parallel()
+	c := newConverter(&session{}, nil)
+	c.newMessage(&message{id: "a", kind: "compaction", at: 1, data: json.RawMessage(`{"reason":"auto","summary":"What was done.","recent":""}`)}, nil)
+	s := c.finish()
+	assert.Empty(t, s.Unknowns)
+	assert.EqualValues(t, 1, s.Known)
+	assert.Equal(t, "auto", s.Events[0].Compaction.Trigger)
+}

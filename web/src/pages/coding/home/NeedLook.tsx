@@ -37,7 +37,7 @@ export function NeedLook() {
       {total > 0 ? (
         <SessionsTable label="Sessions that need a look" sessions={shown} />
       ) : (
-        <p className="m-0 mb-2 text-fg-3">No session had a problem in this time.</p>
+        <p className="m-0 mb-2 text-fg-3">Continua saw no session with a problem in this time.</p>
       )}
     </Card>
   );

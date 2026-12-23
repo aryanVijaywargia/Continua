@@ -41,7 +41,11 @@ export function differenceText(
 interface Problems {
   sessions: number;
   with_problems: number;
+  /** Those of an agent that keeps no results. Nobody knows if they had a problem. */
+  without_results?: number;
 }
+
+const known = ({ sessions, without_results = 0 }: Problems) => sessions - without_results;
 
 /** The part of the sessions with a problem, now and before, and whether it is clearly smaller. */
 export function problemShareText(
@@ -49,13 +53,13 @@ export function problemShareText(
   before: Problems | undefined,
   period: Period
 ): { text: string; isBetter: boolean } {
-  const percent = ({ sessions, with_problems }: Problems) =>
-    Math.round((100 * with_problems) / Math.max(1, sessions));
+  const percent = (totals: Problems) =>
+    Math.round((100 * totals.with_problems) / Math.max(1, known(totals)));
   const share = percent(now);
-  const text = `${share}% of sessions`;
-  if (!before || before.sessions === 0 || !BEFORE[period]) return { text, isBetter: false };
+  const text = `${share}% of sessions${now.without_results ? ' with results' : ''}`;
+  if (!before || known(before) === 0 || !BEFORE[period]) return { text, isBetter: false };
   const past = percent(before);
-  const isEnough = now.sessions >= ENOUGH && before.sessions >= ENOUGH;
+  const isEnough = known(now) >= ENOUGH && known(before) >= ENOUGH;
   return {
     text: `${text}, ${period === 'today' ? 'yesterday' : 'before'} ${past}%`,
     isBetter: isEnough && past - share > CLEARLY,

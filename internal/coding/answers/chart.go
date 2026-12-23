@@ -103,12 +103,7 @@ func Draw(ctx context.Context, db *coding.DB, query *ChartQuery) (*Chart, error)
 	if err != nil {
 		return nil, err
 	}
-	for model, at := range uses {
-		if !at.Before(chart.Slots[0].From) && at.Before(chart.Slots[len(chart.Slots)-1].To) {
-			chart.NewModels = append(chart.NewModels, ModelUse{model, at})
-		}
-	}
-	sortUses(chart.NewModels)
+	chart.NewModels = newModels(uses, chart.Slots[0].From, chart.Slots[len(chart.Slots)-1].To)
 	return chart, nil
 }
 

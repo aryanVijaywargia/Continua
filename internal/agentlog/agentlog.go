@@ -49,6 +49,12 @@ func (a Agent) Name() string {
 	}
 }
 
+// UnknownModel is the model of an answer whose history does not name it.
+const UnknownModel = "unknown"
+
+// KeepsResults reports whether the history says how a call ended. Without that nobody sees a problem.
+func (a Agent) KeepsResults() bool { return a != Cursor }
+
 // Source is one history file: the main file of a session, or the file of a subagent.
 type Source struct {
 	Agent Agent

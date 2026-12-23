@@ -19,6 +19,8 @@ type ToolUse struct {
 	Agents []agentlog.Agent
 	// Failed is how many of the calls have an error mark.
 	Calls, Failed int64
+	// WithoutResult is how many of the calls are of an agent that keeps no results.
+	WithoutResult int64
 	// Median is how long a call took that came to an end, and nil when none did.
 	Median *time.Duration
 }
@@ -73,6 +75,9 @@ func (db *DB) toolUses(ctx context.Context, picked map[int64]*Session, filter *F
 		}
 		tool.Calls += row.Calls
 		tool.Failed += row.Failed
+		if !s.Agent.KeepsResults() {
+			tool.WithoutResult += row.Calls
+		}
 		if !slices.Contains(tool.Agents, s.Agent) {
 			tool.Agents = append(tool.Agents, s.Agent)
 		}

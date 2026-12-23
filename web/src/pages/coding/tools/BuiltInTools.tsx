@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { CodingTool } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { Bar, Card, CardHead, NUMBER, QUIET_ACTION, TD, TH } from '../kit';
-import { shareText } from '../words';
+import { NOT_KNOWN, shareText } from '../words';
 
 const SHOWN = 10;
 /** More than this part of the calls is a lot. */
@@ -41,7 +41,7 @@ export function BuiltInTools({ tools }: { tools: readonly CodingTool[] }) {
           <tbody>
             {tools
               .slice(0, showsAll ? undefined : SHOWN)
-              .map(({ calls, failed, median_duration_ms, name }) => (
+              .map(({ calls, failed, median_duration_ms, name, without_result = 0 }) => (
                 <tr key={name} className="hover:bg-hover">
                   <th
                     scope="row"
@@ -61,12 +61,18 @@ export function BuiltInTools({ tools }: { tools: readonly CodingTool[] }) {
                     </span>
                   </td>
                   <td
-                    className={`${TD} ${NUMBER} ${failed / calls > MANY_FAILED ? 'text-err' : 'text-fg-2'}`}
+                    className={`${TD} ${NUMBER} ${failed / (calls - without_result) > MANY_FAILED ? 'text-err' : 'text-fg-2'}`}
                   >
-                    {failed.toLocaleString('en-US')}
-                    <span className="ml-2 inline-block w-9 text-xs text-fg-3 max-md:hidden">
-                      {shareText(failed, calls)}
-                    </span>
+                    {without_result < calls ? (
+                      <>
+                        {failed.toLocaleString('en-US')}
+                        <span className="ml-2 inline-block w-9 text-xs text-fg-3 max-md:hidden">
+                          {shareText(failed, calls - without_result)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-fg-3">{NOT_KNOWN}</span>
+                    )}
                   </td>
                   <td className={`${TD} ${NUMBER} text-fg-2 max-md:hidden`}>
                     {median_duration_ms === undefined ? '–' : formatDuration(median_duration_ms)}

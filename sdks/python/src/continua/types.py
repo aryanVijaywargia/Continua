@@ -3354,6 +3354,10 @@ class CodingTotals(BaseModel):
     with_problems: int = Field(
         ..., description="How many of the sessions have a problem"
     )
+    without_results: int | None = Field(
+        None,
+        description="How many of the sessions are of an agent that keeps no results, such as Cursor, so\nthat a problem in them is not known. Absent when there are none.\n",
+    )
     active_ms: int = Field(
         ...,
         description="How long the main agents worked, as the `length_ms` of a session. Sessions at the\nsame time all count, so a day can have more than 24 hours: these are hours of\nagents, not of the user.\n",
@@ -3981,6 +3985,10 @@ class CodingTool(BaseModel):
     calls: int
     failed: int = Field(
         ..., description="How many of the calls the history marks as an error"
+    )
+    without_result: int | None = Field(
+        None,
+        description="How many of the calls are of an agent that keeps no results, such as Cursor, so that\nnobody knows if they failed. Absent when there are none.\n",
     )
     median_duration_ms: int | None = Field(
         None,

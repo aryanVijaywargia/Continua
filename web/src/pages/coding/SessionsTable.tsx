@@ -11,6 +11,7 @@ import {
   factText,
   modelName,
   NO_COST,
+  NO_RESULTS,
   problemOf,
   PROBLEM_WORDS,
   sessionLength,
@@ -158,7 +159,13 @@ function Models({ session: { agent, models } }: { session: CodingSession }) {
 /** What went wrong in a session, or that nothing was seen. Red is only for a problem. */
 export function Outcome({ session }: { session: CodingSession }) {
   const problem = problemOf(session);
-  if (!problem) return <span className="sr-only">Nothing seen</span>;
+  if (!problem) {
+    return (
+      <span className="sr-only">
+        {NO_RESULTS.has(session.agent) ? 'No results kept' : 'Nothing seen'}
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 items-center gap-2" title={factText(problem)}>
       <Dot />

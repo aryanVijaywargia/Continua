@@ -3,6 +3,7 @@ package answers
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentlog/cursor"
+	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -227,4 +230,28 @@ func TestGrouped(t *testing.T) {
 	assert.Contains(t, groups[0].Change, "ask a tool for less")
 	assert.NotContains(t, groups[1].Change+groups[1].Next, "earch it")
 	assert.Contains(t, groups[1].Next, "Ask for less")
+}
+
+// Cursor keeps no results, so nobody can say that its sessions had no problem.
+func TestCount_AgentWithoutResults(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	require.NoError(t, samplekit.WriteCursor(dir, samplekit.Options{End: time.Now()}))
+	db, err := coding.Open(ctx, filepath.Join(dir, "coding.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, db.Close()) })
+	_, err = db.ReadOnce(ctx, cursor.NewHistory(filepath.Join(dir, "cursor", "projects")))
+	require.NoError(t, err)
+
+	all, err := Count(ctx, db, &coding.Filter{})
+	require.NoError(t, err)
+	require.Positive(t, all.Total.Sessions)
+	assert.Equal(t, all.Total.Sessions, all.Total.WithoutResults)
+	assert.Contains(t, strings.Join(all.NotCovered, "\n"), "the agent keeps no results, so a problem in them is not known")
+	require.Len(t, all.ByAgent, 1)
+	assert.Equal(t, all.Total.Sessions, all.ByAgent[0].WithoutResults)
+	for _, week := range all.Weeks {
+		for _, use := range week.NewModels {
+			assert.NotEqual(t, agentlog.UnknownModel, use.Model, "an unknown model is not a new one")
+		}
+	}
 }
