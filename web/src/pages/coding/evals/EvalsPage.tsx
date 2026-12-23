@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, FileText, Play, Scale, type LucideIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import type { CodingExtension, CodingFinding } from '../../../api/coding';
+import type { CodingFinding, CodingSkillAdvice } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
@@ -27,15 +27,13 @@ import {
 } from '../kit';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useCodingDraft, useCodingExtensions } from '../queries';
+import { useCodingDraft, useCodingSkills } from '../queries';
 import { useAllTime } from '../view';
 import { useScrollToPicked } from '../scrollToPicked';
 import { Stats } from '../sessions/SessionPeek';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { draftPath, findingPath, findingTitle, plural, shortAge, skillPath } from '../words';
 
-/** From so many sessions on, a skill is worth a test. */
-const OFTEN = 3;
 const SHOWN = 5;
 const TWO_COLUMNS =
   'grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.3fr)_minmax(360px,1fr)]';
@@ -51,10 +49,11 @@ export function EvalsPage() {
   );
   const open = ready.find(({ id }) => id === picked) ?? ready[0];
   const card = useScrollToPicked<HTMLDivElement>(picked, !isWide);
-  const used = useCodingExtensions(useAllTime());
-  const toTest = used.data?.extensions.filter(
-    ({ kind, used_sessions }) => kind === 'skill' && used_sessions >= OFTEN
-  );
+  const advice = useCodingSkills(useAllTime());
+  // The same skills as below "Worth a test" on the page of the skills.
+  const toTest = advice.data?.skills
+    .filter(({ group }) => group === 'worth_a_test')
+    .sort((a, b) => sessionsOf(b).opened - sessionsOf(a).opened);
 
   return (
     <div className={`${PAGE} ${STACK}`}>
@@ -107,11 +106,11 @@ export function EvalsPage() {
                   <EvalPeek key={open.id} finding={open} />
                 </div>
               ) : null}
-              {used.isError && !toTest ? (
+              {advice.isError && !toTest ? (
                 <LoadError
                   title="Could not load the skills."
-                  error={used.error}
-                  onRetry={() => void used.refetch()}
+                  error={advice.error}
+                  onRetry={() => void advice.refetch()}
                 />
               ) : (
                 <SkillsToTest skills={toTest?.slice(0, SHOWN) ?? []} />
@@ -282,30 +281,41 @@ function EvalPeek({ finding }: { finding: CodingFinding }) {
   );
 }
 
+const sessionsOf = ({ seen }: CodingSkillAdvice) => ({
+  opened: seen.reduce((sum, one) => sum + one.opened_sessions, 0),
+  all: seen.reduce((sum, one) => sum + one.sessions, 0),
+});
+
 /** Those that agents open often, because a wrong one costs there most. */
-function SkillsToTest({ skills }: { skills: readonly CodingExtension[] }) {
+function SkillsToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
   if (skills.length === 0) return null;
   return (
     <Card labelledBy="skills-to-test">
       <CardHead id="skills-to-test" title="Skills worth a test" />
       <ul className="m-0 list-none p-0">
-        {skills.map(({ name, used_sessions, uses }) => (
-          <li
-            key={name}
-            className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line py-2 first:border-t-0"
-          >
-            <span className="min-w-0 flex-[1_1_240px]">
-              <Link to={skillPath(name)} className="font-mono text-xs font-medium hover:underline">
-                {name}
-              </Link>
-              <span className="block text-xs text-fg-3">
-                Opened {plural(uses, 'time')} in {plural(used_sessions, 'session')}, and nobody
-                knows if it helps
+        {skills.map((skill) => {
+          const { name } = skill;
+          const { all, opened } = sessionsOf(skill);
+          return (
+            <li
+              key={name}
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line py-2 first:border-t-0"
+            >
+              <span className="min-w-0 flex-[1_1_240px]">
+                <Link
+                  to={skillPath(name)}
+                  className="font-mono text-xs font-medium hover:underline max-md:inline-block max-md:py-1"
+                >
+                  {name}
+                </Link>
+                <span className="block text-xs text-fg-3">
+                  Opened in {opened} of {plural(all, 'session')}, and nobody knows if it helps
+                </span>
               </span>
-            </span>
-            <PlannedAction>Test it</PlannedAction>
-          </li>
-        ))}
+              <PlannedAction>Test it</PlannedAction>
+            </li>
+          );
+        })}
       </ul>
     </Card>
   );

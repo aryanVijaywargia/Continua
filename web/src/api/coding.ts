@@ -31,16 +31,12 @@ export type CodingDraftKind = Schemas['CodingDraftKind'];
 export type CodingEffect = Schemas['CodingEffect'];
 export type CodingEffects = Schemas['CodingEffects'];
 export type CodingEffectNumber = Schemas['CodingEffectNumber'];
-export type CodingExtension = Omit<Schemas['CodingExtension'], 'uses_over_time'> & {
-  /** Each quarter of an hour in which it was used. An older server does not count them. */
-  uses_over_time?: ReadonlyArray<{ at: string; uses: number }>;
-};
-export type CodingExtensionList = Omit<Schemas['CodingExtensionList'], 'extensions'> & {
-  extensions: CodingExtension[];
-};
+export type CodingExtension = Schemas['CodingExtension'];
+export type CodingExtensionList = Schemas['CodingExtensionList'];
 export type CodingFacetValue = Schemas['CodingFacetValue'];
 export type CodingFact = Schemas['CodingFact'];
 export type CodingFactKind = Schemas['CodingFactKind'];
+export type CodingFailingCommand = Schemas['CodingFailingCommand'];
 export type CodingFinding = Schemas['CodingFinding'];
 export type CodingFindingCase = Schemas['CodingFindingCase'];
 export type CodingFindingDetail = Schemas['CodingFindingDetail'];
@@ -83,6 +79,8 @@ export type CodingStepText = Schemas['CodingStepText'];
 export type CodingSubagent = Schemas['CodingSubagent'];
 export type CodingText = Schemas['CodingText'];
 export type CodingTokens = Schemas['CodingTokens'];
+export type CodingTool = Schemas['CodingTool'];
+export type CodingToolList = Schemas['CodingToolList'];
 export type CodingTotals = Schemas['CodingTotals'];
 export type CodingWeek = Schemas['CodingWeek'];
 
@@ -122,6 +120,9 @@ export interface CodingClaimsQuery extends CodingFilter {
 }
 
 export interface CodingSessionsQuery extends CodingFilter {
+  /** Only the sessions that used this skill or server. Needs its kind. */
+  extension?: string;
+  extension_kind?: CodingExtension['kind'];
   fact?: CodingFactKind;
   /** Only the sessions with a problem, as Home counts them. */
   problem?: boolean;
@@ -203,6 +204,8 @@ export interface CodingApi {
     query: CodingSetupQuery,
     signal?: AbortSignal
   ): Promise<CodingMissedList>;
+  /** The agents' own tools, and the commands that fail most. */
+  listTools(query: CodingFilter, signal?: AbortSignal): Promise<CodingToolList>;
   getHealth(signal?: AbortSignal): Promise<CodingHealth>;
   /** Says for each change of the setup if it helped. */
   listEffects(query: CodingFilter, signal?: AbortSignal): Promise<CodingEffects>;
@@ -263,6 +266,7 @@ export const codingServerApi: CodingApi = {
   listExtensions: (query, signal) => get('extensions', query, signal),
   listSkills: (query, signal) => get('skills', query, signal),
   listMissed: (skill, query, signal) => get(`skills/${id(skill)}/missed`, query, signal),
+  listTools: (query, signal) => get('tools', query, signal),
   getHealth: (signal) => get('health', {}, signal),
   listEffects: (query, signal) => get('changes', query, signal),
   getCleanUp: (query, signal) => get('clean-up', query, signal),

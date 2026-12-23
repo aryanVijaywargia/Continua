@@ -277,7 +277,7 @@ const SessionRow = memo(function SessionRow({
                 event.preventDefault();
                 onPick(id);
               }}
-              className="block truncate font-medium text-fg underline-offset-[3px] max-md:line-clamp-2 max-md:whitespace-normal"
+              className="block truncate font-medium text-fg underline-offset-[3px] max-md:line-clamp-2 max-md:min-h-[24px] max-md:whitespace-normal"
             >
               {session.title ?? UNTITLED_SESSION}
             </Link>

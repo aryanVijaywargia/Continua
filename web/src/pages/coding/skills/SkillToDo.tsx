@@ -1,16 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingSkillAdvice } from '../../../api/coding';
-import {
-  Card,
-  CardHead,
-  Label,
-  LoadError,
-  QUIET_ACTION,
-  Sentence,
-  TEXT_LINK,
-  Waiting,
-} from '../kit';
+import { Card, CardHead, LoadError, QUIET_ACTION, Sentence, TEXT_LINK, Waiting } from '../kit';
 import { useCodingSkills } from '../queries';
 import { useAllTime } from '../view';
 import { PATHS, plural, skillPath } from '../words';
@@ -71,23 +62,25 @@ export function SkillToDo({
         </p>
       ) : null}
       {notes.map((note) => (
-        <p key={note.says} className="m-0 mb-2.5 max-w-[90ch] leading-[1.5]">
+        <p key={note.says} className="m-0 mb-2.5 max-w-[76ch] leading-[1.5]">
           <Sentence>{note.says}</Sentence>{' '}
           <span className="text-fg-2">
             <Sentence>{note.do ?? ''}</Sentence>
           </span>
         </p>
       ))}
-      {GROUPS.map(({ group, lead, title }) => (
-        <ToDoGroup
-          key={group}
-          lead={lead}
-          picked={picked}
-          replace={replace}
-          skills={skills.filter((skill) => skill.group === group)}
-          title={title}
-        />
-      ))}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))] gap-x-8 gap-y-4">
+        {GROUPS.map(({ group, lead, title }) => (
+          <ToDoGroup
+            key={group}
+            lead={lead}
+            picked={picked}
+            replace={replace}
+            skills={skills.filter((skill) => skill.group === group)}
+            title={title}
+          />
+        ))}
+      </div>
       <p className="m-0 mt-2.5 text-xs text-fg-3">
         {fine === skills.length
           ? 'No skill needs work right now.'
@@ -99,9 +92,16 @@ export function SkillToDo({
   );
 }
 
-/** The card of the skill has the whole sentence, which is the same for all unused ones. */
+/** The card of the skill has the whole sentence, which is the same for all of these two groups. */
 function why({ facts, seen }: CodingSkillAdvice): string {
-  if (facts[0].kind !== 'unused') return facts[0].says;
+  const { agent: by, kind, says } = facts[0];
+  if (kind === 'not_tested') {
+    const on = seen.find(({ agent }) => agent === by);
+    return on
+      ? `The agent opened it in ${on.by_agent} of ${plural(on.sessions, 'session')}.`
+      : says;
+  }
+  if (kind !== 'unused') return says;
   const sessions = seen
     .filter(({ agent }) => facts.some((fact) => fact.kind === 'unused' && fact.agent === agent))
     .reduce((sum, one) => sum + one.sessions, 0);
@@ -124,14 +124,12 @@ function ToDoGroup({
   const [all, setAll] = useState(false);
   if (skills.length === 0) return null;
   return (
-    <section aria-label={title} className="mt-3 first-of-type:mt-0">
-      <div className="flex flex-wrap items-baseline gap-x-2.5">
-        <Label as="h3">
-          {title} <span className="tabular-nums text-fg-3">{skills.length}</span>
-        </Label>
-        <span className="text-xs text-fg-3">{lead}</span>
-      </div>
-      <ul className="m-0 mt-1 list-none p-0">
+    <section aria-label={title} className="min-w-0">
+      <h3 className="m-0 text-[13px] font-medium">
+        {title} <span className="text-xs font-normal tabular-nums text-fg-3">{skills.length}</span>
+      </h3>
+      <p className="m-0 text-xs leading-[1.5] text-fg-3">{lead}</p>
+      <ul className="-mx-2 mb-0 mt-1.5 list-none p-0">
         {skills.slice(0, all ? undefined : FIRST).map((skill) => (
           <li
             key={skill.name}
@@ -145,13 +143,13 @@ function ToDoGroup({
             >
               {skill.name}
             </Link>
-            <span className="block max-w-[90ch] break-words text-fg-2 max-md:pointer-events-none">
+            <span className="block max-w-[76ch] break-words text-fg-2 max-md:pointer-events-none">
               <Sentence>{why(skill)}</Sentence>
             </span>
           </li>
         ))}
       </ul>
-      <div className="flex flex-wrap items-center gap-x-4">
+      <div className="-mx-2 flex flex-wrap items-center gap-x-4">
         {skills.length > FIRST && !all ? (
           <button type="button" className={QUIET_ACTION} onClick={() => setAll(true)}>
             Show {skills.length - FIRST} more

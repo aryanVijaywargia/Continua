@@ -134,7 +134,7 @@ function Changes({ findings }: { findings: readonly CodingFinding[] }) {
                 <Link
                   to={findingPath(id)}
                   title={findingTitle(finding)}
-                  className="block truncate font-medium underline-offset-[3px] hover:underline"
+                  className="block truncate font-medium underline-offset-[3px] hover:underline max-md:py-1"
                 >
                   {findingTitle(finding)}
                 </Link>

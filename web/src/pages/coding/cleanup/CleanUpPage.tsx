@@ -355,7 +355,7 @@ function Row({
         id={item.id}
         checked={isTicked}
         onChange={({ target }) => onTick(target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] max-md:h-5 max-md:w-5"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)] max-md:h-6 max-md:w-6"
       />
       <div className="grid min-w-0 flex-1 gap-x-8 min-[1500px]:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)]">
         <div className="min-w-0">

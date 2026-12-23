@@ -4,8 +4,9 @@ import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
 import { Bar, Card, Dot, Label, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
+import { SessionsWith } from '../sessions/SessionsWith';
 import { Spark } from '../skills/UseList';
-import { barsOfUsers, hasTimes, usesIn, type UseSlots } from '../skills/uses';
+import { barsOfUsers, usesIn, type UseSlots } from '../skills/uses';
 import { verdictOf } from '../skills/verdict';
 import { periodTitle, useCodingView } from '../view';
 import { PATHS, plural, proofPath, serverName, shortAge } from '../words';
@@ -89,7 +90,7 @@ export function ServerPeek({
         ) : null}
       </section>
 
-      {uses > 0 && hasTimes([server]) ? (
+      {uses > 0 ? (
         <section aria-label="Calls over time" className="mt-5">
           <Label as="h3">Calls over time</Label>
           <div className="mt-2">
@@ -122,6 +123,7 @@ export function ServerPeek({
           <RankedBars parts={barsOfUsers(used_by, modelColor)} total={uses} write={write} />
         </section>
       ) : null}
+      {uses > 0 ? <SessionsWith extension={server} /> : null}
     </Card>
   );
 }

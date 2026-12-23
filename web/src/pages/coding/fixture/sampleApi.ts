@@ -13,6 +13,8 @@ import type {
   CodingDraft,
   CodingDraftKind,
   CodingExtension,
+  CodingFailingCommand,
+  CodingTool,
   CodingFacetValue,
   CodingFactKind,
   CodingFilter,
@@ -332,7 +334,7 @@ class SampleApi implements CodingApi {
     if ((query.limit ?? 0) > MAX_LIMIT) {
       throw new ApiError(400, 'invalid_request', `limit is at most ${MAX_LIMIT}.`);
     }
-    const all = this.visible().map((built): CodingSession => {
+    const all = this.usersOf(query).map((built): CodingSession => {
       const places = query.q ? this.places(built, query.q) : [];
       if (places.length === 0) return this.shown(built.session);
       const best =
@@ -369,6 +371,24 @@ class SampleApi implements CodingApi {
         }),
       },
     };
+  }
+
+  /** The sessions that used a skill or a server, or all of them. */
+  private usersOf(query: CodingSessionsQuery) {
+    const { extension: name, extension_kind: kind } = query;
+    const sessions = this.visible();
+    if (!name || !kind) return sessions;
+    const users = sessions.filter(({ steps }) =>
+      steps.some((step) => !step.inherited && isUseOf({ kind, name }, step))
+    );
+    // The skills and servers of `moreSkills` are in no session.
+    if (!this.manySkills || users.length > 0) return users;
+    const added = [...moreSkills(query.from), ...moreServers(query.from)];
+    const count = added.find((one) => one.kind === kind && one.name === name)?.used_sessions;
+    return sessions
+      .filter(({ session }) => matches(session, query))
+      .sort((a, b) => b.session.last_activity_at.localeCompare(a.session.last_activity_at))
+      .slice(0, count);
   }
 
   async listLatestSessions({ per_project = 3, ...query }: CodingFilter & { per_project?: number }) {
@@ -696,6 +716,18 @@ class SampleApi implements CodingApi {
     return sampleMissed(skill, sessions);
   }
 
+  async listTools(query: CodingFilter) {
+    this.requireConsent();
+    const steps = this.visible().flatMap(({ session, steps: own }) =>
+      matches(session, query)
+        ? own
+            .filter(({ inherited, kind }) => kind === 'TOOL' && !inherited)
+            .map((step) => ({ agent: session.agent, step }))
+        : []
+    );
+    return { built_in: builtInTools(steps), commands: failingCommands(steps) };
+  }
+
   async getHealth() {
     this.requireConsent();
     return {
@@ -940,6 +972,52 @@ const withoutText = (step: CodingStep): CodingStep => ({
   title: undefined,
   ...(step.check ? { check: { ...step.check, evidence: undefined } } : {}),
 });
+
+interface ToolCall {
+  agent: CodingAgentId;
+  step: CodingStep;
+}
+
+function builtInTools(calls: readonly ToolCall[]): CodingTool[] {
+  const own = calls.filter(({ step }) => step.name !== 'Skill' && !step.name.startsWith('mcp__'));
+  return [...new Set(own.map(({ step }) => step.name))]
+    .map((name): CodingTool => {
+      const of = own.filter(({ step }) => step.name === name);
+      const times = of.flatMap(({ step }) => step.latency_ms ?? []).sort((a, b) => a - b);
+      return {
+        name,
+        agents: [...new Set(of.map(({ agent }) => agent))],
+        calls: of.length,
+        failed: of.filter(({ step }) => step.mark === 'error').length,
+        ...(times.length > 0 ? { median_duration_ms: times[Math.floor(times.length / 2)] } : {}),
+      };
+    })
+    .sort((a, b) => b.calls - a.calls);
+}
+
+function failingCommands(calls: readonly ToolCall[]): CodingFailingCommand[] {
+  const checks = calls.flatMap(({ step }) => (step.check ? [{ step, check: step.check }] : []));
+  return [...new Set(checks.map(({ check }) => check.tool))]
+    .flatMap((name): CodingFailingCommand[] => {
+      const runs = checks.filter(({ check }) => check.tool === name);
+      const failed = runs
+        .filter(({ check }) => check.verdict === 'failed')
+        .map(({ step }) => step)
+        .sort((a, b) => a.started_at.localeCompare(b.started_at));
+      const last = failed.at(-1);
+      if (!last) return [];
+      return [
+        {
+          name,
+          runs: runs.length,
+          failed: failed.length,
+          last_failed_at: last.started_at,
+          proof: { session_id: last.session_id, step: stepRef(last), at: last.started_at },
+        },
+      ];
+    })
+    .sort((a, b) => b.failed - a.failed);
+}
 
 /** How often something was used in each quarter of an hour, the first one first. */
 function overTime(steps: readonly CodingStep[]) {

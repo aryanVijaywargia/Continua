@@ -318,6 +318,17 @@ export function useCodingExtensions(query: CodingFilter) {
     queryKey: [...CODING_KEY, 'extensions', query],
     queryFn: ({ signal }) => api.listExtensions(query, signal),
     staleTime: FRESH_MS,
+    ...GROWS,
+  });
+}
+
+export function useCodingTools(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'tools', query],
+    queryFn: ({ signal }) => api.listTools(query, signal),
+    staleTime: FRESH_MS,
+    ...GROWS,
   });
 }
 

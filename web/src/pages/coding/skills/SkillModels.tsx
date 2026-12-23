@@ -57,7 +57,11 @@ export function SkillModels({
             {skills.slice(0, SKILLS).map((skill) => (
               <tr key={skill.name}>
                 <th scope="row" className="truncate text-left font-mono text-xs font-normal">
-                  <Link to={skillPath(skill.name)} replace={replace} className="hover:underline">
+                  <Link
+                    to={skillPath(skill.name)}
+                    replace={replace}
+                    className="hover:underline max-md:inline-block max-md:py-1"
+                  >
                     {skill.name}
                   </Link>
                 </th>

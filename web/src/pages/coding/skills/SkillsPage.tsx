@@ -33,7 +33,7 @@ import { SkillModels } from './SkillModels';
 import { SkillPeek } from './SkillPeek';
 import { SkillToDo } from './SkillToDo';
 import { useEver } from './useEver';
-import { hasTimes, slotsOf, usesIn } from './uses';
+import { allUsesIn, slotsOf, usesIn } from './uses';
 
 const TWO_COLUMNS = '(min-width: 1500px)';
 const NOT_IN: Record<Exclude<Period, 'all'>, string> = {
@@ -141,15 +141,9 @@ export function SkillsPage() {
         </>
       ) : (
         <>
-          <Numbers
-            skills={skills}
-            step={slots.step}
-            trend={slots.starts.map((_, slot) =>
-              sum(used.map((skill) => usesIn(skill, slots)[slot]))
-            )}
-          />
+          <Numbers skills={skills} step={slots.step} trend={allUsesIn(used, slots)} />
           {toDo}
-          {hasTimes(used) ? (
+          {used.length > 0 ? (
             <Card labelledBy="uses">
               <CardHead
                 id="uses"
@@ -171,9 +165,7 @@ export function SkillsPage() {
                       id: 'others',
                       name: 'Others',
                       color: REST,
-                      values: slots.starts.map((_, slot) =>
-                        sum(used.slice(SERIES).map((skill) => usesIn(skill, slots)[slot]))
-                      ),
+                      values: allUsesIn(used.slice(SERIES), slots),
                     },
                   ]}
                   slots={slots.slots}
@@ -267,13 +259,9 @@ function Numbers({
       <NumberCard
         name="Times opened"
         value={uses.toLocaleString('en-US')}
-        note={
-          hasTimes(used)
-            ? `${(uses / Math.max(1, trend.length)).toFixed(1)} per ${step}`
-            : undefined
-        }
+        note={`${(uses / Math.max(1, trend.length)).toFixed(1)} per ${step}`}
       >
-        {hasTimes(used) ? <TrendLine color="var(--series-1)" values={trend} /> : null}
+        <TrendLine color="var(--series-1)" values={trend} />
       </NumberCard>
       <NumberCard
         name="Opened most by"

@@ -1,5 +1,5 @@
 import { useSearchParams } from 'react-router-dom';
-import type { CodingClaim, CodingExtension } from '../../../api/coding';
+import type { CodingClaim, CodingExtension, CodingTool } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { NumberCard, NumberCards, PartsBar, TrendLine } from '../charts/NumberCard';
@@ -7,19 +7,23 @@ import { StackedChart } from '../charts/StackedChart';
 import { REST } from '../home/chartData';
 import { Card, CardHead, LoadError, PAGE, PICKED_CARD, PageTitle, STACK, Waiting } from '../kit';
 import { SERIES } from '../projectLook';
-import { useCodingClaims, useCodingExtensions } from '../queries';
+import { useCodingClaims, useCodingExtensions, useCodingTools } from '../queries';
 import { UseList } from '../skills/UseList';
 import { useEver } from '../skills/useEver';
 import { verdictOf } from '../skills/verdict';
-import { hasTimes, slotsOf, usesIn } from '../skills/uses';
+import { allUsesIn, slotsOf, usesIn } from '../skills/uses';
 import { periodTitle, useAllTime, useCodingView } from '../view';
 import { plural, serverName } from '../words';
 import { useScrollToPicked } from '../scrollToPicked';
+import { BuiltInTools } from './BuiltInTools';
+import { FailingCommands } from './FailingCommands';
 import { ServerPeek } from './ServerPeek';
 
 /** For what is scrolled to, below the bar. */
 const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
 const TWO_COLUMNS = '(min-width: 1181px)';
+const WITH_SIDE =
+  'grid items-stretch gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]';
 const sum = (values: readonly number[]) => values.reduce((all, value) => all + value, 0);
 const write = (value: number) => value.toLocaleString('en-US');
 
@@ -33,6 +37,7 @@ export function ToolsPage() {
   const wanted = search.get('server');
   const card = useScrollToPicked<HTMLDivElement>(wanted ?? undefined, !isWide);
   const serversQuery = useCodingExtensions(query);
+  const toolsQuery = useCodingTools(query);
   const { data: seen } = useCodingClaims(useAllTime());
   const failing = (name: string): CodingClaim | undefined =>
     seen?.claims.find(
@@ -87,38 +92,53 @@ export function ToolsPage() {
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Tools and MCP</PageTitle>
       <Numbers
+        builtIn={toolsQuery.data?.built_in}
         servers={servers}
         failing={servers.filter(({ name }) => failing(name)).length}
-        trend={slots.starts.map((_, slot) => sum(used.map((one) => usesIn(one, slots)[slot])))}
+        trend={allUsesIn(used, slots)}
         step={slots.step}
       />
-      {hasTimes(used) ? (
-        <Card labelledBy="calls">
+      <div className={WITH_SIDE}>
+        <Card labelledBy="calls" className="flex flex-col">
           <CardHead id="calls" title="Calls to your MCP servers" note={`per ${slots.step}`} />
-          <StackedChart
-            label="Calls to MCP servers over time"
-            least={1}
-            series={[
-              ...used.slice(0, SERIES).map((server) => ({
-                id: server.name,
-                name: serverName(server.name),
-                color: colorOf(server.name),
-                values: usesIn(server, slots),
-              })),
-              {
-                id: 'others',
-                name: 'Others',
-                color: REST,
-                values: slots.starts.map((_, slot) =>
-                  sum(used.slice(SERIES).map((server) => usesIn(server, slots)[slot]))
-                ),
-              },
-            ]}
-            slots={slots.slots}
-            write={write}
-          />
+          {used.length === 0 ? (
+            <p className="m-0 text-fg-2">No server was called in this time.</p>
+          ) : (
+            <StackedChart
+              label="Calls to MCP servers over time"
+              least={1}
+              series={[
+                ...used.slice(0, SERIES).map((server) => ({
+                  id: server.name,
+                  name: serverName(server.name),
+                  color: colorOf(server.name),
+                  values: usesIn(server, slots),
+                })),
+                {
+                  id: 'others',
+                  name: 'Others',
+                  color: REST,
+                  values: allUsesIn(used.slice(SERIES), slots),
+                },
+              ]}
+              slots={slots.slots}
+              write={write}
+            />
+          )}
         </Card>
-      ) : null}
+        {toolsQuery.data ? (
+          <FailingCommands commands={toolsQuery.data.commands} />
+        ) : toolsQuery.isError ? (
+          <LoadError
+            title="Could not load the built-in tools and the commands."
+            error={toolsQuery.error}
+            onRetry={() => void toolsQuery.refetch()}
+            retrying={toolsQuery.isFetching}
+          />
+        ) : (
+          <Waiting className="h-full min-h-[320px]" />
+        )}
+      </div>
       <div className="grid items-start gap-3 min-[1181px]:grid-cols-[minmax(0,1.75fr)_minmax(320px,1fr)]">
         <div className={STACK}>
           <Card labelledBy="servers" className="!pb-1.5">
@@ -153,6 +173,11 @@ export function ToolsPage() {
               {peek}
             </div>
           )}
+          {toolsQuery.data ? (
+            <BuiltInTools tools={toolsQuery.data.built_in} />
+          ) : toolsQuery.isError ? null : (
+            <Waiting className="h-[320px]" />
+          )}
         </div>
         {isWide ? <div className={`rounded-[10px] ${PICKED_CARD}`}>{peek}</div> : null}
       </div>
@@ -161,11 +186,14 @@ export function ToolsPage() {
 }
 
 function Numbers({
+  builtIn,
   failing,
   servers,
   step,
   trend,
 }: {
+  /** Absent while nobody knows. */
+  builtIn?: readonly CodingTool[];
   failing: number;
   servers: readonly CodingExtension[];
   step: string;
@@ -175,7 +203,8 @@ function Numbers({
   const loads = sum(servers.map((one) => Math.max(one.listed_sessions, one.used_sessions)));
   const needed = sum(servers.map(({ used_sessions }) => used_sessions));
   const calls = sum(servers.map(({ uses }) => uses));
-  const [most] = servers;
+  const builtInCalls = sum((builtIn ?? []).map((tool) => tool.calls));
+  const builtInFailed = sum((builtIn ?? []).map((tool) => tool.failed));
   return (
     <NumberCards label="Your tools in numbers">
       <NumberCard
@@ -195,13 +224,9 @@ function Numbers({
       <NumberCard
         name="Calls to servers"
         value={write(calls)}
-        note={
-          hasTimes(servers)
-            ? `${(calls / Math.max(1, trend.length)).toFixed(1)} per ${step}`
-            : undefined
-        }
+        note={`${(calls / Math.max(1, trend.length)).toFixed(1)} per ${step}`}
       >
-        {hasTimes(servers) ? <TrendLine color="var(--series-1)" values={trend} /> : null}
+        <TrendLine color="var(--series-1)" values={trend} />
       </NumberCard>
       <NumberCard
         name="Loaded for nothing"
@@ -211,14 +236,15 @@ function Numbers({
         <PartsBar colors={['var(--warn)', 'var(--bar)']} parts={[loads - needed, needed]} />
       </NumberCard>
       <NumberCard
-        name="Called most"
-        value={calls > 0 ? serverName(most.name) : 'None'}
-        note={
-          calls > 0
-            ? `${Math.round((100 * most.uses) / calls)}% of the calls`
-            : 'no server was called'
-        }
-      />
+        name="Built-in tools that failed"
+        value={builtInCalls === 0 ? '–' : `${((100 * builtInFailed) / builtInCalls).toFixed(1)}%`}
+        note={builtIn ? `${write(builtInFailed)} of ${plural(builtInCalls, 'call')}` : undefined}
+      >
+        <PartsBar
+          colors={['var(--alarm)', 'var(--bar)']}
+          parts={[builtInFailed, builtInCalls - builtInFailed]}
+        />
+      </NumberCard>
     </NumberCards>
   );
 }
