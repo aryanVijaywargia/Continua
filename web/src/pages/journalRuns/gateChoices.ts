@@ -1,4 +1,4 @@
-import type { Gate, GateKind, GateVerdict } from '../../api/client';
+import type { Gate, GateKind, GateVerdict, RunDetail } from '../../api/client';
 
 /** One verdict that the server takes on a gate of some kind, as the dialog offers it. */
 export interface GateChoice {
@@ -65,6 +65,33 @@ export const GATE_CHOICES: Record<GateKind, readonly GateChoice[]> = {
     REJECT,
   ],
 };
+
+/**
+ * The choices of the in_doubt gate of a compensation: no agent waits for the result, and the undo
+ * goes on, or stops, at once.
+ */
+export const UNDO_GATE_CHOICES: readonly GateChoice[] = [
+  {
+    verdict: 'supply_result',
+    label: 'It ran: supply its result',
+    help: 'You checked the target system and the step is undone. The undo goes on with the next step.',
+  },
+  {
+    verdict: 'approve',
+    label: 'It did not run: run it again',
+    help: 'You checked the target system and the step is not undone. The same call goes upstream again.',
+  },
+  {
+    verdict: 'reject',
+    label: 'Reject',
+    help: 'The call does not run again. The undo stops at this step until you settle it.',
+  },
+];
+
+/** True for the gate of the undo of a step. */
+export function isUndoGate(run: RunDetail, gate: Gate): boolean {
+  return run.steps.some((step) => step.seq === gate.seq && step.kind === 'undo');
+}
 
 /** "github/create_issue", or the tool alone, or "step N" for a gate without one. */
 export function gateToolName(gate: Gate): string {

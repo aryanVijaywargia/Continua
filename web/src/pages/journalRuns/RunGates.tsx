@@ -4,7 +4,7 @@ import type { Gate, RunDetail } from '../../api/client';
 import { Btn } from '../../components/DebuggerKit';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { GateDialog } from './GateDialog';
-import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
+import { GATE_CHOICES, GATE_KIND_LABELS, UNDO_GATE_CHOICES, gateToolName, isUndoGate } from './gateChoices';
 
 /** The gates that the run's calls wait or waited on, with a Decide action for each pending one. */
 export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string) => To }) {
@@ -19,10 +19,13 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
       <h3 className="m-0 text-[11px] uppercase tracking-[0.04em] text-fg-3">Gates · {run.gates.length}</h3>
       <ul className="m-0 grid list-none gap-2 p-0">
         {run.gates.map((gate) => {
+          const choices = isUndoGate(run, gate) ? UNDO_GATE_CHOICES : GATE_CHOICES[gate.kind];
           return (
             <li key={gate.id} className="grid gap-1 rounded-[3px] border border-line px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{GATE_KIND_LABELS[gate.kind]}</span>
+                <span className="font-medium">
+                  {isUndoGate(run, gate) ? 'Undo in doubt' : GATE_KIND_LABELS[gate.kind]}
+                </span>
                 <span className="font-mono text-fg-2 [overflow-wrap:anywhere]">
                   step {gate.seq} {gate.server || gate.tool ? gateToolName(gate) : ''}
                 </span>
@@ -42,7 +45,7 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
               {gate.decision ? (
                 <span className="text-fg-2">
                   Decision:{' '}
-                  {GATE_CHOICES[gate.kind].find((choice) => choice.verdict === gate.decision?.verdict)
+                  {choices.find((choice) => choice.verdict === gate.decision?.verdict)
                     ?.label ?? gate.decision.verdict}
                   {gate.decision.candidate_seq !== undefined
                     ? ` (recorded step ${gate.decision.candidate_seq})`
@@ -56,6 +59,7 @@ export function RunGates({ run, runTo }: { run: RunDetail; runTo: (runId: string
       </ul>
       {deciding ? (
         <GateDialog
+          forUndo={isUndoGate(run, deciding)}
           gate={deciding}
           sourceRunId={run.source_run_id}
           onClose={() => setDecidingId(null)}

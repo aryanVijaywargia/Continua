@@ -72,6 +72,26 @@ forks that an agent joined, each with a **Compare** link. **Release**
 (`POST /v1/runs/{id}/release`) drops the rest of a fork's replay set: its later calls run live
 under the normal policy.
 
+### Undo steps of a run
+
+**Undo** next to a write step opens the plan of its undo. Choose only this step, or **From here**
+for this step and each later write. A step that is no write has the second choice only. The dialog
+lists the steps in the order in which they are undone, the one that completed last first, and says
+for each what undoes it: a call with its arguments, your own work, or nothing. The
+[policy](/guides/agents/policy#undo) says which one. When nothing can undo a step, confirm that you
+know that before you start.
+
+The run then shows its undo as a checklist. It stops at a step that needs you:
+
+- **By hand**: do what the text says, then **Mark as done**.
+- **Failed**: **Retry** the call, or undo the step yourself and **Mark as done**.
+- **In doubt**: nobody knows if the call ran. Check the other system, then **Decide**.
+
+**Skip** leaves a step as it is, and the undo goes on. You can undo the step later.
+
+An agent that is open and has the same MCP server in the same directory makes the calls. When there
+is none, the page shows the command to run in a terminal, `continua engine undo --run <run>`.
+
 ### Compare a run and its fork
 
 **Compare with the source run** on a fork, and **Compare** in the list of forks of a run, open

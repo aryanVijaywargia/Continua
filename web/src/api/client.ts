@@ -1143,8 +1143,8 @@ export async function fetchRun(runId: string): Promise<RunDetail> {
 }
 
 /** fetchAPI for an answer with recorded values: a large integer in it is a bigint. */
-async function fetchExactAPI<T>(path: string): Promise<T> {
-  const response = await requestAPI(path);
+async function fetchExactAPI<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await requestAPI(path, init);
   return parseExactJson(await response.text()) as T;
 }
 
@@ -1187,6 +1187,42 @@ export async function releaseRun(runId: string): Promise<Run> {
 export async function decideGate(gateId: string, request: GateDecisionRequest): Promise<Gate> {
   return fetchAPI<Gate>(
     `/v1/gates/${encodeURIComponent(gateId)}/decision`,
+    withJsonBody(request)
+  );
+}
+
+export type UndoPlan = components['schemas']['UndoPlan'];
+export type UndoPlanItem = components['schemas']['UndoPlanItem'];
+export type UndoRequest = components['schemas']['UndoRequest'];
+export type UndoDoneRequest = components['schemas']['UndoDoneRequest'];
+
+/** The undo plan of the run: the one in progress, or the last one. */
+export async function fetchUndoPlan(runId: string): Promise<UndoPlan> {
+  return fetchExactAPI<UndoPlan>(`/v1/runs/${encodeURIComponent(runId)}/undo`);
+}
+
+/**
+ * Plans the undo of steps of the run, or with dry_run only says what it would do. The same request
+ * again changes nothing.
+ */
+export async function undoRun(
+  runId: string,
+  request: Partial<UndoRequest>
+): Promise<UndoPlan> {
+  return fetchExactAPI<UndoPlan>(
+    `/v1/runs/${encodeURIComponent(runId)}/undo`,
+    withJsonBody(request)
+  );
+}
+
+/** Says that the user undid the step by hand, skips it, or runs its failed undo again. */
+export async function settleUndo(
+  runId: string,
+  seq: number,
+  request: UndoDoneRequest
+): Promise<UndoPlan> {
+  return fetchExactAPI<UndoPlan>(
+    `/v1/runs/${encodeURIComponent(runId)}/undo/${seq}:done`,
     withJsonBody(request)
   );
 }

@@ -11,7 +11,7 @@ import { JsonViewer } from '../../components/JsonViewer';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
 import { ArgumentDiffTable } from './ArgumentDiffTable';
-import { GATE_CHOICES, GATE_KIND_LABELS, gateToolName } from './gateChoices';
+import { GATE_CHOICES, GATE_KIND_LABELS, UNDO_GATE_CHOICES, gateToolName } from './gateChoices';
 import { parseJson } from './jsonText';
 import { runStepName } from './journalRunsView';
 import { useJournalRun } from './useJournalRun';
@@ -38,17 +38,20 @@ function newDecisionId(): string {
  * recorded step that is picked.
  */
 export function GateDialog({
+  forUndo = false,
   gate,
   onClose,
   sourceRunId,
 }: {
+  /** The gate is of the undo of a step, not of a call of the agent. */
+  forUndo?: boolean;
   gate: Gate;
   onClose: () => void;
   /** The source run of the gate's run, whose steps are the candidates. */
   sourceRunId: string | undefined;
 }) {
   const queryClient = useQueryClient();
-  const choices = GATE_CHOICES[gate.kind];
+  const choices = forUndo ? UNDO_GATE_CHOICES : GATE_CHOICES[gate.kind];
   const candidates = gate.candidates ?? [];
   const [verdict, setVerdict] = useState<GateVerdict>(
     // use_recorded needs a candidate: without one the first choice is the next.
@@ -67,7 +70,12 @@ export function GateDialog({
   const callArgs = useGateInput(gate);
   const mutation = useMutation({
     mutationFn: (request: GateDecisionRequest) => decideGate(gate.id, request),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['journal-run'] }),
+    onSettled: () =>
+      Promise.all(
+        ['journal-run', 'journal-run-undo'].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] })
+        )
+      ),
     onSuccess: onClose,
   });
 
@@ -97,7 +105,7 @@ export function GateDialog({
 
   return (
     <ActionDialog
-      title={`${GATE_KIND_LABELS[gate.kind]}: ${gateToolName(gate)}`}
+      title={`${forUndo ? 'Undo in doubt' : GATE_KIND_LABELS[gate.kind]}: ${gateToolName(gate)}`}
       onClose={onClose}
       onSubmit={submit}
       footer={
@@ -171,7 +179,7 @@ export function GateDialog({
       {verdict === 'supply_result' ? (
         <JsonField
           error={fieldError}
-          label="Result for the agent (JSON)"
+          label={forUndo ? 'Result of the undo (JSON)' : 'Result for the agent (JSON)'}
           value={resultText}
           onChange={setResultText}
         />
@@ -189,7 +197,7 @@ export function GateDialog({
           value={comment}
           onChange={(event) => setComment(event.target.value)}
         />
-        {verdict === 'reject' ? (
+        {verdict === 'reject' && !forUndo ? (
           <p className="m-0 text-xs text-fg-2">The agent gets the comment in its tool error.</p>
         ) : null}
       </div>
