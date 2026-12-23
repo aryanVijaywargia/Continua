@@ -1177,6 +1177,29 @@ describe('the projects in the side menu', () => {
     const again = await openPicker(user);
     expect(again.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
     expect(again.queryByRole('button', { name: 'harbor-api' })).toBeNull();
+    // The keys still work when nothing is left to fold.
+    await user.click(again.getByRole('button', { name: 'Show 1 not used for 30 days' }));
+    await user.click(again.getByRole('button', { name: 'Pin harbor-api' }));
+    await user.click(again.getByRole('button', { name: 'Hide 1 not used for 30 days' }));
+    expect(again.queryByRole('button', { name: /not used for/ })).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('keeps a folded project in its place when it is used while the list is open', async () => {
+    let last = new Date(Date.now() - 40 * 86_400_000).toISOString();
+    const api = changedApi(({ repository, sessions }) => {
+      if (repository.name === 'ferry-maps') sessions[0].last_activity_at = last;
+    });
+    const { client, user } = open('/agents', api);
+    const picker = await openPicker(user);
+    await user.click(picker.getByRole('button', { name: 'Show 1 not used for 30 days' }));
+    const line = picker.getByRole('button', { name: 'ferry-maps' });
+    line.focus();
+    last = new Date().toISOString();
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    await waitFor(() => expect(line).not.toHaveTextContent('used'));
+    expect(line).toHaveFocus();
   });
 
   it('has no fold when nobody used any project for 30 days', async () => {
@@ -1185,7 +1208,10 @@ describe('the projects in the side menu', () => {
     const { user } = open('/agents', api);
     const picker = await openPicker(user);
     expect(picker.getAllByRole('button', { name: /^Pin / })).toHaveLength(5);
-    expect(picker.queryByRole('button', { name: /not used for/ })).toBeNull();
+    await user.click(picker.getByRole('button', { name: 'harbor-api' }));
+    const again = await openPicker(user);
+    expect(again.getAllByRole('button', { name: /^Pin / })).toHaveLength(5);
+    expect(again.queryByRole('button', { name: /not used for/ })).toBeNull();
   });
 
   it('adds a new project to the open list, below the others', async () => {

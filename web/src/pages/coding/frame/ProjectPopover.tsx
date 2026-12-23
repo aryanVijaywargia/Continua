@@ -67,12 +67,17 @@ export function ProjectPopover({
   const added = projects.filter(({ id }) => !order.includes(id));
   if (added.length > 0) setOrder([...order, ...added.map(({ id }) => id)]);
   const isWanted = (id: string) => pins.includes(id) || chosen.includes(id);
+  // Each with its fold from when the list opened, so that a new session moves nothing either.
   const [aside, setAside] = useState(() => {
-    const few = projects.filter((project) => !isWanted(project.id) && foldOf(project));
     // With nothing else to show, those of one kind are the list.
-    const isAll = few.length === projects.length;
-    const main = isAll && (few.some(({ temporary }) => !temporary) ? 'unused' : 'temporary');
-    return few.filter((project) => foldOf(project) !== main).map(({ id }) => id);
+    const isAll = projects.every(foldOf);
+    const main = isAll && (projects.every(({ temporary }) => temporary) ? 'temporary' : 'unused');
+    return new Map(
+      projects.flatMap((project): Array<[string, Fold]> => {
+        const kind = foldOf(project);
+        return kind && kind !== main && !isWanted(project.id) ? [[project.id, kind]] : [];
+      })
+    );
   });
   const [openFolds, setOpenFolds] = useState<readonly Fold[]>([]);
   const input = useRef<HTMLInputElement>(null);
@@ -91,7 +96,7 @@ export function ProjectPopover({
       [name, hint, path].some((part) => part?.toLowerCase().includes(wanted))
     );
   const hasAll = wanted === '';
-  const isAside = ({ id }: Project) => hasAll && aside.includes(id);
+  const isAside = ({ id }: Project) => hasAll && aside.has(id);
   const first = hasAll ? 'all projects' : found[0] && `only ${fullName(found[0])}`;
 
   const pick = (event: MouseEvent, id: string) => (event.shiftKey ? onToggle(id) : onOnly(id));
@@ -186,13 +191,16 @@ export function ProjectPopover({
   };
 
   const fold = (kind: Fold, label: (count: number) => string) => {
-    const own = found.filter((project) => isAside(project) && foldOf(project) === kind);
+    const own = found.filter((project) => isAside(project) && aside.get(project.id) === kind);
     if (own.length === 0) return null;
     const isOpen = openFolds.includes(kind);
     const change = () => {
       setOpenFolds(isOpen ? openFolds.filter((other) => other !== kind) : [...openFolds, kind]);
       // What was chosen or pinned in there stays in view, with the others above.
-      if (isOpen) setAside(aside.filter((id) => !isWanted(id)));
+      if (!isOpen) return;
+      setAside(new Map([...aside].filter(([id]) => !isWanted(id))));
+      // Then nothing is left to fold, and this button goes away.
+      if (own.every(({ id }) => isWanted(id))) box.current?.focus();
     };
     return (
       <>
