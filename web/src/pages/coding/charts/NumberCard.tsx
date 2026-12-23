@@ -31,7 +31,14 @@ export function TrendLine({ color, values }: { color: string; values: readonly n
 }
 
 /** What a number is made of, as one bar. */
-export function PartsBar({ parts }: { parts: readonly number[] }) {
+export function PartsBar({
+  colors,
+  parts,
+}: {
+  /** One for each part. Without them, the parts are kinds of tokens. */
+  colors?: readonly string[];
+  parts: readonly number[];
+}) {
   return (
     <span aria-hidden="true" className={`top-9 flex h-2 gap-0.5 ${AT_THE_SIDE}`}>
       {parts.map((part, index) =>
@@ -40,7 +47,7 @@ export function PartsBar({ parts }: { parts: readonly number[] }) {
             key={index}
             className="min-w-[2px] rounded-[2px]"
             style={{
-              background: `var(--part-${index + 1})`,
+              background: colors?.[index] ?? `var(--part-${index + 1})`,
               flexGrow: part,
               flexBasis: 0,
             }}
@@ -66,26 +73,26 @@ export function NumberCard({
   name: string;
   note?: ReactNode;
   noteTone?: 'text-fg-3' | 'text-ok' | 'text-err';
-  onPick: () => void;
-  picked: boolean;
+  /** Without it, the card is only a number. */
+  onPick?: () => void;
+  picked?: boolean;
   value: string;
 }) {
+  const Tag = onPick ? 'button' : 'div';
   return (
-    <button
-      type="button"
-      aria-pressed={picked}
-      onClick={onPick}
-      className="relative flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel px-4 pb-3 pt-[13px] text-left tabular-nums hover:border-line-strong aria-pressed:border-fg-3 aria-pressed:bg-hover max-[560px]:px-3"
+    <Tag
+      {...(onPick ? { type: 'button', 'aria-pressed': picked, onClick: onPick } : {})}
+      className="relative flex min-w-0 flex-col overflow-hidden rounded-[10px] border border-line bg-panel px-4 pb-3 pt-[13px] text-left tabular-nums [button&]:hover:border-line-strong aria-pressed:border-fg-3 aria-pressed:bg-hover max-[560px]:px-3"
     >
       <span className="text-xs font-medium text-fg-2">{name}</span>
-      <span className="mt-0.5 text-[28px] font-semibold leading-9 tracking-[-0.025em] text-fg max-[560px]:text-2xl">
+      <span className="mt-0.5 truncate text-[28px] font-semibold leading-9 tracking-[-0.025em] text-fg max-[560px]:text-2xl">
         {value}
       </span>
       {children}
       <span className={`mt-2 w-full truncate text-xs max-[560px]:whitespace-normal ${noteTone}`}>
         {note}
       </span>
-    </button>
+    </Tag>
   );
 }
 

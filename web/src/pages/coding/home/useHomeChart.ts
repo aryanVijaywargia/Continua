@@ -26,21 +26,21 @@ export function useHomeChart(split: CodingActivitySplit) {
   return isAll && history.isError && !history.data ? history : { ...chart, data };
 }
 
-/** The colors of the parts, which stay the same with each filter. */
-export function useChartColors(activity: CodingActivity | undefined): ChartColors {
-  const lookOf = useProjectLook();
-  const { data: everything = activity } = useCodingActivity(
+/** The color of a model, which is the same on every page and with each filter. */
+export function useModelColor({ enabled = true } = {}): (model: string) => string {
+  const { data } = useCodingActivity(
     {},
     'week',
     'model',
     // The most used models hardly change.
-    { enabled: activity?.split === 'model', polls: false }
+    { enabled, polls: false }
   );
-  return useMemo(
-    () => ({
-      project: (id) => lookOf(id).color,
-      model: modelColors(everything?.series.flatMap(({ model }) => model ?? []) ?? []),
-    }),
-    [everything, lookOf]
-  );
+  return useMemo(() => modelColors(data?.series.flatMap(({ model }) => model ?? []) ?? []), [data]);
+}
+
+/** The colors of the parts, which stay the same with each filter. */
+export function useChartColors(activity: CodingActivity | undefined): ChartColors {
+  const lookOf = useProjectLook();
+  const model = useModelColor({ enabled: activity?.split === 'model' });
+  return useMemo(() => ({ project: (id) => lookOf(id).color, model }), [lookOf, model]);
 }
