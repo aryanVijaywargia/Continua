@@ -72,6 +72,9 @@ type Answered struct {
 	// StillFails is true when the command, or the one in its place, fails for other reasons more often
 	// now, so that much of the gain is lost.
 	StillFails bool
+	// Unsure is true when there is no trend because some sessions used a new skill, which can be the one that
+	// the user made for it.
+	Unsure bool
 }
 
 // Scope says of which projects the sessions count, as in the contract.
@@ -643,8 +646,9 @@ func (a *Answered) compare(projects []*inProject) {
 		// Those that nobody is sure of can be the very ones with the problem, or have it no more.
 		isStill := func(s *Session) bool { return m.had[s.ID] && !m.unsure[s.ID] }
 		for _, had := range []func(s *Session) bool{in(m.had), isStill} {
-			if sharesIn(projects, in(m.could), had, ofOwn).Trend != a.Trend {
-				a.Trend = TrendUnknown
+			all := sharesIn(projects, in(m.could), had, ofOwn)
+			if all.Trend != a.Trend || a.SessionsAfter < comparedSessions && min(all.SessionsBefore, all.SessionsAfter) >= comparedSessions {
+				a.Trend, a.Unsure = TrendUnknown, true
 			}
 		}
 	}

@@ -349,7 +349,7 @@ func TestChanges_StillByHand(t *testing.T) {
 			storeAll(t, db, daily(65, 60, func(i int, h *history) {
 				switch h.answer(1); {
 				case i%2 > 0:
-				case i < 30:
+				case i <= 30: // The session of the day of the decision began before it.
 					tt.before(h)
 				default:
 					tt.after(h)
@@ -363,6 +363,7 @@ func TestChanges_StillByHand(t *testing.T) {
 			a := applied(t, db, first.ID, 35, name).Answered[0]
 			assert.InDelta(t, 0.5, a.Before, 0.03)
 			assert.Equal(t, tt.want, a.Trend)
+			assert.Equal(t, tt.want == TrendUnknown && a.SessionsAfter < 20, a.Unsure, "the sessions with a new skill are left out")
 			if !tt.unnamed {
 				assert.InDelta(t, 30, a.SessionsAfter, 1)
 			}
@@ -387,6 +388,7 @@ func TestChanges_MoreOfItWithANewSkill(t *testing.T) {
 	})...)
 	a := applied(t, db, findingsOf(t, db, FindingRepeated)[0].ID, 35, "").Answered[0]
 	assert.Equal(t, TrendUnknown, a.Trend)
+	assert.True(t, a.Unsure)
 }
 
 // Only the reader of Claude Code looks whether a command that failed did print the skill.
