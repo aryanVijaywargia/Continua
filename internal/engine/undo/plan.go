@@ -150,8 +150,8 @@ func Settled(
 //   - The call waits, or it gave up and its agent was told to make it again, and its executor is
 //     there. An equal call of the fork takes the gate of one that is gone over.
 //   - The write is in doubt, also when the user undid it. The step does not name the calls that wait
-//     on its gate, so the gate counts until the decision, whoever is there. After an approval, a call
-//     that waits takes it at once and the write runs, and without one the fork would wait forever.
+//     on its gate, so the gate counts until the decision, whoever is there. Not after an
+//     approval: a held call takes it at once, and when no call waits, the fork would wait forever.
 func waits(ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx, st *journal.Step) error {
 	if st.GateID == nil {
 		return nil
@@ -163,7 +163,8 @@ func waits(ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx, s
 	gate.ExpireOnRead(tx.Now())
 	pending := gate.Status == journal.GateStatusPending && gate.RunID == st.RunID && gate.Seq == st.Seq
 	live := st.ExecutorID != nil && !engine.Lost(*st.ExecutorID)
-	approved := gate.Status == journal.GateStatusApproved && gate.Decision.Verdict == journal.GateVerdictApprove ||
+	runs := []journal.GateVerdict{journal.GateVerdictApprove, journal.GateVerdictGoLive}
+	approved := gate.Status == journal.GateStatusApproved && slices.Contains(runs, gate.Decision.Verdict) ||
 		gate.Status == journal.GateStatusExpired && gate.OnTimeout == journal.GateTimeoutAllow
 	switch {
 	case pending && live && (st.Status == journal.StepStatusAwaitingGate || st.Status == journal.StepStatusAbandoned),

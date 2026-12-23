@@ -965,8 +965,8 @@ func TestTheUndoOfAReplay(t *testing.T) {
 	assertStates(t, f.preview(t, from(1)), "2:planned")
 }
 
-// A write of a replay that waits on its gate did not run. It never ends when somebody cancels the
-// run, so it does not hold up a fork.
+// A write of a replay that waits on its gate did not run, and can still run. It never ends when
+// somebody cancels the run, so it does not hold up a fork then.
 func TestAForkAfterAWriteThatNeverRan(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -982,10 +982,18 @@ func TestAForkAfterAWriteThatNeverRan(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, calls.ActionWait, answer.Action)
+	fork := func() error {
+		_, err := calls.ForkRun(ctx, f.engine, f.project, replay.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+		return err
+	}
+	require.ErrorContains(t, fork(), "decide on it first")
+	_, err = gates.Decide(ctx, f.engine, f.project, answer.Gate.ID,
+		&gates.Decision{ID: "live", Verdict: journal.GateVerdictGoLive, DecidedBy: "test"})
+	require.NoError(t, err)
+	require.ErrorContains(t, fork(), "is approved")
 	_, err = calls.EndRun(ctx, f.engine, f.project, replay.ID, &calls.RunEnd{Status: journal.RunStatusCancelled})
 	require.NoError(t, err)
-	_, err = calls.ForkRun(ctx, f.engine, f.project, replay.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
-	require.NoError(t, err)
+	require.NoError(t, fork())
 }
 
 func bound(e *journal.Executor, run uuid.UUID) *journal.Executor {

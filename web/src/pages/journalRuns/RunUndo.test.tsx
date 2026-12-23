@@ -693,7 +693,7 @@ describe('a fork after the undo of the later steps', () => {
     });
     const { dialog } = await openFork();
     expect(await dialog.findByText(/^Nothing is left to undo after step 1/)).toHaveTextContent(
-      /Decide on step 2 first/
+      /Decide on step 2 first\.$/
     );
     expect(dialog.queryByText(/did not run/)).toBeNull();
   });

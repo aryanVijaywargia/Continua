@@ -294,7 +294,7 @@ function UndoFirst({
               ? `Nothing is left to undo after step ${seq}: each write is undone or skipped, or nothing can undo it.`
               : `No write after step ${seq} changed something in this run, so there is nothing to undo here.`}{' '}
             {undecided.length > 0
-              ? `Decide on step ${undecided.map(({ seq: waits }) => waits).join(', ')} first, unless the agent of this run has stopped.`
+              ? `Decide on step ${undecided.map(({ seq: waits }) => waits).join(', ')} first${undecided.some(({ status }) => status === 'in_doubt') ? '.' : ', unless the agent of this run has stopped.'}`
               : 'You can arm the fork now.'}
           </p>
           {plan ?? <UndoItems items={undo.items} label="Undo plan" />}
