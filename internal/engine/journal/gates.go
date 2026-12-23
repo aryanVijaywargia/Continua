@@ -77,7 +77,8 @@ type GateDecision struct {
 	ID      string
 	Verdict GateVerdict
 	Scope   GateScope
-	// EditedInput is the arguments that an approval sends upstream in place of the call's.
+	// EditedInput is the arguments that an approval sends upstream in place of the call's. The
+	// scope is GateScopeOnce then.
 	EditedInput *PayloadRef
 	// SuppliedOutput is the result that a human supplied.
 	SuppliedOutput *PayloadRef
@@ -296,6 +297,28 @@ func (t *Tx) AdoptableGates(ctx context.Context, c *PassCall, kind GateKind, inR
 		return nil, fmt.Errorf("list the gates of the equal calls of run %s: %w", c.RunID, err)
 	}
 	return gatesFromRows(rows, t.now)
+}
+
+// RunApprovals returns the approvals in the run of c that also cover later calls of the run, and
+// c by its tool, or by its tool and argument hash: those that this rule of this policy version
+// asked for. An equal call of another MCP server with the same name has them too.
+func (t *Tx) RunApprovals(ctx context.Context, c *PassCall, policyVersion int64, policyRule *string) ([]Gate, error) {
+	rows, err := t.q.ListRunApprovals(ctx, enginesqlite.ListRunApprovalsParams{
+		RunID: c.RunID, Server: c.Server, Tool: c.Tool, PolicyVersion: &policyVersion, PolicyRule: policyRule,
+		Kind: string(c.Kind), ArgsHash: &c.ArgsHash, StepName: c.StepName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the approvals of run %s: %w", c.RunID, err)
+	}
+	return gatesFromRows(rows, t.now)
+}
+
+// NarrowGateScopes makes the decisions on the gates of the step GateScopeOnce.
+func (t *Tx) NarrowGateScopes(ctx context.Context, st *Step) error {
+	if err := t.q.NarrowGateScopes(ctx, enginesqlite.NarrowGateScopesParams{RunID: st.RunID, Seq: st.Seq}); err != nil {
+		return fmt.Errorf("narrow the decisions on %s: %w", stepName(st.RunID, st.Seq), err)
+	}
+	return nil
 }
 
 // GetGate returns the project's gate with this id, expired when its time passed.

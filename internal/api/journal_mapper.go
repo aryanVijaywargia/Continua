@@ -229,6 +229,9 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 		RunId: st.RunID, Seq: st.Seq, StepKey: st.StepKey, SpanId: st.SpanID, Action: CallAction(a.Action),
 		Effect: StepEffect(st.Effect),
 	}
+	if a.Action == calls.ActionExecute || a.Action == calls.ActionReplay || a.Recorded {
+		out.ArgsEdited = trueOrNil(st.EffectiveInput != nil)
+	}
 	switch a.Action {
 	case calls.ActionExecute:
 		key := calls.IdempotencyKey(st)

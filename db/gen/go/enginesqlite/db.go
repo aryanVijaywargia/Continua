@@ -216,6 +216,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listReplayCandidatesStmt, err = db.PrepareContext(ctx, listReplayCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListReplayCandidates: %w", err)
 	}
+	if q.listRunApprovalsStmt, err = db.PrepareContext(ctx, listRunApprovals); err != nil {
+		return nil, fmt.Errorf("error preparing query ListRunApprovals: %w", err)
+	}
 	if q.listRunExecutorsStmt, err = db.PrepareContext(ctx, listRunExecutors); err != nil {
 		return nil, fmt.Errorf("error preparing query ListRunExecutors: %w", err)
 	}
@@ -266,6 +269,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.markStepsInDoubtStmt, err = db.PrepareContext(ctx, markStepsInDoubt); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkStepsInDoubt: %w", err)
+	}
+	if q.narrowGateScopesStmt, err = db.PrepareContext(ctx, narrowGateScopes); err != nil {
+		return nil, fmt.Errorf("error preparing query NarrowGateScopes: %w", err)
 	}
 	if q.nextCompletionOrderStmt, err = db.PrepareContext(ctx, nextCompletionOrder); err != nil {
 		return nil, fmt.Errorf("error preparing query NextCompletionOrder: %w", err)
@@ -646,6 +652,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listReplayCandidatesStmt: %w", cerr)
 		}
 	}
+	if q.listRunApprovalsStmt != nil {
+		if cerr := q.listRunApprovalsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listRunApprovalsStmt: %w", cerr)
+		}
+	}
 	if q.listRunExecutorsStmt != nil {
 		if cerr := q.listRunExecutorsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listRunExecutorsStmt: %w", cerr)
@@ -729,6 +740,11 @@ func (q *Queries) Close() error {
 	if q.markStepsInDoubtStmt != nil {
 		if cerr := q.markStepsInDoubtStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing markStepsInDoubtStmt: %w", cerr)
+		}
+	}
+	if q.narrowGateScopesStmt != nil {
+		if cerr := q.narrowGateScopesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing narrowGateScopesStmt: %w", cerr)
 		}
 	}
 	if q.nextCompletionOrderStmt != nil {
@@ -924,6 +940,7 @@ type Queries struct {
 	listOtherRunsOfCallStmt        *sql.Stmt
 	listPlainUpstreamsStmt         *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
+	listRunApprovalsStmt           *sql.Stmt
 	listRunExecutorsStmt           *sql.Stmt
 	listRunGatesStmt               *sql.Stmt
 	listRunStepsStmt               *sql.Stmt
@@ -941,6 +958,7 @@ type Queries struct {
 	listUnreadStepsOfOtherRunsStmt *sql.Stmt
 	listUnsettledCallsStmt         *sql.Stmt
 	markStepsInDoubtStmt           *sql.Stmt
+	narrowGateScopesStmt           *sql.Stmt
 	nextCompletionOrderStmt        *sql.Stmt
 	nextPassWithOutcomesStmt       *sql.Stmt
 	nextStepSeqStmt                *sql.Stmt
@@ -1029,6 +1047,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listOtherRunsOfCallStmt:        q.listOtherRunsOfCallStmt,
 		listPlainUpstreamsStmt:         q.listPlainUpstreamsStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,
+		listRunApprovalsStmt:           q.listRunApprovalsStmt,
 		listRunExecutorsStmt:           q.listRunExecutorsStmt,
 		listRunGatesStmt:               q.listRunGatesStmt,
 		listRunStepsStmt:               q.listRunStepsStmt,
@@ -1046,6 +1065,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listUnreadStepsOfOtherRunsStmt: q.listUnreadStepsOfOtherRunsStmt,
 		listUnsettledCallsStmt:         q.listUnsettledCallsStmt,
 		markStepsInDoubtStmt:           q.markStepsInDoubtStmt,
+		narrowGateScopesStmt:           q.narrowGateScopesStmt,
 		nextCompletionOrderStmt:        q.nextCompletionOrderStmt,
 		nextPassWithOutcomesStmt:       q.nextPassWithOutcomesStmt,
 		nextStepSeqStmt:                q.nextStepSeqStmt,

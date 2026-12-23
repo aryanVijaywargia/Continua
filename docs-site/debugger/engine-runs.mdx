@@ -121,6 +121,11 @@ the choices that the gate takes (`POST /v1/gates/{id}/decision`):
 | In doubt: a write that may have run | It ran: supply its result; It did not run: run it live; Reject |
 | Approval | Approve, Reject |
 
+With **Run live** and **Approve** you can
+[edit the arguments](/guides/agents/approvals#edit-the-arguments), and an approval that a policy asked
+for can also [cover later calls of the run](/guides/agents/approvals#approve-more-than-one-call). The
+gate then shows what you changed.
+
 For a divergence gate the dialog lists the unused recorded steps that the call can use, and
 shows how the call's arguments differ from those of the one you pick. A rejected call gets
 your comment in its tool error.

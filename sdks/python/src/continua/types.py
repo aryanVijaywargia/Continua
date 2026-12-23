@@ -2146,7 +2146,7 @@ class RunStep(BaseModel):
     input: PayloadRef | None = None
     effective_input: PayloadRef | None = Field(
         None,
-        description="The arguments that went upstream, when a human edited them at a gate",
+        description="The arguments that went upstream, when a person edited them at a gate. `input` and\n`args_hash` stay those of the agent. A `replayed` step has those of its source.\n",
     )
     output: PayloadRef | None = None
     is_error: bool
@@ -2351,8 +2351,13 @@ class GateVerdict(Enum):
 
 class GateScope(Enum):
     """
-    `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-    the run. `run_tool`: this tool for the rest of the run.
+    `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+    and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+    gets no gate when the same rule of the policy asks for its approval, and when it goes to
+    the same MCP server: the same command and directory, or the same URL. A call that waits
+    already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+    that an armed fork holds, and never for another run: a decision that a call of another
+    run takes over becomes `once`.
 
     """
 
@@ -2438,7 +2443,7 @@ class GateDecisionRequest(BaseModel):
     verdict: GateVerdict
     edited_args: Any | None = Field(
         None,
-        description="With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)",
+        description="With `approve`, the arguments to send upstream in place of the agent's. For a tool\nthey are a JSON object.\n",
     )
     result: Any | None = Field(
         None,
@@ -3416,7 +3421,11 @@ class CallBeginResponse(BaseModel):
     )
     effective_args: Any | None = Field(
         None,
-        description="For `execute`. The arguments to send upstream; a human may have edited them at a gate.",
+        description="For `execute`. The arguments to send upstream; a person may have edited them at a gate.",
+    )
+    args_edited: bool | None = Field(
+        None,
+        description="For `execute`, `replay` and a `recorded` denial. True when a person edited the\narguments at a gate: the call runs, or ran, with other ones than the agent sent. The\ncaller tells the agent at the start of the result.\n",
     )
     result: Any | None = Field(
         None, description="For `replay`. The recorded result (any valid JSON)."

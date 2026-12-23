@@ -901,13 +901,13 @@ export interface paths {
          *
          *     - `execute` for `approve` and `go_live`, and for an expired gate with
          *       `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
-         *       caller its claimant. `effective_args` has any edits from the decision. `go_live`
-         *       also drops the rest of the replay set, as releaseRun does.
+         *       caller its claimant. `effective_args` has any edits from the decision, and
+         *       `args_edited` is true then. `go_live` also drops the rest of the replay set, as releaseRun does.
          *     - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream, and the
          *       gate becomes `consumed`.
          *     - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
-         *       cancelled gate, and for a step whose gate a retried call adopted. `gate` has the
-         *       decision.
+         *       cancelled gate, for a step whose gate a retried call adopted, and for edited
+         *       arguments that the policy of the run denies. `gate` has the decision.
          *
          *     The step of an `in_doubt` gate belongs to the earlier call that may have run. Every
          *     call that got `wait` for it can claim the decision; the first one takes the step,
@@ -1345,8 +1345,16 @@ export interface paths {
          *     `supply_result` takes `result`, and `use_recorded` takes one of the gate's
          *     `candidates` as `candidate_seq`; no other verdict takes these fields. A `null`
          *     `edited_args`, or a `null` `result` with another verdict than `supply_result`,
-         *     counts as not given; with `supply_result`, `null` is the result. `scope` is `once`
-         *     when it is not given. The decider is `local`.
+         *     counts as not given; with `supply_result`, `null` is the result. The decider is
+         *     `local`.
+         *
+         *     The `edited_args` of a tool are a JSON object. The decision gets `400` when the policy
+         *     of the run denies the call with them. The step keeps the arguments of the agent as
+         *     `input`, with their hash, and has the edited ones as `effective_input`. So an equal call
+         *     of the agent finds the recorded result.
+         *
+         *     `scope` is `once` when it is not given. `run_tool_args` and `run_tool` are only for the
+         *     `approve` of an `approval` gate that has a `policy_version`, and take no `edited_args`.
          *
          */
         post: operations["decideGate"];
@@ -4669,7 +4677,9 @@ export interface components {
             /** Format: int32 */
             occurrence?: number;
             input?: components["schemas"]["PayloadRef"];
-            /** @description The arguments that went upstream, when a human edited them at a gate */
+            /** @description The arguments that went upstream, when a person edited them at a gate. `input` and
+             *     `args_hash` stay those of the agent. A `replayed` step has those of its source.
+             *      */
             effective_input?: components["schemas"]["PayloadRef"];
             output?: components["schemas"]["PayloadRef"];
             is_error: boolean;
@@ -4818,8 +4828,13 @@ export interface components {
             span_id: string;
             /** @description For `execute`. The caller sends it upstream in `_meta`. */
             idempotency_key?: string;
-            /** @description For `execute`. The arguments to send upstream; a human may have edited them at a gate. */
+            /** @description For `execute`. The arguments to send upstream; a person may have edited them at a gate. */
             effective_args?: unknown;
+            /** @description For `execute`, `replay` and a `recorded` denial. True when a person edited the
+             *     arguments at a gate: the call runs, or ran, with other ones than the agent sent. The
+             *     caller tells the agent at the start of the result.
+             *      */
+            args_edited?: boolean;
             /** @description For `replay`. The recorded result (any valid JSON). */
             result?: unknown;
             /** @description For `replay`. The recorded error flag. */
@@ -4952,8 +4967,13 @@ export interface components {
          */
         GateVerdict: "approve" | "reject" | "use_recorded" | "supply_result" | "go_live";
         /**
-         * @description `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-         *     the run. `run_tool`: this tool for the rest of the run.
+         * @description `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+         *     and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+         *     gets no gate when the same rule of the policy asks for its approval, and when it goes to
+         *     the same MCP server: the same command and directory, or the same URL. A call that waits
+         *     already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+         *     that an armed fork holds, and never for another run: a decision that a call of another
+         *     run takes over becomes `once`.
          *
          * @enum {string}
          */
@@ -5028,7 +5048,9 @@ export interface components {
             /** @description The decider's id for this decision. The same id again is a no-op. */
             decision_id: string;
             verdict: components["schemas"]["GateVerdict"];
-            /** @description With `approve`, the arguments to send upstream in place of the agent's (any valid JSON) */
+            /** @description With `approve`, the arguments to send upstream in place of the agent's. For a tool
+             *     they are a JSON object.
+             *      */
             edited_args?: unknown;
             /** @description With `supply_result`, the result to give the agent (any valid JSON) */
             result?: unknown;

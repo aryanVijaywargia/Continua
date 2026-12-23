@@ -36,8 +36,8 @@ const (
 // gateChoices are the flags of engine decide that a gate of each kind takes. The server checks
 // them (internal/engine/gates).
 var gateChoices = map[contract.GateKind]string{
-	contract.GateKindApproval:   "--approve, --reject",
-	contract.GateKindDivergence: "--use-recorded SEQ, --approve, --supply-result JSON, --reject, --go-live",
+	contract.GateKindApproval:   "--approve [--edit-args JSON], --reject",
+	contract.GateKindDivergence: "--use-recorded SEQ, --approve [--edit-args JSON], --supply-result JSON, --reject, --go-live",
 	contract.GateKindInDoubt:    "--supply-result JSON (it ran), --approve (it did not run: run it), --reject",
 }
 
@@ -141,7 +141,11 @@ func printGate(out io.Writer, g *shownGate) {
 		fmt.Fprintf(out, "  recorded steps  %s\n", strings.Trim(fmt.Sprint(*g.Candidates), "[]"))
 	}
 	fmt.Fprintf(out, "  args     %s\n", gateArgs(g))
-	fmt.Fprintf(out, "  choices  %s\n", gateChoices[g.Kind])
+	choices := gateChoices[g.Kind]
+	if g.Kind == contract.GateKindApproval && g.PolicyVersion != nil {
+		choices = "--approve [--edit-args JSON | --scope run_tool_args|run_tool], --reject"
+	}
+	fmt.Fprintf(out, "  choices  %s\n", choices)
 }
 
 func gateTool(g *contract.Gate) string {
@@ -217,7 +221,7 @@ func timeLeft(left time.Duration) string {
 func decideCmd() *cobra.Command {
 	var approve, reject, goLive, asJSON bool
 	var useRecorded int64
-	var supplyResult, comment string
+	var supplyResult, editArgs, scope, comment string
 	cmd := &cobra.Command{
 		Use:   "decide ID",
 		Short: "Approve or reject a call that waits, or decide it another way",
@@ -225,11 +229,19 @@ func decideCmd() *cobra.Command {
 
   continua engine decide 0193… --approve
   continua engine decide 0193… --reject --comment "Not into main."
+  continua engine decide 0193… --approve --edit-args '{"base": "dev", "pr": 7}'
+  continua engine decide 0193… --approve --scope run_tool_args
 
 --approve lets the call run, and --reject denies it: the agent gets the comment. A write of a
 replay that differs from the recorded run also takes --use-recorded, --supply-result and
 --go-live. A write that may have run also takes --supply-result: look in the target system
 first, because --approve runs it again.
+
+With --edit-args the call runs with these arguments, which are all of them and not only the changed
+ones, and the agent hears that a person edited them. An approval is for one call. With --scope
+run_tool_args it also covers each later call of the run with the same tool and arguments, and with
+--scope run_tool each later call of the run to this tool, when the same policy rule asks. The two
+flags do not go together.
 
 The first decision wins. The exit code is 0 when the decision is stored, 2 when the gate has a
 decision already, or expired or was cancelled, and 1 for each other problem.
@@ -255,6 +267,16 @@ decision already, or expired or was cancelled, and 1 for each other problem.
 			default: // such as --approve=false
 				return errors.New("choose a decision, such as --approve or --reject")
 			}
+			if cmd.Flags().Changed("edit-args") {
+				if request.EditedArgs = json.RawMessage(editArgs); !json.Valid(request.EditedArgs) {
+					return errors.New("--edit-args is not JSON")
+				}
+				// The server takes null as no edits, and would run the call as it is.
+				if strings.TrimSpace(editArgs) == "null" {
+					return errors.New("--edit-args needs the arguments of the call, not null")
+				}
+			}
+			request.Scope = contract.GateScope(scope)
 			return decide(cmd, args[0], &request, asJSON)
 		},
 	}
@@ -264,18 +286,23 @@ decision already, or expired or was cancelled, and 1 for each other problem.
 	flags.Int64Var(&useRecorded, "use-recorded", 0, "give the call the result of the recorded step `SEQ` (divergence)")
 	flags.StringVar(&supplyResult, "supply-result", "", "give the call the result `JSON`, and do not run it (divergence, in_doubt)")
 	flags.BoolVar(&goLive, "go-live", false, "run this call and each later one of the replay (divergence)")
+	flags.StringVar(&editArgs, "edit-args", "", "with --approve: run the call with the arguments `JSON` in place of its own (approval, divergence)")
+	flags.StringVar(&scope, "scope", "", "with --approve: `SCOPE` is once (the default), run_tool_args or run_tool (approval)")
 	flags.StringVar(&comment, "comment", "", "why; the agent gets the comment of a rejection")
 	flags.BoolVar(&asJSON, "json", false, "print the gate as JSON, also when it had a decision already")
 	choices := []string{"approve", "reject", "use-recorded", "supply-result", "go-live"}
 	cmd.MarkFlagsMutuallyExclusive(choices...)
 	cmd.MarkFlagsOneRequired(choices...)
+	cmd.MarkFlagsMutuallyExclusive("edit-args", "scope")
 	return cmd
 }
 
-// decisionRequest is the contract's GateDecisionRequest, with the digits of a result.
+// decisionRequest is the contract's GateDecisionRequest, with the digits of the values.
 type decisionRequest struct {
 	DecisionID   string               `json:"decision_id"`
 	Verdict      contract.GateVerdict `json:"verdict"`
+	EditedArgs   json.RawMessage      `json:"edited_args,omitempty"`
+	Scope        contract.GateScope   `json:"scope,omitempty"`
 	Result       json.RawMessage      `json:"result,omitempty"`
 	CandidateSeq *int64               `json:"candidate_seq,omitempty"`
 	Comment      string               `json:"comment,omitempty"`

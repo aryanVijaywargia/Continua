@@ -300,6 +300,28 @@ func TestMCPFrontClientLeavesTheHold(t *testing.T) {
 	assert.Equal(t, gate.Id, consumed[0].Id)
 }
 
+// A person edits the arguments of a call through the front: these run, and the client hears it (#596).
+func TestMCPFrontEditedApproval(t *testing.T) {
+	f := newFrontFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy",
+		`{"base_version":0,"doc":{"servers":{"toy":{"tools":[{"match":"append","verdict":"require_approval"}]}}}}`).Code)
+	session := f.connect(t, "/mcp/toy", sessionlessVersion)
+	answered := make(chan string, 1)
+	go func() {
+		text, _ := callText(t, session, "append", "x")
+		answered <- text
+	}()
+	var pending []Gate
+	require.Eventually(t, func() bool {
+		pending = decodeOK[GateList](t, call(f.router, http.MethodGet, "/v1/gates?status=pending", "")).Gates
+		return len(pending) == 1
+	}, frontTimeout, 10*time.Millisecond)
+	decodeOK[Gate](t, call(f.router, http.MethodPost, "/v1/gates/"+pending[0].Id+"/decision",
+		`{"decision_id":"1","verdict":"approve","edited_args":{"line":"y"}}`))
+	assert.Equal(t, "Continua: a person edited the arguments of this call before it ran.\nappended y", waitFor(t, answered))
+	assert.EqualValues(t, 1, f.writes.Load())
+}
+
 // A client that leaves in the middle of a call, without a cancel, gets the recorded result in
 // its next equal call.
 func TestMCPFrontClientLeavesMidCall(t *testing.T) {
@@ -592,13 +614,14 @@ func (f *frontFixture) requireNoRunningStep(t *testing.T) {
 	}, frontTimeout, 20*time.Millisecond)
 }
 
-func waitFor(t *testing.T, c <-chan struct{}) {
+func waitFor[T any](t *testing.T, c <-chan T) (got T) {
 	t.Helper()
 	select {
-	case <-c:
+	case got = <-c:
 	case <-time.After(frontTimeout):
 		require.FailNow(t, "timed out")
 	}
+	return got
 }
 
 // rawClient speaks MCP 2025-11-25 over HTTP by hand, for what the SDK client does not do.

@@ -94,6 +94,28 @@ WHERE engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.nar
   AND engine_steps.status IN ('awaiting_gate', 'abandoned') AND engine_runs.status <> 'cancelled'
 ORDER BY engine_gates.status = 'pending', engine_gates.requested_at, engine_gates.id;
 
+-- name: ListRunApprovals :many
+-- The approvals of a policy that also cover later calls of their run, such as this one. An equal
+-- call has the arguments of run_tool_args, and any call of the tool is one of run_tool; a step without
+-- a tool is known by its name. The rule is the one that asks for an approval of this call.
+SELECT engine_gates.* FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.kind = 'approval'
+  AND engine_gates.verdict = 'approve' AND engine_gates.status IN ('approved', 'consumed')
+  AND engine_gates.edited_input_ref IS NULL
+  AND engine_gates.server IS sqlc.narg(server) AND engine_gates.tool IS sqlc.narg(tool)
+  AND engine_gates.policy_version = sqlc.arg(policy_version) AND engine_gates.policy_rule IS sqlc.narg(policy_rule)
+  AND engine_steps.kind = sqlc.arg(kind)
+  AND (engine_gates.scope = 'run_tool_args' AND engine_gates.args_hash = sqlc.arg(args_hash)
+         AND engine_steps.step_name IS sqlc.narg(step_name)
+    OR engine_gates.scope = 'run_tool' AND (engine_gates.tool IS NOT NULL OR engine_steps.step_name IS sqlc.narg(step_name)))
+ORDER BY engine_gates.decided_at, engine_gates.id;
+
+-- name: NarrowGateScopes :exec
+-- The decisions on the gates of the step cover only the call that they were for.
+UPDATE engine_gates SET scope = 'once'
+WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq) AND scope <> 'once';
+
 -- name: ListOpenRunGates :many
 -- The gates that the run holds and that wait for a decision. A gate whose time passed does
 -- not wait any more, also when no write recorded that it expired. An undo goes on after the end

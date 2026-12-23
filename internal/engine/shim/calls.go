@@ -48,6 +48,8 @@ type call struct {
 
 	mu              sync.Mutex
 	sent, cancelled bool
+	// edited is true when a person edited the arguments of the call (takeEdits).
+	edited bool
 	// held is true while the call waits for the decision on a gate (awaitGate).
 	held bool
 	// delivered is true once an outcome that continua has goes to the agent.
@@ -413,7 +415,8 @@ func (s *shim) decide(c *call) (wait *beginAnswer) {
 	}
 	switch answer.Action {
 	case contract.CallActionExecute:
-		// The arguments of the answer are those of the call: only a claim can have others.
+		// An idempotent call that broke off runs again with the edits of its approval.
+		c.takeEdits(answer)
 		s.send(c, &step{run: answer.RunId, seq: answer.Seq})
 	case contract.CallActionDeny:
 		s.refuse(c, denyReason(answer))
@@ -606,16 +609,25 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 		return
 	}
 	var line []byte
+	toolError := func(text string) []byte {
+		if answer.edited() {
+			text = argumentsEdited + "\n" + text
+		}
+		return toolErrorLine(c.id, c.meta.ProtocolVersion, text)
+	}
 	switch {
 	case answer.Action == contract.CallActionDeny:
-		line = toolErrorLine(c.id, c.meta.ProtocolVersion, denyReason(answer))
+		line = toolError(denyReason(answer))
 	case answer.Truncated != nil && *answer.Truncated:
-		line = toolErrorLine(c.id, c.meta.ProtocolVersion, "This call ran before, in this run or in the run that it "+
+		line = toolError("This call ran before, in this run or in the run that it " +
 			"replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
 	default:
 		result := answer.Result
 		if answer.Reason != nil {
-			result = withNote(result, "Continua: "+*answer.Reason)
+			result = withNote(result, "Continua: "+*answer.Reason, false)
+		}
+		if answer.edited() {
+			result = withNote(result, argumentsEdited, true)
 		}
 		line = resultLine(c.id, result)
 	}
@@ -742,7 +754,11 @@ func (s *shim) answered(c *call, m *message) {
 		}
 		end.Error, end.OutcomeUnknown = &text, &malformed
 	}
-	s.settle(c, s.completion(c, st, end), m.line)
+	line := m.line
+	if c.edited {
+		line = m.withEditsNote()
+	}
+	s.settle(c, s.completion(c, st, end), line)
 }
 
 // errorText is the JSON-RPC error of a response as text.

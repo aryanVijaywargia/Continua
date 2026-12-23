@@ -1454,12 +1454,17 @@ type CallBeginRequest struct {
 type CallBeginResponse struct {
 	Action CallAction `json:"action"`
 
+	// ArgsEdited For `execute`, `replay` and a `recorded` denial. True when a person edited the
+	// arguments at a gate: the call runs, or ran, with other ones than the agent sent. The
+	// caller tells the agent at the start of the result.
+	ArgsEdited *bool `json:"args_edited,omitempty"`
+
 	// Diverged For `replay`. True when the step has a `step_name` and ran with other arguments than
 	// this call has. A caller that sees it warns: the name can stand for two steps.
 	Diverged *bool      `json:"diverged,omitempty"`
 	Effect   StepEffect `json:"effect"`
 
-	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
+	// EffectiveArgs For `execute`. The arguments to send upstream; a person may have edited them at a gate.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
 	Gate          *Gate       `json:"gate,omitempty"`
 
@@ -2427,8 +2432,13 @@ type GateDecision struct {
 	// request fails again, until a call records the same value again.
 	Result *PayloadRef `json:"result,omitempty"`
 
-	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-	// the run. `run_tool`: this tool for the rest of the run.
+	// Scope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+	// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+	// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+	// the same MCP server: the same command and directory, or the same URL. A call that waits
+	// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+	// that an armed fork holds, and never for another run: a decision that a call of another
+	// run takes over becomes `once`.
 	Scope GateScope `json:"scope"`
 
 	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
@@ -2447,14 +2457,20 @@ type GateDecisionRequest struct {
 	// DecisionId The decider's id for this decision. The same id again is a no-op.
 	DecisionId string `json:"decision_id"`
 
-	// EditedArgs With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)
+	// EditedArgs With `approve`, the arguments to send upstream in place of the agent's. For a tool
+	// they are a JSON object.
 	EditedArgs interface{} `json:"edited_args,omitempty"`
 
 	// Result With `supply_result`, the result to give the agent (any valid JSON)
 	Result interface{} `json:"result,omitempty"`
 
-	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-	// the run. `run_tool`: this tool for the rest of the run.
+	// Scope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+	// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+	// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+	// the same MCP server: the same command and directory, or the same URL. A call that waits
+	// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+	// that an armed fork holds, and never for another run: a decision that a call of another
+	// run takes over becomes `once`.
 	Scope *GateScope `json:"scope,omitempty"`
 
 	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
@@ -2479,8 +2495,13 @@ type GateList struct {
 // GateOrder defines model for GateOrder.
 type GateOrder string
 
-// GateScope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-// the run. `run_tool`: this tool for the rest of the run.
+// GateScope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+// the same MCP server: the same command and directory, or the same URL. A call that waits
+// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+// that an armed fork holds, and never for another run: a decision that a call of another
+// run takes over becomes `once`.
 type GateScope string
 
 // GateStatus An `approved` gate becomes `consumed` when a call claims it, and `approved` again
@@ -3254,8 +3275,13 @@ type RunDigestGate struct {
 	PolicyRule  *string   `json:"policy_rule,omitempty"`
 	RequestedAt time.Time `json:"requested_at"`
 
-	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-	// the run. `run_tool`: this tool for the rest of the run.
+	// Scope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+	// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+	// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+	// the same MCP server: the same command and directory, or the same URL. A call that waits
+	// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+	// that an armed fork holds, and never for another run: a decision that a call of another
+	// run takes over becomes `once`.
 	Scope *GateScope `json:"scope,omitempty"`
 
 	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again

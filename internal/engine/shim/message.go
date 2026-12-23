@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
@@ -217,8 +218,8 @@ func resultLine(id, result json.RawMessage) []byte {
 	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: result})
 }
 
-// withNote adds a text for the model to a recorded tool result.
-func withNote(result json.RawMessage, note string) json.RawMessage {
+// withNote adds a text for the model to a tool result, first or last.
+func withNote(result json.RawMessage, note string, first bool) json.RawMessage {
 	var fields map[string]any
 	dec := json.NewDecoder(bytes.NewReader(result))
 	dec.UseNumber()
@@ -226,12 +227,37 @@ func withNote(result json.RawMessage, note string) json.RawMessage {
 		return result // no tool result
 	}
 	content, _ := fields["content"].([]any)
-	fields["content"] = append(content, textContent{Type: "text", Text: note})
+	at := len(content)
+	if first {
+		at = 0
+	}
+	fields["content"] = slices.Insert(content, at, any(textContent{Type: "text", Text: note}))
 	noted, err := json.Marshal(fields)
 	if err != nil {
 		return result
 	}
 	return noted
+}
+
+// withEditsNote returns the line of a response to a tools/call that begins with argumentsEdited: as
+// the first content of a result, or in the message of an error. A line that is no response stays.
+func (m *message) withEditsNote() []byte {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(m.line, &fields) != nil {
+		return m.line
+	}
+	if m.result != nil {
+		fields["result"] = withNote(m.result, argumentsEdited, true)
+		return encodeFields(fields)
+	}
+	var e map[string]json.RawMessage
+	var text string
+	if json.Unmarshal(m.rpcError, &e) != nil || json.Unmarshal(e["message"], &text) != nil {
+		return m.line
+	}
+	e["message"], _ = json.Marshal(argumentsEdited + " " + text) // a string encodes
+	fields["error"] = bytes.TrimSpace(encodeFields(e))
+	return encodeFields(fields)
 }
 
 // errorLine answers the request id with a JSON-RPC error.

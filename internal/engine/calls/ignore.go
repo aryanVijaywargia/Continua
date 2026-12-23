@@ -18,7 +18,7 @@ func firstRule(ctx context.Context, tx *journal.Tx, run *journal.Run, server, to
 	if run.PolicyVersion == nil {
 		return nil, nil
 	}
-	doc, err := loadPolicy(ctx, tx, *run.PolicyVersion)
+	doc, err := policy.Version(ctx, tx, *run.PolicyVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -27,48 +27,6 @@ func firstRule(ctx context.Context, tx *journal.Tx, run *journal.Run, server, to
 		return nil, fmt.Errorf("policy version %d: %w", *run.PolicyVersion, err)
 	}
 	return rule, nil
-}
-
-// policyReader is the journal, or a transaction on it.
-type policyReader interface {
-	Policy(ctx context.Context, version int64) (journal.Policy, error)
-}
-
-func loadPolicy(ctx context.Context, reads policyReader, version int64) (*policy.Document, error) {
-	stored, err := reads.Policy(ctx, version)
-	if err != nil {
-		return nil, err
-	}
-	doc, err := policy.Load(stored.Doc)
-	if err != nil {
-		return nil, fmt.Errorf("policy version %d: %w", version, err)
-	}
-	return doc, nil
-}
-
-// policyNames returns the server and the tool of the policy whose rules are for the step. The
-// rules of an MCP tool are those of its server, and those of an SDK tool or step are under the
-// server sdk. tool is "" for a step that no rule is for: a model call, a compensation, and a
-// tool of an MCP server that is named sdk.
-func policyNames(st *journal.Step) (server, tool string) {
-	name := st.Tool
-	server = policy.SDKServer
-	switch st.Kind {
-	case journal.StepKindMCP:
-		if st.Server == nil || *st.Server == policy.SDKServer {
-			return "", ""
-		}
-		server = *st.Server
-	case journal.StepKindStep:
-		name = st.StepName
-	case journal.StepKindTool:
-	case journal.StepKindModel, journal.StepKindUndo:
-		return "", ""
-	}
-	if name == nil {
-		return "", ""
-	}
-	return server, *name
 }
 
 // ignoredArgs returns the paths of the arguments that the run's policy leaves out of the
@@ -103,7 +61,7 @@ func ignoredArgs(ctx context.Context, tx *journal.Tx, run *journal.Run, c *Call)
 // The MCP idempotentHint is not trusted, and a begin cannot say it: only a user's policy can. A
 // rule with a when is not idempotent here: such a write waits on a gate.
 func idempotent(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.Step) (bool, error) {
-	server, tool := policyNames(st)
+	server, tool := policy.Names(st)
 	if tool == "" {
 		return false, nil
 	}

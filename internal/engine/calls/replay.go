@@ -108,10 +108,11 @@ func (b *beginning) insertEnded(ctx context.Context, st *journal.Step) (Answer, 
 // serves gives st the outcome of the recorded step, or the output that a fork put in its place.
 func (b *beginning) serves(st, recorded *journal.Step) {
 	st.Status, st.Output, st.IsError, st.Error = journal.StepStatusReplayed, recorded.Output, recorded.IsError, nil
+	st.EffectiveInput = recorded.EffectiveInput // the agent hears again that the result is of edited arguments
 	switch output := override(b.run, recorded); {
 	case output != nil:
 		// A fork's override replaces the outcome, an error too.
-		st.Output, st.IsError = output, false
+		st.Output, st.IsError, st.EffectiveInput = output, false, nil
 	case recorded.Status == journal.StepStatusFailed:
 		st.Status, st.Error = journal.StepStatusFailed, recorded.Error
 	}

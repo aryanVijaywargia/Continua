@@ -213,6 +213,18 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 	if completesInDoubt(st, &gate) && supplied == nil {
 		return Answer{}, errSuppliedNow
 	}
+	var edited *journal.PayloadRef
+	if gate.Decision != nil {
+		edited = gate.Decision.EditedInput
+	}
+	if edited != nil {
+		// The gate stays approved. Nothing takes it over from a failed step, so the next equal call asks.
+		if refusal, err := b.checkEdits(ctx, st, *edited); err != nil {
+			return Answer{}, err
+		} else if refusal != "" {
+			return b.refused(ctx, st, refusal)
+		}
+	}
 	if _, err := b.tx.UpdateGate(ctx, gate.ID, stored, func(g *journal.Gate) {
 		g.Status, g.ConsumedRunID, g.ConsumedSeq = journal.GateStatusConsumed, &st.RunID, &st.Seq
 	}); err != nil {
@@ -223,7 +235,7 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 		return Answer{}, err
 	}
 	if !holds {
-		if err := b.tx.TakeCall(ctx, st); err != nil {
+		if err := b.takeCall(ctx, st); err != nil {
 			return Answer{}, err
 		}
 		st.ClientCallID, st.PassID = &b.call.ClientCallID, &b.call.PassID
@@ -247,8 +259,8 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 	now := b.tx.Now()
 	st.Status, st.Error, st.StartedAt = journal.StepStatusRunning, nil, &now
 	st.Attempt++
-	if gate.Decision != nil && gate.Decision.EditedInput != nil {
-		st.EffectiveInput = gate.Decision.EditedInput // an in_doubt gate takes no edits: the step keeps its own
+	if edited != nil {
+		st.EffectiveInput = edited // an in_doubt gate takes no edits: the step keeps its own
 	}
 	updated, err := b.tx.UpdateStep(ctx, st)
 	if err != nil {

@@ -176,6 +176,7 @@ Know these limits:
 - **One approval runs one call.** A call that waits for an approval did not run. When its agent
   stops waiting or ends, the approval stays in the inbox, and the next equal call to the same
   server takes it over, also in another run or project. Two equal calls that wait at the same time need two approvals.
+  A user can also [approve later calls of the run](/guides/agents/approvals#approve-more-than-one-call).
 - **One agent process is one pass.** An agent can open an MCP session for each call. All
   sessions of one agent process are one pass: a result that one of them got is used up for all
   of them, and each further equal write runs. When a session ends, or the agent cancels a call,

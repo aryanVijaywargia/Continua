@@ -112,7 +112,7 @@ func readUndo(ctx context.Context, engine *supervisor.Supervisor, runID uuid.UUI
 	if err != nil {
 		return undo{}, err
 	}
-	doc, err := loadPolicy(ctx, reads, *run.PolicyVersion)
+	doc, err := policy.Version(ctx, reads, *run.PolicyVersion)
 	if err != nil {
 		return undo{}, err
 	}
@@ -124,7 +124,7 @@ func readUndo(ctx context.Context, engine *supervisor.Supervisor, runID uuid.UUI
 	if err != nil {
 		return undo{}, err
 	}
-	server, tool := policyNames(&st)
+	server, tool := policy.Names(&st)
 	found := doc.Undo(&policy.Write{
 		Server: server, Tool: tool, Args: args, Result: c.Result, MCP: st.Kind == journal.StepKindMCP, IsError: c.IsError,
 	})
@@ -140,7 +140,7 @@ func readUndo(ctx context.Context, engine *supervisor.Supervisor, runID uuid.UUI
 // canUndo reports whether the step can have an undo: it is a write of a run with a policy, and
 // the policy can have a rule for it.
 func canUndo(run *journal.Run, st *journal.Step) bool {
-	_, tool := policyNames(st)
+	_, tool := policy.Names(st)
 	return run.PolicyVersion != nil && st.Effect == journal.StepEffectWrite && tool != ""
 }
 
