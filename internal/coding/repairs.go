@@ -124,7 +124,9 @@ func (db *DB) Repairs(ctx context.Context, since time.Time) ([]Repair, error) {
 }
 
 // Repair returns one with its files.
-func (db *DB) Repair(ctx context.Context, id string) (*Repair, error) { return getRepair(ctx, db.q, id) }
+func (db *DB) Repair(ctx context.Context, id string) (*Repair, error) {
+	return getRepair(ctx, db.q, id)
+}
 
 func getRepair(ctx context.Context, q *codingsqlite.Queries, id string) (*Repair, error) {
 	number, err := repairRow(id)
