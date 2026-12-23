@@ -911,17 +911,15 @@ describe('the charts of Home', () => {
 describe('the projects in the side menu', () => {
   const menu = async () => within(await screen.findByRole('group', { name: 'Projects' }));
   const trigger = () => screen.findByRole('button', { name: /^Projects: / });
-  /** The lines of the projects, without the one for all of them. */
-  const lines = async () =>
-    (await menu())
-      .queryAllByRole('button')
-      .filter((button) => button.hasAttribute('aria-pressed'))
-      .slice(1);
-  const nameOf = (line: HTMLElement) => line.children[1].textContent;
-  const names = async () => (await lines()).map(nameOf);
-  const line = async (name: string) => (await lines()).find((each) => nameOf(each) === name)!;
-  const chosen = async () =>
-    (await lines()).filter((each) => each.getAttribute('aria-pressed') === 'true').map(nameOf);
+  /** The projects of the list, in their order. The list is open only while this looks. */
+  const names = async () => {
+    fireEvent.click(await trigger());
+    const list = screen.getByRole('dialog', { name: 'Choose projects' });
+    const pins = within(list).queryAllByRole('button', { name: /^Pin / });
+    const found = pins.map((pin) => pin.getAttribute('aria-label')!.replace('Pin ', ''));
+    fireEvent.keyDown(list, { key: 'Escape' });
+    return found;
+  };
 
   /** The made-up sessions, where each project can be another one. */
   function changedApi(
@@ -983,12 +981,14 @@ describe('the projects in the side menu', () => {
     expect(line('harbor-api')).toHaveAttribute('aria-pressed', 'true');
     expect(line('ferry-maps')).toHaveAttribute('aria-pressed', 'true');
     expect(line('quill-parser')).toHaveAttribute('aria-pressed', 'false');
-    expect(await chosen()).toEqual(['harbor-api', 'ferry-maps']);
     await user.click(screen.getByRole('dialog').previousElementSibling!);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click((await menu()).getByRole('button', { name: 'Leave out harbor-api' }));
+    expect(await trigger()).toHaveAccessibleName('Projects: 2 projects');
+    const again = await openPicker(user);
+    await user.click(again.getByRole('button', { name: 'Leave out harbor-api' }));
     expect(await trigger()).toHaveAccessibleName('Projects: ferry-maps');
-    await user.click((await menu()).getByRole('button', { name: 'All projects' }));
+    await user.click(again.getByRole('button', { name: 'All projects' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(await trigger()).toHaveAccessibleName('Projects: All projects');
   });
 
@@ -1011,89 +1011,40 @@ describe('the projects in the side menu', () => {
     );
     await user.keyboard('{Escape}');
     expect((await names())[0]).toBe('ferry-maps');
-    expect(
-      within(await line('ferry-maps')).getByRole('img', { name: 'pinned' })
-    ).toBeInTheDocument();
     cleanup();
     open('/agents');
     await waitFor(async () => expect((await names())[0]).toBe('ferry-maps'));
   });
 
-  it('has no sessions, only projects, and one click chooses one', async () => {
+  it('is one line in the menu, whose list has only projects', async () => {
     const { user } = open('/agents');
-    await waitFor(async () => expect(await names()).toHaveLength(5));
-    expect((await menu()).queryByRole('link')).toBeNull();
-    const all = (await menu()).getByRole('button', { name: 'All projects' });
-    expect(all).toHaveAttribute('aria-pressed', 'true');
-    const before = await names();
-    await user.click(await line('harbor-api'));
-    expect(await chosen()).toEqual(['harbor-api']);
-    expect(all).toHaveAttribute('aria-pressed', 'false');
-    expect(await trigger()).toHaveAccessibleName('Projects: harbor-api');
-    expectScope('harbor-api', 'All');
-    // Nothing moves, and the name shows once.
-    expect(await names()).toEqual(before);
+    await trigger();
+    expect((await menu()).getAllByRole('button')).toHaveLength(1);
+    const picker = await openPicker(user);
+    expect(picker.queryByRole('link')).toBeNull();
+    await user.click(picker.getByRole('button', { name: 'harbor-api' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await trigger()).toHaveTextContent('harbor-api');
     expect((await menu()).getAllByText('harbor-api')).toHaveLength(1);
-    await user.click(await line('ferry-maps'));
-    expect(await chosen()).toEqual(['ferry-maps']);
-    await user.click(all);
-    expect(await chosen()).toEqual([]);
-  });
-
-  it('chooses several with Shift or with the button of a line', async () => {
-    const { user } = open('/agents');
-    await user.click(await screen.findByRole('button', { name: 'Also show harbor-api' }));
-    await user.keyboard('{Shift>}');
-    await user.click(await line('ferry-maps'));
-    await user.keyboard('{/Shift}');
-    expect((await chosen()).sort()).toEqual(['ferry-maps', 'harbor-api']);
-    await user.click((await menu()).getByRole('button', { name: 'Leave out ferry-maps' }));
-    expect(await chosen()).toEqual(['harbor-api']);
+    expectScope('harbor-api', 'All');
   });
 
   it('opens the list of sessions when the page is about one session', async () => {
     const api = createSampleApi();
     const { sessions } = await api.listSessions({});
     const { router, user } = open(sessionPath(sessions[0].id), api);
-    await user.click(await screen.findByRole('button', { name: 'All projects' }));
+    let picker = await openPicker(user);
+    await user.keyboard('{Escape}');
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
+    picker = await openPicker(user);
+    // The list stays open for one more project.
+    await user.click(picker.getByRole('button', { name: 'Also show harbor-api' }));
+    await user.click(picker.getByRole('button', { name: 'Also show ferry-maps' }));
+    expect(router.state.location.pathname).toBe(sessionPath(sessions[0].id));
+    await user.keyboard('{Escape}');
     expect(router.state.location.pathname).toBe(PATHS.sessions);
-    await user.click(await line('harbor-api'));
-    expect(router.state.location.pathname).toBe(PATHS.sessions);
-    expect(await screen.findByText('10 sessions')).toBeInTheDocument();
-  });
-
-  it('opens the list of sessions also when one more project is chosen', async () => {
-    const api = createSampleApi();
-    const { sessions } = await api.listSessions({});
-    const { router, user } = open(sessionPath(sessions[0].id), api);
-    await user.click(await screen.findByRole('button', { name: 'Also show harbor-api' }));
-    expect(router.state.location.pathname).toBe(PATHS.sessions);
-    expect(await chosen()).toEqual(['harbor-api']);
-  });
-
-  it('scrolls to a project that is added, and nowhere when one is left out', async () => {
-    const { user } = open('/agents');
-    const room = (await line('ferry-maps')).closest('[data-room]')!;
-    const place = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element
-    ) {
-      if (this === room) return new DOMRect(0, 100, 240, 150);
-      const at = [...room.querySelectorAll('li')].indexOf(this as HTMLLIElement);
-      return new DOMRect(0, 103 + 31 * at - room.scrollTop, 240, 30);
-    });
-    try {
-      await user.click(await line('quill-parser'));
-      expect(room.scrollTop).toBe(0);
-      const last = (await lines()).at(-1)!;
-      const at = (await lines()).length;
-      await user.click(last.nextElementSibling!);
-      const below = 103 + 31 * at + 30 + 3 - 250;
-      expect(room.scrollTop).toBe(below);
-      await user.click(last.nextElementSibling!);
-      expect(room.scrollTop).toBe(below);
-    } finally {
-      place.mockRestore();
-    }
+    expect(await trigger()).toHaveAccessibleName('Projects: 2 projects');
+    expect(await screen.findByText('15 sessions')).toBeInTheDocument();
   });
 
   it('keeps the order while the page is open, and puts a new project last', async () => {
@@ -1180,35 +1131,40 @@ describe('the projects in the side menu', () => {
     const api = changedApi(({ repository, sessions }) => {
       sessions[0].facts = repository.name === 'harbor-api' ? [{ kind: 'ended_failing' }] : [];
     });
-    open('/agents', api);
-    await screen.findByRole('button', { name: 'Also show harbor-api' });
-    const problem = /the last session had a problem/;
-    expect(await line('harbor-api')).toHaveAccessibleName(problem);
-    expect(await line('ferry-maps')).not.toHaveAccessibleName(problem);
+    const { user } = open('/agents', api);
+    const picker = await openPicker(user);
+    const problem = 'The last session had a problem';
+    const line = (name: string) => picker.getByRole('button', { name });
+    expect(line('harbor-api')).toHaveAttribute('aria-description', problem);
+    expect(line('ferry-maps')).not.toHaveAttribute('aria-description');
   });
 
-  it('folds away the projects that nobody used for 30 days', async () => {
+  it('says when a project was used that nobody used for 30 days', async () => {
     const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
     const api = changedApi(({ repository, sessions }) => {
-      if (['harbor-api', 'ferry-maps'].includes(repository.name)) {
-        sessions[0].last_activity_at = old;
-      }
+      if (repository.name === 'ferry-maps') sessions[0].last_activity_at = old;
     });
     const { user } = open('/agents', api);
-    const fold = await screen.findByRole('button', { name: '2 not used for 30 days' });
-    expect(await names()).not.toContain('ferry-maps');
-    await user.click(fold);
-    expect((await names()).slice(-2).sort()).toEqual(['ferry-maps', 'harbor-api']);
-    // A chosen one stays in view.
-    await user.click(await line('ferry-maps'));
-    await user.click(fold);
-    expect(await names()).toContain('ferry-maps');
-    expect(await names()).not.toContain('harbor-api');
-    // The focus does not go away with its line.
-    (await menu()).getByRole('button', { name: 'Leave out ferry-maps' }).focus();
-    await user.keyboard('{Enter}');
-    expect(await names()).not.toContain('ferry-maps');
-    expect(fold).toHaveFocus();
+    const picker = await openPicker(user);
+    expect(picker.getByRole('button', { name: 'ferry-maps' })).toHaveTextContent(/used .+ ago/);
+    expect(picker.getByRole('button', { name: 'harbor-api' })).not.toHaveTextContent('used');
+  });
+
+  it('adds a new project to the open list, below the others', async () => {
+    const api = createSampleApi();
+    const { projects } = await api.listLatestSessions({ per_project: 1 });
+    let shown = projects.slice(1);
+    api.listLatestSessions = async () => ({ projects: shown });
+    const { client, user } = open('/agents', api);
+    const picker = await openPicker(user);
+    shown = projects;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    const pins = await waitFor(() => {
+      const found = picker.getAllByRole('button', { name: /^Pin / });
+      expect(found).toHaveLength(5);
+      return found;
+    });
+    expect(pins.at(-1)).toHaveAccessibleName(`Pin ${projects[0].repository.name}`);
   });
 
   it('keeps temporary folders in one folded line, and finds them by name', async () => {
@@ -1216,13 +1172,7 @@ describe('the projects in the side menu', () => {
       if (['harbor-api', 'ferry-maps'].includes(repository.name)) repository.temporary = true;
     });
     const { user } = open('/agents', api);
-    const fold = await screen.findByRole('button', { name: '2 temporary folders' });
-    expect(await names()).not.toContain('ferry-maps');
-    await user.click(fold);
-    expect((await names()).slice(-2).sort()).toEqual(['ferry-maps', 'harbor-api']);
-
-    await user.click(await trigger());
-    const popover = within(screen.getByRole('dialog', { name: 'Choose projects' }));
+    const popover = await openPicker(user);
     expect(popover.queryByRole('button', { name: 'ferry-maps' })).not.toBeInTheDocument();
     await user.click(popover.getByRole('button', { name: 'Show 2 temporary folders' }));
     expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
@@ -1272,23 +1222,12 @@ describe('the projects in the side menu', () => {
     expect(projects.compareDocumentPosition(sections)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it('has every project, also one without a session in the chosen time', async () => {
-    const api = createSampleApi();
-    const listLatestSessions = api.listLatestSessions.bind(api);
-    api.listLatestSessions = async (query, signal) =>
-      query.from ? { projects: [] } : listLatestSessions(query, signal);
-    keepView({ period: '7d' });
-    open('/agents', api);
-    await waitFor(async () => expect(await names()).toHaveLength(5));
-  });
-
   it('tells two projects of one name apart, also in the bar', async () => {
     const { user } = open('/agents', createSampleApi({ withCopy: true }));
     const picker = await openPicker(user);
     await user.click(picker.getByRole('button', { name: 'old/tidepool-shop' }));
     expect(await trigger()).toHaveAccessibleName('Projects: old/tidepool-shop');
-    const leaveOut = screen.getAllByRole('button', { name: 'Leave out old/tidepool-shop' });
-    const inBar = leaveOut[leaveOut.length - 1];
+    const inBar = screen.getByRole('button', { name: 'Leave out old/tidepool-shop' });
     expect(inBar).toHaveTextContent('tidepool-shopold');
   });
 });
