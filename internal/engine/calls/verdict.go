@@ -100,6 +100,9 @@ func (b *beginning) approvedInRun(ctx context.Context) (*uuid.UUID, error) {
 	}
 	for i := range found {
 		g := &found[i]
+		if g.Decision.Scope == journal.GateScopeRunTool && b.call.ruling.Ambiguous {
+			continue // another rule may ask for this call, and a user approved none of its calls
+		}
 		if g.Decision.Scope == journal.GateScopeRunToolArgs {
 			if covers, err := b.covers(ctx, g); err != nil {
 				return nil, err

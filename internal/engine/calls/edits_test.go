@@ -388,6 +388,27 @@ func TestAnApprovalForTheRunSkipsNoOtherGate(t *testing.T) {
 		assert.Equal(t, calls.ActionWait, f.begin(t, agent.mergeCall(`{"pr": 7}`)).Action)
 		assert.Equal(t, calls.ActionDeny, f.begin(t, agent.mergeCall(`{"pr": 13}`)).Action)
 	})
+	t.Run("a rule that nobody can evaluate", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, shortGrace)
+		f.usePolicy(t, `{"servers": {"github": {"tools": [
+			{"match": "merge", "verdict": "require_approval", "when": {"path": "$.amount", "op": ">", "value": 1000}},
+			{"match": "merge", "verdict": "require_approval"}]}}}`)
+		agent := f.attach(t, "agent")
+		f.runApproved(t, agent.mergeCall(`{"amount": 5}`), scoped(journal.GateScopeRunTool))
+		assert.Equal(t, calls.ActionExecute, f.begin(t, agent.mergeCall(`{"amount": 6}`)).Action)
+		assert.Equal(t, calls.ActionWait, f.begin(t, agent.mergeCall(`{"amount": 5000}`)).Action)
+		assert.Equal(t, calls.ActionWait, f.begin(t, agent.mergeCall(`{"amount": 5, "amount": 5000}`)).Action)
+		// The rule for large amounts can be for this one: the tool may read the text as a number.
+		text := agent.mergeCall(`{"amount": "5000"}`)
+		waiting := f.begin(t, text)
+		require.Equal(t, calls.ActionWait, waiting.Action)
+		// An approval of exactly these arguments still covers the same ones.
+		f.decide(t, &waiting, scoped(journal.GateScopeRunToolArgs))
+		claimed := f.claim(t, &waiting, text)
+		f.complete(t, &claimed, text.ClientCallID, `{}`)
+		assert.Equal(t, calls.ActionExecute, f.begin(t, agent.mergeCall(`{"amount": "5000"}`)).Action)
+	})
 	t.Run("arguments that the hash leaves out", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t, shortGrace)

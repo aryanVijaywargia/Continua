@@ -83,6 +83,11 @@ func TestARecordedEditedCallSaysSo(t *testing.T) {
 			`"action":"replay","reason":"It is recorded.","result":` + doneResult,
 			`{"content":[` + editsNote + `,{"type":"text","text":"done"},{"type":"text","text":"Continua: It is recorded."}]}`,
 		},
+		"a result that was too large to keep": {
+			`"action":"replay","truncated":true`,
+			`{"content":[{"type":"text","text":"Continua: a person edited the arguments of this call before it ran.\nThis call ran before, ` +
+				`in this run or in the run that it replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it."}],"isError":true}`,
+		},
 		"an error": {
 			`"action":"deny","recorded":true,"reason":"It failed."`,
 			`{"content":[{"type":"text","text":"Continua: a person edited the arguments of this call before it ran.\nIt failed. Do not call the tool again. Ask the user what to do."}],"isError":true}`,

@@ -609,15 +609,17 @@ func (s *shim) replay(c *call, answer *beginAnswer) {
 		return
 	}
 	var line []byte
+	toolError := func(text string) []byte {
+		if answer.edited() {
+			text = argumentsEdited + "\n" + text
+		}
+		return toolErrorLine(c.id, c.meta.ProtocolVersion, text)
+	}
 	switch {
 	case answer.Action == contract.CallActionDeny:
-		reason := denyReason(answer)
-		if answer.edited() {
-			reason = argumentsEdited + "\n" + reason
-		}
-		line = toolErrorLine(c.id, c.meta.ProtocolVersion, reason)
+		line = toolError(denyReason(answer))
 	case answer.Truncated != nil && *answer.Truncated:
-		line = toolErrorLine(c.id, c.meta.ProtocolVersion, "This call ran before, in this run or in the run that it "+
+		line = toolError("This call ran before, in this run or in the run that it " +
 			"replays, and does not run again. Its result was over 8 MiB, so Continua kept only the start of it.")
 	default:
 		result := answer.Result

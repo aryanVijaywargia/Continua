@@ -63,8 +63,9 @@ An approval that a policy asked for is for one call, unless you choose more:
 | **Also equal calls of this run** | `run_tool_args` | Later calls of this run with the same tool and the same arguments |
 | **All calls of this run to this tool** | `run_tool` | Later calls of this run to this tool |
 
-The later call must go to the same MCP server, and the same policy rule must ask for its approval. A
-call that waits already keeps its own gate. The choice is never for another run, also not for a fork.
+The later call must go to the same MCP server, and the same policy rule must ask for its approval.
+When Continua cannot tell which rule does, because a `when` does not fit the arguments, `run_tool`
+does not cover the call. A call that waits already keeps its own gate. The choice is never for another run, also not for a fork.
 It does not let a call run that the policy denies, that may have run before, that differs from a
 recording, or that an armed fork holds. An approval with edited arguments is always for one call:
 nobody approved the arguments of the next one.
