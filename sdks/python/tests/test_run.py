@@ -386,6 +386,20 @@ def test_an_interrupt_leaves_a_write_in_doubt(
         act()
 
 
+def test_the_effect_of_the_policy_counts_for_an_interrupt(journal: FakeJournal) -> None:
+    """The tool says that it reads, but the policy says that it writes: it does not run twice."""
+    begin = journal.begin
+    journal.begin = lambda call: {**begin(call), "effect": "write"}  # type: ignore[method-assign]
+
+    @continua.tool(effect="read")
+    def act() -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt), continua.run("agent", key="k"):
+        act()
+    assert journal.steps[0]["status"] == "in_doubt"
+
+
 async def test_a_cancelled_write_is_in_doubt_before_the_next_call(journal: FakeJournal) -> None:
     @continua.tool
     async def slow() -> None:

@@ -351,6 +351,8 @@ func TestEffect(t *testing.T) {
 		{"plain", "x", true, journal.StepEffectWrite},
 		{"plain", "r", false, journal.StepEffectRead},
 		{"unknown", "x", true, journal.StepEffectWrite},
+		{"sdk", "x", true, journal.StepEffectRead}, // the user's own code says it
+		{"sdk", "x", false, journal.StepEffectWrite},
 	} {
 		got := evaluate(t, d, &policy.Call{Server: tt.server, Tool: tt.tool, ReadOnlyHint: tt.hint})
 		assert.Equal(t, tt.want, got.Effect, "%+v", tt)
@@ -538,7 +540,6 @@ func TestAStoredDocumentWithAProblem(t *testing.T) {
 func TestWarnings(t *testing.T) {
 	t.Parallel()
 	const (
-		notEnforced  = policy.WarningVerdictNotEnforced
 		noEffect     = policy.WarningNoEffect
 		noUndo       = policy.WarningWriteWithoutUndo
 		irreversible = policy.WarningIrreversibleAllowed
@@ -551,10 +552,10 @@ func TestWarnings(t *testing.T) {
 		want []string
 	}{
 		{`{}`, nil},
-		{`{"defaults": {"verdict": "deny"}}`, []string{notEnforced + " defaults.verdict"}},
-		{`{"servers": {"s": {"default": {"verdict": "require_approval"}, "tools": [{"match": "x"}]}}}`, []string{notEnforced + " servers.s.default.verdict"}},
-		{rule(`"verdict": "deny"`), []string{notEnforced + " servers.s.tools[0].verdict"}},
-		{rule(`"verdict": "require_approval", "undo": "irreversible"`), []string{notEnforced + " servers.s.tools[0].verdict"}},
+		{`{"defaults": {"verdict": "deny"}}`, nil},
+		{`{"servers": {"s": {"default": {"verdict": "require_approval"}, "tools": [{"match": "x"}]}}}`, nil},
+		{rule(`"verdict": "deny"`), nil},
+		{rule(`"verdict": "require_approval", "undo": "irreversible"`), nil},
 		{rule(`"effect": "read"`), nil},
 		{rule(`"verdict": "allow"`), []string{noUndo + " servers.s.tools[0]"}},
 		{rule(`"undo": {"manual": "a"}`), nil},
@@ -591,8 +592,6 @@ func TestWarnings(t *testing.T) {
 		}
 		assert.Equal(t, strings.Join(tt.want, "\n"), strings.Join(got, "\n"), tt.doc)
 	}
-	warnings := policy.Warnings(json.RawMessage(rule(`"verdict": "deny"`)))
-	assert.Contains(t, warnings[0].Message, "does not enforce it yet")
 }
 
 func TestTheSizeOfADocument(t *testing.T) {

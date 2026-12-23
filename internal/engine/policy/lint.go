@@ -19,8 +19,6 @@ type Warning struct {
 
 // The codes of the warnings.
 const (
-	// WarningVerdictNotEnforced is for each verdict that is not allow, until #595.
-	WarningVerdictNotEnforced = "verdict_not_enforced"
 	// WarningNoEffect is for a field that does nothing where it is.
 	WarningNoEffect = "no_effect"
 	// WarningIdempotentPattern is for idempotent on a pattern with a *.
@@ -47,15 +45,12 @@ func Warnings(raw json.RawMessage) []Warning {
 			WarningInvalid, "This part cannot be read, and " + effect + ": " + problem.Message + ".", problem.Place,
 		})
 	}
-	list = append(list, notEnforced("defaults", d.defaults.verdict)...)
 	comparisons := maxShadowComparisons
 	for _, s := range d.servers {
-		list = append(list, notEnforced(inside(s.place, "default"), s.defaults.verdict)...)
 		for i, rule := range s.rules {
 			if rule.err != nil {
 				continue
 			}
-			list = append(list, notEnforced(rule.Place, rule.verdict)...)
 			if rule.Idempotent || len(rule.IgnoreArgs) > 0 {
 				list = append(list, s.lintFirstRuleFields(rule, shadowed(rule, s.rules[:i], &comparisons))...)
 			}
@@ -147,14 +142,4 @@ func (s *server) lintUndo(r *Rule, defaults settings) []Warning {
 		return []Warning{{WarningIrreversibleAllowed, "Nothing can undo this write, and the rule allows it without an approval.", r.Place}}
 	}
 	return nil
-}
-
-func notEnforced(place string, verdict Verdict) []Warning {
-	if verdict == "" || verdict == VerdictAllow {
-		return nil
-	}
-	return []Warning{{
-		WarningVerdictNotEnforced, "Continua stores the verdict " + string(verdict) + " but does not enforce it yet: " +
-			"these calls still run, without an approval.", inside(place, "verdict"),
-	}}
 }

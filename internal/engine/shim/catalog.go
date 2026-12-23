@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
+	contract "github.com/continua-ai/continua/contracts/generated/go"
 )
 
 // catalog follows the tools/list requests of the agent, and has the last full result.
@@ -16,11 +18,17 @@ type catalog struct {
 	storing sync.Mutex
 
 	mu sync.Mutex
-	// requests has the cursor of each tools/list in flight, by idKey.
-	requests map[string]string
+	// requests has each tools/list in flight, by idKey.
+	requests map[string]listing
 	// pages are the tools of the pages before the one that cursor asks for.
 	pages  []json.RawMessage
 	cursor string
+	// changes is how often the server can have changed its tools, and pagesOf the changes before
+	// the first of the pages.
+	changes, pagesOf int
+	// reads has the tools with a readOnlyHint in result. It is nil after a change, until the agent
+	// lists the tools again.
+	reads map[string]bool
 	// result is the tools/list result with the tools of all its pages, or nil.
 	result json.RawMessage
 	// run is the last run of the shim, and stored the runs that have result.
@@ -31,8 +39,14 @@ type catalog struct {
 	live map[uuid.UUID]bool
 }
 
+// listing is one tools/list request.
+type listing struct {
+	cursor  string
+	changes int
+}
+
 func newCatalog() *catalog {
-	return &catalog{requests: map[string]string{}, stored: map[uuid.UUID]bool{}, live: map[uuid.UUID]bool{}}
+	return &catalog{requests: map[string]listing{}, stored: map[uuid.UUID]bool{}, live: map[uuid.UUID]bool{}}
 }
 
 // asked records a tools/list request.
@@ -44,18 +58,58 @@ func (c *catalog) asked(m *message) {
 	_ = json.Unmarshal(m.fields()["cursor"], &cursor)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.requests[idKey(m.id)] = cursor
+	c.requests[idKey(m.id)] = listing{cursor, c.changes}
+}
+
+// changed forgets the hints of the tools: the server said that its tools changed, or a new session
+// can be with another version of it. A list that is on its way can be from before the change.
+func (c *catalog) changed() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.changes++
+	c.reads = nil
+}
+
+// effectHint returns read for a tool that its server says only reads, in the current list of its
+// tools, and else nil. Without a hint, continua takes the call for a write, which is safe: a write
+// that counts as a read can run twice.
+func (c *catalog) effectHint(tool string) *contract.StepEffect {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.reads[tool] {
+		return nil
+	}
+	read := contract.StepEffectRead
+	return &read
+}
+
+// readTools returns the tools with a readOnlyHint. A name that two tools have needs it on both.
+func readTools(tools []json.RawMessage) map[string]bool {
+	reads := map[string]bool{}
+	for _, raw := range tools {
+		var tool struct {
+			Name        string `json:"name"`
+			Annotations struct {
+				ReadOnlyHint bool `json:"readOnlyHint"`
+			} `json:"annotations"`
+		}
+		_ = json.Unmarshal(raw, &tool)
+		other, twice := reads[tool.Name]
+		reads[tool.Name] = tool.Annotations.ReadOnlyHint && (other || !twice)
+	}
+	return reads
 }
 
 // answered reads a response, and returns whether it completed a new result.
 func (c *catalog) answered(m *message) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	cursor, ok := c.requests[idKey(m.id)]
+	request, ok := c.requests[idKey(m.id)]
 	if !ok {
 		return false
 	}
 	delete(c.requests, idKey(m.id))
+	cursor := request.cursor
 	var result map[string]json.RawMessage
 	var tools []json.RawMessage
 	var next string
@@ -65,7 +119,7 @@ func (c *catalog) answered(m *message) bool {
 	_ = json.Unmarshal(result["nextCursor"], &next)
 	switch {
 	case cursor == "":
-		c.pages = nil
+		c.pages, c.pagesOf = nil, request.changes
 	case cursor != c.cursor:
 		return false // a page of an older listing
 	}
@@ -73,7 +127,10 @@ func (c *catalog) answered(m *message) bool {
 	if next != "" {
 		return false
 	}
-	c.result = m.result
+	c.result, c.reads = m.result, nil
+	if c.pagesOf == c.changes {
+		c.reads = readTools(c.pages)
+	}
 	if cursor != "" {
 		delete(result, "nextCursor")
 		result["tools"], _ = json.Marshal(c.pages)

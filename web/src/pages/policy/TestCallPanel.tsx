@@ -95,7 +95,7 @@ export function TestCallPanel({
             checked={readOnlyHint}
             onChange={(event) => change(setReadOnlyHint)(event.target.checked)}
           />
-          The MCP server says that this tool only reads (readOnlyHint)
+          The tool says that it only reads: the readOnlyHint of an MCP tool, or the effect of an SDK tool
         </label>
         <Btn busy={test.isPending} className="justify-self-start" kind="secondary" size="sm" type="submit">
           {test.isPending ? 'Testing…' : 'Test'}

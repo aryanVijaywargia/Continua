@@ -50,6 +50,9 @@ type modelMode struct {
 	// call that does not wait until the decision, or loses the answer of its claim, is made
 	// again.
 	decide bool
+	// policy asks for an approval of each write, and denies those with the second key. A user
+	// approves a call, rejects it, or lets its time pass, and the call can break off before that.
+	policy bool
 }
 
 // modelItem is one call of the program. id names its effect on the upstream.
@@ -94,6 +97,8 @@ type model struct {
 	// ran counts the calls that went upstream, and want is how many the program has. The
 	// agent beside it adds its own.
 	ran, want map[string]int
+	// approved has the approvals of a user that no call used, by the seq of their step.
+	approved map[int64]bool
 	// upstream has the result of each step that ran, by seq. A user who decides looks it up.
 	upstream map[int64]string
 	made     []*modelCall
@@ -168,7 +173,8 @@ func (m *model) chance(oneIn int) bool { return m.random.IntN(oneIn) == 0 }
 // TestRandomProgramsRunEachWriteOnce checks the promise of the call protocol from the side
 // of the upstream (#455): however the passes of a program die, and whatever arrives late or
 // twice, no write runs more often than the program makes it, and none is missing unless its
-// caller was told. A pass that finds nothing in doubt is not denied. After a pass ran a read, it
+// caller was told. A write that needs an approval runs once for each one (#595), and one that the
+// policy denies never. A pass that finds nothing in doubt is not denied. After a pass ran a read, it
 // gets no older result of that read (#710).
 //
 // Each mode runs 20 programs. CONTINUA_MODEL_SEEDS sets another number, for a long run after
@@ -191,6 +197,9 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 		{name: "lost answers, and each step counts once", retries: 3, late: true, restart: true, unknown: true, once: true},
 		{name: "a user decides", retries: 2, restart: true, unknown: true, once: true, decide: true},
 		{name: "a user decides, and everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, once: true, decide: true},
+		{name: "a policy", retries: 2, restart: true, policy: true},
+		{name: "a policy, and everything", retries: 3, late: true, back: true, resend: true, restart: true, abandon: true, unknown: true, policy: true},
+		{name: "a policy, and two agents", retries: 2, late: true, restart: true, beside: true, policy: true},
 		{name: "the server sees deaths late", retries: 2, late: true, slow: true, abandon: true, unknown: true},
 		{name: "steps in another order", retries: 1, late: true, restart: true, shuffle: true},
 		{name: "two agents", retries: 1, late: true, restart: true, beside: true},
@@ -203,11 +212,14 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newFixture(t, shortGrace)
 				f.exec(t, "PRAGMA synchronous = OFF") // the model has no power cuts
+				if mode.policy {
+					f.usePolicy(t, modelPolicy)
+				}
 				for seed := range seeds {
 					run, err := calls.CreateRun(context.Background(), f.engine, f.newRun(), nil)
 					require.NoError(t, err)
 					f.run = run
-					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}, upstream: map[int64]string{}}
+					m := &model{t: t, f: f, mode: mode, random: rand.New(rand.NewPCG(seed, 455)), ran: map[string]int{}, want: map[string]int{}, approved: map[int64]bool{}, upstream: map[int64]string{}}
 					m.logf("seed %d", seed)
 					m.write()
 					for pass, passes := 1, 2+m.random.IntN(5); pass <= passes; pass++ {
@@ -220,10 +232,18 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 	}
 }
 
+// modelPolicy is the policy of the mode policy. It leaves the reads alone.
+const modelPolicy = `{"servers": {
+	"github": {"tools": [
+		{"match": "merge", "verdict": "deny", "when": {"path": "$.key", "op": "==", "value": 1}},
+		{"match": "merge", "verdict": "require_approval", "gate_timeout": "10s"}]},
+	"sdk": {"tools": [{"match": "charge", "verdict": "require_approval", "gate_timeout": "10s"}]}}}`
+
 // write makes the program.
 func (m *model) write() {
 	// When the order or the agent changes too, only equal arguments tell the steps apart.
-	m.volatile = m.chance(2) && !m.mode.shuffle && !m.mode.beside
+	// The same after a call that waited for an approval and broke off, which counts for its pass.
+	m.volatile = m.chance(2) && !m.mode.shuffle && !m.mode.beside && !m.mode.policy
 	keys, items := 2, 4
 	if m.mode.decide {
 		keys, items = 1, 2 // equal calls after a decision are what can go wrong
@@ -265,7 +285,7 @@ func (m *model) live(id string, number int, last bool) {
 	})
 	m.runProgram(number)
 	if last {
-		m.require(inDoubt || m.pass.unsure || m.mode.shuffle || m.mode.beside || len(m.pass.denied) == 0, "the last pass was denied, and nothing was in doubt")
+		m.require(inDoubt || m.mode.policy || m.pass.unsure || m.mode.shuffle || m.mode.beside || len(m.pass.denied) == 0, "the last pass was denied, and nothing was in doubt")
 		for _, item := range m.program {
 			want := 0
 			for _, other := range m.program {
@@ -355,6 +375,11 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 			return "", false
 		}
 	}
+	if c.action == calls.ActionWait && answer.Gate.Kind == journal.GateKindApproval {
+		if alive = m.awaitApproval(c, &answer); !alive {
+			return "", false
+		}
+	}
 	if m.mode.once && item.step != "" {
 		// A call that still waits did not get its step.
 		if waits := m.mode.decide && c.action == calls.ActionWait; waits || m.pass.had[c.seq] {
@@ -382,6 +407,11 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 				m.pass.told[item.id]++
 				item, c.item = ran, ran
 			}
+		}
+		if m.mode.policy && !item.read {
+			m.require(m.approved[c.seq], "%s runs as step %d without an approval", item.id, c.seq)
+			m.require(item.id != "write 1", "the policy denies %s, and it runs", item.id)
+			delete(m.approved, c.seq)
 		}
 		m.ran[item.id]++
 		m.logf("%s goes upstream, run %d", item.id, m.ran[item.id])
@@ -414,7 +444,7 @@ func (m *model) call(item modelItem) (action calls.Action, alive bool) {
 		// The outcome of a call that was denied is for that call, which is counted.
 		m.require(m.pass.denied[c.seq] || !m.pass.count(keys, false, false), "%s is dropped: it got the outcome of another pass", item.id)
 	case calls.ActionDeny, calls.ActionWait:
-		m.require(c.action == calls.ActionDeny || answer.Gate != nil && answer.Gate.Kind == journal.GateKindInDoubt, "%s waits on a gate %+v", item.id, answer.Gate)
+		m.require(c.action == calls.ActionDeny || m.mode.policy || answer.Gate != nil && answer.Gate.Kind == journal.GateKindInDoubt, "%s waits on a gate %+v", item.id, answer.Gate)
 		m.pass.denied[c.seq] = true
 		m.pass.told[item.id]++
 		m.pass.count([]string{item.id, item.step}, false, true)
@@ -476,6 +506,37 @@ func (m *model) awaitDecision(c *modelCall, answer *calls.Answer) (alive bool) {
 	m.logf("%s gives the result of step %d back: %v", c.ClientCallID, c.seq, err)
 	m.require(err == nil, "give back step %d: %v", c.seq, err)
 	return true
+}
+
+// awaitApproval lets a user decide on the approval gate of the call, or not, and the call claim
+// the decision, or not. alive is false when the pass died.
+func (m *model) awaitApproval(c *modelCall, answer *calls.Answer) (alive bool) {
+	want := calls.ActionExecute
+	switch m.random.IntN(6) {
+	case 0:
+		m.f.decide(m.t, answer, gates.Decision{Verdict: journal.GateVerdictReject})
+		want = calls.ActionDeny
+	case 1:
+		time.Sleep(11 * time.Second)
+		want = calls.ActionDeny
+	case 2:
+		want = calls.ActionWait
+	default:
+		m.f.decide(m.t, answer, gates.Decision{Verdict: journal.GateVerdictApprove})
+		m.approved[c.seq] = true
+	}
+	if !m.survives() {
+		return false
+	}
+	if m.chance(5) {
+		return true // the call breaks off before its claim
+	}
+	claimed := m.f.claim(m.t, answer, c.Call)
+	m.logf("%s claims step %d: %s %s", c.ClientCallID, c.seq, claimed.Action, claimed.Reason)
+	m.require(claimed.Action == want, "the claim of step %d: %s, and not %s", c.seq, claimed.Action, want)
+	c.claimed = want == calls.ActionExecute
+	*answer, c.action = claimed, claimed.Action
+	return m.survives()
 }
 
 // itemWith returns the item of the program with these arguments, which can also have the number

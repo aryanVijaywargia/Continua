@@ -93,7 +93,7 @@ func TestThePolicyThatShowPrintsCanBeApplied(t *testing.T) {
 	assert.Equal(t, file, string(read))
 }
 
-// The commands work over HTTP on a running server, and say that the verdicts are not enforced.
+// The commands work over HTTP on a running server.
 func TestEnginePolicyCommands(t *testing.T) {
 	setSQLiteServeTestEnv(t)
 	_, server := startServerProcess(t)
@@ -115,12 +115,11 @@ servers:
 	out, err := apply(doc)
 	require.NoError(t, err)
 	assert.Contains(t, out, "Stored policy version 1.")
-	assert.Contains(t, out, "warning: servers.payments.tools[0].verdict: Continua stores the verdict require_approval but does not enforce it yet")
+	assert.NotContains(t, out, "warning")
 
 	out, err = runCommand(t, nil, "engine", "policy", "test", "payments", "refund", `{"id": 9007199254740993}`)
 	require.NoError(t, err)
-	assert.Contains(t, out, "verdict: require_approval\neffect: write\nrule: servers.payments.tools[0]\npolicy version: 1\ngate timeout: 24h, then deny\n")
-	assert.Contains(t, out, "does not enforce the verdicts yet")
+	assert.Equal(t, "verdict: require_approval\neffect: write\nrule: servers.payments.tools[0]\npolicy version: 1\ngate timeout: 24h, then deny\n", out)
 	out, err = runCommand(t, nil, "engine", "policy", "test", "payments", "refund", `{"id": 9007199254740992}`)
 	require.NoError(t, err)
 	assert.Equal(t, "verdict: allow\neffect: write\nrule: none, a default decided\npolicy version: 1\n", out)

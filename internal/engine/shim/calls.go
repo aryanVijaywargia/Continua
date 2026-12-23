@@ -375,6 +375,7 @@ func (s *shim) decide(c *call) {
 		return
 	}
 	c.request.ClientCallId = c.begun.id
+	c.request.EffectHint = s.catalog.effectHint(*c.request.Tool)
 
 	answer, away, err := s.begin(c)
 	if err != nil {
@@ -430,7 +431,10 @@ func waitReason(gate *contract.Gate) string {
 			"names. It waits for a decision in Continua, and this version of the shim cannot wait for one. Bind, "+
 			"release or cancel that run, or start this agent with `continua run`.", gate.OriginRunId)
 	}
-	return "This call did not run. It waits for a decision in Continua, and this version of the shim cannot wait for one."
+	// The policy asks for an approval (#595). An approval does not run this call, and the same call
+	// opens another gate, so the agent must not go on trying.
+	return "This call did not run: the policy asks for an approval. It waits for a decision in Continua, and this " +
+		"version of the shim cannot wait for one. " + calls.AskTheUser
 }
 
 // maxRecounts is how often one call can move to another run before it fails. Continua finds
@@ -885,8 +889,8 @@ const lateWait = time.Second
 // The next equal call can come in another session of the agent. So the shim tells continua at
 // once that the agent cancelled this one, and continua holds that call up until then (#801).
 //
-// Continua counts each MCP tool as a write until it can trust the hints of a server (#595),
-// so no call of the shim is a read that could run again here.
+// The shim does this for a read too, because only continua knows the effect of a call. A read fails
+// then, and is never in doubt: the next equal call runs it again.
 func (s *shim) awaitLate(c *call) {
 	st, _ := c.state()
 	if st == nil {

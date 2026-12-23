@@ -227,6 +227,7 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 	st := &a.Step
 	out := CallBeginResponse{
 		RunId: st.RunID, Seq: st.Seq, StepKey: st.StepKey, SpanId: st.SpanID, Action: CallAction(a.Action),
+		Effect: StepEffect(st.Effect),
 	}
 	switch a.Action {
 	case calls.ActionExecute:

@@ -102,7 +102,8 @@ type Call struct {
 	StepName        *string
 	// Args is any JSON value.
 	Args json.RawMessage
-	// EffectHint is the effect that the caller knows, or nil.
+	// EffectHint is the effect that the caller knows, or nil: of the SDK tool, or the readOnlyHint
+	// of the MCP tool. The policy decides whether it counts (ruleOn).
 	EffectHint *journal.StepEffect
 	Trace      *TraceContext
 	// ConfirmsErrors is true when the caller says later whether its agent got a recorded error
@@ -136,16 +137,6 @@ func (c *Call) validate() error {
 }
 
 func isBlank(s *string) bool { return s == nil || *s == "" }
-
-// effect returns whether the call can change the world. It is the hint, or write without
-// one. An MCP server gives the hint for its own tools, and no policy can trust a server
-// for it yet (#595): until then each of its tools counts as a write.
-func (c *Call) effect() journal.StepEffect {
-	if c.EffectHint != nil && c.Kind != journal.StepKindMCP {
-		return *c.EffectHint
-	}
-	return journal.StepEffectWrite
-}
 
 // Action is what the caller does with its call.
 type Action string
@@ -189,8 +180,10 @@ type newCall struct {
 	*Call
 	argsHash string
 	key      string
-	input    *journal.PreparedPayload
-	span     journal.SpanPayload
+	// ruling is what the policy of the run says about the call. inRun sets it.
+	ruling ruling
+	input  *journal.PreparedPayload
+	span   journal.SpanPayload
 	// unsettled is true when resolveRun found the run by an unsettled equal call.
 	unsettled bool
 	// named is true when the caller named the run of the call: it is no other one.
@@ -215,21 +208,29 @@ func prepareCall(c *Call) (*newCall, error) {
 	return &newCall{Call: c, argsHash: argsHash, key: c.callKey(argsHash), input: input, span: input.SpanPayload()}, nil
 }
 
-// inRun returns the call as the run keys it: without the arguments that the run's policy
-// ignores (ignoredArgs). It returns c when the policy ignores none.
+// inRun returns the call as the policy of the run sees it: with its verdict and effect (ruleOn),
+// and keyed without the arguments that the policy ignores (ignoredArgs).
 func (c *newCall) inRun(ctx context.Context, tx *journal.Tx, run *journal.Run) (*newCall, error) {
-	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
-	if err != nil || len(ignored) == 0 {
-		return c, err
+	inRun := *c
+	var err error
+	if inRun.ruling, err = ruleOn(ctx, tx, run, c.Call); err != nil {
+		return nil, err
 	}
-	argsHash, err := hashArgs(c.input.Value(), ignored)
+	ignored, err := ignoredArgs(ctx, tx, run, c.Call)
 	if err != nil {
 		return nil, err
 	}
-	keyed := *c
-	keyed.argsHash, keyed.key = argsHash, c.callKey(argsHash)
-	return &keyed, nil
+	if len(ignored) > 0 {
+		if inRun.argsHash, err = hashArgs(c.input.Value(), ignored); err != nil {
+			return nil, err
+		}
+		inRun.key, inRun.ruling.ignores = c.callKey(inRun.argsHash), true
+	}
+	return &inRun, nil
 }
+
+// effect returns whether the call can change the world.
+func (c *newCall) effect() journal.StepEffect { return c.ruling.Effect }
 
 // Begin journals a call of the project's run and answers what the caller does with it.
 func Begin(
