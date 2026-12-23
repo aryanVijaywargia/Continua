@@ -2218,8 +2218,9 @@ type Policy struct {
 	// more becomes the value with its type. In a longer text, the value must be a text, a
 	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
 	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-	// the arguments that a template reads or the result have a key twice in one object, or when
-	// the tool reported an error.
+	// the arguments or the result that a template reads, or any MCP result, have a key twice in
+	// one object, when the tool reported an error, or when the `isError` of an MCP result is
+	// not true, false or null.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2283,8 +2284,9 @@ type Policy struct {
 // more becomes the value with its type. In a longer text, the value must be a text, a
 // number, true or false, and it goes in without escaping. The step gets the `undo_state`
 // `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-// the arguments that a template reads or the result have a key twice in one object, or when
-// the tool reported an error.
+// the arguments or the result that a template reads, or any MCP result, have a key twice in
+// one object, when the tool reported an error, or when the `isError` of an MCP result is
+// not true, false or null.
 //
 // The first rule of the server whose `match` names the tool and whose `when` holds wins.
 //
@@ -2438,8 +2440,9 @@ type PutPolicyRequest struct {
 	// more becomes the value with its type. In a longer text, the value must be a text, a
 	// number, true or false, and it goes in without escaping. The step gets the `undo_state`
 	// `manual`, with a reason, when a value is missing, null, empty or not valid Unicode, when
-	// the arguments that a template reads or the result have a key twice in one object, or when
-	// the tool reported an error.
+	// the arguments or the result that a template reads, or any MCP result, have a key twice in
+	// one object, when the tool reported an error, or when the `isError` of an MCP result is
+	// not true, false or null.
 	//
 	// The first rule of the server whose `match` names the tool and whose `when` holds wins.
 	//
@@ -2705,7 +2708,8 @@ type RunDigestCall struct {
 	// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
 	// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
 	// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
-	// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+	// `queued`: undoRun put it in a plan. `failed`: its compensation failed. `done`: the
+	// compensation completed, or a user undid the step by hand.
 	UndoState *UndoState `json:"undo_state,omitempty"`
 }
 
@@ -2993,7 +2997,8 @@ type RunStep struct {
 	// UndoState `none`: the step has no undo, because it is no completed write or the policy has no
 	// `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
 	// user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
-	// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+	// `queued`: undoRun put it in a plan. `failed`: its compensation failed. `done`: the
+	// compensation completed, or a user undid the step by hand.
 	UndoState UndoState `json:"undo_state"`
 }
 
@@ -3713,6 +3718,7 @@ type UndoDoneOutcome string
 
 // UndoDoneRequest defines model for UndoDoneRequest.
 type UndoDoneRequest struct {
+	// Note Stored with `done` and `skipped`
 	Note *string `json:"note,omitempty"`
 
 	// Outcome `done`: the user did the compensation by hand. `skipped`: leave the step as it
@@ -3720,48 +3726,90 @@ type UndoDoneRequest struct {
 	Outcome UndoDoneOutcome `json:"outcome"`
 }
 
-// UndoItemState `manual`: the user must do it by hand and tick it. `cannot_undo`: no
-// compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
-// first; the plan waits.
+// UndoItemState `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
+// `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
+// tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
+// ran. The plan waits for its result, which can also be the one of a decision on its gate
+// once the agent has it, or for markUndoDone. `skipped`: the user skipped it, or the step did not run after
+// all.
 type UndoItemState string
 
 // UndoPlan defines model for UndoPlan.
 type UndoPlan struct {
-	// CliCommand `continua engine undo --run <id>`. Present when an item has no live executor.
+	// CliCommand `continua engine undo --run <id>`. Present when a compensation that it can run has no
+	// live executor.
 	CliCommand *string `json:"cli_command,omitempty"`
-	DryRun     bool    `json:"dry_run"`
 
-	// Items In the order the compensations run, reverse completion order
+	// DryRun True when the plan is only a preview and the request queued nothing
+	DryRun bool `json:"dry_run"`
+
+	// Items In the order in which the compensations run: the reverse of the order in which the
+	// steps completed, after the steps that may have run
 	Items []UndoPlanItem     `json:"items"`
 	RunId openapi_types.UUID `json:"run_id"`
 }
 
 // UndoPlanItem defines model for UndoPlanItem.
 type UndoPlanItem struct {
+	// Attempt How many times the compensation began, since it was queued or retried
+	Attempt *int32 `json:"attempt,omitempty"`
+
+	// BlocksPlan True when the items after this one wait until markUndoDone settles it, or until the
+	// outcome of its call arrives: for `failed`, `manual` and `in_doubt`, and for a
+	// `cannot_undo` that was `in_doubt` when the plan started, so nobody acknowledged it.
+	BlocksPlan *bool `json:"blocks_plan,omitempty"`
+
 	// CompensationSeq The `undo` step, once it is queued
 	CompensationSeq *int64 `json:"compensation_seq,omitempty"`
+
+	// CompletionOrder Absent for a step that did not complete
 	CompletionOrder *int64 `json:"completion_order,omitempty"`
 
-	// ExecutorId The executor of the original step
+	// ExecutorId The executor that ran the original step
 	ExecutorId *string `json:"executor_id,omitempty"`
 
-	// ExecutorLive True when a live executor has the same `upstream_sha256` and `cwd` as the
-	// original step's executor. When false, `cli_command` runs the compensation.
+	// ExecutorLive For a compensation that did not complete. True when a live executor has the
+	// `upstream_sha256` and the `cwd` that the run used for the server of the
+	// compensator, or for `sdk` is the program of the run. When false, `cli_command`
+	// runs the compensation, but not one of `sdk`.
 	ExecutorLive *bool `json:"executor_live,omitempty"`
+
+	// GateId For an `in_doubt` item, the gate that decides it, if it has one
+	GateId *string `json:"gate_id,omitempty"`
 
 	// Instruction For a `manual` item, what the user must do
 	Instruction *string `json:"instruction,omitempty"`
-	Reason      *string `json:"reason,omitempty"`
+
+	// Note What the user wrote when they ticked or skipped the item
+	Note *string `json:"note,omitempty"`
+
+	// Reason Why the item is in this state, such as the error of a `failed` compensation
+	Reason *string `json:"reason,omitempty"`
 
 	// Seq The original step
-	Seq    int64   `json:"seq"`
+	Seq int64 `json:"seq"`
+
+	// Server The server of the original step
 	Server *string `json:"server,omitempty"`
 
-	// State `manual`: the user must do it by hand and tick it. `cannot_undo`: no
-	// compensator, or the tool is irreversible. `in_doubt`: decide the step's gate
-	// first; the plan waits.
+	// State `planned`: only in a dry run. `queued`: it waits for its turn or for an executor.
+	// `manual`: the user must do it by hand and tick it. `cannot_undo`: no compensator, or the
+	// tool is irreversible. `in_doubt`: nobody knows whether the step, or its compensation,
+	// ran. The plan waits for its result, which can also be the one of a decision on its gate
+	// once the agent has it, or for markUndoDone. `skipped`: the user skipped it, or the step did not run after
+	// all.
 	State UndoItemState `json:"state"`
-	Tool  *string       `json:"tool,omitempty"`
+
+	// StepName The name of the original step, for a step of an SDK program
+	StepName *string `json:"step_name,omitempty"`
+
+	// Tool The tool of the original step
+	Tool *string `json:"tool,omitempty"`
+
+	// UndoSpec How to undo a completed write, from the `undo` of its policy rule. It is fixed when the
+	// step completes: a later policy does not change it. Present for each `undo_state` but
+	// `none`.
+	UndoSpec *UndoSpec `json:"undo_spec,omitempty"`
 }
 
 // UndoRequest Give `from_seq` or `seqs`, not both.
@@ -3770,7 +3818,7 @@ type UndoRequest struct {
 	// `cannot_undo` items queues nothing.
 	AcknowledgeCannotUndo *bool `json:"acknowledge_cannot_undo,omitempty"`
 
-	// DryRun Return the plan and queue nothing
+	// DryRun Return the plan of these steps and queue nothing
 	DryRun *bool `json:"dry_run,omitempty"`
 
 	// FromSeq Undo the completed write steps with this `seq` or a later one
@@ -3825,7 +3873,8 @@ type UndoSpec struct {
 // UndoState `none`: the step has no undo, because it is no completed write or the policy has no
 // `undo` for it. `available`: `undo_spec` has the call that undoes the step. `manual`: a
 // user has to undo it by hand. `irreversible`: the policy says that nothing can undo it.
-// `queued`, `done` and `failed` are for a compensation, which no endpoint starts yet.
+// `queued`: undoRun put it in a plan. `failed`: its compensation failed. `done`: the
+// compensation completed, or a user undid the step by hand.
 type UndoState string
 
 // UpdateProjectRequest defines model for UpdateProjectRequest.
@@ -4608,13 +4657,13 @@ type ServerInterface interface {
 	// Store a server's tool catalog for a run
 	// (PUT /v1/runs/{id}/tool-catalogs/{server})
 	PutRunToolCatalog(w http.ResponseWriter, r *http.Request, id RunId, server ServerName)
-	// Get the current undo plan of a run (not implemented yet)
+	// Get the current undo plan of a run
 	// (GET /v1/runs/{id}/undo)
 	GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, params GetUndoPlanParams)
-	// Plan or start the undo of a run's steps (not implemented yet)
+	// Plan or start the undo of a run's steps
 	// (POST /v1/runs/{id}/undo)
 	UndoRun(w http.ResponseWriter, r *http.Request, id RunId)
-	// Tick, skip or retry one item of an undo plan (not implemented yet)
+	// Tick, skip or retry one item of an undo plan
 	// (POST /v1/runs/{id}/undo/{seq}:done)
 	MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq)
 	// Ingest OTLP/HTTP trace exports
@@ -5052,19 +5101,19 @@ func (_ Unimplemented) PutRunToolCatalog(w http.ResponseWriter, r *http.Request,
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Get the current undo plan of a run (not implemented yet)
+// Get the current undo plan of a run
 // (GET /v1/runs/{id}/undo)
 func (_ Unimplemented) GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, params GetUndoPlanParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Plan or start the undo of a run's steps (not implemented yet)
+// Plan or start the undo of a run's steps
 // (POST /v1/runs/{id}/undo)
 func (_ Unimplemented) UndoRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Tick, skip or retry one item of an undo plan (not implemented yet)
+// Tick, skip or retry one item of an undo plan
 // (POST /v1/runs/{id}/undo/{seq}:done)
 func (_ Unimplemented) MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, seq StepSeq) {
 	w.WriteHeader(http.StatusNotImplemented)

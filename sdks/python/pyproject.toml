@@ -49,6 +49,7 @@ dev = [
     "ruff>=0.16.5",
     "mypy>=2.3.1",
     "datamodel-code-generator>=0.76.1",
+    "mcp>=1.26",
 ]
 
 [build-system]

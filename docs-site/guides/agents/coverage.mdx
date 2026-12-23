@@ -14,6 +14,9 @@ each server, in one of two ways:
 Each `tools/call` that passes becomes a step of a run, with a span in the trace of the run,
 before it goes to the server. Nothing else of the agent is recorded as a step.
 
+An agent that you write in Python needs neither: [`continua.mcp.wrap`](/sdk/python/durable-runs#mcp-tools)
+records the same steps from inside the program.
+
 Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents/cursor),
 [Hermes](/guides/agents/hermes), [OpenClaw](/guides/agents/openclaw).
 
@@ -71,11 +74,13 @@ What a recorded call gives you today:
   is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
   console and do not start holds each such write for an hour. After that it holds only the writes
   that would repeat a recorded one, until you release or cancel it.
-- **Not yet built:** undo: its endpoint answers `501 not_implemented`. A completed write
-  already stores [how to undo it](/guides/agents/policy#undo), also one in doubt whose result
-  you supply. An SDK run waits for your decision and takes it. The shim and the front do not
-  wait yet: they refuse the call. You can store a [policy](/guides/agents/policy),
-  but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
+- **Undo:** a completed write stores [how to undo it](/guides/agents/policy#undo), also one in
+  doubt whose result you supply. `POST /v1/runs/{id}/undo` lists what an undo of the run would
+  do, with `dry_run`, or queues it.
+- **Not yet built:** what runs a queued undo: `POST /v1/executors/poll` answers
+  `501 not_implemented`. An SDK run waits for your decision and takes it. The shim and the
+  front do not wait yet: they refuse the call. You can store a
+  [policy](/guides/agents/policy), but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
   trusts no read-only tool.
 
 ## Test results with Claude Code

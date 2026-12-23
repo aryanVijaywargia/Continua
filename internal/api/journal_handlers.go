@@ -16,13 +16,14 @@ import (
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/continua-ai/continua/internal/engine/undo"
 	"github.com/continua-ai/continua/internal/store"
 )
 
 // The engine v2 endpoints (#578): runs, the call protocol, gates, executors, policy,
 // undo and payloads. The contract has them all; each answers 501 not_implemented
 // until its story builds it. Runs, calls and payloads are in journal_calls.go, gates in
-// journal_gates.go, the policy in journal_policy.go.
+// journal_gates.go, the policy in journal_policy.go, the undo in journal_undo.go.
 
 // errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
 // it is built.
@@ -43,18 +44,6 @@ var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 func writeNotImplemented(w http.ResponseWriter, operationID string) {
 	writeError(w, http.StatusNotImplemented, errNotImplemented,
 		"Engine v2 does not implement "+operationID+" yet.")
-}
-
-func (*Server) GetUndoPlan(w http.ResponseWriter, _ *http.Request, _ RunId, _ GetUndoPlanParams) {
-	writeNotImplemented(w, "getUndoPlan")
-}
-
-func (*Server) UndoRun(w http.ResponseWriter, _ *http.Request, _ RunId) {
-	writeNotImplemented(w, "undoRun")
-}
-
-func (*Server) MarkUndoDone(w http.ResponseWriter, _ *http.Request, _ RunId, _ StepSeq) {
-	writeNotImplemented(w, "markUndoDone")
 }
 
 // RegisterExecutor implements ServerInterface.
@@ -227,6 +216,12 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "run_ended", err.Error())
 	case errors.Is(err, calls.ErrInvalidFork):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, undo.ErrInvalidRequest):
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, undo.ErrRunning):
+		writeError(w, http.StatusConflict, "undo_running", err.Error())
+	case errors.Is(err, undo.ErrConflict):
+		writeError(w, http.StatusConflict, "undo_item_conflict", err.Error())
 	case errors.Is(err, calls.ErrNotReplay):
 		writeError(w, http.StatusConflict, "run_not_replay", err.Error())
 	case errors.Is(err, calls.ErrNotArmed):

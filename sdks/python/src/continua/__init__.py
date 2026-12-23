@@ -32,6 +32,7 @@ A run makes the calls of tools durable: a program that died goes on where it sto
 
 __version__ = "0.2.0"
 
+from . import mcp
 from ._connection import resolve_connection
 from ._run import RunContext, run
 from ._tool import tool
@@ -68,6 +69,7 @@ __all__ = [
     "session",
     "run",
     "tool",
+    "mcp",
     # Context classes
     "RunContext",
     "TraceContext",

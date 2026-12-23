@@ -69,7 +69,8 @@ with continua.run("refund-agent", key="ticket-17"):
     refund("order-1")
 ```
 
-See the [guide](https://www.continua.in/docs/sdk/python/durable-runs) and
+`continua.mcp.wrap(session)` does the same for the tool calls of an MCP client. See the
+[guide](https://www.continua.in/docs/sdk/python/durable-runs) and
 [`examples/durable_run.py`](examples/durable_run.py).
 
 ## Configuration

@@ -34,12 +34,8 @@ func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
 	t.Parallel()
 	platformStore := testutil.NewStore(t)
 	router := newProjectRouter(NewServer(platformStore, nil), platformStore)
-	run := "/v1/runs/" + uuid.NewString()
 
 	routes := []struct{ method, path, operation string }{
-		{http.MethodGet, run + "/undo", "getUndoPlan"},
-		{http.MethodPost, run + "/undo", "undoRun"},
-		{http.MethodPost, run + "/undo/7:done", "markUndoDone"},
 		{http.MethodPost, "/v1/executors/poll", "pollExecutor"},
 	}
 	for _, route := range routes {
@@ -324,6 +320,9 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodGet, run + "/tool-catalogs/github"},
 		{http.MethodPost, "/v1/calls:resolve"},
 		{http.MethodPost, "/v1/calls:withdraw"},
+		{http.MethodGet, run + "/undo"},
+		{http.MethodPost, run + "/undo"},
+		{http.MethodPost, run + "/undo/7:done"},
 		{http.MethodGet, "/v1/payloads/" + strings.Repeat("ab", 32)},
 		{http.MethodGet, "/v1/policy"},
 		{http.MethodPut, "/v1/policy"},
