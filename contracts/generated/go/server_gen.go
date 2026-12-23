@@ -240,6 +240,7 @@ const (
 	Instructions CodingEffectKind = "instructions"
 	Model        CodingEffectKind = "model"
 	Removed      CodingEffectKind = "removed"
+	Several      CodingEffectKind = "several"
 	Suggestion   CodingEffectKind = "suggestion"
 	SwitchedOff  CodingEffectKind = "switched_off"
 )
@@ -2333,6 +2334,9 @@ type CodingEffect struct {
 	// Open True while more sessions can count
 	Open bool `json:"open"`
 
+	// Parts What each of `several` changes was, in the order of time, as `title` says it
+	Parts *[]string `json:"parts,omitempty"`
+
 	// Repository The project, for the scope `project`
 	Repository *CodingRepository `json:"repository,omitempty"`
 
@@ -2402,6 +2406,9 @@ type CodingEffectNumberTrend string
 
 // CodingEffects defines model for CodingEffects.
 type CodingEffects struct {
+	// Advice Why no change has an answer, and what the user can do about it. It is only there when all
+	// verdicts are `unknown`.
+	Advice  *string        `json:"advice,omitempty"`
 	Changes []CodingEffect `json:"changes"`
 
 	// Outdated True when the agents did something since Continua last searched all sessions. The numbers of

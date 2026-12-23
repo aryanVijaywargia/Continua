@@ -836,7 +836,7 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 	for _, tool := range sortedKeys(byTool) {
 		f := g.finding(FindingUnmarked, tool)
 		// An agent that looks for the failures knows of them.
-		runs := slices.DeleteFunc(slices.Clone(byTool[tool]), func(r *run) bool { return r.unmarked() && g.project.parse(r.text).LooksForFailures() })
+		runs := slices.DeleteFunc(slices.Clone(byTool[tool]), func(r *run) bool { return r.unmarked() && shell.Parse(r.text).LooksForFailures() })
 		var cases []*run
 		for _, r := range runs {
 			if r.unmarked() {

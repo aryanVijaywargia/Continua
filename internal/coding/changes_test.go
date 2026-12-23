@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -152,6 +153,20 @@ func changesOf(t *testing.T, db *DB, filter *Filter) []*Change {
 	changes, err := db.Changes(context.Background(), filter)
 	require.NoError(t, err)
 	return changes
+}
+
+// singleChanges is changesOf with each change by itself, also when it is judged together with others.
+func singleChanges(t *testing.T, db *DB, filter *Filter) (single []*Change) {
+	t.Helper()
+	for _, c := range changesOf(t, db, filter) {
+		for _, part := range append(slices.Clone(c.Together), c) {
+			if part.Kind != ChangeSeveral && !slices.Contains(single, part) {
+				single = append(single, part)
+			}
+		}
+	}
+	slices.SortFunc(single, func(a, b *Change) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
+	return single
 }
 
 func execute(t *testing.T, db *DB, query string, args ...any) {
@@ -390,7 +405,7 @@ func TestChanges_Instructions(t *testing.T) {
 			h.step(agentlog.Tool, "Read", time.Second, nil).say(agentlog.StepTitle, "/home/dev/shop/CLAUDE.md")
 		}
 	})...)
-	changes := changesOf(t, db, &Filter{})
+	changes := singleChanges(t, db, &Filter{})
 	require.Len(t, changes, 3)
 	names := make([]string, 0, len(changes))
 	for _, c := range changes {
@@ -403,7 +418,7 @@ func TestChanges_Instructions(t *testing.T) {
 	assert.Equal(t, []*Change{changes[1], changes[0]}, changes[2].Near, "the nearest first")
 
 	// This project had no such skill, as far as its sessions say.
-	assert.Equal(t, []Changed{{"file", "CLAUDE.md"}}, changesOf(t, db, &Filter{Projects: []string{changes[0].Repository.ID}})[1].Names)
+	assert.Equal(t, []Changed{{"file", "CLAUDE.md"}}, singleChanges(t, db, &Filter{Projects: []string{changes[0].Repository.ID}})[1].Names)
 }
 
 // A skill that came while the setup grew by itself, one that came with a jump, and one next to another change.
@@ -441,7 +456,7 @@ func TestChanges_WhatElseChanged(t *testing.T) {
 				}
 			}
 			storeAll(t, db, histories...)
-			changes := changesOf(t, db, &Filter{})
+			changes := singleChanges(t, db, &Filter{})
 			c := changes[len(changes)-1]
 			assert.Equal(t, []Changed{{"skill", "forms"}}, c.Names)
 			assert.Equal(t, tt.want, c.Setup.Trend)
@@ -474,7 +489,7 @@ func TestChanges_SameInEachView(t *testing.T) {
 	})...)
 	shop := &Filter{Projects: []string{RepositoryIn("/home/dev/shop").ID}}
 	of := func(filter *Filter) *Change {
-		changes := changesOf(t, db, filter)
+		changes := singleChanges(t, db, filter)
 		i := slices.IndexFunc(changes, func(c *Change) bool { return c.Kind == ChangeModel })
 		require.GreaterOrEqual(t, i, 0)
 		return changes[i]

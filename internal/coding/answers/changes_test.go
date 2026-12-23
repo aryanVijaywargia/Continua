@@ -212,3 +212,77 @@ func TestEffect_Numbers(t *testing.T) {
 		assert.Equal(t, want, thousands(value))
 	}
 }
+
+func TestEffect_Several(t *testing.T) {
+	at := func(day int) time.Time { return time.Date(2026, 5, day, 12, 0, 0, 0, time.Local) }
+	added := &coding.Change{Kind: coding.ChangeAdded, Names: []coding.Changed{{Kind: "skill", Name: "maps"}, {Kind: "skill", Name: "forms"}}}
+	gone := &coding.Change{Kind: coding.ChangeRemoved, Names: []coding.Changed{{Kind: "skill", Name: "old"}}}
+	model := &coding.Change{Kind: coding.ChangeModel, Names: []coding.Changed{{Name: "new"}, {Name: "older"}}}
+	several := func(parts ...*coding.Change) *coding.Change {
+		return &coding.Change{
+			Kind: coding.ChangeSeveral, From: at(4), At: at(4), Before: 40, After: 40, Together: parts,
+			Problems: compared(0.5, 0.1, 40, coding.TrendLower), Setup: compared(20_000, 10_000, 40, coding.TrendLower),
+		}
+	}
+	e := effectOf(several(added, model))
+	assert.Equal(t, "3 things changed at about the same time", e.Title)
+	assert.Equal(t, []string{"The skills `maps` and `forms` are new", "`new` became the main model, after `older`"}, e.Parts)
+	assert.Equal(t, VerdictBetter, e.Verdict)
+	assert.Equal(t, "It is better since then: less went wrong. Nobody can say which of these changes did it.", e.Says)
+	assert.Len(t, e.Numbers, 1, "each model counts its own tokens")
+
+	c := several(gone, gone)
+	c.Problems.Trend = coding.TrendSame
+	assert.Equal(t, VerdictBetter, effectOf(c).Verdict, "all of it went out, so a smaller start is better")
+	c.Together = append(c.Together, added)
+	assert.Equal(t, VerdictSame, effectOf(c).Verdict)
+
+	c.At = at(7)
+	assert.Equal(t, "3 things changed within 3 days", titleOf(c))
+
+	again := &coding.Change{Kind: coding.ChangeInstructions, Names: []coding.Changed{{Kind: "file", Name: "CLAUDE.md"}}}
+	e = effectOf(several(again, again))
+	assert.Equal(t, "1 thing changed more than once at about the same time", e.Title)
+	assert.Equal(t, []string{"An agent changed CLAUDE.md"}, e.Parts)
+
+	off := &coding.Change{Kind: coding.ChangeSwitchedOff, Names: gone.Names, Until: at(20), Before: 20, After: 20}
+	assert.Equal(t, []string{"You switched off the skill `old`, and you took that back on 2026-05-20 (also judged alone)", "The skill `old` is gone"},
+		effectOf(several(off, gone)).Parts)
+
+	// Another project lost a skill at the same moment.
+	c = several()
+	c.Kind, c.Names, c.Elsewhere = coding.ChangeRemoved, gone.Names, 1
+	e = effectOf(c)
+	assert.Equal(t, "The skill `old` and 1 more from elsewhere are gone", e.Title)
+	assert.Empty(t, e.Parts)
+
+	// Each project has its own file with the same name, and so has the home folder.
+	in := func(name string) *coding.Change {
+		return &coding.Change{Kind: again.Kind, Names: again.Names, Scope: coding.ScopeProject, Repository: coding.Repository{ID: name, Name: name}}
+	}
+	everywhere := &coding.Change{Kind: again.Kind, Names: again.Names, Scope: coding.ScopeAllProjects}
+	e = effectOf(several(in("shop"), in("other"), everywhere, in("shop")))
+	assert.Equal(t, "3 things changed at about the same time", e.Title)
+	assert.Equal(t, []string{"An agent changed CLAUDE.md in shop", "An agent changed CLAUDE.md in other", "An agent changed CLAUDE.md for all projects"}, e.Parts)
+
+	c = several(gone)
+	c.At, c.Elsewhere, c.TooLong, c.Problems.Trend, c.Setup.Trend = at(20), 2, true, coding.TrendUnknown, coding.TrendUnknown
+	e = effectOf(c)
+	assert.Equal(t, "1 thing changed here, and 2 changes came elsewhere within 16 days", e.Title)
+	assert.Equal(t, "Nobody can say, because one change came after another for 16 days. In so long a time the work changes too.", e.Says)
+}
+
+func TestAdvice(t *testing.T) {
+	early, crowded, better := Effect{Change: &coding.Change{}, Verdict: VerdictUnknown}, Effect{Change: &coding.Change{Crowded: true}, Verdict: VerdictUnknown}, Effect{Change: &coding.Change{}, Verdict: VerdictBetter}
+	assert.Empty(t, Advice(nil))
+	assert.Empty(t, Advice([]Effect{crowded, better}))
+	assert.Contains(t, Advice([]Effect{early}), "It takes 10 sessions or more before a change and after it")
+	assert.Contains(t, Advice([]Effect{early, crowded}), "change one thing and then nothing else for 20 sessions or more")
+	isNew := Effect{Change: &coding.Change{Open: true, Before: 30, After: 4, Together: []*coding.Change{{}, {}}}, Verdict: VerdictUnknown}
+	assert.Contains(t, Advice([]Effect{isNew, crowded}), "Change nothing else until 20 sessions or more came after it.")
+	assert.Contains(t, Advice([]Effect{crowded, isNew}), "To find out, change one thing", "another one came after it")
+	unseen := Effect{Change: &coding.Change{Crowded: true, Unseen: true}, Verdict: VerdictUnknown}
+	assert.Contains(t, Advice([]Effect{early, unseen}), "hidden or deleted")
+	unseen.Together = isNew.Together
+	assert.Contains(t, Advice([]Effect{unseen}), "hidden or deleted")
+}

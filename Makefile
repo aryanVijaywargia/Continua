@@ -137,9 +137,14 @@ docker: build-web ## Build the Docker image `continua` (deploy/docker/Dockerfile
 
 test: test-go test-js ## Run all tests
 
+# The race detector watches all code except SQLite itself, which modernc.org translates from C to Go.
+# Watching that too takes most of the time of a run, and finds no race of ours. The CI workflow has the
+# same flags.
+RACE_FLAGS := -race -gcflags=modernc.org/sqlite/lib=-race=false -gcflags=modernc.org/libc=-race=false
+
 test-go: ## Run Go tests (the store, ingest and API suites on SQLite; tests that need Postgres skip)
 	@echo "==> Running Go tests..."
-	go test -v -race -timeout 20m ./...
+	go test -v $(RACE_FLAGS) -timeout 20m ./...
 	cd engine && go test -v -race ./...
 
 # The local database that test-go-postgres uses. The tests apply the migrations.
@@ -147,7 +152,7 @@ TEST_DATABASE_URL ?= postgres://continua:continua@localhost:5432/continua_test?s
 
 test-go-postgres: ## Run the Go tests on Postgres at TEST_DATABASE_URL, the tests that need it included
 	@echo "==> Running Go tests on Postgres..."
-	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race -timeout 20m ./...
+	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v $(RACE_FLAGS) -timeout 20m ./...
 	cd engine && TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race ./...
 
 test-js: ## Run JavaScript/TypeScript tests
