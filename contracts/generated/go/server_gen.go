@@ -2298,7 +2298,10 @@ type CodingEffect struct {
 	// Until When the user took the change back
 	Until *time.Time `json:"until,omitempty"`
 
-	// Verdict `unknown` is for too few sessions, and for a difference that chance can explain.
+	// Verdict A suggestion is judged by its problem, and any other change by `problems`. The cost and
+	// the setup decide nothing, because they do not show what a change is good for. Only when
+	// something was taken out, a smaller setup is better. `unknown` is for too few sessions, for
+	// other changes at about the same time, and for a difference that chance or time can explain.
 	Verdict CodingEffectVerdict `json:"verdict"`
 }
 
@@ -2308,7 +2311,10 @@ type CodingEffectKind string
 // CodingEffectScope Of which projects sessions are compared. `no_project` is the home folder.
 type CodingEffectScope string
 
-// CodingEffectVerdict `unknown` is for too few sessions, and for a difference that chance can explain.
+// CodingEffectVerdict A suggestion is judged by its problem, and any other change by `problems`. The cost and
+// the setup decide nothing, because they do not show what a change is good for. Only when
+// something was taken out, a smaller setup is better. `unknown` is for too few sessions, for
+// other changes at about the same time, and for a difference that chance or time can explain.
 type CodingEffectVerdict string
 
 // CodingEffectNumber One number before and after a change. A lower one is better.

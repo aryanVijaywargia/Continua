@@ -97,6 +97,9 @@ type Change struct {
 	// Before and After are how many sessions are compared. Open is true while more can come.
 	Before, After int
 	Open          bool
+	// Crowded is true when other changes came so close that too few sessions are between them and this
+	// one. Then the next three have no trend, because nobody knows which change it is from.
+	Crowded bool
 	// Problems is the part of the sessions with a problem, Cost what one request took in dollars, and
 	// Setup how many tokens the agent read before it began.
 	Problems, Cost, Setup Compared
@@ -109,6 +112,11 @@ type Change struct {
 	// be the reason too.
 	Near []*Change
 
+	// outside is true for a change that the filter leaves out. The others have to know of it, or the same
+	// change would get another answer in another view.
+	outside bool
+	// isAlone is true when no session counts that another change had a part in.
+	isAlone bool
 	// projects has those whose sessions count, or is nil for all.
 	projects map[string]bool
 	// since and until are the times between which the sessions count.
@@ -130,6 +138,9 @@ func (db *DB) Changes(ctx context.Context, filter *Filter) ([]*Change, error) {
 	finder := &changeFinder{db: db, byRow: map[int64]*Session{}, byAgent: map[agentlog.Agent][]*Session{}, filter: filter}
 	for i := range all {
 		s := &all[i]
+		if s.Repository.Temporary {
+			continue // A test run in a folder of its own is other work, and it can come with any setup.
+		}
 		finder.byRow[s.row.ID] = s
 		if filter.hasMachine(s) && !s.OnlyInherited() {
 			finder.byAgent[s.Agent] = append(finder.byAgent[s.Agent], s)
@@ -158,29 +169,30 @@ func (db *DB) Changes(ctx context.Context, filter *Filter) ([]*Change, error) {
 		return !settings.HideText && !s.StartedAt.Before(textSince) && !hasNoText[s.row.ID]
 	}
 	changes := finder.changes
-	models := map[agentlog.Agent][]time.Time{}
 	for _, c := range changes {
-		if c.Kind == ChangeModel {
-			models[c.Agent] = append(models[c.Agent], c.At)
+		if c.outside {
+			continue
 		}
-	}
-	for _, c := range changes {
-		c.compare(finder.byAgent[c.Agent], models[c.Agent], hasText, now)
+		c.compare(finder.byAgent[c.Agent], changes, hasText, now)
 	}
 	slices.SortFunc(changes, func(a, b *Change) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
 	for _, c := range changes {
 		for _, other := range changes {
-			if other != c && other.Agent == c.Agent && other.From.Before(c.until) && other.At.After(c.since) && c.meets(other) {
+			undone := other.Until.After(c.since) && other.Until.Before(c.until)
+			if !c.isAlone && !other.outside && c.meets(other) && (undone || other.From.Before(c.until) && other.At.After(c.since)) {
 				c.Near = append(c.Near, other)
 			}
 		}
 		slices.SortStableFunc(c.Near, func(a, b *Change) int { return cmp.Compare(a.At.Sub(c.At).Abs(), b.At.Sub(c.At).Abs()) })
 	}
-	return slices.DeleteFunc(changes, func(c *Change) bool { return !filter.covers(c.At) }), nil
+	return slices.DeleteFunc(changes, func(c *Change) bool { return c.outside || !filter.covers(c.At) }), nil
 }
 
 // meets reports whether the sessions of both changes can be the same ones.
 func (c *Change) meets(other *Change) bool {
+	if other == c || other.Agent != c.Agent {
+		return false
+	}
 	if c.projects == nil || other.projects == nil {
 		return true
 	}
@@ -192,41 +204,80 @@ func (c *Change) meets(other *Change) bool {
 	return false
 }
 
-// sides returns the sessions before the change and after it. One that ran during the change is on
-// neither.
-func (c *Change) sides(sessions []*Session) (before, after []*Session) {
+// sides returns the sessions before the change and after it. One that ran during the change or beyond the
+// end is on neither: more goes wrong in a long session, so both sides leave out the same ones.
+func (c *Change) sides(sessions []*Session, in func(project string) window) (before, after []*Session) {
 	for _, s := range sessions {
+		if s.Live || c.projects != nil && !c.projects[s.Repository.ID] {
+			continue
+		}
+		w := in(s.Repository.ID)
 		switch {
-		case s.Live, c.projects != nil && !c.projects[s.Repository.ID]:
-		case !s.StartedAt.Before(c.At) && s.StartedAt.Before(c.until):
+		case !s.StartedAt.Before(c.At) && s.LastActivity.Before(w.until):
 			after = append(after, s)
-		case !s.StartedAt.Before(c.since) && s.LastActivity.Before(c.From):
+		case !s.StartedAt.Before(w.since) && s.LastActivity.Before(c.From):
 			before = append(before, s)
 		}
 	}
 	return before, after
 }
 
+// window is the time between which the sessions of a project count.
+type window struct{ since, until time.Time }
+
+// whole is the time that counts when no other change does.
+func (c *Change) whole(string) window { return window{c.since, c.until} }
+
+// between returns the longest time around the change without any of the others, for each project: what
+// changed in one says nothing about the sessions of another. It is empty when one came at the same time.
+func (c *Change) between(others []*Change) func(project string) window {
+	found := map[string]window{}
+	return func(project string) window {
+		w, ok := found[project]
+		if !ok {
+			w = c.whole(project)
+			for _, other := range others {
+				if other != c && other.Agent == c.Agent && (other.projects == nil || other.projects[project]) {
+					w = c.without(other, w)
+				}
+			}
+			found[project] = w
+		}
+		return w
+	}
+}
+
+// without ends the window at the other change.
+func (c *Change) without(other *Change, w window) window {
+	if !other.From.After(c.At) && !other.At.Before(c.From) {
+		return window{since: c.From, until: c.At}
+	}
+	for _, at := range []time.Time{other.From, other.At, other.Until} { // Taking it back is a change too.
+		if at.Before(c.From) && at.After(w.since) {
+			w.since = at
+		}
+		if at.After(c.At) && at.Before(w.until) {
+			w.until = at
+		}
+	}
+	return w
+}
+
 // endAtModels leaves out the sessions beyond another change of the main model, which changes all numbers,
 // when enough are left without them.
-func (c *Change) endAtModels(sessions []*Session, models []time.Time) {
-	since, until := c.since, c.until
-	for _, at := range models {
-		if at.Before(c.From) && at.After(since) {
-			since = at
-		}
-		if at.After(c.At) && at.Before(until) {
-			until = at
+func (c *Change) endAtModels(sessions []*Session, changes []*Change) {
+	w := c.whole("")
+	for _, other := range changes {
+		if other.Kind == ChangeModel && c.meets(other) {
+			w = c.without(other, w)
 		}
 	}
-	shorter := *c
-	shorter.since, shorter.until = since, until
-	before, after := shorter.sides(sessions)
+	before, after := c.sides(sessions, func(string) window { return w })
 	if c.hasEnough(before) {
-		c.since = since
+		c.since = w.since
 	}
 	if c.hasEnough(after) {
-		c.until = until
+		c.until = w.until
 	}
 }
 
@@ -249,15 +300,76 @@ func (c *Change) hasEnough(side []*Session) bool {
 // inProject has the compared sessions of one project.
 type inProject struct{ before, after []*Session }
 
-// compare counts the sessions on both sides. models has when the main model of the agent changed.
-func (c *Change) compare(sessions []*Session, models []time.Time, hasText func(s *Session) bool, now time.Time) {
+// compare counts the sessions on both sides. The problem that the change was for is compared in all of
+// them, because most other changes have no part in it. Every change can move the other numbers, so only the
+// sessions between this one and the next ones say something about them.
+func (c *Change) compare(sessions []*Session, changes []*Change, hasText func(s *Session) bool, now time.Time) {
 	c.since, c.until = c.From.Add(-comparedFor), c.At.Add(comparedFor)
 	if !c.Until.IsZero() && c.Until.Before(c.until) {
 		c.until = c.Until
 	}
-	c.endAtModels(sessions, models)
-	c.Open = c.until.After(now)
-	before, after := c.sides(sessions)
+	alone, in := *c, c.between(changes)
+	between := alone.count(sessions, in)
+	c.endAtModels(sessions, changes)
+	projects := c.count(sessions, c.whole)
+	for i := range c.Answered {
+		c.Answered[i].compare(projects)
+	}
+	if min(c.Before, c.After) >= comparedSessions {
+		c.Crowded = min(alone.Before, alone.After) < comparedSessions
+		if !c.Crowded {
+			projects = between
+			if len(c.Answered) == 0 {
+				c.isAlone, c.Before, c.After, c.until = true, alone.Before, alone.After, c.At
+				for _, p := range between { // More can come as long as one project has no other change.
+					if until := in(p.after[0].Repository.ID).until; until.After(c.until) {
+						c.until = until
+					}
+				}
+			}
+		}
+	}
+	c.compareProblems(projects, hasText)
+	c.endAtCounted(now)
+	c.Cost = valuesIn(projects, func(s *Session) (float64, bool) {
+		return float64(s.row.CostNanos) / 1e9 / float64(max(1, s.Requests)), s.row.CostNanos > 0 && s.row.UnpricedAnswers == 0 && s.Requests > 0
+	})
+	c.Setup = valuesIn(projects, func(s *Session) (float64, bool) { return float64(s.row.SetupTokens), s.row.SetupTokens > 0 })
+	if c.Crowded {
+		for _, number := range []*Compared{&c.Problems, &c.Cost, &c.Setup} {
+			number.Trend, number.Gradual = TrendUnknown, false
+		}
+	}
+}
+
+// endAtCounted moves both ends to the sessions that the verdict goes by. Of many only the nearest count.
+func (c *Change) endAtCounted(now time.Time) {
+	numbers := []*Compared{&c.Problems}
+	if len(c.Answered) > 0 {
+		numbers = numbers[:0]
+		for i := range c.Answered {
+			numbers = append(numbers, &c.Answered[i].Compared)
+		}
+	}
+	c.Open = c.until.After(now) && slices.ContainsFunc(numbers, func(n *Compared) bool { return n.SessionsAfter < nearestSessions })
+	var first, last time.Time
+	for _, n := range numbers {
+		if n.SessionsBefore == 0 || n.SessionsAfter == 0 {
+			return
+		}
+		if first.IsZero() || n.first.Before(first) {
+			first = n.first
+		}
+		if n.last.After(last) {
+			last = n.last
+		}
+	}
+	c.since, c.until = first, last
+}
+
+// count returns the compared sessions of each project, and sets how many they are.
+func (c *Change) count(sessions []*Session, in func(project string) window) (projects []*inProject) {
+	before, after := c.sides(sessions, in)
 	byProject := map[string]*inProject{}
 	project := func(s *Session) *inProject {
 		if byProject[s.Repository.ID] == nil {
@@ -271,7 +383,7 @@ func (c *Change) compare(sessions []*Session, models []time.Time, hasText func(s
 	for _, s := range after {
 		project(s).after = append(project(s).after, s)
 	}
-	var projects []*inProject
+	c.Before, c.After = 0, 0
 	for _, id := range slices.Sorted(maps.Keys(byProject)) {
 		p := byProject[id]
 		// A project that is only on one side is other work, and says nothing about the change.
@@ -282,27 +394,23 @@ func (c *Change) compare(sessions []*Session, models []time.Time, hasText func(s
 		c.Before, c.After = c.Before+len(p.before), c.After+len(p.after)
 	}
 	c.Moved = len(projects) == 0 && len(before) > 0
-	c.compareProblems(projects, hasText)
-	for i := range c.Answered {
-		c.Answered[i].compare(projects)
-	}
-	c.Cost = valuesIn(projects, func(s *Session) (float64, bool) {
-		return float64(s.row.CostNanos) / 1e9 / float64(max(1, s.Requests)), s.row.CostNanos > 0 && s.row.UnpricedAnswers == 0 && s.Requests > 0
-	})
-	c.Setup = valuesIn(projects, func(s *Session) (float64, bool) { return float64(s.row.SetupTokens), s.row.SetupTokens > 0 })
+	return projects
 }
 
 // compareProblems leaves out the sessions without text, or when too few are left, the problems that only
 // text shows. Then nobody knows if these others are the same.
 func (c *Change) compareProblems(projects []*inProject, hasText func(s *Session) bool) {
 	c.AllProblems = true
-	c.Problems = sharesIn(projects, hasText, (*Session).HasProblem, chanceOfOther)
+	c.Problems = sharesIn(projects, hasText, (*Session).HasProblem, ofOther)
+	hasNone := func(s *Session) bool { return !hasText(s) }
 	if min(c.Problems.SessionsBefore, c.Problems.SessionsAfter) >= comparedSessions ||
-		c.Problems.SessionsBefore == c.Before && c.Problems.SessionsAfter == c.After {
+		!slices.ContainsFunc(projects, func(p *inProject) bool {
+			return slices.ContainsFunc(p.before, hasNone) || slices.ContainsFunc(p.after, hasNone)
+		}) {
 		return
 	}
 	c.AllProblems = false
-	c.Problems = sharesIn(projects, func(*Session) bool { return true }, (*Session).failedVisibly, chanceOfOther)
+	c.Problems = sharesIn(projects, func(*Session) bool { return true }, (*Session).failedVisibly, ofOther)
 	if c.Problems.Trend == TrendSame {
 		c.Problems.Trend = TrendUnknown
 	}
@@ -315,37 +423,70 @@ func (s *Session) failedVisibly() bool {
 }
 
 // sharesIn compares how many of the sessions that could have something had it.
-func sharesIn(projects []*inProject, could, had func(s *Session) bool, chance float64) Compared {
-	count := func(sessions []*Session) (with, all int) {
-		for _, s := range sessions {
-			if could(s) {
-				with, all = with+int(flag(had(s))), all+1
-			}
-		}
-		return with, all
-	}
+func sharesIn(projects []*inProject, could, had func(s *Session) bool, strict strictness) Compared {
+	found := nearest(projects, func(s *Session) (float64, bool) { return float64(flag(had(s))), could(s) })
 	all := make([]counts, len(projects))
-	for i, p := range projects {
-		all[i].with, all[i].all = count(p.before)
-		all[i].withAfter, all[i].allAfter = count(p.after)
+	for _, s := range found {
+		n := &all[s.project]
+		if s.after {
+			n.withAfter, n.allAfter = n.withAfter+int(s.value), n.allAfter+1
+		} else {
+			n.with, n.all = n.with+int(s.value), n.all+1
+		}
 	}
-	return compareShares(all, chance)
+	c := compareShares(all, strict.chance)
+	c.leaveOutGradual(found, strict.jump)
+	c.setEnds(found)
+	return c
 }
 
 func valuesIn(projects []*inProject, of func(s *Session) (value float64, isKnown bool)) Compared {
-	known := func(sessions []*Session) (found []float64) {
-		for _, s := range sessions {
+	found := nearest(projects, of)
+	all := make([]values, len(projects))
+	for _, s := range found {
+		if v := &all[s.project]; s.after {
+			v.after = append(v.after, s.value)
+		} else {
+			v.before = append(v.before, s.value)
+		}
+	}
+	c := compareValues(all)
+	c.leaveOutGradual(ranked(found), ofOther.jump)
+	return c
+}
+
+// nearest returns the value of the sessions that have one, in their order: of each side only the
+// nearestSessions, because what lies far from the change says more about other work.
+func nearest(projects []*inProject, of func(s *Session) (value float64, isKnown bool)) []sample {
+	var before, after []sample
+	for i, p := range projects {
+		for _, s := range p.before {
 			if value, ok := of(s); ok {
-				found = append(found, value)
+				before = append(before, sample{project: i, at: s.StartedAt, value: value})
 			}
 		}
-		return found
+		for _, s := range p.after {
+			if value, ok := of(s); ok {
+				after = append(after, sample{project: i, at: s.StartedAt, value: value, after: true})
+			}
+		}
 	}
-	all := make([]values, len(projects))
-	for i, p := range projects {
-		all[i] = values{known(p.before), known(p.after)}
+	byTime := func(a, b sample) int { return a.at.Compare(b.at) }
+	slices.SortStableFunc(before, byTime)
+	slices.SortStableFunc(after, byTime)
+	before, after = before[max(0, len(before)-nearestSessions):], after[:min(len(after), nearestSessions)]
+	if len(before) == 0 || len(after) == 0 {
+		return append(before, after...)
 	}
-	return compareValues(all)
+	// A project can have its sessions of one side all too far away. Then the others say nothing.
+	hasBefore, hasAfter := make([]bool, len(projects)), make([]bool, len(projects))
+	for _, s := range before {
+		hasBefore[s.project] = true
+	}
+	for _, s := range after {
+		hasAfter[s.project] = true
+	}
+	return slices.DeleteFunc(append(before, after...), func(s sample) bool { return !hasBefore[s.project] || !hasAfter[s.project] })
 }
 
 // compare counts the sessions with the problem of the suggestion.
@@ -360,19 +501,19 @@ func (a *Answered) compare(projects []*inProject) {
 	}
 	in := func(ids map[string]bool) func(s *Session) bool { return func(s *Session) bool { return ids[s.ID] } }
 	isSure := func(s *Session) bool { return m.could[s.ID] && !m.unsure[s.ID] }
-	a.Compared = sharesIn(projects, isSure, in(m.had), chanceOfOwn)
+	a.Compared = sharesIn(projects, isSure, in(m.had), ofOwn)
 	if len(m.unsure) > 0 {
 		// Those that nobody is sure of can be the very ones with the problem, or have it no more.
 		isStill := func(s *Session) bool { return m.had[s.ID] && !m.unsure[s.ID] }
 		for _, had := range []func(s *Session) bool{in(m.had), isStill} {
-			if sharesIn(projects, in(m.could), had, chanceOfOwn).Trend != a.Trend {
+			if sharesIn(projects, in(m.could), had, ofOwn).Trend != a.Trend {
 				a.Trend = TrendUnknown
 			}
 		}
 	}
 	a.Again = int(math.Round(a.After * float64(a.SessionsAfter)))
 	if m.otherwise != nil && a.Trend == TrendLower {
-		others := sharesIn(projects, in(m.could), in(m.otherwise), chanceOfOwn)
+		others := sharesIn(projects, in(m.could), in(m.otherwise), ofOwn)
 		a.StillFails = others.After-others.Before >= (a.Before-a.After)/2
 	}
 }
@@ -438,7 +579,7 @@ func (f *changeFinder) find(ctx context.Context, found *foundAll) error {
 func (f *changeFinder) add(c *Change, projects []Repository) {
 	c.Scope = ScopeAllProjects
 	switch {
-	case len(f.filter.Agents) > 0 && !slices.Contains(f.filter.Agents, c.Agent):
+	case len(f.filter.Agents) > 0 && !slices.Contains(f.filter.Agents, c.Agent), c.Repository.Temporary:
 		return
 	case len(projects) > 0:
 		c.projects = map[string]bool{}
@@ -456,7 +597,7 @@ func (f *changeFinder) add(c *Change, projects []Repository) {
 	}
 	if len(f.filter.Projects) > 0 && c.projects != nil &&
 		!slices.ContainsFunc(f.filter.Projects, func(id string) bool { return c.projects[id] || id == NoProject && c.projects[""] }) {
-		return
+		c.outside = true
 	}
 	names := make([]string, 0, len(c.Names))
 	for _, name := range c.Names {
@@ -519,9 +660,7 @@ func (f *changeFinder) suggestions(found *foundAll) {
 		}
 	}
 	for _, c := range byKey {
-		if c.Kind == ChangeSwitchedOff && !f.hadHere(c) {
-			continue
-		}
+		c.outside = c.Kind == ChangeSwitchedOff && !f.hadHere(c)
 		var projects []Repository
 		if c.Repository.ID != "" {
 			projects = []Repository{c.Repository}
@@ -576,9 +715,10 @@ func (f *changeFinder) switchedOff() {
 	var last *SetupChange
 	var change *Change
 	flush := func() {
-		if change == nil || !f.hadHere(change) {
+		if change == nil {
 			return
 		}
+		change.outside = !f.hadHere(change)
 		if change.Repository.ID == "" {
 			f.add(change, nil)
 			return
@@ -808,9 +948,9 @@ func (f *changeFinder) instructions(ctx context.Context) error {
 		}
 	}
 	for _, c := range order {
-		if in := projects[c]; in != nil || f.hadHere(c) {
-			f.add(c, in)
-		}
+		in := projects[c]
+		c.outside = in == nil && !f.hadHere(c)
+		f.add(c, in)
 	}
 	return nil
 }

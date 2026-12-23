@@ -3393,7 +3393,10 @@ class Scope(Enum):
 
 class Verdict3(Enum):
     """
-    `unknown` is for too few sessions, and for a difference that chance can explain.
+    A suggestion is judged by its problem, and any other change by `problems`. The cost and
+    the setup decide nothing, because they do not show what a change is good for. Only when
+    something was taken out, a smaller setup is better. `unknown` is for too few sessions, for
+    other changes at about the same time, and for a difference that chance or time can explain.
 
     """
 
@@ -4730,7 +4733,7 @@ class CodingEffect(BaseModel):
     )
     verdict: Verdict3 = Field(
         ...,
-        description="`unknown` is for too few sessions, and for a difference that chance can explain.\n",
+        description="A suggestion is judged by its problem, and any other change by `problems`. The cost and\nthe setup decide nothing, because they do not show what a change is good for. Only when\nsomething was taken out, a smaller setup is better. `unknown` is for too few sessions, for\nother changes at about the same time, and for a difference that chance or time can explain.\n",
     )
     says: str = Field(
         ..., description="The verdict in a sentence, with why it is `unknown`"

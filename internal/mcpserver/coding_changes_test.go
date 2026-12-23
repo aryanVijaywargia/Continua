@@ -48,12 +48,12 @@ func TestCoding_Changes(t *testing.T) {
 	assert.Equal(t, "The skill `boats` is new", changes[0]["title"])
 	assert.Equal(t, "setup", changes[0]["scope"])
 	assert.Equal(t, "better", changes[0]["verdict"])
-	assert.Equal(t, []any{"Before, something went wrong in 15 of 30 sessions (50%), and since then in 0 of 50 (0%)."}, changes[0]["numbers"])
+	assert.Equal(t, []any{"Before, something went wrong in 15 of 30 sessions (50%), and since then in 0 of 26 (0%)."}, changes[0]["numbers"])
 	assert.Nil(t, changes[0]["beside"])
 	assert.NotContains(t, strings.Join(c.said, "\n"), "heliotrope")
 
 	other := newCodingClient(t, path, "/home/dev/other").ask(t, "coding_changes", nil)
 	assert.EqualValues(t, 3, other["changes_total"])
-	assert.Contains(t, list(other, "changes")[2]["beside"], "`heliotrope`")
+	assert.Contains(t, list(other, "changes")[1]["beside"], "`boats`")
 	assert.Empty(t, newCodingClient(t, path, "/home/dev/other").ask(t, "coding_changes", map[string]any{"offset": 3})["changes"])
 }

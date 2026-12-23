@@ -17,6 +17,9 @@ const (
 	maxNamed, maxNear = 3, 3
 	// fewSessions is how many sessions each side of a change needs for an answer.
 	fewSessions = 10
+	// manyMore is how much larger the part of the sessions with a problem may not be when a change is called
+	// better for another reason, also when nobody knows why it is larger.
+	manyMore = 0.1
 )
 
 // Verdict says if things are better since a change, as in the contract.
@@ -119,12 +122,32 @@ func (e *Effect) add(kind NumberKind, c *coding.Compared, says string) {
 	}
 }
 
-// judge sets the verdict. A change for a problem is judged by that problem alone: the other numbers
-// have many reasons.
+// decides reports whether the verdict goes by a number. A change for a problem is judged by that problem
+// alone. Any other is judged by what went wrong. A new skill or a larger model costs more by itself, and no
+// number shows what it is good for, so the cost and the start decide nothing. Only who takes something out
+// wants a smaller start.
+func (e *Effect) decides(n *Number) bool {
+	switch n.Kind {
+	case NumberProblem:
+		return true
+	case NumberProblems:
+		return len(e.Answered) == 0
+	case NumberSetup:
+		isOut := e.Kind == coding.ChangeSwitchedOff || e.Kind == coding.ChangeRemoved
+		return isOut && n.Trend == coding.TrendLower && e.Problems.After-e.Problems.Before < manyMore
+	default:
+		return false
+	}
+}
+
+// judge sets the verdict.
 func (e *Effect) judge() {
 	var less, more []string
-	same, unknown, gone, stillFails := 0, 0, 0, false
+	same, unknown, gone, stillFails, gradual := 0, 0, 0, false, false
 	before, after, showing := e.Before, e.After, ""
+	if e.Problems.SessionsBefore > 0 && e.Problems.SessionsAfter > 0 {
+		before, after = e.Problems.SessionsBefore, e.Problems.SessionsAfter
+	}
 	if len(e.Answered) > 0 {
 		before, after, showing = 0, 0, " that can show the problem"
 	}
@@ -134,9 +157,10 @@ func (e *Effect) judge() {
 	}
 	for i := range e.Numbers {
 		n := &e.Numbers[i]
-		if (n.Kind == NumberProblem) != (len(e.Answered) > 0) {
+		if !e.decides(n) {
 			continue
 		}
+		gradual = gradual || n.Gradual
 		switch n.Trend {
 		case coding.TrendLower:
 			less = append(less, lessOf[n.Kind])
@@ -171,6 +195,10 @@ func (e *Effect) judge() {
 		e.Says = fmt.Sprintf("Nobody can say, because no session%s came after it in the time that counts.", showing)
 	case after < fewSessions:
 		e.Says = fmt.Sprintf("Nobody can say, because only %s%s came after it in the time that counts.", sessions(after), showing)
+	case e.Crowded && len(e.Answered) == 0:
+		e.Says = "Nobody can say, because other changes came so close to it that too few sessions show this one alone."
+	case gradual:
+		e.Says = "Nobody can say. There is a difference, but it did not clearly come with this change: it can be one that grew over time."
 	case gone > 0 && gone == same && unknown == 0:
 		e.Says = "The problem did not come back, but it was rare before too. So nobody can say if the change is the reason."
 	case same > 0 && unknown == 0:

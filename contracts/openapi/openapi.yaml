@@ -5368,8 +5368,12 @@ paths:
         A change is a suggestion that the user took, something that they switched off, another main
         model, a skill or an MCP server that is new or gone, or an edit of the instructions by an
         agent. The answer compares the sessions of the 60 days before a change with those of the 60
-        days after it, of the same agent and of the same projects. A session that ran during the
-        change is on neither side.
+        days after it, of the same agent and of the same projects, and of each side at most the 60
+        nearest ones. A session that ran during the change is on neither side.
+
+        A difference counts only when it came with the change, and not when it can be one that grew
+        little by little. For every number but `its_problem`, only the sessions between the change
+        and the next other ones count.
 
         The period picks the changes by their day. It does not cut the sessions.
       tags: [Coding agents]
@@ -12204,7 +12208,10 @@ components:
         verdict:
           type: string
           description: |
-            `unknown` is for too few sessions, and for a difference that chance can explain.
+            A suggestion is judged by its problem, and any other change by `problems`. The cost and
+            the setup decide nothing, because they do not show what a change is good for. Only when
+            something was taken out, a smaller setup is better. `unknown` is for too few sessions, for
+            other changes at about the same time, and for a difference that chance or time can explain.
           enum: [better, worse, mixed, same, unknown]
         says:
           type: string

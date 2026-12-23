@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"time"
 )
 
 const (
@@ -11,14 +12,25 @@ const (
 	// sameSessions how many it takes to say that nothing big changed.
 	comparedSessions = 10
 	sameSessions     = 30
-	// How seldom chance alone may make such a difference. The problem that a change was for is one
-	// question. The other numbers are looked at for each change, so they need more.
-	chanceOfOwn, chanceOfOther = 0.05, 0.01
 	// A share has to differ by this much, and another number by this part of it, to count.
 	leastShare, leastPart = 0.1, 0.2
 	// Two shares are the same when their difference is, with a certainty of 95 % on each side, less
 	// than widestSame. A few sessions can hide a large one.
 	widestSame, certain = 0.2, 1.645
+	// nearestSessions is how many sessions of each side count at most.
+	nearestSessions = 60
+)
+
+// strictness is how seldom chance alone may make such a difference, and such a jump at the change when a
+// steady growth is taken out. A jump is harder to see than a difference.
+type strictness struct{ chance, jump float64 }
+
+// The problem that a change was for is one question. With 30 sessions on each side, ofOwn finds 5 of 6
+// problems that are gone, and says of 1 in 10 that only faded that they are. The other numbers are looked
+// at for each change, so they need more.
+var (
+	ofOwn   = strictness{chance: 0.05, jump: 0.2}
+	ofOther = strictness{chance: 0.01, jump: 0.02}
 )
 
 // Trend says how a number is after a change, as in the contract.
@@ -40,6 +52,20 @@ type Compared struct {
 	// SessionsBefore and SessionsAfter are how many have the number.
 	SessionsBefore, SessionsAfter int
 	Trend                         Trend
+	// Gradual is true for a difference that can come from something that grew or shrank all the time, also
+	// without the change. Its Trend is TrendUnknown.
+	Gradual bool
+
+	// first and last are when the first and the last of these sessions began.
+	first, last time.Time
+}
+
+// sample is the value of one session. project is a number for its project.
+type sample struct {
+	project int
+	at      time.Time
+	value   float64
+	after   bool
 }
 
 // counts is in how many of the sessions of one project something was.
@@ -84,7 +110,7 @@ func compareValues(projects []values) Compared {
 		within /= weights
 	}
 	byChance := max(mannWhitney(projects), mannWhitney([]values{sum}))
-	c.Trend = c.trend(within*c.Before, leastPart*c.Before, byChance < chanceOfOther, func() bool {
+	c.Trend = c.trend(within*c.Before, leastPart*c.Before, byChance < ofOther.chance, func() bool {
 		return max(math.Abs(c.After-c.Before), math.Abs(within*c.Before)) < leastPart*c.Before
 	})
 	return c
@@ -106,6 +132,130 @@ func (c *Compared) trend(within, least float64, isSure bool, isSame func() bool)
 	default:
 		return TrendUnknown
 	}
+}
+
+// leaveOutGradual takes back a trend that is not there any more without what changes little by little. Most
+// numbers of a setup grow over the months, and then any day looks as if it had made them larger.
+func (c *Compared) leaveOutGradual(samples []sample, chance float64) {
+	if c.Trend != TrendLower && c.Trend != TrendHigher {
+		return
+	}
+	jump, byChance := jumpIn(samples)
+	if byChance >= chance || jump > 0 != (c.Trend == TrendHigher) {
+		c.Trend, c.Gradual = TrendUnknown, true
+	}
+}
+
+func (c *Compared) setEnds(samples []sample) {
+	for _, s := range samples {
+		if c.first.IsZero() || s.at.Before(c.first) {
+			c.first = s.at
+		}
+		if s.at.After(c.last) {
+			c.last = s.at
+		}
+	}
+}
+
+// jumpIn returns how much higher the values are from one session to the next at the change, when a steady
+// growth is taken out, and how likely chance alone makes such a jump. It is a linear regression in which each
+// project has a level of its own. The sessions of one day are often the same work, so they count as one
+// case of chance (cluster-robust errors).
+func jumpIn(samples []sample) (jump, chance float64) {
+	n := len(samples)
+	order, side, value := make([]float64, n), make([]float64, n), make([]float64, n)
+	projects := map[int]bool{}
+	for i, s := range samples {
+		order[i], side[i], value[i] = float64(i), float64(flag(s.after)), s.value
+		projects[s.project] = true
+	}
+	for _, column := range [][]float64{order, side, value} {
+		sums, all := map[int]float64{}, map[int]float64{}
+		for i, s := range samples {
+			sums[s.project], all[s.project] = sums[s.project]+column[i], all[s.project]+1
+		}
+		for i, s := range samples {
+			column[i] -= sums[s.project] / all[s.project]
+		}
+	}
+	without(side, order)
+	without(value, order)
+	spread := product(side, side)
+	free := n - len(projects) - 2
+	if spread < 1e-9 || free < 1 {
+		return 0, 1
+	}
+	jump = product(side, value) / spread
+	days := map[string]float64{}
+	for i, s := range samples {
+		days[s.at.Local().Format(time.DateOnly)] += side[i] * (value[i] - jump*side[i])
+	}
+	if len(days) < 2 {
+		return jump, 1
+	}
+	var varies float64
+	for _, sum := range days {
+		varies += sum * sum
+	}
+	varies *= float64(len(days)) / float64(len(days)-1) * float64(n-1) / float64(free) / (spread * spread)
+	if varies < 1e-18 {
+		return jump, float64(flag(math.Abs(jump) < 1e-9))
+	}
+	return jump, student(jump/math.Sqrt(varies), len(days)-1)
+}
+
+// student is the two-sided chance of such a value in the t distribution of Student. A few days say much
+// less than many. For whole degrees of freedom it is a finite sum (Abramowitz and Stegun, 26.7.3 and 26.7.4).
+func student(t float64, degrees int) float64 {
+	angle := math.Atan(math.Abs(t) / math.Sqrt(float64(degrees)))
+	cos, part, sum := math.Cos(angle), 1.0, 0.0
+	first := degrees % 2 // The powers of the cosine are odd for odd degrees, and even for the others.
+	if first == 1 {
+		part = cos
+	}
+	for power := first; power <= degrees-2; power += 2 {
+		sum += part
+		part *= cos * cos * float64(power+1) / float64(power+2)
+	}
+	inside := math.Sin(angle) * sum
+	if first == 1 {
+		inside = (angle + inside) * 2 / math.Pi
+	}
+	return max(0, 1-inside)
+}
+
+// without takes out of the values what goes along with the others.
+func without(values, others []float64) {
+	spread := product(others, others)
+	if spread == 0 {
+		return
+	}
+	part := product(values, others) / spread
+	for i := range values {
+		values[i] -= part * others[i]
+	}
+}
+
+func product(a, b []float64) (sum float64) {
+	for i := range a {
+		sum += a[i] * b[i]
+	}
+	return sum
+}
+
+// ranked puts the rank within its project in the place of each value, so that one huge session decides
+// nothing.
+func ranked(samples []sample) []sample {
+	ranks := slices.Clone(samples)
+	for i, s := range samples {
+		ranks[i].value = 0
+		for _, other := range samples {
+			if other.project == s.project {
+				ranks[i].value += float64(cmp.Compare(s.value, other.value))
+			}
+		}
+	}
+	return ranks
 }
 
 func weightOf(before, after int) float64 {
