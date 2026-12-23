@@ -258,12 +258,14 @@ func TestTheAgentEndsTheHold(t *testing.T) {
 	}
 }
 
-// The agent can cancel at the moment of the claim. Then the call runs, or continua hears that it
-// did not.
+// The agent can cancel at the moment of the claim. Then the shim sends the call and records its end,
+// or tells continua that it did not send it, and never both: a call that ran and was given back would
+// run again. A cancel can also stop a request before the MCP server has it. The shim cannot know
+// that, and records that the call may have run.
 func TestACancelAtTheClaim(t *testing.T) {
 	t.Parallel()
-	server := newDoneServer(t)
 	for i := range 30 {
+		server := newDoneServer(t) // one for each call: a stopped request can still arrive late
 		f := newFakeContinua(t)
 		claimed := make(chan struct{})
 		f.gated(contract.GateKindApproval, time.Hour, func(_ int, w http.ResponseWriter) {
@@ -272,14 +274,20 @@ func TestACancelAtTheClaim(t *testing.T) {
 			f.execute(w, `{"n":1}`)
 		})
 		s := startShim(t, f, server.URL)
-		before := len(server.received(methodToolsCall))
 		s.call(1)
 		<-claimed
 		s.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
 		s.end()
-		ran := len(server.received(methodToolsCall)) - before
+		server.CloseClientConnections()
+		server.Close() // waits for the request that it has
+		ran := len(server.received(methodToolsCall))
+		ended := len(f.sent("complete"))
 		gaveBack := len(f.sent("withdraw")) + len(f.sent("abandon"))
-		assert.Equal(t, 1, ran+gaveBack, "ran %d, given back %d", ran, gaveBack)
+		if gaveBack > 0 {
+			assert.Equal(t, []int{0, 0}, []int{ran, ended}, "the call was given back, and it ran or has an end")
+		} else {
+			assert.NotZero(t, ended, "the call was sent %d times, and has no end", ran)
+		}
 	}
 }
 
