@@ -134,7 +134,7 @@ export function HomePage() {
           type="button"
           aria-expanded={showsMore}
           onClick={() => setShowsMore(!showsMore)}
-          className={`w-fit ${QUIET_ACTION}`}
+          className={`w-fit max-w-full text-left !whitespace-normal ${QUIET_ACTION}`}
         >
           {showsMore ? 'Show less' : 'Show more: week by week, by hour, and the last problems'}
         </button>

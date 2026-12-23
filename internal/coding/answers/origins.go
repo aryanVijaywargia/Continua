@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 )
 
@@ -25,31 +24,30 @@ var appServers = []string{
 	"scheduled-tasks",
 }
 
-// ServerOrigins reads the setup of the user and of these projects one time, and returns what says who
-// added a server of a history.
+// ServerOrigins reads the servers in the setup of the user and of these projects one time, and returns what
+// says who added a server of a history.
 func ServerOrigins(scope *SetupScope) func(name string) Origin {
 	folders := make([]string, 0, len(scope.Projects))
 	for i := range scope.Projects {
 		folders = append(folders, scope.Projects[i].Path)
 	}
-	items := agentsetup.ReadItems(scope.Places, folders).Items
+	servers := agentsetup.ReadServers(scope.Places, folders)
 	return func(name string) Origin {
 		switch {
-		case connector.MatchString(name), strings.HasPrefix(name, "claude_ai_"), strings.HasPrefix(name, "codex_apps__"):
+		case connector.MatchString(name), strings.HasPrefix(name, "claude_ai_"), name == "codex_apps", strings.HasPrefix(name, "codex_apps__"):
 			return FromProvider
 		case strings.HasPrefix(name, "plugin_"):
 			return FromPlugin
 		}
 		origin := Origin("")
-		for i := range items {
-			item := &items[i]
-			if !item.Is(agentlog.ClaudeCode, agentlog.MCPServer, name) && !item.Is(agentlog.Codex, agentlog.MCPServer, name) {
-				continue
-			}
-			if item.Project == "" {
+		for i := range servers {
+			switch server := &servers[i]; {
+			case !server.IsNamed(name):
+			case server.InProject:
+				origin = FromProject
+			default:
 				return FromUser
 			}
-			origin = FromProject
 		}
 		if origin == "" && slices.Contains(appServers, name) {
 			return FromProvider

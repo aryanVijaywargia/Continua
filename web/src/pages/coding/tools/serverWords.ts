@@ -1,8 +1,7 @@
 /** Who added a server, and what the person can do about it, in plain words. */
 
-import type { CodingClaim, CodingExtension } from '../../../api/coding';
+import type { CodingClaim, CodingExtension, CodingSetupItem } from '../../../api/coding';
 import type { Mark } from '../simple';
-import { verdictOf } from '../skills/verdict';
 import { plainSentence, plural, serverName } from '../words';
 
 /** One server with what decides where it stands on the page. */
@@ -10,6 +9,7 @@ export interface Server {
   row: CodingExtension;
   /** What the sessions show about its failures. */
   claim?: CodingClaim;
+  /** No session used it, and the person can switch it off. */
   isIdle: boolean;
 }
 
@@ -30,7 +30,7 @@ export const ORIGINS: ReadonlyArray<{
   },
   {
     title: 'Not known',
-    note: 'No setup file names these now. Perhaps you removed them.',
+    note: 'Continua did not find who added these.',
     has: (origin) => origin === undefined,
   },
 ];
@@ -43,11 +43,17 @@ export const ORIGIN_TEXT: Record<NonNullable<CodingExtension['origin']>, string>
   provider: 'It comes from your provider: a connector of your account, or a part of the app.',
 };
 
+/** An unused plugin is one thing to switch off, with all its servers. */
+const isAbout = ({ kind, name }: CodingSetupItem, server: string) =>
+  kind === 'plugin'
+    ? server.startsWith(`plugin_${name.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_')}_`)
+    : kind === 'mcp_server' && name === server;
+
+/** `unused` is what the person can switch off, so this page and Suggestions name the same servers. */
 export function serversOf(
   extensions: readonly CodingExtension[],
   claims: readonly CodingClaim[],
-  /** Nobody can say that a server is not used before all sessions are read. */
-  reading: boolean
+  unused: readonly CodingSetupItem[]
 ): Server[] {
   return extensions
     .filter(({ kind }) => kind === 'mcp_server')
@@ -60,12 +66,9 @@ export function serversOf(
           extension?.kind === 'mcp_server' &&
           extension.name === row.name
       ),
-      // What no setup file names is gone, so there is nothing to switch off.
       isIdle:
-        !reading &&
-        row.origin !== undefined &&
         row.uses === 0 &&
-        verdictOf(row, 'all').tone === 'look',
+        unused.some((item) => item.reason === 'unused' && isAbout(item, row.name)),
     }))
     .sort((a, b) => b.row.uses - a.row.uses || a.row.name.localeCompare(b.row.name));
 }
@@ -83,10 +86,10 @@ export function usedText({ claim, isIdle, row }: Server): string {
   return `${claim ? 'Fails often. ' : ''}${used}`;
 }
 
-/** "1 server fails often, and 3 were never used" */
-export function headlineOf(failing: number, idle: number): string {
+/** "1 server fails often, and 3 were never used", or nothing when none of this is so. */
+export function faultsIn(failing: number, idle: number): string | undefined {
   const unused = `${plural(idle, 'server')} ${idle === 1 ? 'was' : 'were'} never used`;
-  if (failing === 0) return idle > 0 ? unused : 'No fault found in your MCP servers so far';
+  if (failing === 0) return idle > 0 ? unused : undefined;
   const fails = `${plural(failing, 'server')} ${failing === 1 ? 'fails' : 'fail'} often`;
   return idle > 0 ? `${fails}, and ${idle} ${idle === 1 ? 'was' : 'were'} never used` : fails;
 }

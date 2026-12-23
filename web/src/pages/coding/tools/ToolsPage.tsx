@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
@@ -16,16 +16,17 @@ import {
   TEXT_LINK,
   Waiting,
 } from '../kit';
+import { focusPage } from '../focusPage';
 import { useCodingClaims, useCodingCleanUp, useCodingExtensions, useCodingTools } from '../queries';
 import { Answer, Block, CopyForAgent, Fold, Item } from '../simple';
 import { useAllTime, useCodingView } from '../view';
-import { PATHS, proofPath, serverName } from '../words';
+import { PATHS, plural, proofPath, serverName } from '../words';
 import { BuiltInTools } from './BuiltInTools';
 import { FailingCommands } from './FailingCommands';
 import { ServerCharts } from './ServerCharts';
 import { ServerPeek } from './ServerPeek';
 import {
-  headlineOf,
+  faultsIn,
   markOf,
   namesOf,
   ORIGINS,
@@ -41,6 +42,7 @@ const NAME =
 /** So many of a group are in view before the person asks for more. */
 const FIRST = 5;
 
+const idOf = (name: string) => `server-${name}`;
 const toOf = (name: string) => `${PATHS.tools}?server=${encodeURIComponent(name)}`;
 
 /** Which MCP servers fail or are never used, and who added each one. All else is a click deeper. */
@@ -54,7 +56,18 @@ export function ToolsPage() {
   const serversQuery = useCodingExtensions(scope);
   const claimsQuery = useCodingClaims(scope);
   const cleanUp = useCodingCleanUp(scope);
-  if (!serversQuery.data || claimsQuery.isPending || cleanUp.isPending) {
+  const leftFor = useRef<string>();
+  // Back on the list without room for both, the Tab key goes on from the server that was open.
+  useEffect(() => {
+    if (wanted) leftFor.current = isWide ? undefined : wanted;
+    else if (leftFor.current) {
+      const link = document.getElementById(idOf(leftFor.current));
+      if (link) link.focus();
+      else focusPage();
+      leftFor.current = undefined;
+    }
+  }, [isWide, wanted]);
+  if (!serversQuery.data) {
     return (
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Tools and MCP</PageTitle>
@@ -71,12 +84,14 @@ export function ToolsPage() {
     );
   }
   const reading = cleanUp.data?.reading ?? false;
-  const servers = serversOf(serversQuery.data.extensions, claimsQuery.data?.claims ?? [], reading);
+  const servers = serversOf(
+    serversQuery.data.extensions,
+    claimsQuery.data?.claims ?? [],
+    cleanUp.data?.items ?? []
+  );
+  const isKnown = claimsQuery.data && cleanUp.data && !reading;
   const failing = servers.filter(({ claim }) => claim);
   const idle = servers.filter(({ claim, isIdle }) => isIdle && !claim);
-  const canSwitchOff = cleanUp.data?.items.some(
-    ({ kind, reason }) => kind === 'mcp_server' && reason === 'unused'
-  );
   const picked = servers.find(({ row }) => row.name === wanted);
   const peek = picked ? (
     <ServerPeek key={picked.row.name} isBeside={isWide} server={picked} />
@@ -95,7 +110,7 @@ export function ToolsPage() {
     <Item
       key={server.row.name}
       mark={markOf(server)}
-      title={<ServerLink server={server} isPicked={server === picked} />}
+      title={<ServerLink id={idOf(server.row.name)} server={server} isPicked={server === picked} />}
       action={<span className="text-fg-2">{usedText(server)}</span>}
     />
   );
@@ -126,7 +141,10 @@ export function ToolsPage() {
                 </>
               }
             >
-              {headlineOf(failing.length, idle.length)}
+              {faultsIn(failing.length, idle.length) ??
+                (isKnown
+                  ? 'No fault found in your MCP servers so far'
+                  : plural(servers.length, 'MCP server'))}
             </Answer>
           )}
           {reading ? (
@@ -141,6 +159,18 @@ export function ToolsPage() {
               error={claimsQuery.error}
               onRetry={() => void claimsQuery.refetch()}
             />
+          ) : null}
+          {cleanUp.isError && !cleanUp.data ? (
+            <LoadError
+              title="Could not look for servers that are never used."
+              error={cleanUp.error}
+              onRetry={() => void cleanUp.refetch()}
+            />
+          ) : null}
+          {wanted && !picked ? (
+            <p role="status" className="m-0 px-1 text-fg-2">
+              {`${serverName(wanted)} is in no session that you are looking at.`}
+            </p>
           ) : null}
           {failing.length + idle.length > 0 ? (
             <Block title="What you can do">
@@ -174,11 +204,9 @@ export function ToolsPage() {
                   title={namesOf(idle)}
                   why={`Never used. Your agent loads ${idle.length === 1 ? 'it' : 'them'} all the same.`}
                   action={
-                    canSwitchOff ? (
-                      <Link to={PATHS.switchOff} className={SECOND_ACTION}>
-                        Choose which to switch off
-                      </Link>
-                    ) : null
+                    <Link to={PATHS.switchOff} className={SECOND_ACTION}>
+                      Choose which to switch off
+                    </Link>
                   }
                 />
               ) : null}
@@ -203,8 +231,17 @@ export function ToolsPage() {
   );
 }
 
-const ServerLink = ({ isPicked, server: { row } }: { isPicked: boolean; server: Server }) => (
+const ServerLink = ({
+  id,
+  isPicked,
+  server: { row },
+}: {
+  id?: string;
+  isPicked: boolean;
+  server: Server;
+}) => (
   <Link
+    id={id}
     to={toOf(row.name)}
     replace={isPicked}
     aria-current={isPicked ? 'true' : undefined}

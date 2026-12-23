@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
@@ -15,6 +16,13 @@ const COLOR = 'var(--series-1)';
 /** All that Continua knows about one server, beside the list. */
 export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Server }) {
   const Title = isBeside ? 'h2' : 'h1';
+  const title = useRef<HTMLHeadingElement>(null);
+  // On its own it takes the place of the list, so it begins at its top.
+  useEffect(() => {
+    if (isBeside) return;
+    window.scrollTo(0, 0);
+    title.current?.focus({ preventScroll: true });
+  }, [isBeside]);
   const modelColor = useModelColor();
   const { claim, isIdle, row } = server;
   const {
@@ -32,7 +40,11 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
   const write = (count: number) => count.toLocaleString('en-US');
   return (
     <Card label={`The server ${serverName(name)}`} className="!px-5 !pb-5 !pt-4">
-      <Title className="m-0 font-mono text-[13px] font-medium text-fg-2 [overflow-wrap:anywhere]">
+      <Title
+        ref={title}
+        tabIndex={-1}
+        className="outline-none m-0 font-mono text-[13px] font-medium text-fg-2 [overflow-wrap:anywhere]"
+      >
         {serverName(name)}
       </Title>
       <p className="m-0 mt-1.5 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em]">
@@ -52,11 +64,11 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
         ) : null}
         {isIdle ? (
           <p className="m-0">{`Your agent loaded it in ${plural(idle, 'session')} for nothing.`}</p>
-        ) : idle > 0 ? (
+        ) : idle > 0 && used_sessions > 0 ? (
           <p className="m-0">{`In the other ${plural(idle, 'session')}, your agent loaded it and did not need it.`}</p>
         ) : null}
         <p className="m-0">
-          {origin ? ORIGIN_TEXT[origin] : 'Nobody knows who added it. No setup file names it now.'}
+          {origin ? ORIGIN_TEXT[origin] : 'Continua did not find who added it.'}
           {last_used_at ? ` Last used ${ageText(last_used_at, new Date())}.` : ''}
         </p>
       </div>

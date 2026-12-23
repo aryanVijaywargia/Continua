@@ -3266,10 +3266,53 @@ describe('the other pages', () => {
     const { client } = open(PATHS.tools, api);
     expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Choose which to switch off' })).toBeInTheDocument();
-    api.getCleanUp = async (query) => ({ ...(await getCleanUp.call(api, query)), reading: true });
+    api.getCleanUp = async (query) => ({
+      ...(await getCleanUp.call(api, query)),
+      items: [],
+      reading: true,
+    });
     await act(() => client.invalidateQueries());
     expect(await screen.findByText(/can’t say yet which ones/)).toBeInTheDocument();
     expect(screen.queryByText(/never used$/)).not.toBeInTheDocument();
+  });
+
+  it('names no server that is switched off already, and counts a plugin with its server', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const { items } = await api.getCleanUp({});
+    const calendar = items.find(({ name }) => name === 'calendar')!;
+    const { listExtensions } = api;
+    api.listExtensions = async (query) => {
+      const list = await listExtensions.call(api, query);
+      const row = list.extensions.find(({ name }) => name === 'calendar')!;
+      const plugin = { ...row, name: 'plugin_my_kit_boards', origin: 'plugin' as const };
+      return { ...list, extensions: [...list.extensions, plugin] };
+    };
+    await api.changeSetup({ action: 'switch_off', ids: [calendar.id] });
+    const { getCleanUp } = api;
+    const { client } = open(PATHS.tools, api);
+    expect(await screen.findByText(/^No fault found/)).toBeInTheDocument();
+    api.getCleanUp = async (query) => ({
+      ...(await getCleanUp.call(api, query)),
+      items: [{ ...calendar, id: 'setup-kit', kind: 'plugin', name: 'my.kit@shop' }],
+    });
+    await act(() => client.invalidateQueries());
+    expect(await screen.findByText('1 server was never used')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent(
+      'my kit boards (plugin)'
+    );
+  });
+
+  it('says of no server that it has no fault when that is not known', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    api.listClaims = async () => Promise.reject(new Error('Broken'));
+    api.getCleanUp = async () => Promise.reject(new Error('Broken'));
+    open(`${PATHS.tools}?server=gone`, api);
+    expect(await screen.findByText('Could not look for servers that fail.')).toBeInTheDocument();
+    expect(screen.getByText('Could not look for servers that are never used.')).toBeInTheDocument();
+    expect(screen.getByText(/^\d MCP servers$/)).toBeInTheDocument();
+    expect(screen.getByText(/^gone is in no session/)).toBeInTheDocument();
   });
 
   it('shows one server on a page of its own without room beside the list', async () => {
@@ -3277,9 +3320,10 @@ describe('the other pages', () => {
     const { user } = open(PATHS.tools);
     const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
     await user.click(own.getByRole('link', { name: 'tracker' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'tracker' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'tracker' })).toHaveFocus();
     await user.click(screen.getByRole('link', { name: 'All servers' }));
-    expect(await screen.findByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
+    const again = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    expect(again.getByRole('link', { name: 'tracker' })).toHaveFocus();
   });
 
   it('marks a server that fails often, and links to the proof', async () => {
