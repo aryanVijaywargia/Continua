@@ -56,6 +56,11 @@ type look struct {
 	there   bool
 	// remote is the remoteID of the project.
 	remote string
+	// worktrees has the folders of the worktrees that the repository of the project knows, also of those
+	// that were deleted without Git.
+	worktrees []string
+	// repository is set when the project is in Git.
+	repository bool
 	// gone is set when the file system says that there is no such folder.
 	gone bool
 }
@@ -87,6 +92,11 @@ func (f *folders) look(folder string) (project string, there bool) {
 			defer close(l.done)
 			if l.project, l.there = projectFolder(folder); l.there && l.project != "" {
 				l.remote = remoteOf(l.project)
+				if l.project == folder {
+					l.worktrees = worktreesOf(folder)
+					_, err := os.Lstat(filepath.Join(folder, ".git"))
+					l.repository = err == nil
+				}
 			}
 			_, err := os.Lstat(folder)
 			l.gone = os.IsNotExist(err)
@@ -112,6 +122,20 @@ func (f *folders) remoteOf(folder string) string {
 		return l.remote
 	}
 	return ""
+}
+
+// worktreesOf returns the folders of the worktrees that the repository in a project folder knows.
+func (f *folders) worktreesOf(project string) []string {
+	if l := f.lookedAt(project); l != nil {
+		return l.worktrees
+	}
+	return nil
+}
+
+// isRepository reports whether a project folder is there and has a repository.
+func (f *folders) isRepository(project string) bool {
+	l := f.lookedAt(project)
+	return l != nil && l.repository
 }
 
 // isGone reports whether there is no such folder any more. It is false when nothing says so.

@@ -566,6 +566,20 @@ func (db *DB) findProjects(ctx context.Context) error {
 			remotes[row.ID] = remote
 		}
 	}
+	mains, err := db.mainsOfDeleted(ctx, rows)
+	if err != nil {
+		return err
+	}
+	maps.Copy(found, mains)
+	for id, project := range found {
+		// The project can be a part of another one now, or a deleted worktree too.
+		for range len(found) {
+			if next, ok := found[repositoryID(project)]; ok && next != project {
+				project = next
+			}
+		}
+		found[id] = project
+	}
 	if len(remotes)+len(temporary) > 0 {
 		err := db.add(ctx, func(q *codingsqlite.Queries) error {
 			for id, remote := range remotes {

@@ -480,6 +480,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listWorkElsewhereStmt, err = db.PrepareContext(ctx, listWorkElsewhere); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWorkElsewhere: %w", err)
 	}
+	if q.listWorktreeCommandsStmt, err = db.PrepareContext(ctx, listWorktreeCommands); err != nil {
+		return nil, fmt.Errorf("error preparing query ListWorktreeCommands: %w", err)
+	}
 	if q.listWrongOwnersStmt, err = db.PrepareContext(ctx, listWrongOwners); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWrongOwners: %w", err)
 	}
@@ -1428,6 +1431,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listWorkElsewhereStmt: %w", cerr)
 		}
 	}
+	if q.listWorktreeCommandsStmt != nil {
+		if cerr := q.listWorktreeCommandsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listWorktreeCommandsStmt: %w", cerr)
+		}
+	}
 	if q.listWrongOwnersStmt != nil {
 		if cerr := q.listWrongOwnersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listWrongOwnersStmt: %w", cerr)
@@ -1924,6 +1932,7 @@ type Queries struct {
 	listUsedExtensionsStmt        *sql.Stmt
 	listVersionsStmt              *sql.Stmt
 	listWorkElsewhereStmt         *sql.Stmt
+	listWorktreeCommandsStmt      *sql.Stmt
 	listWrongOwnersStmt           *sql.Stmt
 	longestCommandStmt            *sql.Stmt
 	mayReadStmt                   *sql.Stmt
@@ -2143,6 +2152,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listUsedExtensionsStmt:        q.listUsedExtensionsStmt,
 		listVersionsStmt:              q.listVersionsStmt,
 		listWorkElsewhereStmt:         q.listWorkElsewhereStmt,
+		listWorktreeCommandsStmt:      q.listWorktreeCommandsStmt,
 		listWrongOwnersStmt:           q.listWrongOwnersStmt,
 		longestCommandStmt:            q.longestCommandStmt,
 		mayReadStmt:                   q.mayReadStmt,

@@ -95,6 +95,13 @@ UPDATE repositories SET project = sqlc.narg(project) WHERE project = sqlc.arg(be
 -- name: ListFolders :many
 SELECT * FROM repositories WHERE path IS NOT NULL ORDER BY id;
 
+-- name: ListWorktreeCommands :many
+-- The commands that made a worktree and did not fail.
+SELECT CAST(commands.command AS TEXT) AS command FROM commands
+WHERE commands.command LIKE '%worktree add%' AND coalesce(commands.exit_code, 0) = 0
+  AND EXISTS (SELECT 1 FROM steps WHERE steps.source = commands.source AND steps.seq = commands.seq AND steps.mark = 'ok')
+ORDER BY commands.source, commands.seq;
+
 -- name: ClearSource :exec
 UPDATE sources
 SET records = 0, known_records = 0, skipped_lines = 0, repository = NULL, agent_version = NULL,

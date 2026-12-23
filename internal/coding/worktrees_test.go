@@ -1,0 +1,175 @@
+package coding
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+func TestMadeBy(t *testing.T) {
+	for command, want := range map[string][2]string{
+		"git -C /home/dev/shop worktree add ../fix":                              {"/home/dev/fix", "/home/dev/shop"},
+		"cd /home/dev/shop && git worktree add -b fix --detach /srv/fix main":    {"/srv/fix", "/home/dev/shop"},
+		"cd /home/dev && git -C shop worktree add ../fix":                        {"/home/dev/fix", "/home/dev/shop"},
+		"cd '/home/dev/my shop' && git worktree add ../fix":                      {"/home/dev/fix", "/home/dev/my shop"},
+		"git worktree add /home/dev/fix":                                         {}, // The shell can be anywhere.
+		"cd ../shop && git worktree add /home/dev/fix":                           {},
+		"git -C /home/dev/shop worktree add ../fix | tail -n1":                   {},
+		"git -C /home/dev/shop worktree add ../fix || true":                      {},
+		"test -d ../fix || git -C /home/dev/shop worktree add ../fix":            {},
+		"(cd /home/dev/shop && git log); git worktree add ../fix":                {},
+		"git -C /home/dev/shop log && git worktree add ../fix":                   {},
+		"cd /home/dev/shop && git worktree add ../fix && cd ../fix && pnpm i":    {},
+		"bash -c 'cd /home/dev/shop && git worktree add ../fix'":                 {},
+		"cd /home/dev/shop && git worktree add $FIX":                             {},
+		"git -C /home/dev/shop worktree list":                                    {},
+		"cd /home/dev/shop && git worktree add -b":                               {},
+		"cd /home/dev/shop && git commit -m 'add a worktree add command' ../fix": {},
+	} {
+		worktree, from := madeBy(command)
+		assert.Equal(t, want, [2]string{worktree, from}, command)
+	}
+}
+
+// A worktree that nobody looked at before it was deleted counts for the repository that it is of.
+func TestFindProjects_DeletedWorktrees(t *testing.T) {
+	ctx := context.Background()
+	for name, tt := range map[string]struct {
+		files    map[string]string
+		commands map[string]string // By the folder of their session.
+		worktree string
+		// others have sessions too.
+		others []string
+		remote string
+		want   string
+	}{
+		"the repository knows it": {
+			files:    map[string]string{"shop/.git/worktrees/fix/gitdir": "ROOT/away/fix/.git\n"},
+			worktree: "away/fix/web", others: []string{"shop"}, want: "shop",
+		},
+		"a command made it": {
+			files: map[string]string{"shop/.git/": "", "docs/.git/": ""}, commands: map[string]string{"shop": "cd ROOT/shop && git worktree add ../shop-fix -b fix"},
+			worktree: "shop-fix", others: []string{"docs"}, want: "shop",
+		},
+		"commands of two repositories made it": {
+			files:    map[string]string{"shop/.git/": "", "docs/.git/": ""},
+			commands: map[string]string{"shop": "git -C ROOT/shop worktree add ../fix", "docs": "git -C ROOT/docs worktree add ../fix"},
+			worktree: "fix", want: "fix",
+		},
+		"another one beside it": {
+			files: map[string]string{
+				"shop/.git/worktrees/one/commondir": "../..", ".tool/worktrees/x1/one/.git": "gitdir: ROOT/shop/.git/worktrees/one",
+			},
+			worktree: ".tool/worktrees/x1/two", others: []string{".tool/worktrees/x1/one", "shop"}, want: "shop",
+		},
+		"two repositories beside it": {
+			files: map[string]string{
+				"shop/.git/worktrees/one/commondir": "../..", ".tool/worktrees/x1/one/.git": "gitdir: ROOT/shop/.git/worktrees/one",
+				"docs/.git/worktrees/two/commondir": "../..", ".tool/worktrees/x1/two/.git": "gitdir: ROOT/docs/.git/worktrees/two",
+			},
+			worktree: ".tool/worktrees/x1/three", others: []string{".tool/worktrees/x1/one", ".tool/worktrees/x1/two"},
+			want: ".tool/worktrees/x1/three",
+		},
+		"the name comes first":  {files: map[string]string{"shop/.git/": ""}, worktree: ".tool/worktrees/shop/fix", others: []string{"shop"}, want: "shop"},
+		"the name comes last":   {files: map[string]string{"shop/.git/": ""}, worktree: ".codex/worktrees/83fa/shop", others: []string{"shop"}, want: "shop"},
+		"a branch has the name": {files: map[string]string{"docs/.git/": ""}, worktree: ".tool/worktrees/shop/docs", others: []string{"docs"}, want: ".tool/worktrees/shop/docs"},
+		"in a repository":       {files: map[string]string{"shop/.git/": ""}, worktree: "shop/.tool/worktrees/x1/web", others: []string{"shop"}, want: "shop"},
+		"in one repository, and with the name of another": {
+			files:    map[string]string{"shop/.git/": "", "docs/.git/": ""},
+			worktree: "shop/.tool/worktrees/docs/web", others: []string{"shop", "docs"}, want: "shop/.tool/worktrees/docs/web",
+		},
+		"another one beside it, and the name of another": {
+			files: map[string]string{
+				"shop/.git/worktrees/one/commondir": "../..", ".tool/worktrees/docs/one/.git": "gitdir: ROOT/shop/.git/worktrees/one", "docs/.git/": "",
+			},
+			worktree: ".tool/worktrees/docs/two", others: []string{".tool/worktrees/docs/one", "docs"}, want: ".tool/worktrees/docs/two",
+		},
+		"another one beside it for Codex": {
+			files: map[string]string{
+				"shop/.git/worktrees/one/commondir": "../..", ".codex/worktrees/x1/shop/.git": "gitdir: ROOT/shop/.git/worktrees/one",
+			},
+			worktree: ".codex/worktrees/x1/docs", others: []string{".codex/worktrees/x1/shop"}, want: ".codex/worktrees/x1/docs",
+		},
+		"in a folder without Git": {files: map[string]string{"work/": ""}, worktree: "work/.tool/worktrees/api/fix", others: []string{"work"}, want: "work/.tool/worktrees/api/fix"},
+		"in a worktree that is there": {
+			files:    map[string]string{"shop/.git/worktrees/fix/gitdir": "ROOT/fix/.git\n", "fix/": ""},
+			worktree: "fix/other", others: []string{"shop"}, want: "fix/other",
+		},
+		"a deleted folder has the name too": {
+			files: map[string]string{"b/shop/.git/": ""}, worktree: ".tool/worktrees/shop/fix", others: []string{"a/shop", "b/shop"}, want: ".tool/worktrees/shop/fix",
+		},
+		"a worktree of a deleted worktree": {
+			files: map[string]string{"shop/.git/": ""}, commands: map[string]string{"shop": "git -C ROOT/shop worktree add ../shop-1", "shop-1": "git -C ROOT/shop-1 worktree add ../shop-1-2"},
+			worktree: "shop-1-2", want: "shop",
+		},
+		"two have the name": {
+			files: map[string]string{"a/shop/.git/": "", "b/shop/.git/": ""}, worktree: ".tool/worktrees/shop/fix",
+			others: []string{"a/shop", "b/shop"}, want: ".tool/worktrees/shop/fix",
+		},
+		"the name of a folder without Git": {files: map[string]string{"shop/": ""}, worktree: ".tool/worktrees/shop/fix", others: []string{"shop"}, want: ".tool/worktrees/shop/fix"},
+		"another address": {
+			files:    map[string]string{"shop/.git/config": "[remote \"origin\"]\n\turl = https://example.com/sample/shop.git\n"},
+			worktree: ".tool/worktrees/shop/fix", others: []string{"shop"}, remote: "https://example.com/other/shop.git", want: ".tool/worktrees/shop/fix",
+		},
+		"no worktree": {files: map[string]string{"shop/.git/": ""}, worktree: "old/shop", others: []string{"shop"}, want: "old/shop"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestDB(t)
+			root, err := os.MkdirTemp(realTempDir(t), "w")
+			require.NoError(t, err)
+			for file, text := range tt.files {
+				writeTree(t, root, map[string]string{file: strings.ReplaceAll(text, "ROOT", root)})
+			}
+			for folder, command := range tt.commands {
+				h := day(3, folder).sh(strings.ReplaceAll(command, "ROOT", root), "", agentlog.OK)
+				h.Folder = filepath.Join(root, folder)
+				store(t, db, mainFile("command-"+folder), &h.Batch)
+			}
+			for _, folder := range tt.others {
+				inFolder(t, db, filepath.Join(root, folder), 4, folder)
+			}
+			h := day(5, "fix").answer(1)
+			h.Folder, h.Remote = filepath.Join(root, tt.worktree), tt.remote
+			store(t, db, codexFile("fix"), &h.Batch)
+			require.NoError(t, db.FindProjects(ctx))
+			row, err := db.q.ProjectOf(ctx, repositoryID(filepath.Join(root, tt.worktree)))
+			require.NoError(t, err)
+			assert.Equal(t, repositoryID(filepath.Join(root, tt.want)), *row)
+		})
+	}
+}
+
+// The user can have said something else, and a name alone gives an agent no more than it had.
+func TestFindProjects_DeletedWorktreeOfTheUser(t *testing.T) {
+	ctx := context.Background()
+	for name, change := range map[string]func(t *testing.T, db *DB, main, worktree string){
+		"joined with another one": func(t *testing.T, db *DB, main, worktree string) {
+			inFolder(t, db, "/home/dev/docs", 2, "docs")
+			require.NoError(t, db.AnswerSame(ctx, repositoryID(worktree), repositoryID("/home/dev/docs"), true))
+		},
+		"only one is allowed": func(t *testing.T, db *DB, main, _ string) {
+			require.NoError(t, db.forbidAll(ctx))
+			require.NoError(t, db.allowProject(ctx, []agentlog.Agent{agentlog.ClaudeCode}, main, 1))
+		},
+	} {
+		db, root := openTestDB(t), realTempDir(t)
+		root, err := os.MkdirTemp(root, "w")
+		require.NoError(t, err)
+		main, worktree := filepath.Join(root, "shop"), filepath.Join(root, ".tool/worktrees/shop/fix")
+		writeTree(t, root, map[string]string{"shop/.git/": ""})
+		inFolder(t, db, main, 4, "shop")
+		inFolder(t, db, worktree, 5, "fix")
+		change(t, db, main, worktree)
+		require.NoError(t, db.FindProjects(ctx))
+		row, err := db.q.ProjectOf(ctx, repositoryID(worktree))
+		require.NoError(t, err)
+		assert.Equal(t, repositoryID(worktree), *row, name)
+	}
+}

@@ -910,6 +910,37 @@ func (q *Queries) ListSources(ctx context.Context, agent string) ([]ListSourcesR
 	return items, nil
 }
 
+const listWorktreeCommands = `-- name: ListWorktreeCommands :many
+SELECT CAST(commands.command AS TEXT) AS command FROM commands
+WHERE commands.command LIKE '%worktree add%' AND coalesce(commands.exit_code, 0) = 0
+  AND EXISTS (SELECT 1 FROM steps WHERE steps.source = commands.source AND steps.seq = commands.seq AND steps.mark = 'ok')
+ORDER BY commands.source, commands.seq
+`
+
+// The commands that made a worktree and did not fail.
+func (q *Queries) ListWorktreeCommands(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listWorktreeCommandsStmt, listWorktreeCommands)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var command string
+		if err := rows.Scan(&command); err != nil {
+			return nil, err
+		}
+		items = append(items, command)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const moveFolders = `-- name: MoveFolders :exec
 UPDATE repositories SET project = ?1 WHERE project = ?2
 `
