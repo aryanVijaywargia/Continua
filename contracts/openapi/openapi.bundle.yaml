@@ -5243,6 +5243,41 @@ paths:
           $ref: '#/components/responses/CodingNoConsent'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/changes:
+    get:
+      operationId: listCodingEffects
+      summary: Say for each change of the setup if it helped
+      description: |
+        A change is a suggestion that the user took, something that they switched off, another main
+        model, a skill or an MCP server that is new or gone, or an edit of the instructions by an
+        agent. The answer compares the sessions of the 60 days before a change with those of the 60
+        days after it, of the same agent and of the same projects. A session that ran during the
+        change is on neither side.
+
+        The period picks the changes by their day. It does not cut the sessions.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+      responses:
+        '200':
+          description: The changes, the last one first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingEffects'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/findings/{id}/review:
     put:
       operationId: reviewCodingFinding
@@ -12726,6 +12761,142 @@ components:
           type: string
           format: date-time
           description: The time of the newest step that Continua has read. Absent without one.
+    CodingEffects:
+      type: object
+      required:
+        - changes
+        - outdated
+      properties:
+        outdated:
+          type: boolean
+          description: |
+            True when the agents did something since Continua last searched all sessions. The numbers of
+            the suggestions are from before that, and the server searches again on its own, so ask again
+            after some seconds.
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingEffect'
+    CodingEffect:
+      type: object
+      required:
+        - id
+        - kind
+        - agent
+        - scope
+        - at
+        - title
+        - verdict
+        - says
+        - sessions_before
+        - sessions_after
+        - open
+        - numbers
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum:
+            - suggestion
+            - switched_off
+            - model
+            - added
+            - removed
+            - instructions
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        repository:
+          allOf:
+            - $ref: '#/components/schemas/CodingRepository'
+          description: The project, for the scope `project`
+        scope:
+          type: string
+          description: |
+            Of which projects sessions are compared. `no_project` is the home folder.
+          enum:
+            - project
+            - some_projects
+            - all_projects
+            - no_project
+        at:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+          description: When the user took the change back
+        title:
+          type: string
+          description: What changed, in a sentence without its period. Names and commands are in backticks.
+        verdict:
+          type: string
+          description: |
+            `unknown` is for too few sessions, and for a difference that chance can explain.
+          enum:
+            - better
+            - worse
+            - mixed
+            - same
+            - unknown
+        says:
+          type: string
+          description: The verdict in a sentence, with why it is `unknown`
+        sessions_before:
+          type: integer
+        sessions_after:
+          type: integer
+        open:
+          type: boolean
+          description: True while more sessions can count
+        numbers:
+          type: array
+          description: Those that both sides have
+          items:
+            $ref: '#/components/schemas/CodingEffectNumber'
+        beside:
+          type: string
+          description: Other changes while the compared sessions ran, which can be the reason too
+    CodingEffectNumber:
+      type: object
+      description: One number before and after a change. A lower one is better.
+      required:
+        - kind
+        - says
+        - before
+        - after
+        - trend
+      properties:
+        kind:
+          type: string
+          description: |
+            - `its_problem`: the part of the sessions with the problem that the change was for, of those
+              that could have it
+            - `problems`: the part of the sessions in which something went wrong
+            - `request_cost`: what one request took in dollars, an estimate at list prices
+            - `setup_tokens`: how many tokens the agent read before it began to work
+
+            The last two are those of the middle session.
+          enum:
+            - its_problem
+            - problems
+            - request_cost
+            - setup_tokens
+        says:
+          type: string
+        before:
+          type: number
+          format: double
+        after:
+          type: number
+          format: double
+        trend:
+          type: string
+          enum:
+            - lower
+            - higher
+            - same
+            - unknown
     CodingCleanUp:
       type: object
       required:

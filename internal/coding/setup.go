@@ -126,7 +126,7 @@ func (db *DB) SwitchOff(ctx context.Context, change *SetupChange) (id string, er
 	}
 	// The way back is stored first: a file that Continua changed is never without it.
 	var row int64
-	err = db.write(ctx, func(q *codingsqlite.Queries) (err error) {
+	err = db.inTx(ctx, func(q *codingsqlite.Queries) (err error) {
 		row, err = addSetupChange(ctx, q, change, SetupOff)
 		return err
 	})
@@ -135,7 +135,7 @@ func (db *DB) SwitchOff(ctx context.Context, change *SetupChange) (id string, er
 	}
 	// No other process changes a file of the setup during this transaction.
 	var applyErr error
-	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
 		if applyErr = change.Edit.Apply(); applyErr != nil {
 			return q.DeleteSetupChange(ctx, row)
 		}
@@ -155,7 +155,7 @@ func (db *DB) SwitchOff(ctx context.Context, change *SetupChange) (id string, er
 func (db *DB) KeepSetup(ctx context.Context, change *SetupChange) (id string, err error) {
 	kept := *change
 	kept.Edit = nil
-	err = db.write(ctx, func(q *codingsqlite.Queries) error {
+	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
 		row, err := addSetupChange(ctx, q, &kept, SetupKept)
 		if err != nil {
 			return err
@@ -213,7 +213,7 @@ func setSetupEdit(ctx context.Context, q *codingsqlite.Queries, row int64, edit 
 func (db *DB) BringBack(ctx context.Context, id string) error {
 	ctx = context.WithoutCancel(ctx)
 	var change *SetupChange
-	err := db.write(ctx, func(q *codingsqlite.Queries) error {
+	err := db.inTx(ctx, func(q *codingsqlite.Queries) error {
 		changes, err := setupChanges(ctx, q)
 		if err != nil {
 			return err

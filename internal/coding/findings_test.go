@@ -183,7 +183,7 @@ func TestFindings_WorkedInstead(t *testing.T) {
 		failThen(6, missingScript, agentlog.Failed, "ls", "pwd", "ls src", worked), // Too late.
 	)...)
 	f := theFinding(t, db, FindingWorkedInstead)
-	assert.Equal(t, &WorkedInstead{Failed: "pnpm run test:web", Worked: worked, FailedSessions: 4, WorkedSessions: 3, Within: 3}, f.WorkedInstead)
+	assert.Equal(t, &WorkedInstead{Failed: "pnpm run test:web", Worked: worked, Class: shell.NotFound, FailedSessions: 4, WorkedSessions: 3, Within: 3}, f.WorkedInstead)
 	assert.Equal(t, 4, f.Sessions)
 	cases, _, err := db.Cases(context.Background(), f, 1, 0)
 	require.NoError(t, err)
@@ -698,6 +698,14 @@ func TestDecide_KeepsWhatWasFound(t *testing.T) {
 		db.found.drop()
 		again, err := db.findAll(ctx)
 		require.NoError(t, err)
+		// What a new decision is measured by comes with the next search, before the first later session.
+		again.findings, again.habits = slices.Clone(again.findings), slices.Clone(again.habits)
+		for i := range again.findings {
+			again.findings[i].measured = nil
+		}
+		for i := range again.habits {
+			again.habits[i].measured = nil
+		}
 		assert.Equal(t, again, kept, decision.State)
 		assert.Equal(t, decision.State, kept.findings[0].Decision.State)
 	}

@@ -184,6 +184,7 @@ func (db *DB) add(ctx context.Context, fn func(*codingsqlite.Queries) error) err
 	return db.inTx(ctx, fn)
 }
 
+// inTx is write for what changes nothing that was found.
 func (db *DB) inTx(ctx context.Context, fn func(*codingsqlite.Queries) error) error {
 	if db.writeQ == nil {
 		return sqlite.ErrReadOnly

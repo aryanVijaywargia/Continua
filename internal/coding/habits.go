@@ -102,6 +102,16 @@ type Habit struct {
 	// cases has the newest first.
 	cases      []*run
 	answeredAs storedAs
+	// rare is true for one that is none any more: since the user changed something, it comes back in
+	// too few of the sessions.
+	rare     bool
+	measured *measured
+}
+
+// keep reports whether it is a habit, or was one until the user changed something.
+func (h *Habit) keep(isHabit bool) bool {
+	h.rare = !isHabit
+	return isHabit || h.Decision.State == DecisionApplied
 }
 
 // Decided reports whether the user is done with it: it is of no use to them, or they changed
@@ -129,7 +139,7 @@ func (db *DB) ExtensionHabits(ctx context.Context, filter *Filter) ([]Habit, err
 		return nil, err
 	}
 	habits, err := db.extensionHabits(ctx, all, said)
-	return slices.DeleteFunc(habits, func(h Habit) bool { return !filter.picksOne(h.cases) }), err
+	return slices.DeleteFunc(habits, func(h Habit) bool { return h.rare || !filter.picksOne(h.cases) }), err
 }
 
 // HabitCases reads one page of the cases of a habit, the newest first, and counts all.
@@ -282,6 +292,7 @@ func (g *group) habits(failures []Finding) []Habit {
 		}
 		h := g.habit(HabitLargeOutput, key, cases)
 		h.Name, h.StillTrue = shown(cases), g.lately(cases)
+		h.measured = h.Decision.measure(cases, g.readable())
 		for _, r := range cases {
 			h.Bytes += r.bytes / int64(len(cases))
 		}
@@ -296,6 +307,7 @@ func (g *group) habits(failures []Finding) []Habit {
 	if len(full) >= findingSessions {
 		h := g.habit(HabitCompactions, "", full)
 		h.StillTrue = g.lately(full)
+		h.measured = h.Decision.measure(full, inAll(g.sessions))
 		habits = append(habits, h)
 	}
 	return habits
@@ -310,26 +322,35 @@ func (g *group) failingCommands(failures []Finding) (habits []Habit) {
 			explained[r] = true
 		}
 	}
-	failed, used := map[string][]*run{}, map[string][]*run{}
+	failed, open, used := map[string][]*run{}, map[string][]*run{}, map[string][]*run{}
 	for _, lane := range g.lanes {
 		for _, r := range lane {
 			if r.program == "" || r.readsOnly || slices.Contains(chores, r.program) || r.mark != agentlog.OK && r.mark != agentlog.Failed {
 				continue
 			}
 			used[r.what()] = append(used[r.what()], r)
-			if key := r.failure(); key != "" && r.class != shell.NoMatch && !explained[r] {
+			if key := r.failure(); key != "" && r.class != shell.NoMatch {
 				failed[key] = append(failed[key], r)
+				if !explained[r] {
+					open[key] = append(open[key], r)
+				}
 			}
 		}
 	}
 	for _, key := range sortedKeys(failed) {
-		cases := failed[key]
-		uses := used[cases[0].what()]
+		cases, uses := open[key], used[failed[key][0].what()]
+		isHabit := cameBack(cases) && len(sessionsOf(cases))*failingShare >= len(sessionsOf(uses))
+		if !isHabit {
+			cases = failed[key] // A finding can explain them since the user changed something.
+		}
 		h := g.habit(HabitFailing, key, cases)
 		h.Name, h.Class = cases[0].what(), cases[0].class
 		h.OfTimes, h.OfSessions = len(uses), len(sessionsOf(uses))
 		h.StillTrue, h.Refused = g.truth(cases, uses), g.leftOut[key] || g.wasRefused(cases)
-		if cameBack(cases) && h.Sessions*failingShare >= h.OfSessions {
+		if h.measured = h.Decision.measure(failed[key], sessionsOf(uses)); h.measured != nil {
+			h.measured.otherwise = failedOtherwise(uses, key)
+		}
+		if h.keep(isHabit) {
 			habits = append(habits, h)
 		}
 	}
@@ -361,6 +382,7 @@ func (g *group) refusedCommands() (habits []Habit) {
 			h.Last = oneLine(h.cases[last].text)
 		}
 		h.StillTrue = g.truth(cases, tried[what])
+		h.measured = h.Decision.measure(cases, sessionsOf(tried[what]))
 		habits = append(habits, h)
 	}
 	return habits
@@ -514,10 +536,11 @@ func (db *DB) extensionUses(
 		h.setAnswer(said, at.repository, string(at.kind), at.name)
 		h.setCases(runs)
 		h.OfTimes, h.OfSessions = times[at], len(sessionsOf(calls[at]))
-		if at.repository == "" || h.Times < failingCalls || h.Sessions < failingSessions || h.Times*failingShare < h.OfTimes {
+		if at.repository == "" || !h.keep(h.Times >= failingCalls && h.Sessions >= failingSessions && h.Times*failingShare >= h.OfTimes) {
 			continue
 		}
 		h.StillTrue = truth(sessionsIn(sessions, at.agent, at.repository), runs, calls[at])
+		h.measured = h.Decision.measure(runs, sessionsOf(calls[at]))
 		failing = append(failing, h)
 	}
 	return used, failing, nil

@@ -260,7 +260,8 @@ const listSkillUses = `-- name: ListSkillUses :many
 SELECT sources.session, steps.skill, steps.started_at FROM steps
 JOIN messages ON messages.id = steps.message
 JOIN sources ON sources.id = steps.source
-WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL AND sources.session IN (/*SLICE:sessions*/?)
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL
+  AND (steps.mark IS NULL OR steps.mark NOT IN ('denied', 'hook_blocked', 'error')) AND sources.session IN (/*SLICE:sessions*/?)
 `
 
 type ListSkillUsesRow struct {
@@ -269,6 +270,7 @@ type ListSkillUsesRow struct {
 	StartedAt int64
 }
 
+// A skill that did not load was not used.
 func (q *Queries) ListSkillUses(ctx context.Context, sessions []int64) ([]ListSkillUsesRow, error) {
 	query := listSkillUses
 	var queryParams []interface{}
