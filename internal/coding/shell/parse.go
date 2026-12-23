@@ -63,6 +63,8 @@ type Command struct {
 	inline string
 	// open is true when another command adds arguments to it, as `xargs` does.
 	open bool
+	// start is where it stands in the line. For one inside `bash -c` it is where the shell stands.
+	start int
 }
 
 // condition is that the commands from first up to last, without last itself, have failed, or
@@ -105,6 +107,8 @@ type parser struct {
 	// variable.
 	last  pipeline
 	codes map[string][]span
+	// start is where the call stands in the line that the parser reads now.
+	start int
 	// inners counts how often the line had something inside another command.
 	inners *int
 }
@@ -459,6 +463,9 @@ func (p *parser) expectFailure(cmd syntax.Command) {
 }
 
 func (p *parser) call(call *syntax.CallExpr, at place, set *options) {
+	if p.depth == 0 {
+		p.start = int(call.Pos().Offset()) //nolint:gosec // G115: a line has at most maxLine bytes.
+	}
 	if len(call.Args) == 0 { // Else they are only for that command.
 		p.assign(call.Assigns)
 	}
@@ -502,6 +509,7 @@ func (p *parser) run(words []string, at place, set *options) {
 		hidesErrors: at.hidesErrors,
 		readsFrom:   at.readsFrom,
 		inline:      inlineScript(program, args, at.input),
+		start:       p.start,
 	})
 	if at.input != "" && slices.Contains(shells, program) && subcommandOf(program, args) == "" {
 		p.inside(func(p *parser) { p.script(at.input, place{}, false) })
@@ -650,6 +658,16 @@ func (l *Line) Main() *Command {
 		return &l.Commands[0]
 	}
 	return nil
+}
+
+// FromMain is the text of the line from its main command on, without what only prepares it, such as
+// `cd web &&`.
+func (l *Line) FromMain() string {
+	main := l.Main()
+	if main == nil || main.start >= len(l.text) {
+		return l.text
+	}
+	return l.text[main.start:]
 }
 
 // Reading returns the commands whose whole pipeline changes nothing.

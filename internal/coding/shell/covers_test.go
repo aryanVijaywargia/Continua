@@ -50,3 +50,17 @@ func TestProgramOrScript(t *testing.T) {
 		assert.Equal(t, want, Parse(line).ProgramOrScript(), line)
 	}
 }
+
+func TestFromMain(t *testing.T) {
+	for line, want := range map[string]string{
+		"cd /home/dev/a-long-folder && mkdir -p out > /dev/null": "mkdir -p out > /dev/null",
+		"cd web && A=1 npm test | tail -5":                       "A=1 npm test | tail -5",
+		"cd web && bash -c 'cd api && ./deploy.sh'":              "bash -c 'cd api && ./deploy.sh'",
+		"git push":                   "git push",
+		"cd web":                     "cd web",
+		"for f in *; do rm $f; done": "rm $f; done",
+		"if [":                       "if [",
+	} {
+		assert.Equal(t, want, Parse(line).FromMain(), line)
+	}
+}

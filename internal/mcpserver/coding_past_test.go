@@ -529,12 +529,18 @@ func TestCoding_RefusedInTheInstructions(t *testing.T) {
 func TestCoding_SuggestsTheRuleOfAHook(t *testing.T) {
 	sessions := make([]*past, 0, 3)
 	for i, id := range []string{"a", "b", "c"} {
-		sessions = append(sessions, pastSession(id, shop, 9-i, "Push it").run("git push --force", "PreToolUse:Bash hook error: [guard.sh]: force push is off, set SKIP_GUARD=1 to do it", agentlog.HookBlocked))
+		sessions = append(sessions, pastSession(id, shop, 9-i, "Push it").run("git push --force", "PreToolUse:Bash hook error: [guard.sh]: force push is off, set SKIP_GUARD=1 to do it", agentlog.HookBlocked).
+			run([]string{"cat .env", "cp .env x", "cat .env"}[i], "PreToolUse:Bash hook error: [guard.sh]: no secrets", agentlog.HookBlocked))
 	}
 	c := newCodingClient(t, pastFile(t, sessions...), shop)
 	suggestions := list(c.ask(t, "coding_suggestions", map[string]any{"kind": "refused_command"}), "suggestions")
-	require.Len(t, suggestions, 1)
-	one := suggestions[0]
+	require.Len(t, suggestions, 2, "one for each rule")
+	one, other := suggestions[0], suggestions[1]
+	if one["about"] != "git push" {
+		one, other = other, one
+	}
+	assert.Equal(t, "A hook blocked commands in 3 sessions for one reason. They ran `cat` and `cp`. The last one was `cat .env`. In several sessions the hook said `no secrets`.", other["says"])
+	assert.Contains(t, other["change"], "what the hook asks for before `cat` and `cp`")
 	assert.Equal(t, "A hook blocked `git push` in 3 of the 3 sessions that tried it. The last one was `git push --force`. "+
 		"In several sessions the hook said `force push is off, set SKIP_GUARD=1 to do it`.", one["says"])
 	assert.Contains(t, one["change"], "Say in one line what the hook asks for before `git push`")

@@ -327,14 +327,11 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 		byHook bool
 	}{
 		"a rule": {
-			[]*history{push(9, guard+"force push is off\nAsk first.", agentlog.HookBlocked), push(8, guard+"not on Friday", agentlog.HookBlocked), push(7, guard+"force push is off", agentlog.HookBlocked)},
+			[]*history{push(9, guard+"force push is off\nAsk first.", agentlog.HookBlocked), push(8, guard+"force push is off", agentlog.HookBlocked), push(7, guard+"force push is off", agentlog.HookBlocked)},
 			"force push is off", true,
 		},
-		"a rule that changed": {
-			[]*history{
-				push(9, guard+"ask first", agentlog.HookBlocked), push(8, guard+"ask first", agentlog.HookBlocked), push(7, guard+"ask first", agentlog.HookBlocked),
-				push(6, guard+"force push is off", agentlog.HookBlocked), push(5, guard+"force push is off", agentlog.HookBlocked),
-			},
+		"a new rule, not yet often": {
+			[]*history{push(9, guard+"ask first", agentlog.HookBlocked), push(8, guard+"ask first", agentlog.HookBlocked), push(6, guard+"force push is off", agentlog.HookBlocked), push(5, guard+"force push is off", agentlog.HookBlocked)},
 			"force push is off", true,
 		},
 		"another sentence each time": {
@@ -366,4 +363,33 @@ func TestHookSays(t *testing.T) {
 	} {
 		assert.Equal(t, want, hookSays(output), output)
 	}
+}
+
+// A hook has one rule for many programs, so it is one habit, and what a person refused is another one.
+func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
+	const devices, secrets = "PreToolUse:Bash hook error: [guard.sh]: no device files", "PreToolUse:Bash hook error: [guard.sh]: no secrets"
+	db := openTestDB(t)
+	storeAll(t, db,
+		day(9, "x").sh("cat /dev/disk1", devices, agentlog.HookBlocked).sh("cat .env", secrets, agentlog.HookBlocked).sh("cat a.go", "", agentlog.OK).sh("cat b.go", "", agentlog.OK),
+		day(8, "x").sh("cd /home/dev/shop && mkdir /dev/x", devices, agentlog.HookBlocked).sh("cat .env", secrets, agentlog.HookBlocked).sh("cat c.go", "", agentlog.OK),
+		day(7, "x").sh("cat /dev/disk2", devices, agentlog.HookBlocked).sh("cp .env x", secrets, agentlog.HookBlocked).sh("cat d.go", "", agentlog.OK),
+		day(6, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cat e.go", "", agentlog.OK).sh("cat f.go", "", agentlog.OK).sh("cat g.go", "", agentlog.OK),
+		day(5, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cat h.go", "", agentlog.OK).sh("cat i.go", "", agentlog.OK).sh("cat j.go", "", agentlog.OK),
+		day(4, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cat k.go", "", agentlog.OK).sh("cat l.go", "", agentlog.OK).sh("cat m.go", "", agentlog.OK).sh("cat n.go", "", agentlog.OK),
+	)
+	habits, err := db.Habits(context.Background(), &Filter{})
+	require.NoError(t, err)
+	found := map[string]Habit{}
+	for i := range habits {
+		if habits[i].Kind == HabitRefused {
+			found[habits[i].HookSays] = habits[i]
+		}
+	}
+	require.Len(t, found, 3)
+	assert.Equal(t, []string{"cat", "mkdir"}, found["no device files"].Programs)
+	assert.Equal(t, 3, found["no device files"].Times)
+	assert.Equal(t, []string{"cat", "cp"}, found["no secrets"].Programs)
+	assert.Equal(t, "cp .env x", found["no secrets"].Last)
+	user := found[""]
+	assert.Equal(t, []any{"cat", 3, false, true}, []any{user.Name, user.Times, user.ByHook, user.MostlyAllowed})
 }
