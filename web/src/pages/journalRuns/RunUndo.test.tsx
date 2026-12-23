@@ -492,6 +492,36 @@ describe('the undo of a run', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(posted[0]).toMatchObject({ path: `/v1/gates/${GATE_ID}/decision`, body: { verdict: 'approve' } });
   });
+
+  // The run has the gates that it opened for the calls of other runs too, with the steps of those.
+  it('does not take the gate of a call of another run for one of an undo', async () => {
+    const gate: Gate = {
+      id: GATE_ID,
+      kind: 'approval',
+      status: 'consumed',
+      run_id: '77777777-7777-4777-8777-777777777777',
+      seq: 6,
+      origin_run_id: RUN_ID,
+      server: 'github',
+      tool: 'create_issue',
+      on_timeout: 'deny',
+      requested_at: '2026-12-16T10:02:00.000Z',
+      expires_at: '2026-12-17T10:02:00.000Z',
+      decision: {
+        decision_id: 'd-1',
+        verdict: 'approve',
+        scope: 'once',
+        decided_by: 'local',
+        decided_at: '2026-12-16T10:03:00.000Z',
+      },
+    };
+    const undoStep = step(6, 'close_issue', { kind: 'undo', undo_state: 'none', compensates_seq: 2 });
+    serve({ run: { ...RUN, gates: [gate], steps: [...RUN.steps, undoStep] }, current: plan([]) });
+    const { panel } = await renderRun();
+    const gates = await panel.findByRole('region', { name: 'Gates' });
+    expect(gates).toHaveTextContent('Decision: Approve');
+    expect(gates).not.toHaveTextContent('Undo in doubt');
+  });
 });
 
 describe('a fork after the undo of the later steps', () => {

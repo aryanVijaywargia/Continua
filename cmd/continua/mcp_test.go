@@ -1249,7 +1249,7 @@ func TestWrapGivesBackACancelledReplayAtOnce(t *testing.T) {
 				require.Eventually(t, func() bool { return strings.Contains(proxy.bodies(), `"undelivered":true`) },
 					30*time.Second, time.Millisecond)
 			} else {
-				require.Eventually(t, func() bool { return proxy.answeredCount(":complete") == 1 }, 30*time.Second, time.Millisecond)
+				require.Eventually(t, func() bool { return proxy.endsAnswered() == 1 }, 30*time.Second, time.Millisecond)
 			}
 			if !tt.same {
 				again = startWrapped(t, server, run, wrapArgs(t)...)
@@ -1408,6 +1408,30 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 		assertInDoubt(t, two.nextResult(2, true))
 		assert.Equal(t, []string{"two", "one"}, linesOf(path), "the write runs once")
 	})
+	// Continua has the result, and the shim is killed before the agent has it (#903).
+	t.Run("the first session is killed before it writes the answer", func(t *testing.T) {
+		t.Parallel()
+		proxy, one, two, args, path, release := sessions(t)
+		held, _ := proxy.holdComplete()
+		proxy.mu.Lock()
+		proxy.after = true
+		proxy.mu.Unlock()
+		release()
+		<-held
+		require.NoError(t, one.cmd.Process.Kill())
+		two.call(2, "append_line", args)
+		assert.Equal(t, "appended one", two.nextRecorded(2))
+		newWrite(t, two, 3, args, path)
+	})
+	t.Run("the first session is killed after it wrote the answer", func(t *testing.T) {
+		t.Parallel()
+		proxy, one, two, args, path, release := sessions(t)
+		release()
+		assert.Equal(t, "appended one", one.nextResult(1, false))
+		require.Eventually(t, func() bool { return proxy.endsAnswered() == 2 }, 30*time.Second, time.Millisecond)
+		require.NoError(t, one.cmd.Process.Kill())
+		newWrite(t, two, 2, args, path)
+	})
 	// The result of the write is on its way to continua, or continua has it, when the agent
 	// cancels the call.
 	for _, recorded := range []bool{false, true} {
@@ -1451,7 +1475,7 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 			t.Parallel()
 			proxy, one, two, args, path, release := sessions(t)
 			release()
-			require.Eventually(t, func() bool { return proxy.answeredCount(":complete") == 1 }, 30*time.Second, time.Millisecond)
+			require.Eventually(t, func() bool { return proxy.endsAnswered() == 1 }, 30*time.Second, time.Millisecond)
 			time.Sleep(20 * time.Millisecond)
 			one.send(cancelled)
 			next := two
@@ -1459,7 +1483,7 @@ func TestWrapACancelledWriteAndAnotherOpenSession(t *testing.T) {
 				next = one
 			} else {
 				// The two sessions are two processes: on a busy machine the call can overtake the cancel.
-				require.Eventually(t, func() bool { return proxy.answeredCount(":complete") == 2 }, 30*time.Second, time.Millisecond)
+				require.Eventually(t, func() bool { return proxy.endsAnswered() == 2 }, 30*time.Second, time.Millisecond)
 			}
 			next.call(2, "append_line", args)
 			if same {
@@ -1645,14 +1669,14 @@ func (p *continuaProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// answeredCount returns the number of answers that the proxy passed on to requests whose path
-// ends with suffix.
-func (p *continuaProxy) answeredCount(suffix string) int {
+// endsAnswered returns the number of answers that the proxy passed on to records of the end of a
+// call.
+func (p *continuaProxy) endsAnswered() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := 0
 	for _, path := range p.answered {
-		if strings.HasSuffix(path, suffix) {
+		if strings.HasSuffix(path, ":complete") {
 			n++
 		}
 	}

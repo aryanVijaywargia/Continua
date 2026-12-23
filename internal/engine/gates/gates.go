@@ -17,6 +17,7 @@
 package gates
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/engine/undo"
 )
@@ -52,7 +54,8 @@ type Decision struct {
 	// ID is the decider's id for the decision: the same id again is the same decision.
 	ID      string
 	Verdict journal.GateVerdict
-	// Scope is GateScopeOnce when it is empty.
+	// Scope is GateScopeOnce when it is empty. The others are for an approval that a policy asks
+	// for, and go with no EditedArgs: a later call sends its own arguments, which nobody approved.
 	Scope journal.GateScope
 	// EditedArgs, with approve, are the arguments to send upstream in place of the
 	// call's.
@@ -87,6 +90,10 @@ func (d *Decision) validate() error {
 		return fmt.Errorf("%w: the decision has no decider", ErrInvalidDecision)
 	case d.EditedArgs != nil && d.Verdict != journal.GateVerdictApprove:
 		return fmt.Errorf("%w: only approve takes edited_args", ErrInvalidDecision)
+	case d.lasts() && d.Verdict != journal.GateVerdictApprove:
+		return fmt.Errorf("%w: only approve takes the scope %s", ErrInvalidDecision, d.Scope)
+	case d.lasts() && d.EditedArgs != nil:
+		return fmt.Errorf("%w: edited_args are for this call alone, so they take no scope but once", ErrInvalidDecision)
 	case (d.Result != nil) != (d.Verdict == journal.GateVerdictSupplyResult):
 		return fmt.Errorf("%w: supply_result takes a result, and only supply_result does", ErrInvalidDecision)
 	case (d.CandidateSeq != nil) != (d.Verdict == journal.GateVerdictUseRecorded):
@@ -94,6 +101,9 @@ func (d *Decision) validate() error {
 	}
 	return nil
 }
+
+// lasts reports whether the decision also covers later calls of the run.
+func (d *Decision) lasts() bool { return d.Scope != "" && d.Scope != journal.GateScopeOnce }
 
 // inDoubtVerdicts are the choices of design 3.4 for a call that may have run: mark it as done
 // and supply its result, mark it as not done and run it live (approve), or reject it.
@@ -112,8 +122,41 @@ func (d *Decision) fits(g *journal.Gate) error {
 	case g.Kind == journal.GateKindInDoubt && d.EditedArgs != nil:
 		// Other arguments make another call, which the gate is not about.
 		return fmt.Errorf("%w: an in_doubt gate runs the call that may have run, so it takes no edited_args", ErrInvalidDecision)
+	case d.lasts() && (g.Kind != journal.GateKindApproval || g.PolicyVersion == nil):
+		return fmt.Errorf("%w: the scope %s is for an approval that a policy asks for, and gate %s is none",
+			ErrInvalidDecision, d.Scope, g.ID)
 	case d.CandidateSeq != nil && !slices.Contains(g.Candidates, *d.CandidateSeq):
 		return fmt.Errorf("%w: step %d is not a candidate of gate %s", ErrInvalidDecision, *d.CandidateSeq, g.ID)
+	}
+	return nil
+}
+
+// checkEdits refuses edited arguments that the call cannot have: they are no object, by whose names
+// a tool takes its arguments, or the policy of the run denies the call with them. An approval lets no
+// call run that the policy denies. The claim checks the policy again (calls.Claim), because a call of
+// another run can take the decision over.
+func (d *Decision) checkEdits(ctx context.Context, tx *journal.Tx, g *journal.Gate) error {
+	if d.EditedArgs == nil {
+		return nil
+	}
+	run, err := tx.Run(ctx, g.RunID)
+	if err != nil {
+		return err
+	}
+	st, err := tx.Step(ctx, g.RunID, g.Seq)
+	if err != nil {
+		return err
+	}
+	if st.Kind != journal.StepKindStep && !bytes.HasPrefix(bytes.TrimSpace(d.EditedArgs), []byte("{")) {
+		return fmt.Errorf("%w: the edited_args of a tool are a JSON object", ErrInvalidDecision)
+	}
+	decision, found, err := policy.ForStep(ctx, tx, &run, &st, d.EditedArgs, false)
+	if err != nil {
+		return err
+	}
+	if found && decision.Verdict == policy.VerdictDeny {
+		return fmt.Errorf("%w: the policy denies this call with the edited_args (%s, version %d)",
+			ErrInvalidDecision, decision.By(), *run.PolicyVersion)
 	}
 	return nil
 }
@@ -189,6 +232,9 @@ func Decide(
 			return nil
 		}
 		if err := d.fits(&stored); err != nil {
+			return err
+		}
+		if err := d.checkEdits(ctx, tx, &stored); err != nil {
 			return err
 		}
 		if err := d.useRecorded(ctx, tx, &stored); err != nil {

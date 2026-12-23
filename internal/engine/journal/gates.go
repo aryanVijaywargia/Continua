@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -77,7 +78,8 @@ type GateDecision struct {
 	ID      string
 	Verdict GateVerdict
 	Scope   GateScope
-	// EditedInput is the arguments that an approval sends upstream in place of the call's.
+	// EditedInput is the arguments that an approval sends upstream in place of the call's. The
+	// scope is GateScopeOnce then.
 	EditedInput *PayloadRef
 	// SuppliedOutput is the result that a human supplied.
 	SuppliedOutput *PayloadRef
@@ -279,6 +281,25 @@ func (r reader) Gate(ctx context.Context, id uuid.UUID) (Gate, error) {
 	return gateFromRow(&row)
 }
 
+// GateKeyings returns the keyings of the runs that can have gates for AdoptableGates.
+func (t *Tx) GateKeyings(ctx context.Context, c *PassCall, kind GateKind) ([]Keying, error) {
+	rows, err := t.q.ListKeyingsOfGates(ctx, enginesqlite.ListKeyingsOfGatesParams{
+		Server: c.Server, Tool: c.Tool, GateKind: string(kind), Now: t.now.UnixMicro(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the keyings of the gates like those of run %s: %w", c.RunID, err)
+	}
+	var keyings []Keying
+	for _, row := range rows {
+		// Two different rows can be one keying: a run without an MCP call has none yet.
+		keying := (&Run{PolicyVersion: row.PolicyVersion, MCPIgnoreArgs: boolPtr(row.McpIgnoreArgs)}).Keying()
+		if !slices.Contains(keyings, keying) {
+			keyings = append(keyings, keying)
+		}
+	}
+	return keyings, nil
+}
+
 // AdoptableGates returns the gates of this kind that an equal call of c can take over, the
 // decided ones first and then the oldest: nobody claimed the decision yet, and their time has not
 // passed. Whether their holders are gone is not known here. With inRun they are gates of the run
@@ -296,6 +317,28 @@ func (t *Tx) AdoptableGates(ctx context.Context, c *PassCall, kind GateKind, inR
 		return nil, fmt.Errorf("list the gates of the equal calls of run %s: %w", c.RunID, err)
 	}
 	return gatesFromRows(rows, t.now)
+}
+
+// RunApprovals returns the approvals in the run of c that also cover later calls of the run, and
+// c by its tool, or by its tool and argument hash: those that this rule of this policy version
+// asked for. An equal call of another MCP server with the same name has them too.
+func (t *Tx) RunApprovals(ctx context.Context, c *PassCall, policyVersion int64, policyRule *string) ([]Gate, error) {
+	rows, err := t.q.ListRunApprovals(ctx, enginesqlite.ListRunApprovalsParams{
+		RunID: c.RunID, Server: c.Server, Tool: c.Tool, PolicyVersion: &policyVersion, PolicyRule: policyRule,
+		Kind: string(c.Kind), ArgsHash: &c.ArgsHash, StepName: c.StepName,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list the approvals of run %s: %w", c.RunID, err)
+	}
+	return gatesFromRows(rows, t.now)
+}
+
+// NarrowGateScopes makes the decisions on the gates of the step GateScopeOnce.
+func (t *Tx) NarrowGateScopes(ctx context.Context, st *Step) error {
+	if err := t.q.NarrowGateScopes(ctx, enginesqlite.NarrowGateScopesParams{RunID: st.RunID, Seq: st.Seq}); err != nil {
+		return fmt.Errorf("narrow the decisions on %s: %w", stepName(st.RunID, st.Seq), err)
+	}
+	return nil
 }
 
 // GetGate returns the project's gate with this id, expired when its time passed.

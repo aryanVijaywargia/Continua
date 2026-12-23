@@ -21,11 +21,17 @@ type agentOutput struct {
 	mu sync.Mutex
 	// changed is signalled at each change of the fields below.
 	changed *sync.Cond
-	lines   [][]byte
+	lines   []outputLine
 	// unread counts the bytes of lines and of the line that is on its way.
 	unread int
 	// closed is true when no line goes to the agent any more.
 	closed bool
+}
+
+// outputLine is a message for the agent. end is called once the line is written or lost, or is nil.
+type outputLine struct {
+	text []byte
+	end  func(lost bool)
 }
 
 func newAgentOutput(w io.WriteCloser, gone func()) *agentOutput {
@@ -34,7 +40,7 @@ func newAgentOutput(w io.WriteCloser, gone func()) *agentOutput {
 	return o
 }
 
-// run writes the lines until close.
+// run writes the lines until close. The lines that are left then are lost.
 func (o *agentOutput) run() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -43,39 +49,56 @@ func (o *agentOutput) run() {
 			o.changed.Wait()
 		}
 		if o.closed {
-			return
+			break
 		}
 		line := o.lines[0]
 		o.lines = o.lines[1:]
 		o.mu.Unlock()
-		_, err := o.w.Write(line)
+		_, err := o.w.Write(line.text)
+		if line.end != nil {
+			line.end(err != nil)
+		}
 		o.mu.Lock()
-		o.unread -= len(line)
+		o.unread -= len(line.text)
 		if err != nil {
 			o.closed = true
 			o.gone()
 		}
 		o.changed.Broadcast()
 	}
+	left := o.lines
+	o.lines = nil
+	o.mu.Unlock()
+	defer o.mu.Lock()
+	for _, line := range left {
+		if line.end != nil {
+			line.end(true)
+		}
+	}
 }
 
 // write sends one line. It drops the line when the agent has closed its end.
-func (o *agentOutput) write(line []byte) {
+func (o *agentOutput) write(line []byte) { o.add(outputLine{text: line}) }
+
+// add reports whether the line goes to the agent.
+func (o *agentOutput) add(line outputLine) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
-		return
+		return false
 	}
 	o.lines = append(o.lines, line)
-	o.unread += len(line)
+	o.unread += len(line.text)
 	o.changed.Broadcast()
+	return true
 }
 
 // answer writes the answer to a call. A line that the shim wrote counts as read: MCP does not
 // say what the agent read.
 func (o *agentOutput) answer(line []byte, end func(lost bool)) {
-	o.write(line)
-	end(false)
+	if !o.add(outputLine{line, end}) {
+		end(true)
+	}
 }
 
 // relay writes a message of the upstream. A stdio agent gets each one in the same way.

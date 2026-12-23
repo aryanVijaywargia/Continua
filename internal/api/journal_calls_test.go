@@ -346,6 +346,37 @@ func TestResolveCallOfAnotherRun(t *testing.T) {
 	assert.Equal(t, int64(1), begun.Seq)
 }
 
+// A call that its caller keyed by other arguments than its run makes no step, and the answer has the
+// ones that the run ignores. A caller that says none of its own is refused (#753).
+func TestABeginWithTheIgnoredArgumentsOfItsRun(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy", `{"base_version":0,"doc":{"servers":{"github":{
+		"tools": [{"match": "*", "ignore_args": ["$.request_id", "$[\"a b\"]"]}]}}}}`).Code)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	begin := func(id, args, ignored string) *httptest.ResponseRecorder {
+		return call(f.router, http.MethodPost, "/v1/runs/"+run.Id.String()+"/calls:begin", strings.TrimSuffix(beginBody(id, args), "}")+ignored+"}")
+	}
+	rec := begin("c1", `{"request_id":"a"}`, `,"ignore_args":[]`)
+	require.Equal(t, http.StatusConflict, rec.Code)
+	changed := decodeJSONBody[EngineConflictError](t, rec)
+	assert.Equal(t, "run_changed", changed.Code)
+	assert.Equal(t, run.Id, *changed.RunId)
+	require.NotNil(t, changed.IgnoreArgs)
+	assert.Empty(t, getOK[RunDetail](t, f, "/v1/runs/"+run.Id.String()).Steps)
+
+	paths, err := json.Marshal(*changed.IgnoreArgs)
+	require.NoError(t, err)
+	rec = begin("c1", `{"request_id":"a"}`, `,"ignore_args":`+string(paths))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	rec = begin("c2", `{"request_id":"b"}`, "")
+	require.Equal(t, http.StatusConflict, rec.Code)
+	assert.Equal(t, "ignore_args_required", decodeJSONBody[Error](t, rec).Code)
+	rec = begin("c2", `{"request_id":"b"}`, `,"ignore_args":["request_id"]`)
+	assert.Equal(t, http.StatusConflict, rec.Code, "a path that is none is not the one of the run")
+}
+
 // The processes of a client say which run it is in only when they are on this machine: a
 // process of another one can have the same pid and start time.
 func TestProcessesOfAnotherMachine(t *testing.T) {

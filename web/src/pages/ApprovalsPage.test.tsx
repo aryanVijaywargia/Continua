@@ -336,7 +336,7 @@ describe('ApprovalsPage', () => {
     serve(gate('a'));
     renderPage();
     const card = await findCard('a');
-    await user.click(card.getByRole('button', { name: /^Decide with a comment/ }));
+    await user.click(card.getByRole('button', { name: /^Other choices/ }));
     const dialog = within(await screen.findByRole('dialog'));
     gates.set('a', decided(gate('a'), 'approve'));
     await poll();

@@ -125,8 +125,8 @@ Continua during a call; the front does not (see the table below).
 A run keeps the result of each call. When Claude Code starts again **in the same run**, each
 call first gets the result that the earlier process left for it, and the server does not see
 the call again. A call that may have run, but whose result is lost, does not run again. Each
-equal call waits on a gate of kind `in_doubt` in the inbox. When you decide within 50 seconds,
-the model gets the outcome. The policy can set [another time](/guides/agents/policy#how-long-a-call-waits).
+equal call waits on a gate of kind `in_doubt` in the inbox. When you decide within 9 minutes, or
+50 seconds with the front, the model gets the outcome. The policy can set [another time](/guides/agents/policy#how-long-a-call-waits).
 After that the model gets this text as the result of the tool:
 
 ```text

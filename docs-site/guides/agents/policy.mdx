@@ -79,14 +79,14 @@ each call is allowed and recorded. The rules of SDK tools are under the server `
   wins over the `effect` in the code. See [Reads and writes](#reads-and-writes).
 - **`hold_for`** is how long a call of the agent waits for your decision, from `1s` to `24h`, such
   as `5m`. It can also be in `defaults` and in the `default` of a server. Without it, a call
-  waits 50 seconds. See [How long a call waits](#how-long-a-call-waits).
+  waits 50 seconds, or 9 minutes for Claude Code. See [How long a call waits](#how-long-a-call-waits).
 - **`idempotent: true`** is for a tool that is safe to send again: a call that may have run then
   runs again with no gate, so a write can happen twice. This works as soon as you store the
   policy, so name only such tools: a pattern with `*` gives a warning. It counts only in the
   first rule that names the tool, and only when that rule has no `when`.
-- **`ignore_args`** leaves arguments such as a request ID out when Continua looks for the
-  recorded result of an SDK call. It comes from the first rule that names the tool, also when
-  its `when` does not hold.
+- **`ignore_args`** leaves arguments such as a request ID out when Continua compares calls: two
+  calls that differ only there are the same call. It comes from the first rule that names the tool,
+  also when its `when` does not hold. See [Ignored arguments](#ignored-arguments).
 - **`undo`** says how to undo the write. See [Undo](#undo).
 
 When Continua cannot read the stored policy for a call, for example after a change of the data file
@@ -99,7 +99,9 @@ Decide it with `POST /v1/gates/{id}/decision`, or on the
 [Engine runs](/debugger/engine-runs#engine-v2-runs) page.
 
 - One approval runs one call. The next equal call opens a new gate, and two equal calls that wait at
-  the same time need two approvals.
+  the same time need two approvals. You can also approve the
+  [later calls of the run](/guides/agents/approvals#approve-more-than-one-call), or
+  [edit the arguments](/guides/agents/approvals#edit-the-arguments).
 - `gate_timeout` is how long the gate waits, 24 hours by default. After that, `on_timeout: deny`
   (the default) denies the call and the step is `failed`. `on_timeout: allow` runs the call.
 - When an agent starts again in its run and makes a call that has a recorded result or a recorded
@@ -115,7 +117,8 @@ Decide it with `POST /v1/gates/{id}/decision`, or on the
 ## How long a call waits
 
 When a call needs a decision, `continua mcp wrap` and the `/mcp/` front hold it: the agent waits
-for the result of the tool as usual.
+for the result of the tool as usual. A client that takes
+[MCP tasks](/guides/agents/approvals#clients-that-take-mcp-tasks) gets a task in place of the hold.
 
 | What happens | What the agent gets |
 | --- | --- |
@@ -148,12 +151,54 @@ When you change the policy before the agent makes the call again in a new run:
   the timeouts of the new version, and its time starts again.
 
 Set `hold_for` to less than the time that your agent waits for a tool. A client that asks for
-progress gets a message each 20 seconds, and some clients wait longer then. Continua has no
-measured values for single agents, so each one gets the 50 seconds.
+progress gets a message each 20 seconds, and some clients wait longer then. Without a `hold_for`:
+
+| Agent | How long a call waits |
+| --- | --- |
+| Claude Code with `continua mcp wrap` | 9 minutes. Claude Code 2.1.357 took the answer after 570 seconds in our test |
+| Each other agent, and each one on the `/mcp/` front | 50 seconds. We have no measured values |
+
+An agent that nobody watches, such as `claude -p`, can end after the error, and then nobody makes the
+approved call. So give it a `hold_for` that is long enough for you to decide.
 
 SDK programs wait until you decide, and `hold_for` does nothing for them. A program that starts
 again takes the request of its own run over, but not when an argument that `ignore_args` names
 changed: you approve the arguments that the request shows.
+
+## Ignored arguments
+
+Some tools take an argument that is new in each call, such as a request ID or a time. An agent that
+makes such a call again after a crash or a lost answer sends another value, so Continua takes it
+for a new call, and the write can run twice. Name the argument, and Continua takes the two for the same
+call:
+
+```yaml
+servers:
+  payments:
+    tools:
+      - match: charge
+        ignore_args: ["$.request_id"]
+```
+
+- The step keeps all the arguments, and the request in the inbox shows them.
+- A recorded result answers a call with other ignored values. The agent gets the result of the first
+  call, with the ignored values of that one.
+- **An approval is only for the arguments that the request shows, the ignored ones too.** When the
+  agent makes the call again with another request ID after the hold, it asks again. The decision on
+  a write that a replay does not know, in a run whose policy needs no approval for it, also counts for
+  the call with the new ID.
+- When you decide that a call that may have run runs again, it runs with the arguments that the
+  request shows. These are those of the first call, with its request ID. So does a call of a tool
+  with `idempotent: true` that runs again without a decision.
+- Do not name an argument that changes what the tool does: the second call then gets the result of the
+  first one, and does not run.
+- A run keeps the policy version that it started with, so this works in runs that start after you
+  store the policy. A run from an older Continua compares MCP calls by all their arguments, and so do
+  its replays.
+- An older `continua mcp wrap` does not know ignored arguments, and neither does an MCP call that an
+  SDK program makes itself. When such a caller makes the first MCP call of a run, that run compares
+  MCP calls by all their arguments. When it comes later, its call of a tool with ignored arguments
+  fails and does not run.
 
 ## Reads and writes
 

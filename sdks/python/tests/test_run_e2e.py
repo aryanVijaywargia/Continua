@@ -58,6 +58,10 @@ with continua.run("agent", key=key):
 """
 
 
+class CrashError(Exception):
+    """Ends the block of a run early, as a crash does: the run stays open."""
+
+
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     port = free_port()
@@ -376,6 +380,76 @@ def test_the_verdicts_of_a_policy(server: str, key: str) -> None:
     finally:
         put_policy(server, base + 1, {})
     assert done == [("pay", 5)]
+
+
+@contextlib.contextmanager
+def asks_for(server: str, *tools: str, of: str = "sdk") -> Iterator[None]:
+    """Let the policy ask for an approval of these tools."""
+    rules = [{"match": tool, "verdict": "require_approval"} for tool in tools]
+    base = get(server, "/v1/policy")["version"]
+    put_policy(server, base, {"servers": {of: {"tools": rules}}})
+    try:
+        yield
+    finally:
+        put_policy(server, base + 1, {})
+
+
+def test_an_approval_with_edits_runs_these(
+    server: str, key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    ran: list[str] = []
+
+    @continua.tool
+    def send(to: str) -> str:
+        ran.append(to)
+        return f"sent to {to}"
+
+    with asks_for(server, "send"), contextlib.suppress(CrashError):
+        with continua.run("edits", key=key) as run:
+            Decider(server, run.run_id, verdict="approve", edited_args={"to": "me"})
+            assert send("all") == "sent to me"
+            raise CrashError
+    assert "a person edited them" in caplog.text
+    [step] = run_of(server, "edits", key)["steps"]
+    assert step["input"]["value"] == {"to": "all"}
+    assert step["effective_input"]["value"] == {"to": "me"}
+
+    caplog.clear()
+    with continua.run("edits", key=key):
+        assert send("all") == "sent to me", "the call of the program has its recorded result"
+    assert ran == ["me"]
+    assert "arguments that a person edited" in caplog.text
+
+
+def test_an_edit_of_only_the_type_of_an_argument(server: str, key: str) -> None:
+    ran: list[Any] = []
+
+    @continua.tool
+    def toggle(on: Any) -> None:
+        ran.append(on)
+
+    with asks_for(server, "toggle"), continua.run("toggle", key=key) as run:
+        Decider(server, run.run_id, verdict="approve", edited_args={"on": 1})
+        toggle(True)  # which is equal to 1 in Python
+    assert [type(value) for value in ran] == [int]
+
+
+def test_an_approval_for_the_run_covers_the_next_equal_call(server: str, key: str) -> None:
+    ran: list[int] = []
+
+    @continua.tool
+    def pay(amount: int) -> None:
+        ran.append(amount)
+
+    with asks_for(server, "pay"), continua.run("scope", key=key) as run:
+        Decider(server, run.run_id, verdict="approve", scope="run_tool_args")
+        pay(5)
+        pay(5)
+        other = Decider(server, run.run_id, verdict="reject")
+        with pytest.raises(continua.GateRejectedError):
+            pay(6)
+    assert ran == [5, 5]
+    assert other.gate["seq"] == 3, "the second equal call had no gate"
 
 
 @pytest.mark.parametrize(

@@ -29,6 +29,8 @@ _WITHOUT = "To call it without the journal, use the client from before wrap."
 _RPC_ERROR = re.compile(r"(.*) \(JSON-RPC error (-?\d+)\)", re.DOTALL)
 # What the server puts before the error of an equal call that the program gave up.
 _REPEATED = "This call did not run. This is the recorded error of an earlier equal call: "
+# What `continua mcp wrap` puts before the result too.
+_EDITED = "Continua: a person edited the arguments of this call before it ran."
 
 
 def wrap(session: T, server: str | None = None) -> T:
@@ -120,7 +122,8 @@ def _session_type(base: type[Any], server: str | None) -> type[Any]:
             with call:
                 answer = await run.journal.adrive(call.begin())
                 if isinstance(answer, Recorded):
-                    return _validate(result_type, answer.value)
+                    recorded = _validate(result_type, answer.value)
+                    return _noted(recorded) if answer.edited else recorded
                 if isinstance(answer, Failed):
                     raise call.failed(_error(call, answer.reason))
                 request = _edit(request, answer)
@@ -134,7 +137,7 @@ def _session_type(base: type[Any], server: str | None) -> type[Any]:
                     value = result.model_dump(by_alias=True, mode="json", exclude_none=True)
                     call.returned(value, is_error=value.get("isError", False))
                 await run.journal.adrive(call.settle())
-                return result
+                return result if answer.edited is None else _noted(result)
 
     return JournaledSession
 
@@ -157,6 +160,19 @@ def _edit(request: Any, answer: Execute) -> Any:
     request = request.model_copy(deep=True)
     getattr(request, "root", request).params.arguments = answer.edited
     return request
+
+
+def _noted(result: Any) -> Any:
+    """Return the tool result with a first line that a person edited the arguments.
+
+    The model that made the call takes the result for one of its own arguments otherwise.
+    """
+    import mcp
+
+    if not hasattr(result, "content"):
+        return result
+    note = mcp.types.TextContent(type="text", text=_EDITED)
+    return result.model_copy(update={"content": [note, *result.content]})
 
 
 def _validate(result_type: Any, value: Any) -> Any:

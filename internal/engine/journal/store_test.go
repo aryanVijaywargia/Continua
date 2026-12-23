@@ -187,6 +187,29 @@ func TestReadsOnAFreshFileCreateNoTable(t *testing.T) {
 	assert.False(t, recorded)
 }
 
+// The runs of a file from before #753 have hashes of all the arguments, and keep them. A new run does not
+// know yet which it has.
+func TestOldRunsIgnoreNoArgumentsOfMCPCalls(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	old := f.createRun(t, func(*journal.Run) {})
+	for _, statement := range []string{
+		`ALTER TABLE engine_runs DROP COLUMN mcp_ignore_args`,
+		`UPDATE schema_versions SET version = 13 WHERE component = 'engine'`,
+	} {
+		_, err := f.db.WriteDB().ExecContext(ctx, statement)
+		require.NoError(t, err)
+	}
+	j := journal.New(f.db)
+	require.NoError(t, j.Migrate(ctx))
+	before, err := j.GetRun(ctx, f.project, old.ID)
+	require.NoError(t, err)
+	require.NotNil(t, before.MCPIgnoreArgs)
+	assert.False(t, *before.MCPIgnoreArgs)
+	assert.Nil(t, f.createRun(t, func(*journal.Run) {}).MCPIgnoreArgs)
+}
+
 // The first write creates the engine tables and records their version, once, also when
 // the first writes race: in one process, and in two processes on the same file. The
 // migration has no IF NOT EXISTS, so a second creation would fail a write.
@@ -476,7 +499,7 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 	}))
 	// The statistics are of a file with one run and no executor. A file keeps them while it grows.
 	var source strings.Builder
-	for _, name := range []string{"steps", "executors", "runs"} {
+	for _, name := range []string{"steps", "executors", "runs", "gates"} {
 		queries, err := os.ReadFile("../../../db/platform/queries/engine/" + name + ".sql")
 		require.NoError(t, err)
 		source.Write(queries)
@@ -509,6 +532,8 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		}},
 		{"GetPassCall :one", []string{"SEARCH engine_pass_calls USING COVERING INDEX idx_engine_pass_calls_pass (pass_id=? AND called=? AND args_hash=? AND run_id=? AND began=?)"}},
 		{"ListOtherRunsOfCall :many", []string{"idx_engine_pass_calls_pass (pass_id=? AND called=? AND args_hash=?)"}},
+		{"ListOtherKeyingsOfPass :many", []string{"idx_engine_pass_calls_pass (pass_id=? AND called=?)", "sqlite_autoindex_engine_runs_1 (id=?)"}},
+		{"ListKeyingsOfGates :many", []string{"idx_engine_gates_adopt (server=? AND tool=?)", "sqlite_autoindex_engine_runs_1 (id=?)"}},
 		// Few recorded results are on their way to an agent, and a project can have many runs.
 		{"ListUnreadStepsOfOtherRuns :many", []string{
 			"SCAN engine_unread_answers\n" + steps + "sqlite_autoindex_engine_steps_3 (run_id=? AND client_call_id=?)",

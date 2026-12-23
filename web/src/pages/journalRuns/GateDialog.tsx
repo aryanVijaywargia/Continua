@@ -9,6 +9,8 @@ import { Btn } from '../../components/DebuggerKit';
 import { JsonViewer } from '../../components/JsonViewer';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ActionDialog, JsonField } from './ActionDialog';
+import { ApprovalOptions } from './ApprovalOptions';
+import { approvalRequest, type ApprovalTerms } from './approvalTerms';
 import { ArgumentDiffTable } from './ArgumentDiffTable';
 import {
   GATE_CHOICES,
@@ -46,6 +48,7 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
   const candidateSeq =
     pickedSeq !== undefined && candidates.includes(pickedSeq) ? pickedSeq : candidates[0];
   const [resultText, setResultText] = useState('');
+  const [approval, setApproval] = useState<ApprovalTerms>({ scope: 'once' });
   const [comment, setComment] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
   // One id for the dialog: a retry of a decision that reached the server is the same decision.
@@ -56,6 +59,9 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
   const refusedBy = closedGateOf(mutation.error);
   // After its own decision the dialog closes: until then a poll can show the gate decided.
   const closed = refusedBy ?? (gate.status === 'pending' || mutation.isPending ? undefined : gate);
+
+  // A write in doubt runs again as it was, or not at all.
+  const takesTerms = verdict === 'approve' && gate.kind !== 'in_doubt';
 
   const submit = () => {
     if (closed) {
@@ -76,6 +82,14 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
         return;
       }
       request.result = parsed.value;
+    }
+    if (takesTerms) {
+      const terms = approvalRequest(gate, approval, callArgs.value);
+      if ('error' in terms) {
+        setFieldError(terms.error);
+        return;
+      }
+      Object.assign(request, terms);
     }
     if (comment.trim()) {
       request.comment = comment.trim();
@@ -146,7 +160,10 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
                 checked={verdict === choice.verdict}
                 disabled={noCandidate}
                 value={choice.verdict}
-                onChange={() => setVerdict(choice.verdict)}
+                onChange={() => {
+                  setVerdict(choice.verdict);
+                  setFieldError(null);
+                }}
               />
               <span>
                 <span className="font-medium">{choice.label}</span>
@@ -165,6 +182,14 @@ export function GateDialog({ gate, onClose }: { gate: Gate; onClose: () => void 
           label={forUndo ? 'Result of the undo (JSON)' : 'Result for the agent (JSON)'}
           value={resultText}
           onChange={setResultText}
+        />
+      ) : takesTerms ? (
+        <ApprovalOptions
+          callArgs={callArgs.value}
+          error={fieldError}
+          gate={gate}
+          terms={approval}
+          onChange={setApproval}
         />
       ) : fieldError ? (
         <p className="m-0 text-xs text-err">{fieldError}</p>

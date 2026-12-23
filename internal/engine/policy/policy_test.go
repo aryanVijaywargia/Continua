@@ -186,6 +186,28 @@ func TestParsePathRefuses(t *testing.T) {
 	}
 }
 
+// The text of a path is one that ParsePath reads as the same path: a shim gets it so.
+func TestThePathAsText(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		"$.a":                     "$.a",
+		"$.meta.request_id":       "$.meta.request_id",
+		"$.items[0].x-1":          "$.items[0].x-1",
+		`$["a"]`:                  "$.a",
+		`$["a.b"][2].c`:           `$["\u0061\u002e\u0062"][2].c`,
+		`$["\n\"\\\u200b\u00e9"]`: `$["\u000a\u0022\u005c\u200b\u00e9"]`,
+		`$["\ud83d\ude00"]`:       `$["\ud83d\ude00"]`,
+		`$[""]`:                   `$[""]`,
+	} {
+		path, err := policy.ParsePath(text)
+		require.NoError(t, err, text)
+		assert.Equal(t, want, path.String())
+		again, err := policy.ParsePath(path.String())
+		require.NoError(t, err, path.String())
+		assert.Equal(t, path, again)
+	}
+}
+
 func TestMatch(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -596,7 +618,11 @@ func TestWarnings(t *testing.T) {
 		{rule(`"undo": {"manual": "a"}`), nil},
 		{rule(`"effect": "read", "undo": "irreversible"`), []string{noEffect + " servers.s.tools[0].undo"}},
 		{rule(`"undo": "irreversible"`), []string{irreversible + " servers.s.tools[0]"}},
-		{rule(`"effect": "read", "ignore_args": ["$.a"]`), []string{noEffect + " servers.s.tools[0].ignore_args"}},
+		{rule(`"effect": "read", "ignore_args": ["$.a"]`), nil},
+		{
+			`{"servers": {"s": {"tools": [{"match": "*", "effect": "read"}, {"match": "x", "effect": "read", "ignore_args": ["$.a"]}]}}}`,
+			[]string{noEffect + " servers.s.tools[1].ignore_args"},
+		},
 		{rule(`"effect": "read", "idempotent": true, ` + when), []string{noEffect + " servers.s.tools[0].idempotent"}},
 		{`{"servers": {"sdk": {"tools": [{"match": "x", "effect": "read", "ignore_args": ["$.a"], "idempotent": true}]}}}`, nil},
 		{`{"servers": {"s": {"trust_annotations": true, "tools": [{"match": "x"}, {"match": "y", "effect": "write"}]}}}`, []string{noUndo + " servers.s.tools[1]"}},

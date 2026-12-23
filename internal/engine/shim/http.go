@@ -432,6 +432,8 @@ func (r *remote) addRequestHeaders(req *http.Request, m *message, version string
 		_ = json.Unmarshal(fields["name"], &name)
 	case "resources/read":
 		_ = json.Unmarshal(fields["uri"], &name)
+	case methodTasksGet, methodTasksUpdate, methodTasksCancel:
+		_ = json.Unmarshal(fields["taskId"], &name)
 	default:
 		return
 	}

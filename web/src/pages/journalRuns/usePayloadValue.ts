@@ -10,11 +10,11 @@ import {
 } from '../../api/client';
 
 /**
- * The arguments or the result of a step. A run that the page polls has no values, so this
+ * The arguments of a step, those that it ran with after an edit, or its result. A run that the page polls has no values, so this
  * loads the step, or the payload that the journal stores by hash. `value` is undefined while
  * it loads, and when the step has no such value.
  */
-export function useStepValue(step: RunStep | undefined, field: 'input' | 'output') {
+export function useStepValue(step: RunStep | undefined, field: 'input' | 'effective_input' | 'output') {
   return usePayloadValue(
     step?.[field],
     // A step gets a result when its status changes, or when it runs again.
@@ -29,6 +29,15 @@ export function useGateInput(gate: Gate) {
     gate.input,
     ['journal-gate-input', gate.id],
     async () => (await fetchGate(gate.id)).input
+  );
+}
+
+/** The arguments that the approval of the gate put in the place of those of the call. */
+export function useGateEdits(gate: Gate) {
+  return usePayloadValue(
+    gate.decision?.edited_args,
+    ['journal-gate-edits', gate.id],
+    async () => (await fetchGate(gate.id)).decision?.edited_args
   );
 }
 

@@ -103,7 +103,8 @@ func ForkRun(
 		fork := &journal.Run{
 			ProjectID: projectID, Origin: source.Origin, Name: source.Name, Status: journal.RunStatusArmed,
 			Mode: journal.RunModeReplay, SourceRunID: &source.ID, ReplayThroughSeq: through,
-			CaptureGroup: f.CaptureGroup, Launch: f.Launch, Process: f.Process, PolicyVersion: source.PolicyVersion,
+			CaptureGroup: f.CaptureGroup, Launch: f.Launch, Process: f.Process,
+			PolicyVersion: source.PolicyVersion, MCPIgnoreArgs: source.MCPIgnoreArgs,
 		}
 		if fork.Launch == nil {
 			fork.Launch = source.Launch

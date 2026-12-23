@@ -1570,6 +1570,8 @@ paths:
            while it is `pending`. When the run's policy marks the tool `idempotent` and the
            arguments are those that ran, the step runs again instead, with no gate, as a
            read does: `execute` with the same `idempotency_key` and the next `attempt`.
+           `effective_args` are then the arguments that may have run, also those that
+           `ignore_args` names.
            The call gets `deny` when another call of the pass got the outcome of this one
            by rule 5, and after the pass was denied for the same `step_name`.
         7. The policy of the run decides about the new step (`policy_version`). `allow` gives
@@ -1635,13 +1637,27 @@ paths:
         `effect_hint` while it answers tools/list with the recorded tools, so an MCP tool runs on
         a miss only when a rule of the policy says `effect: read`.
 
-        For an SDK tool or step, the `ignore_args` of the run's policy leave paths out of
-        `args_hash`, and so out of the call key of a tool: those of the first rule of the
-        server `sdk` whose `match` names the tool or step name. A call with other values there
-        is equal. The run's policy is the version that was active when the run was made
-        (`policy_version`), so a later policy does not make a recorded call look new; a replay
-        run keeps the version of its source run. An MCP call hashes all its arguments, because
-        the shim counts its calls by their key before it begins one.
+        The `ignore_args` of the run's policy leave paths out of `args_hash`, and so out of the
+        call key of a tool: those of the first rule whose `match` names the tool or step name,
+        under the MCP server of the call, or under the server `sdk` for an SDK tool or step. A
+        call with other values there is equal. The step still stores all the arguments. The run's
+        policy is the version that was active when the run was made (`policy_version`), so a later
+        policy does not make a recorded call look new; a replay run keeps the version of its
+        source run. A call is compared with one of another run by the paths of that other run.
+
+        A caller counts its calls, and holds back an equal one while it does not know how the
+        first one ended, by the same call key. So it says in `ignore_args` of the begin which paths
+        its key leaves out, `[]` for none. When the run leaves out others, the server makes no step
+        and answers `409` with code `run_changed`, the `run_id` and the `ignore_args` of the run
+        for this tool. The caller then keys the call without them, counts it again, checks again
+        whether an equal call of its own is still open, and only then sends the begin again. So no
+        call gets an answer under a key that its caller does not know.
+
+        A caller that sends no `ignore_args` counts by all the arguments. The first MCP call of a
+        run decides: when its caller sends none, no MCP call of the run leaves arguments out, and
+        each caller hears `[]`. In a run that does leave some out for the tool, a call of such a
+        caller gets `409` with code `ignore_args_required` and does not run. In a run from before
+        #753 no MCP call leaves arguments out either.
 
         Before a new gate opens for the call, the call adopts the gate of an equal call whose
         caller is gone: its step becomes the holder of the gate, and the call gets `wait` on it.
@@ -1657,8 +1673,9 @@ paths:
         from the run of the call. The earlier step becomes `superseded` when it still waited.
         A `pending` gate gets the `policy_version`, the timeout and the `on_timeout` of the policy
         of the new holder when these are other ones, and its time starts again. A decision counts
-        as it is. When an SDK call needs an approval and other arguments that `ignore_args` names,
-        it gets a gate of its own: a user approves the arguments that the gate shows.
+        as it is. When a call needs an approval, and has other arguments that `ignore_args` names,
+        or the gate is of a run that leaves out other paths and any argument differs, it gets a gate
+        of its own: a user approves the arguments that the gate shows.
 
         A caller holds its agent's call for `hold_for_ms` and polls claimCall. When the hold ends
         without a decision, it withdraws the call (withdrawCall) and tells the agent to repeat it.
@@ -1713,13 +1730,13 @@ paths:
 
         - `execute` for `approve` and `go_live`, and for an expired gate with
           `on_timeout: allow`. The gate becomes `consumed`, the step `running`, and the
-          caller its claimant. `effective_args` has any edits from the decision. `go_live`
-          also drops the rest of the replay set, as releaseRun does.
+          caller its claimant. `effective_args` has any edits from the decision, and
+          `args_edited` is true then. `go_live` also drops the rest of the replay set, as releaseRun does.
         - `replay` for `use_recorded` and `supply_result`. Nothing goes upstream, and the
           gate becomes `consumed`.
         - `deny` for `reject`, for an expired gate with `on_timeout: deny`, for a
-          cancelled gate, and for a step whose gate a retried call adopted. `gate` has the
-          decision.
+          cancelled gate, for a step whose gate a retried call adopted, and for edited
+          arguments that the policy of the run denies. `gate` has the decision.
 
         The step of an `in_doubt` gate belongs to the earlier call that may have run. Every
         call that got `wait` for it can claim the decision; the first one takes the step,
@@ -1732,6 +1749,12 @@ paths:
         A repeated claim by the same caller gets the same answer. The executor needs its
         attachment, as for beginCall. A claim of a call that its executor withdrew gets `409`
         with code `call_withdrawn`, and claims nothing.
+
+        A call that waits as an MCP task sends `pass_id`, from any executor that is in front of the
+        same MCP server. Then the claim also answers for a call that waits no longer: with its
+        outcome, also after the end of the run, and for a write in doubt with `deny`. While the
+        call runs, each executor but its claimant gets `409` with code `call_running`, so one
+        approval runs one call.
       tags:
         - Calls
       parameters:
@@ -1940,6 +1963,8 @@ paths:
         the begin again, with the same `client_call_id`. A call without
         `occurrence_run_id` that rule 3 gives a run gets `run_changed` too: the first answer
         settles the equal call, so only rule 1 finds that run for a begin that is sent again.
+        For a caller that sends `ignore_args`, the answer also has those of that run, and it comes
+        for the same run too when they are others (see beginCall).
       tags:
         - Calls
       requestBody:
@@ -1992,6 +2017,10 @@ paths:
         The begin or a claim can still be on its way, also while the executor holds its
         attachment. It gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
         counts when the client goes before the answer.
+
+        With `run_id` the call waits as an MCP task, and any executor in front of the same MCP
+        server can end its wait. A call that another executor claimed, or that has an outcome,
+        stays as it is. A call that the run does not have gets `404`.
       tags:
         - Calls
       requestBody:
@@ -2357,8 +2386,16 @@ paths:
         `supply_result` takes `result`, and `use_recorded` takes one of the gate's
         `candidates` as `candidate_seq`; no other verdict takes these fields. A `null`
         `edited_args`, or a `null` `result` with another verdict than `supply_result`,
-        counts as not given; with `supply_result`, `null` is the result. `scope` is `once`
-        when it is not given. The decider is `local`.
+        counts as not given; with `supply_result`, `null` is the result. The decider is
+        `local`.
+
+        The `edited_args` of a tool are a JSON object. The decision gets `400` when the policy
+        of the run denies the call with them. The step keeps the arguments of the agent as
+        `input`, with their hash, and has the edited ones as `effective_input`. So an equal call
+        of the agent finds the recorded result.
+
+        `scope` is `once` when it is not given. `run_tool_args` and `run_tool` are only for the
+        `approve` of an `approval` gate that has a `policy_version`, and take no `edited_args`.
       tags:
         - Gates
       parameters:
@@ -4717,13 +4754,16 @@ components:
         run (code `run_ended`), or a claim or abandon by a caller that does not hold the
         step. Code `executor_not_attached` means that the executor of a call holds no
         attachment. Code `call_withdrawn` means that the executor withdrew the call before
-        (withdrawCall). Code `answer_unread` means that another session of the same agent has an
+        (withdrawCall). Code `call_running` means that another executor runs the call of an MCP
+        task (claimCall). Code `answer_unread` means that another session of the same agent has an
         equal write, and did not say yet how it ended for the agent: it got the recorded
         outcome, and the agent may not have it, or the agent cancelled it and it still runs.
         Send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind
         `sdk`: see registerExecutor. Code `client_call_id_reused` means that another call has this
-        `client_call_id`. Codes `run_changed`, which comes with `run_id`, and
-        `run_in_other_project` are for resolveCall. Code `run_not_replay` is for releaseRun,
+        `client_call_id`. Code `run_changed` comes with `run_id` and `ignore_args`: count the call
+        again and send the begin again (resolveCall, beginCall). Code `ignore_args_required` means
+        that the run leaves arguments out of the key of the call, and its caller is too old to know
+        that (beginCall). Code `run_in_other_project` is for resolveCall. Code `run_not_replay` is for releaseRun,
         `run_not_armed` for bindRun, and `undo_not_ended` for forkRun. Code `invalid_policy` means that the
         stored policy has a rule that the server cannot apply to the call, such as an
         `ignore_args` path that is not `$.key` or `$.list[0]`; the call did not begin. Code
@@ -5616,6 +5656,13 @@ components:
           type: string
           format: uuid
           description: For code `run_changed`. The run that the call belongs to.
+        ignore_args:
+          type: array
+          items:
+            type: string
+          description: |
+            For code `run_changed`, when the begin had `ignore_args`. The paths that the key of the
+            call leaves out in that run, in the order in which to remove them.
     Project:
       type: object
       required:
@@ -8623,7 +8670,7 @@ components:
         - RunStatusCancelled
       description: |
         `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-        join it. `waiting_gate`: a call waits on a gate.
+        join it. `waiting_gate`: an open run that has a gate without a decision.
     RunMode:
       type: string
       enum:
@@ -9402,7 +9449,9 @@ components:
           $ref: '#/components/schemas/PayloadRef'
         effective_input:
           $ref: '#/components/schemas/PayloadRef'
-          description: The arguments that went upstream, when a human edited them at a gate
+          description: |
+            The arguments that went upstream, when a person edited them at a gate. `input` and
+            `args_hash` stay those of the agent. A `replayed` step has those of its source.
         output:
           $ref: '#/components/schemas/PayloadRef'
         is_error:
@@ -9505,7 +9554,8 @@ components:
           minimum: 1
           description: |
             The caller counts it: the number of earlier calls in this pass with the same
-            call key, plus one. It starts again at 1 in a new pass. The MCP sessions of one
+            call key, plus one. The call key leaves out the paths in `ignore_args`. It starts again
+            at 1 in a new pass. The MCP sessions of one
             pass do not know of each other, so each can count its own calls. The server does
             not count it. A denied call counts too. A call that the caller abandoned does not:
             an agent makes it again, and a later pass makes the two once. In a new run the
@@ -9528,6 +9578,18 @@ components:
             another run, it gets `409` with code `run_changed` and makes no step (see
             resolveCall). Without it, the server takes `occurrence` as it is, except for a
             call that joins the run of an unsettled equal call: that one gets `run_changed`.
+        ignore_args:
+          type: array
+          items:
+            type: string
+          description: |
+            The paths of the arguments that the caller left out of the call key by which it
+            counted `occurrence`, exactly as the `run_changed` answer gave them, or `[]` for none.
+            When the run leaves out others for this call, it gets `409` with code `run_changed`
+            and makes no step (see beginCall). A key that a path names goes from its object, and
+            an array element becomes null, before the hash. Arguments with a key twice in one
+            object are compared as their text, with nothing left out. Each caller that counts by
+            the arguments sends it. Without it, the caller counts by all of them.
         jsonrpc_id:
           type: string
           description: The JSON-RPC id of the agent's request, as text
@@ -9610,7 +9672,16 @@ components:
           type: string
           description: For `execute`. The caller sends it upstream in `_meta`.
         effective_args:
-          description: For `execute`. The arguments to send upstream; a human may have edited them at a gate.
+          description: |
+            For `execute`. The arguments to send upstream. A human may have edited them at a gate, or
+            they are those of an equal call before this one, with other values of what `ignore_args`
+            names.
+        args_edited:
+          type: boolean
+          description: |
+            For `execute`, `replay` and a `recorded` denial. True when a person edited the
+            arguments at a gate: the call runs, or ran, with other ones than the agent sent. The
+            caller tells the agent at the start of the result.
         result:
           description: For `replay`. The recorded result (any valid JSON).
         is_error:
@@ -9636,7 +9707,11 @@ components:
           $ref: '#/components/schemas/Gate'
           description: |
             For `wait`: the gate the call waits on. The caller polls claimCall for the decision.
-            For a `deny` of claimCall: the gate with the decision.
+            For a `deny` or `execute` of claimCall: the gate with the decision.
+        ended_at:
+          type: string
+          format: date-time
+          description: When the step ended. Not set for a call that runs, waits or is in doubt.
         hold_for_ms:
           type: integer
           format: int64
@@ -9670,6 +9745,10 @@ components:
           type: string
           minLength: 1
           description: The attached executor of the caller, which runs the call after an approval
+        pass_id:
+          type: string
+          minLength: 1
+          description: The pass of the executor. Only for a call that waits as an MCP task.
         wait_ms:
           type: integer
           minimum: 0
@@ -9714,7 +9793,8 @@ components:
             ended.
 
             With neither `result` nor `error`, `true` says that the agent does not get the end
-            of a call that still runs, or the outcome that the server has already.
+            of a call that still runs, or the outcome that the server has already, and `false` that
+            the agent has the outcome.
 
             A shim also sends `false` for a write that answered `replay`, or `deny` with
             `recorded`, once the agent has that outcome. Until the server knows whether the
@@ -9722,6 +9802,15 @@ components:
             another session of the agent waits up to 1 s, and gets `409` with code
             `answer_unread` after that. When the first session ended without a word, the equal
             write gets the outcome.
+        answer_follows:
+          type: boolean
+          default: false
+          description: |
+            True when the caller gives this end to its agent after the server has it, and then says
+            `undelivered: false` once more, without an end and without this field. Until then the server treats the end
+            of a write as an outcome that the agent may not have (see `undelivered`): when the
+            session of the call ends without that word, the next equal write of the agent gets the
+            outcome and does not run. Send the end again with this field when its answer is lost.
     CallAbandonRequest:
       type: object
       required:
@@ -9739,6 +9828,10 @@ components:
         - executor_id
         - client_call_id
       properties:
+        run_id:
+          type: string
+          format: uuid
+          description: The run of a call that waits as an MCP task. Leave it out for any other call.
         executor_id:
           type: string
           minLength: 1
@@ -9819,8 +9912,13 @@ components:
         - GateScopeRunToolArgs
         - GateScopeRunTool
       description: |
-        `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-        the run. `run_tool`: this tool for the rest of the run.
+        `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+        and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+        gets no gate when the same rule of the policy asks for its approval, and when it goes to
+        the same MCP server: the same command and directory, or the same URL. A call that waits
+        already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+        that an armed fork holds, and never for another run: a decision that a call of another
+        run takes over becomes `once`.
     GateTimeoutAction:
       type: string
       enum:
@@ -9957,7 +10055,9 @@ components:
         verdict:
           $ref: '#/components/schemas/GateVerdict'
         edited_args:
-          description: With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)
+          description: |
+            With `approve`, the arguments to send upstream in place of the agent's. For a tool
+            they are a JSON object.
         result:
           description: With `supply_result`, the result to give the agent (any valid JSON)
         candidate_seq:
@@ -10217,7 +10317,9 @@ components:
         - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
           tool. Without either, a tool is a write.
         - `idempotent`: true for a tool that is safe to send again. See beginCall.
-        - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+        - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+          the same call, made again. An approval still counts only for the arguments that its gate
+          shows. See beginCall.
         - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
           write completes, its `undo` is filled and stored as the `undo_spec` of the step.
           undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.

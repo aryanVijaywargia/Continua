@@ -365,6 +365,10 @@ class EngineConflictError(BaseModel):
     run_id: UUID | None = Field(
         None, description="For code `run_changed`. The run that the call belongs to."
     )
+    ignore_args: list[str] | None = Field(
+        None,
+        description="For code `run_changed`, when the begin had `ignore_args`. The paths that the key of the\ncall leaves out in that run, in the order in which to remove them.\n",
+    )
 
 
 class Project(BaseModel):
@@ -1847,7 +1851,7 @@ class RunOrigin(Enum):
 class RunStatus(Enum):
     """
     `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-    join it. `waiting_gate`: a call waits on a gate.
+    join it. `waiting_gate`: an open run that has a gate without a decision.
 
     """
 
@@ -2146,7 +2150,7 @@ class RunStep(BaseModel):
     input: PayloadRef | None = None
     effective_input: PayloadRef | None = Field(
         None,
-        description="The arguments that went upstream, when a human edited them at a gate",
+        description="The arguments that went upstream, when a person edited them at a gate. `input` and\n`args_hash` stay those of the agent. A `replayed` step has those of its source.\n",
     )
     output: PayloadRef | None = None
     is_error: bool
@@ -2204,12 +2208,16 @@ class CallBeginRequest(BaseModel):
     )
     occurrence: int = Field(
         ...,
-        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. It starts again at 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nWith a `step_name`, do not count a call that got a step which the pass had before,\nsuch as the call that gets an undelivered outcome again. A later pass gets that step\nonce. After a pass was denied for a name, or did not get an outcome of it, a new\nwrite of that name runs only when the pass has the outcome of each step of the name,\nand its number follows the numbers of those steps. Until then it is denied.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
+        description="The caller counts it: the number of earlier calls in this pass with the same\ncall key, plus one. The call key leaves out the paths in `ignore_args`. It starts again\nat 1 in a new pass. The MCP sessions of one\npass do not know of each other, so each can count its own calls. The server does\nnot count it. A denied call counts too. A call that the caller abandoned does not:\nan agent makes it again, and a later pass makes the two once. In a new run the\npass has no earlier call, so it starts again at 1 there too.\n\nWith a `step_name`, do not count a call that got a step which the pass had before,\nsuch as the call that gets an undelivered outcome again. A later pass gets that step\nonce. After a pass was denied for a name, or did not get an outcome of it, a new\nwrite of that name runs only when the pass has the outcome of each step of the name,\nand its number follows the numbers of those steps. Until then it is denied.\n\nA caller that compares arguments in its own way, such as by their text, can\ncount other numbers than by the `args_hash` of the server. A new pass still gets\neach recorded result once.\n",
         ge=1,
     )
     occurrence_run_id: UUID | None = Field(
         None,
         description="The run for which the caller counted `occurrence`. When the call belongs to\nanother run, it gets `409` with code `run_changed` and makes no step (see\nresolveCall). Without it, the server takes `occurrence` as it is, except for a\ncall that joins the run of an unsettled equal call: that one gets `run_changed`.\n",
+    )
+    ignore_args: list[str] | None = Field(
+        None,
+        description="The paths of the arguments that the caller left out of the call key by which it\ncounted `occurrence`, exactly as the `run_changed` answer gave them, or `[]` for none.\nWhen the run leaves out others for this call, it gets `409` with code `run_changed`\nand makes no step (see beginCall). A key that a path names goes from its object, and\nan array element becomes null, before the hash. Arguments with a key twice in one\nobject are compared as their text, with nothing left out. Each caller that counts by\nthe arguments sends it. Without it, the caller counts by all of them.\n",
     )
     jsonrpc_id: str | None = Field(
         None, description="The JSON-RPC id of the agent's request, as text"
@@ -2255,6 +2263,11 @@ class CallClaimRequest(BaseModel):
         description="The attached executor of the caller, which runs the call after an approval",
         min_length=1,
     )
+    pass_id: str | None = Field(
+        None,
+        description="The pass of the executor. Only for a call that waits as an MCP task.",
+        min_length=1,
+    )
     wait_ms: int | None = Field(
         25000,
         description="How long to wait for a decision, in milliseconds",
@@ -2281,7 +2294,11 @@ class CallCompleteRequest(BaseModel):
     )
     undelivered: bool | None = Field(
         None,
-        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n\nWith neither `result` nor `error`, `true` says that the agent does not get the end\nof a call that still runs, or the outcome that the server has already.\n\nA shim also sends `false` for a write that answered `replay`, or `deny` with\n`recorded`, once the agent has that outcome. Until the server knows whether the\nagent has it, or while a cancelled write runs, the begin of an equal write in\nanother session of the agent waits up to 1 s, and gets `409` with code\n`answer_unread` after that. When the first session ended without a word, the equal\nwrite gets the outcome.\n",
+        description="True when the agent does not get this end of the call, because it cancelled the\ncall or its MCP session ended first. The next equal call of the pass, in any\nsession, then gets it and does not run. Send it again with `true` when the session\nends after the step was completed and before the answer is written, also for a\nstep that answered `replay`. Send it at once, also while the session goes on, and\nsend no begin of an equal call before the server has it: until then the outcome is\nused up for the pass, and that call runs again. Without it, the server takes a\nstep as undelivered that is `in_doubt` because the attachment of its executor\nended.\n\nWith neither `result` nor `error`, `true` says that the agent does not get the end\nof a call that still runs, or the outcome that the server has already, and `false` that\nthe agent has the outcome.\n\nA shim also sends `false` for a write that answered `replay`, or `deny` with\n`recorded`, once the agent has that outcome. Until the server knows whether the\nagent has it, or while a cancelled write runs, the begin of an equal write in\nanother session of the agent waits up to 1 s, and gets `409` with code\n`answer_unread` after that. When the first session ended without a word, the equal\nwrite gets the outcome.\n",
+    )
+    answer_follows: bool | None = Field(
+        False,
+        description="True when the caller gives this end to its agent after the server has it, and then says\n`undelivered: false` once more, without an end and without this field. Until then the server treats the end\nof a write as an outcome that the agent may not have (see `undelivered`): when the\nsession of the call ends without that word, the next equal write of the agent gets the\noutcome and does not run. Send the end again with this field when its answer is lost.\n",
     )
 
 
@@ -2294,6 +2311,10 @@ class CallAbandonRequest(BaseModel):
 
 
 class CallWithdrawRequest(BaseModel):
+    run_id: UUID | None = Field(
+        None,
+        description="The run of a call that waits as an MCP task. Leave it out for any other call.",
+    )
     executor_id: str = Field(..., min_length=1)
     client_call_id: str = Field(..., min_length=1)
 
@@ -2351,8 +2372,13 @@ class GateVerdict(Enum):
 
 class GateScope(Enum):
     """
-    `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-    the run. `run_tool`: this tool for the rest of the run.
+    `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+    and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+    gets no gate when the same rule of the policy asks for its approval, and when it goes to
+    the same MCP server: the same command and directory, or the same URL. A call that waits
+    already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+    that an armed fork holds, and never for another run: a decision that a call of another
+    run takes over becomes `once`.
 
     """
 
@@ -2438,7 +2464,7 @@ class GateDecisionRequest(BaseModel):
     verdict: GateVerdict
     edited_args: Any | None = Field(
         None,
-        description="With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)",
+        description="With `approve`, the arguments to send upstream in place of the agent's. For a tool\nthey are a JSON object.\n",
     )
     result: Any | None = Field(
         None,
@@ -2598,7 +2624,9 @@ class PolicyDocument(BaseModel):
     - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
       tool. Without either, a tool is a write.
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
-    - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+    - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+      the same call, made again. An approval still counts only for the arguments that its gate
+      shows. See beginCall.
     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
       write completes, its `undo` is filled and stored as the `undo_spec` of the step.
       undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
@@ -3420,7 +3448,11 @@ class CallBeginResponse(BaseModel):
     )
     effective_args: Any | None = Field(
         None,
-        description="For `execute`. The arguments to send upstream; a human may have edited them at a gate.",
+        description="For `execute`. The arguments to send upstream. A human may have edited them at a gate, or\nthey are those of an equal call before this one, with other values of what `ignore_args`\nnames.\n",
+    )
+    args_edited: bool | None = Field(
+        None,
+        description="For `execute`, `replay` and a `recorded` denial. True when a person edited the\narguments at a gate: the call runs, or ran, with other ones than the agent sent. The\ncaller tells the agent at the start of the result.\n",
     )
     result: Any | None = Field(
         None, description="For `replay`. The recorded result (any valid JSON)."
@@ -3443,7 +3475,11 @@ class CallBeginResponse(BaseModel):
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(
         None,
-        description="For `wait`: the gate the call waits on. The caller polls claimCall for the decision.\nFor a `deny` of claimCall: the gate with the decision.\n",
+        description="For `wait`: the gate the call waits on. The caller polls claimCall for the decision.\nFor a `deny` or `execute` of claimCall: the gate with the decision.\n",
+    )
+    ended_at: AwareDatetime | None = Field(
+        None,
+        description="When the step ended. Not set for a call that runs, waits or is in doubt.",
     )
     hold_for_ms: int | None = Field(
         None,

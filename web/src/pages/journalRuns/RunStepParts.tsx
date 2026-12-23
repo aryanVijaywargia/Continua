@@ -12,11 +12,22 @@ export function RunStepStatus({ step }: { step: RunStep }) {
   );
 }
 
-/** "write", and "resumed" when a later pass of the run got the recorded result. */
+/**
+ * "write", "edited arguments" when a person edited them at a gate, and "resumed" when a later pass
+ * of the run got the recorded result.
+ */
 export function RunStepTraits({ step }: { step: RunStep }) {
   return (
     <>
       <span>{step.kind === 'undo' ? `undo of step ${step.compensates_seq}` : step.effect}</span>
+      {step.effective_input ? (
+        <>
+          {' '}
+          <span title="A person edited the arguments of this call before it ran.">
+            edited arguments
+          </span>
+        </>
+      ) : null}
       {step.resumed ? (
         <>
           {' '}

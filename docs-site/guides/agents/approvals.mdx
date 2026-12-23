@@ -7,7 +7,7 @@ Continua holds a call when it must not run without your decision. Each held call
 
 | Gate | Why the call waits |
 | --- | --- |
-| Approval | An armed fork holds the writes of agents that no run binds |
+| Approval | The [policy](/guides/agents/policy) asks for your approval, or an armed fork holds the writes of agents that no run binds |
 | Divergence | A write of a replay has no recorded result in the replay set |
 | In doubt | An equal write may have run already, and its result is lost |
 
@@ -15,9 +15,11 @@ A gate expires, by default after 24 hours. Then the call is denied. The first de
 cannot be changed.
 
 A call of the Python SDK (`continua.run`) waits, and continues with your decision. An agent behind
-`continua mcp wrap` or the `/mcp/` front waits for the `hold_for` of the policy, else 50 seconds. After
+`continua mcp wrap` or the `/mcp/` front waits for the `hold_for` of the policy, else
+[50 seconds, or 9 minutes for Claude Code](/guides/agents/policy#how-long-a-call-waits). After
 that the agent hears that nothing ran and that it has to repeat the call. You can decide before or
-after it does: the repeated call takes your decision, and an approval runs one call.
+after it does: the repeated call takes your decision, and an approval runs one call. An MCP client that
+takes [tasks](#clients-that-take-mcp-tasks) does not wait: it gets a handle and asks for the result.
 
 ## In the console
 
@@ -30,8 +32,47 @@ click. When it expires before others, select **Sort by expiry** to move it up.
    select **Inspect the arguments** to see all of them.
 2. Select **Approve** to let the call run, or **Reject** to deny it. For a divergence, the button to
    approve is **Run live**.
-3. To write a comment, or for the other choices of a gate, select **Decide with a comment** or
-   **Other choices**. The agent gets the comment of a rejection.
+3. To edit the arguments, to approve more than this call, to write a comment, or for the other
+   choices of a gate, select **Other choices**. The agent gets the comment of a rejection.
+
+### Edit the arguments
+
+When you approve a call or run a divergence live, you can select **Edit the arguments**. The call
+then runs with your JSON in place of the arguments of the agent. Through `continua mcp wrap`, the
+`/mcp/` front and `continua.mcp.wrap`, the result of the agent starts with this line:
+
+```text
+Continua: a person edited the arguments of this call before it ran.
+```
+
+- The step keeps the arguments of the agent and has yours as `effective_input`. The run and the trace
+  page show both.
+- When the agent makes its original call again after a restart, or in a fork, it gets the recorded
+  result. Your arguments do not make a new call for it.
+- The arguments of a tool must be a JSON object. The policy is checked again: when it denies your
+  arguments, the decision is refused, and the gate still waits.
+- The undo of the step uses your arguments, because these are what ran.
+- An SDK tool gets your arguments as its parameters. When a name does not fit its function, it raises
+  an error, and the function does not run.
+
+### Approve more than one call
+
+An approval that a policy asked for is for one call, unless you choose more:
+
+| Choice | `scope` | What runs without another gate |
+| --- | --- | --- |
+| **This call** | `once` | Nothing |
+| **Also equal calls of this run** | `run_tool_args` | Later calls of this run with the same tool and the same arguments |
+| **All calls of this run to this tool** | `run_tool` | Later calls of this run to this tool |
+
+The later call must go to the same MCP server, and the same policy rule must ask for its approval.
+When Continua cannot tell which rule does, because a `when` does not fit the arguments, `run_tool`
+does not cover the call. A call that waits already keeps its own gate. The choice is never for another run, also not for a fork.
+It does not let a call run that the policy denies, that may have run before, that differs from a
+recording, or that an armed fork holds. An approval with edited arguments is always for one call:
+nobody approved the arguments of the next one.
+
+### A call in doubt
 
 A call in doubt has no button that runs it again. Look in the target system first. Then select **Other
 choices**, and supply the result when the change is there, or run the call when it is not.
@@ -48,6 +89,8 @@ The page needs a server that stores its data in SQLite.
 continua engine gates
 continua engine decide <id> --approve
 continua engine decide <id> --reject --comment "Not into main."
+continua engine decide <id> --approve --edit-args '{"base": "dev", "pr": 7}'
+continua engine decide <id> --approve --scope run_tool_args
 ```
 
 `engine gates` prints each pending gate with its id, its arguments and the choices that it takes:
@@ -55,6 +98,8 @@ continua engine decide <id> --reject --comment "Not into main."
 | Flag of `engine decide` | Gates | What happens |
 | --- | --- | --- |
 | `--approve` | All | The call runs. For a call in doubt this means that it did not run before |
+| `--approve --edit-args JSON` | Approval, divergence | The call runs with these arguments. Give all of them, not only the changed ones |
+| `--approve --scope SCOPE` | Approval by a policy | `run_tool_args` or `run_tool`: later calls of the run also run |
 | `--reject` | All | The call is denied |
 | `--supply-result JSON` | Divergence, in doubt | The call gets this result and does not run |
 | `--use-recorded SEQ` | Divergence | The call gets the result of this recorded step |
@@ -68,6 +113,32 @@ Both commands take `--json`. The exit code of `engine decide` is:
 
 The commands use the server at `CONTINUA_ENDPOINT` (default `http://localhost:8080`), the token in
 `CONTINUA_AUTH_TOKEN`, and the project in `CONTINUA_PROJECT` (default `default`).
+
+## Clients that take MCP tasks
+
+The [Tasks extension](https://github.com/modelcontextprotocol/ext-tasks) of MCP 2026-07-28 lets a server
+answer a call with a task, which the client polls. When a client says in a `tools/call` that it takes
+tasks (`io.modelcontextprotocol/tasks`), and the call has to wait for your decision, `continua mcp wrap`
+and the `/mcp/` front answer at once with a task. `hold_for` does not count then. Each other call is as
+before.
+
+| What the client does | What happens |
+| --- | --- |
+| Polls (`tasks/get`) before you decide | The task is `working` |
+| Polls after you approved | The call runs, once, and the task is `completed` with its result |
+| Polls after a rejection, or after the request expired | The task is `completed`, with the same error as a call that is held |
+| Cancels (`tasks/cancel`) | The task is `cancelled`, and nothing runs. When the call went to the MCP server already, it goes on, and the task ends with its result |
+| Makes the same call again while the task waits | The new call takes the request over, and the first task is `cancelled` |
+| Never polls | Nothing runs. After 10 minutes without a poll in the session that made the call, the task is `cancelled`. The request stays, and the next equal call takes it over |
+
+An approval runs nothing by itself: the call goes to the MCP server when the client polls. A client can
+also poll after a restart of Continua, and from another session with the same MCP server and project. When
+Continua or the agent stops while the approved call runs, the write can be in doubt: then no poll runs it
+again. When the MCP server asks for input before it finishes an approved call, the task ends with an error
+that says so.
+
+Continua does not take part in the experimental tasks of MCP 2025-11-25. Those, and the tasks that an
+MCP server makes itself, pass through unchanged.
 
 <Note>
   Continua has one trusted local operator. Each local program that can reach the server, and has the

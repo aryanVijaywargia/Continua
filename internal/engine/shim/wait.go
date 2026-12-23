@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	contract "github.com/continua-ai/continua/contracts/generated/go"
 	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/journal"
 )
 
 const (
@@ -35,7 +35,12 @@ const (
 //
 // The hold ends without a decision when its time is over, when the agent cancels the call or is
 // gone, and when the MCP server ended (endHold). Only a cancelled call gets no answer.
+//
+// An agent that takes tasks gets a handle in place of all this (makeTask).
 func (s *shim) awaitGate(c *call, wait *beginAnswer) {
+	if s.makeTask(c, wait) {
+		return
+	}
 	c.holds(true)
 	st := &step{run: wait.RunId, seq: wait.Seq}
 	var hold time.Duration
@@ -52,7 +57,7 @@ func (s *shim) awaitGate(c *call, wait *beginAnswer) {
 	case decided.givesOutcome():
 		s.replay(c, decided)
 	case decided.Action == contract.CallActionExecute:
-		c.setArguments(decided.EffectiveArgs)
+		c.takeEdits(decided)
 		s.send(c, st)
 	default:
 		s.refuse(c, denyReason(decided))
@@ -107,11 +112,20 @@ func (s *shim) claim(c *call, st *step, until time.Time) (*beginAnswer, error) {
 	}
 }
 
-// setArguments puts the arguments of a decision into the call. A user can have edited them. A call
+// argumentsEdited is the note for the agent of a call whose arguments a person edited (#596): else it
+// takes the result for one of the arguments that it sent. The journal has the result without the note.
+const argumentsEdited = "Continua: a person edited the arguments of this call before it ran."
+
+// edited reports whether the call runs, or ran, with arguments that a person edited.
+func (a *beginAnswer) edited() bool { return a.ArgsEdited != nil && *a.ArgsEdited }
+
+// takeEdits puts the arguments of the answer into the call: a user can have edited them, or the step is
+// of an equal call before this one, with other values of the arguments that the policy ignores. A call
 // with the same ones goes upstream as the bytes that came.
-func (c *call) setArguments(args json.RawMessage) {
-	decided := calls.Call{Kind: journal.StepKindMCP, Server: c.request.Server, Tool: c.request.Tool, Args: args}
-	if key, err := decided.Key(); args == nil || err == nil && key == c.key {
+func (c *call) takeEdits(answer *beginAnswer) {
+	c.edited, c.writes = answer.edited(), answer.Effect == contract.StepEffectWrite
+	args := answer.EffectiveArgs
+	if args == nil || sameJSON(args, c.request.Args.(json.RawMessage)) {
 		return
 	}
 	var fields map[string]json.RawMessage
@@ -121,6 +135,19 @@ func (c *call) setArguments(args json.RawMessage) {
 	c.params = bytes.TrimSpace(encodeFields(params))
 	fields["params"] = c.params
 	c.line = encodeFields(fields)
+}
+
+// sameJSON reports whether two JSON texts have the same values, and their numbers the same digits.
+func sameJSON(a, b json.RawMessage) bool {
+	var values [2]any
+	for i, text := range []json.RawMessage{a, b} {
+		dec := json.NewDecoder(bytes.NewReader(text))
+		dec.UseNumber()
+		if dec.Decode(&values[i]) != nil {
+			return false
+		}
+	}
+	return reflect.DeepEqual(values[0], values[1])
 }
 
 func laterOf(a, b time.Time) time.Time {
@@ -134,24 +161,10 @@ func laterOf(a, b time.Time) time.Time {
 // the next equal call of any agent takes the gate over. So the shim withdraws the call first, which
 // also gives back a decision that continua gave to a claim whose answer the shim did not get. The
 // next equal call of the session waits for that record, and the agent for answerWait at most.
-//
-// A call that waited for the decision on another write in doubt still counts: continua denied it.
 func (s *shim) endHold(c *call, st *step, gate *contract.Gate, err error) {
-	if gate.Kind != contract.GateKindInDoubt {
-		s.passes.uncount(c.begun, st.run)
-	}
-	release := s.passes.hold(c.key)
-	recorded := make(chan struct{})
-	s.records.add()
-	go func() {
-		defer s.records.done()
-		defer release()
-		withdraw := func(ctx context.Context) error {
-			return s.client.withdraw(ctx, s.executorID, c.request.ClientCallId)
-		}
-		s.persist("that a call of "+s.cfg.Server+"/"+*c.request.Tool+" does not wait any more", withdraw, withdraw(s.ctx))
-		close(recorded)
-	}()
+	recorded := s.endWait(c, st, gate, func(ctx context.Context) error {
+		return s.client.withdraw(ctx, s.executorID, c.request.ClientCallId)
+	})
 	late := time.NewTimer(answerWait)
 	defer late.Stop()
 	select {
@@ -166,6 +179,15 @@ func (s *shim) endHold(c *call, st *step, gate *contract.Gate, err error) {
 		return
 	}
 	s.refuse(c, pausedReason(gate))
+}
+
+// endWait records with withdraw that the call does not wait any more. It counts no longer for the
+// pass, unless it waited for the decision on another write in doubt: continua denied it then.
+func (s *shim) endWait(c *call, st *step, gate *contract.Gate, withdraw func(ctx context.Context) error) (recorded <-chan struct{}) {
+	if gate.Kind != contract.GateKindInDoubt {
+		s.passes.uncount(c.begun, st.run)
+	}
+	return s.recordEnd(c.key, "that a call of "+s.cfg.Server+"/"+*c.request.Tool+" does not wait any more", withdraw)
 }
 
 // repeatIt tells the agent how its call can run after the hold. Continua knows the call by its tool

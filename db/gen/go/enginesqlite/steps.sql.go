@@ -191,6 +191,19 @@ func (q *Queries) CountStepsOfName(ctx context.Context, arg CountStepsOfNamePara
 	return i, err
 }
 
+const countWithdrawals = `-- name: CountWithdrawals :one
+SELECT count(*) FROM engine_withdrawn_calls WHERE client_call_id = ?
+`
+
+// The withdrawals of a call by any executor. No index: only a task that waits on the gate of another
+// call asks for it.
+func (q *Queries) CountWithdrawals(ctx context.Context, clientCallID string) (int64, error) {
+	row := q.queryRow(ctx, q.countWithdrawalsStmt, countWithdrawals, clientCallID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countWithdrawnCall = `-- name: CountWithdrawnCall :one
 SELECT count(*) FROM engine_withdrawn_calls WHERE executor_id = ? AND client_call_id = ?
 `
@@ -1893,7 +1906,7 @@ type ListUnreadStepsParams struct {
 	PassID *string
 }
 
-// The steps whose recorded result a call of the pass got, when its agent may not have it yet.
+// The steps whose result a call of the pass got, when its agent may not have it yet.
 func (q *Queries) ListUnreadSteps(ctx context.Context, arg ListUnreadStepsParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listUnreadStepsStmt, listUnreadSteps, arg.RunID, arg.PassID)
 	if err != nil {
@@ -1971,7 +1984,7 @@ type ListUnreadStepsOfOtherRunsParams struct {
 	PassID *string
 }
 
-// ListUnreadSteps in the other runs. The table has few rows: one for each recorded
+// ListUnreadSteps in the other runs. The table has few rows: one for each
 // result that is on its way to an agent. The CROSS JOIN makes SQLite start with it.
 func (q *Queries) ListUnreadStepsOfOtherRuns(ctx context.Context, arg ListUnreadStepsOfOtherRunsParams) ([]EngineStep, error) {
 	rows, err := q.query(ctx, q.listUnreadStepsOfOtherRunsStmt, listUnreadStepsOfOtherRuns, arg.RunID, arg.PassID)
@@ -2066,8 +2079,8 @@ type ListUnsettledCallsRow struct {
 	StepKey string
 }
 
-// The steps of every run that can settle another call of the pass with this call key: its
-// writes that are in doubt, and ListStepsOwed without those that did not run. The + keeps
+// The steps of every run that can settle another call of the pass with a step key in
+// [from_key, to_key): its writes that are in doubt, and ListStepsOwed without those that did not run. The + keeps
 // SQLite from searching each run by the key.
 func (q *Queries) ListUnsettledCalls(ctx context.Context, arg ListUnsettledCallsParams) ([]ListUnsettledCallsRow, error) {
 	rows, err := q.query(ctx, q.listUnsettledCallsStmt, listUnsettledCalls, arg.PassID, arg.FromKey, arg.ToKey)

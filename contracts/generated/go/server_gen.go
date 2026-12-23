@@ -1385,12 +1385,22 @@ type CallBeginRequest struct {
 	// ExecutorId The registered executor that runs the call
 	ExecutorId string `json:"executor_id"`
 
+	// IgnoreArgs The paths of the arguments that the caller left out of the call key by which it
+	// counted `occurrence`, exactly as the `run_changed` answer gave them, or `[]` for none.
+	// When the run leaves out others for this call, it gets `409` with code `run_changed`
+	// and makes no step (see beginCall). A key that a path names goes from its object, and
+	// an array element becomes null, before the hash. Arguments with a key twice in one
+	// object are compared as their text, with nothing left out. Each caller that counts by
+	// the arguments sends it. Without it, the caller counts by all of them.
+	IgnoreArgs *[]string `json:"ignore_args,omitempty"`
+
 	// JsonrpcId The JSON-RPC id of the agent's request, as text
 	JsonrpcId *string  `json:"jsonrpc_id,omitempty"`
 	Kind      CallKind `json:"kind"`
 
 	// Occurrence The caller counts it: the number of earlier calls in this pass with the same
-	// call key, plus one. It starts again at 1 in a new pass. The MCP sessions of one
+	// call key, plus one. The call key leaves out the paths in `ignore_args`. It starts again
+	// at 1 in a new pass. The MCP sessions of one
 	// pass do not know of each other, so each can count its own calls. The server does
 	// not count it. A denied call counts too. A call that the caller abandoned does not:
 	// an agent makes it again, and a later pass makes the two once. In a new run the
@@ -1454,14 +1464,24 @@ type CallBeginRequest struct {
 type CallBeginResponse struct {
 	Action CallAction `json:"action"`
 
+	// ArgsEdited For `execute`, `replay` and a `recorded` denial. True when a person edited the
+	// arguments at a gate: the call runs, or ran, with other ones than the agent sent. The
+	// caller tells the agent at the start of the result.
+	ArgsEdited *bool `json:"args_edited,omitempty"`
+
 	// Diverged For `replay`. True when the step has a `step_name` and ran with other arguments than
 	// this call has. A caller that sees it warns: the name can stand for two steps.
 	Diverged *bool      `json:"diverged,omitempty"`
 	Effect   StepEffect `json:"effect"`
 
-	// EffectiveArgs For `execute`. The arguments to send upstream; a human may have edited them at a gate.
+	// EffectiveArgs For `execute`. The arguments to send upstream. A human may have edited them at a gate, or
+	// they are those of an equal call before this one, with other values of what `ignore_args`
+	// names.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
-	Gate          *Gate       `json:"gate,omitempty"`
+
+	// EndedAt When the step ended. Not set for a call that runs, waits or is in doubt.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	Gate    *Gate      `json:"gate,omitempty"`
 
 	// HoldForMs For `wait`. How long to hold the agent's call, from its arrival, before it returns the
 	// error that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.
@@ -1510,13 +1530,22 @@ type CallClaimRequest struct {
 	// ExecutorId The attached executor of the caller, which runs the call after an approval
 	ExecutorId string `json:"executor_id"`
 
+	// PassId The pass of the executor. Only for a call that waits as an MCP task.
+	PassId *string `json:"pass_id,omitempty"`
+
 	// WaitMs How long to wait for a decision, in milliseconds
 	WaitMs *int `json:"wait_ms,omitempty"`
 }
 
 // CallCompleteRequest defines model for CallCompleteRequest.
 type CallCompleteRequest struct {
-	ClientCallId string `json:"client_call_id"`
+	// AnswerFollows True when the caller gives this end to its agent after the server has it, and then says
+	// `undelivered: false` once more, without an end and without this field. Until then the server treats the end
+	// of a write as an outcome that the agent may not have (see `undelivered`): when the
+	// session of the call ends without that word, the next equal write of the agent gets the
+	// outcome and does not run. Send the end again with this field when its answer is lost.
+	AnswerFollows *bool  `json:"answer_follows,omitempty"`
+	ClientCallId  string `json:"client_call_id"`
 
 	// Error A transport or protocol error, when there is no result
 	Error *string `json:"error,omitempty"`
@@ -1542,7 +1571,8 @@ type CallCompleteRequest struct {
 	// ended.
 	//
 	// With neither `result` nor `error`, `true` says that the agent does not get the end
-	// of a call that still runs, or the outcome that the server has already.
+	// of a call that still runs, or the outcome that the server has already, and `false` that
+	// the agent has the outcome.
 	//
 	// A shim also sends `false` for a write that answered `replay`, or `deny` with
 	// `recorded`, once the agent has that outcome. Until the server knows whether the
@@ -1560,6 +1590,9 @@ type CallKind string
 type CallWithdrawRequest struct {
 	ClientCallId string `json:"client_call_id"`
 	ExecutorId   string `json:"executor_id"`
+
+	// RunId The run of a call that waits as an MCP task. Leave it out for any other call.
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
 }
 
 // ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an
@@ -1710,8 +1743,12 @@ type CreateRunRequest struct {
 
 // EngineConflictError defines model for EngineConflictError.
 type EngineConflictError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code string `json:"code"`
+
+	// IgnoreArgs For code `run_changed`, when the begin had `ignore_args`. The paths that the key of the
+	// call leaves out in that run, in the order in which to remove them.
+	IgnoreArgs *[]string `json:"ignore_args,omitempty"`
+	Message    string    `json:"message"`
 
 	// RunId For code `run_changed`. The run that the call belongs to.
 	RunId *openapi_types.UUID `json:"run_id,omitempty"`
@@ -2427,8 +2464,13 @@ type GateDecision struct {
 	// request fails again, until a call records the same value again.
 	Result *PayloadRef `json:"result,omitempty"`
 
-	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-	// the run. `run_tool`: this tool for the rest of the run.
+	// Scope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+	// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+	// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+	// the same MCP server: the same command and directory, or the same URL. A call that waits
+	// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+	// that an armed fork holds, and never for another run: a decision that a call of another
+	// run takes over becomes `once`.
 	Scope GateScope `json:"scope"`
 
 	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
@@ -2447,14 +2489,20 @@ type GateDecisionRequest struct {
 	// DecisionId The decider's id for this decision. The same id again is a no-op.
 	DecisionId string `json:"decision_id"`
 
-	// EditedArgs With `approve`, the arguments to send upstream in place of the agent's (any valid JSON)
+	// EditedArgs With `approve`, the arguments to send upstream in place of the agent's. For a tool
+	// they are a JSON object.
 	EditedArgs interface{} `json:"edited_args,omitempty"`
 
 	// Result With `supply_result`, the result to give the agent (any valid JSON)
 	Result interface{} `json:"result,omitempty"`
 
-	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-	// the run. `run_tool`: this tool for the rest of the run.
+	// Scope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+	// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+	// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+	// the same MCP server: the same command and directory, or the same URL. A call that waits
+	// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+	// that an armed fork holds, and never for another run: a decision that a call of another
+	// run takes over becomes `once`.
 	Scope *GateScope `json:"scope,omitempty"`
 
 	// Verdict `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
@@ -2479,8 +2527,13 @@ type GateList struct {
 // GateOrder defines model for GateOrder.
 type GateOrder string
 
-// GateScope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-// the run. `run_tool`: this tool for the rest of the run.
+// GateScope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+// the same MCP server: the same command and directory, or the same URL. A call that waits
+// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+// that an armed fork holds, and never for another run: a decision that a call of another
+// run takes over becomes `once`.
 type GateScope string
 
 // GateStatus An `approved` gate becomes `consumed` when a call claims it, and `approved` again
@@ -2704,7 +2757,9 @@ type Policy struct {
 	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
 	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
-	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+	// - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+	//   the same call, made again. An approval still counts only for the arguments that its gate
+	//   shows. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
 	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step.
 	//   undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
@@ -2773,7 +2828,9 @@ type Policy struct {
 //   - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
 //     tool. Without either, a tool is a write.
 //   - `idempotent`: true for a tool that is safe to send again. See beginCall.
-//   - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+//   - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+//     the same call, made again. An approval still counts only for the arguments that its gate
+//     shows. See beginCall.
 //   - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
 //     write completes, its `undo` is filled and stored as the `undo_spec` of the step.
 //     undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
@@ -2933,7 +2990,9 @@ type PutPolicyRequest struct {
 	// - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
 	//   tool. Without either, a tool is a write.
 	// - `idempotent`: true for a tool that is safe to send again. See beginCall.
-	// - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
+	// - `ignore_args`: paths that the call key leaves out: two calls that differ only there are
+	//   the same call, made again. An approval still counts only for the arguments that its gate
+	//   shows. See beginCall.
 	// - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
 	//   write completes, its `undo` is filled and stored as the `undo_spec` of the step.
 	//   undoRun runs it. `server` is that of the rule by default, and `idempotent` is false.
@@ -3029,7 +3088,7 @@ type Run struct {
 	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: a call waits on a gate.
+	// join it. `waiting_gate`: an open run that has a gate without a decision.
 	Status     RunStatus      `json:"status"`
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
@@ -3107,7 +3166,7 @@ type RunDetail struct {
 	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: a call waits on a gate.
+	// join it. `waiting_gate`: an open run that has a gate without a decision.
 	Status     RunStatus      `json:"status"`
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 	Steps      []RunStep      `json:"steps"`
@@ -3254,8 +3313,13 @@ type RunDigestGate struct {
 	PolicyRule  *string   `json:"policy_rule,omitempty"`
 	RequestedAt time.Time `json:"requested_at"`
 
-	// Scope `once`: this call. `run_tool_args`: the same tool and arguments for the rest of
-	// the run. `run_tool`: this tool for the rest of the run.
+	// Scope `once`: this call. `run_tool_args`: also each later call of the run with the same tool
+	// and arguments. `run_tool`: also each later call of the run to this tool. Such a call
+	// gets no gate when the same rule of the policy asks for its approval, and when it goes to
+	// the same MCP server: the same command and directory, or the same URL. A call that waits
+	// already keeps its gate. The scope is not for a write in doubt, a divergence, or a write
+	// that an armed fork holds, and never for another run: a decision that a call of another
+	// run takes over becomes `once`.
 	Scope *GateScope `json:"scope,omitempty"`
 
 	// Status An `approved` gate becomes `consumed` when a call claims it, and `approved` again
@@ -3296,7 +3360,7 @@ type RunDigestRun struct {
 	StartedAt   time.Time           `json:"started_at"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: a call waits on a gate.
+	// join it. `waiting_gate`: an open run that has a gate without a decision.
 	Status  RunStatus          `json:"status"`
 	TraceId openapi_types.UUID `json:"trace_id"`
 }
@@ -3386,7 +3450,7 @@ type RunOverride struct {
 }
 
 // RunStatus `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-// join it. `waiting_gate`: a call waits on a gate.
+// join it. `waiting_gate`: an open run that has a gate without a decision.
 type RunStatus string
 
 // RunStep defines model for RunStep.

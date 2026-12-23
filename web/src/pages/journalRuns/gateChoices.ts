@@ -1,4 +1,4 @@
-import type { Gate, GateKind, GateVerdict, RunDetail } from '../../api/client';
+import type { Gate, GateDecision, GateKind, GateVerdict, RunDetail } from '../../api/client';
 import { formatDateTime } from '../../utils/format';
 import { visibleText } from '../../utils/visibleText';
 
@@ -31,7 +31,7 @@ export const GATE_CHOICES: Record<GateKind, readonly GateChoice[]> = {
     {
       verdict: 'approve',
       label: 'Run live',
-      help: 'The call goes upstream with its own arguments. The replay set stays for later calls.',
+      help: 'The call goes upstream with its own arguments, unless you edit them. The replay set stays for later calls.',
     },
     {
       verdict: 'supply_result',
@@ -62,7 +62,7 @@ export const GATE_CHOICES: Record<GateKind, readonly GateChoice[]> = {
     {
       verdict: 'approve',
       label: 'Approve',
-      help: 'The call goes upstream with its own arguments.',
+      help: 'The call goes upstream with its own arguments, unless you edit them.',
     },
     REJECT,
   ],
@@ -90,9 +90,15 @@ export const UNDO_GATE_CHOICES: readonly GateChoice[] = [
   },
 ];
 
-/** True for the gate of the undo of a step. Without its run, no gate is one. */
+/**
+ * True for the gate of the undo of a step of the run. Without its run, no gate is one. A run has the
+ * gates that it opened for the calls of other runs too: their seq is of the other run.
+ */
 export function isUndoGate(run: RunDetail | undefined, gate: Gate): boolean {
-  return run !== undefined && run.steps.some((step) => step.seq === gate.seq && step.kind === 'undo');
+  return (
+    run?.id === gate.run_id &&
+    run.steps.some((step) => step.seq === gate.seq && step.kind === 'undo')
+  );
 }
 
 /** "github/create_issue", or the tool alone, or "step N" for a gate without one. */
@@ -117,6 +123,22 @@ export function gateDescription(gate: Gate): string {
   }
 }
 
+const SCOPE_LABELS: Record<GateDecision['scope'], string> = {
+  once: '',
+  run_tool_args: ', also for equal calls of this run',
+  run_tool: ', also for all calls of this run to this tool',
+};
+
+/** The choice of a decision: "Approve with edited arguments", "Use the recorded result (recorded step 3)". */
+export function decisionLabel(decision: GateDecision, choices: readonly GateChoice[]): string {
+  const label =
+    choices.find((choice) => choice.verdict === decision.verdict)?.label ?? decision.verdict;
+  const step =
+    decision.candidate_seq === undefined ? '' : ` (recorded step ${decision.candidate_seq})`;
+  const edits = decision.edited_args ? ' with edited arguments' : '';
+  return `${label}${step}${edits}${SCOPE_LABELS[decision.scope]}`;
+}
+
 /** What happened to a gate that is no longer pending: "Decided: Reject, by local, Today 14:02:11". */
 export function gateOutcome(
   gate: Gate,
@@ -128,12 +150,8 @@ export function gateOutcome(
       ? 'It expired before a decision.'
       : 'It was cancelled before a decision: its run was cancelled, or the result of the call arrived.';
   }
-  const label =
-    choices.find((choice) => choice.verdict === decision.verdict)?.label ?? decision.verdict;
-  const step =
-    decision.candidate_seq === undefined ? '' : ` (recorded step ${decision.candidate_seq})`;
   const comment = decision.comment ? ` Comment: ${decision.comment}` : '';
-  return `Decided: ${label}${step}, by ${decision.decided_by}, ${formatDateTime(decision.decided_at)}.${comment}`;
+  return `Decided: ${decisionLabel(decision, choices)}, by ${decision.decided_by}, ${formatDateTime(decision.decided_at)}.${comment}`;
 }
 
 export const GATE_KIND_LABELS: Record<GateKind, string> = {

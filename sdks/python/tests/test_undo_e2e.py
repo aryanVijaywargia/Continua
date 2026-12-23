@@ -164,7 +164,7 @@ def test_an_undo_that_may_have_run_waits_for_the_user(
     assert "/v1/gates/" in errors
     assert len(agent.done()) == 3
     run = run_of(server, "travel", agent.key)
-    assert run["status"] == "open"
+    assert run["status"] == "waiting_gate"
     Decider(server, run["id"], verdict="supply_result", result=None).join()
     code, errors = agent.run()
     assert "RunEndedError" in errors
