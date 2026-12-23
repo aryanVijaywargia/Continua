@@ -828,7 +828,7 @@ func (e *evaluator) named(name string, at int, in scope, depth int) value {
 			after = append(after, d)
 		}
 	}
-	found := append(before, after...)
+	found := slices.Concat(before, after)
 	if len(found) == 0 {
 		return given.value
 	}
