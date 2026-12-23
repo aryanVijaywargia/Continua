@@ -20,10 +20,17 @@ import (
 // CONTINUA_RUN_ID of its environment to the MCP servers that it starts. Either run is fixed
 // for the executor, and an armed run in the project of the request, projectID, is bound from then
 // on (#592). A run of another project stays armed: the calls of the executor fail there
-// (ErrOtherProject).
+// (ErrOtherProject). The journal does not get the hash of its upstream as it is (SealUpstream).
 func RegisterExecutor(
 	ctx context.Context, engine *supervisor.Supervisor, projectID uuid.UUID, e *journal.Executor,
 ) (executor journal.Executor, err error) {
+	if e.UpstreamSHA256 != nil {
+		sealed, err := engine.SealUpstream(ctx, *e.UpstreamSHA256)
+		if err != nil {
+			return journal.Executor{}, err
+		}
+		e.UpstreamSHA256 = &sealed
+	}
 	err = engine.WithTx(ctx, func(ctx context.Context, tx *journal.Tx) error {
 		var run journal.Run
 		var err error

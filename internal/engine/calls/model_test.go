@@ -673,7 +673,7 @@ func (m *model) giveUp(c *modelCall) (action calls.Action, alive bool) {
 }
 
 func (m *model) abandon(c *modelCall) {
-	step, err := calls.Abandon(context.Background(), m.f.engine, m.f.project, m.f.run.ID, c.seq, c.ClientCallID)
+	step, err := calls.Abandon(context.Background(), m.f.engine, m.f.project, m.f.run.ID, c.seq, c.ClientCallID, nil)
 	m.logf("%s did not go upstream, step %d: %s %v", c.ClientCallID, c.seq, step.Status, err)
 	if c.item.read && errors.Is(err, calls.ErrNotHeld) {
 		return // the next pass has the step

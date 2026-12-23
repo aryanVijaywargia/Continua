@@ -427,7 +427,7 @@ func TestAnAbandonedApprovalIsForTheRetry(t *testing.T) {
 	t.Parallel()
 	for name, giveBack := range map[string]func(*connection, *calls.Call, *calls.Answer) error{
 		"abandon": func(c *connection, call *calls.Call, a *calls.Answer) error {
-			_, err := calls.Abandon(context.Background(), c.f.engine, c.project, a.Step.RunID, a.Step.Seq, call.ClientCallID)
+			_, err := calls.Abandon(context.Background(), c.f.engine, c.project, a.Step.RunID, a.Step.Seq, call.ClientCallID, nil)
 			return err
 		},
 		"withdraw": func(c *connection, call *calls.Call, _ *calls.Answer) error {
@@ -444,7 +444,7 @@ func TestAnAbandonedApprovalIsForTheRetry(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, calls.ActionExecute, claimed.Action)
 
-			_, err = calls.Abandon(context.Background(), f.engine, c.project, held.Step.RunID, held.Step.Seq, "another call")
+			_, err = calls.Abandon(context.Background(), f.engine, c.project, held.Step.RunID, held.Step.Seq, "another call", nil)
 			require.ErrorIs(t, err, calls.ErrNotHeld, "only the claimant gives the approval back")
 			for range 2 {
 				require.NoError(t, giveBack(c, call, &held))

@@ -201,7 +201,7 @@ func (f *fixture) abandon(t *testing.T, c *calls.Call) journal.Step {
 	t.Helper()
 	answer := f.begin(t, c)
 	require.Equal(t, calls.ActionExecute, answer.Action)
-	step, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, answer.Step.Seq, c.ClientCallID)
+	step, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, answer.Step.Seq, c.ClientCallID, nil)
 	require.NoError(t, err)
 	return step
 }
@@ -1015,7 +1015,7 @@ func TestAbandon(t *testing.T) {
 	f := newFixture(t, shortGrace)
 	shim := f.attach(t, "shim-1")
 	abandon := func(answer *calls.Answer, clientCallID string) (journal.Step, error) {
-		return calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, clientCallID)
+		return calls.Abandon(ctx, f.engine, f.project, f.run.ID, answer.Step.Seq, clientCallID, nil)
 	}
 
 	done := shim.mergeCall(`{"pr":1}`)
@@ -1377,7 +1377,7 @@ func TestAbandonedCalls(t *testing.T) {
 		second := f.attach(t, "shim-2")
 		denied := second.mergeCall(`{}`)
 		require.Equal(t, calls.ActionWait, f.begin(t, denied).Action)
-		_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, 1, c.ClientCallID)
+		_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, 1, c.ClientCallID, nil)
 		require.NoError(t, err)
 
 		answer := f.begin(t, denied)
@@ -1429,7 +1429,7 @@ func TestAPassThatAbandonedItsCallGetsTheOutcomeOfAnother(t *testing.T) {
 				if tt.ran && !tt.ranFirst {
 					require.Equal(t, calls.ActionExecute, up.run(t, f, tt.call(second)).Action)
 				}
-				_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq, unused.ClientCallID)
+				_, err := calls.Abandon(context.Background(), f.engine, f.project, f.run.ID, began.Step.Seq, unused.ClientCallID, nil)
 				require.NoError(t, err)
 				first.die()
 

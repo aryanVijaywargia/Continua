@@ -24,6 +24,9 @@ func New(db DBTX) *Queries {
 func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	q := Queries{db: db}
 	var err error
+	if q.cancelRunGatesStmt, err = db.PrepareContext(ctx, cancelRunGates); err != nil {
+		return nil, fmt.Errorf("error preparing query CancelRunGates: %w", err)
+	}
 	if q.countCallsWithIDStmt, err = db.PrepareContext(ctx, countCallsWithID); err != nil {
 		return nil, fmt.Errorf("error preparing query CountCallsWithID: %w", err)
 	}
@@ -135,6 +138,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.getRunHolderStmt, err = db.PrepareContext(ctx, getRunHolder); err != nil {
 		return nil, fmt.Errorf("error preparing query GetRunHolder: %w", err)
 	}
+	if q.getRunningCompensationStmt, err = db.PrepareContext(ctx, getRunningCompensation); err != nil {
+		return nil, fmt.Errorf("error preparing query GetRunningCompensation: %w", err)
+	}
 	if q.getStepStmt, err = db.PrepareContext(ctx, getStep); err != nil {
 		return nil, fmt.Errorf("error preparing query GetStep: %w", err)
 	}
@@ -177,6 +183,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listArmedReplaysOfServerStmt, err = db.PrepareContext(ctx, listArmedReplaysOfServer); err != nil {
 		return nil, fmt.Errorf("error preparing query ListArmedReplaysOfServer: %w", err)
 	}
+	if q.listCompensationRunsStmt, err = db.PrepareContext(ctx, listCompensationRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCompensationRuns: %w", err)
+	}
 	if q.listExecutorsStmt, err = db.PrepareContext(ctx, listExecutors); err != nil {
 		return nil, fmt.Errorf("error preparing query ListExecutors: %w", err)
 	}
@@ -189,6 +198,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listLastOutcomesStmt, err = db.PrepareContext(ctx, listLastOutcomes); err != nil {
 		return nil, fmt.Errorf("error preparing query ListLastOutcomes: %w", err)
 	}
+	if q.listLostCompensationsStmt, err = db.PrepareContext(ctx, listLostCompensations); err != nil {
+		return nil, fmt.Errorf("error preparing query ListLostCompensations: %w", err)
+	}
 	if q.listNextGateExpiryStmt, err = db.PrepareContext(ctx, listNextGateExpiry); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNextGateExpiry: %w", err)
 	}
@@ -200,6 +212,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listOtherRunsOfCallStmt, err = db.PrepareContext(ctx, listOtherRunsOfCall); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOtherRunsOfCall: %w", err)
+	}
+	if q.listPlainUpstreamsStmt, err = db.PrepareContext(ctx, listPlainUpstreams); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPlainUpstreams: %w", err)
 	}
 	if q.listReplayCandidatesStmt, err = db.PrepareContext(ctx, listReplayCandidates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListReplayCandidates: %w", err)
@@ -285,6 +300,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setRunLastCallStmt, err = db.PrepareContext(ctx, setRunLastCall); err != nil {
 		return nil, fmt.Errorf("error preparing query SetRunLastCall: %w", err)
 	}
+	if q.setUpstreamHashStmt, err = db.PrepareContext(ctx, setUpstreamHash); err != nil {
+		return nil, fmt.Errorf("error preparing query SetUpstreamHash: %w", err)
+	}
 	if q.startRunTraceStmt, err = db.PrepareContext(ctx, startRunTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query StartRunTrace: %w", err)
 	}
@@ -311,6 +329,11 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 
 func (q *Queries) Close() error {
 	var err error
+	if q.cancelRunGatesStmt != nil {
+		if cerr := q.cancelRunGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing cancelRunGatesStmt: %w", cerr)
+		}
+	}
 	if q.countCallsWithIDStmt != nil {
 		if cerr := q.countCallsWithIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countCallsWithIDStmt: %w", cerr)
@@ -496,6 +519,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing getRunHolderStmt: %w", cerr)
 		}
 	}
+	if q.getRunningCompensationStmt != nil {
+		if cerr := q.getRunningCompensationStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing getRunningCompensationStmt: %w", cerr)
+		}
+	}
 	if q.getStepStmt != nil {
 		if cerr := q.getStepStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing getStepStmt: %w", cerr)
@@ -566,6 +594,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listArmedReplaysOfServerStmt: %w", cerr)
 		}
 	}
+	if q.listCompensationRunsStmt != nil {
+		if cerr := q.listCompensationRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCompensationRunsStmt: %w", cerr)
+		}
+	}
 	if q.listExecutorsStmt != nil {
 		if cerr := q.listExecutorsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listExecutorsStmt: %w", cerr)
@@ -586,6 +619,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listLastOutcomesStmt: %w", cerr)
 		}
 	}
+	if q.listLostCompensationsStmt != nil {
+		if cerr := q.listLostCompensationsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listLostCompensationsStmt: %w", cerr)
+		}
+	}
 	if q.listNextGateExpiryStmt != nil {
 		if cerr := q.listNextGateExpiryStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listNextGateExpiryStmt: %w", cerr)
@@ -604,6 +642,11 @@ func (q *Queries) Close() error {
 	if q.listOtherRunsOfCallStmt != nil {
 		if cerr := q.listOtherRunsOfCallStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOtherRunsOfCallStmt: %w", cerr)
+		}
+	}
+	if q.listPlainUpstreamsStmt != nil {
+		if cerr := q.listPlainUpstreamsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPlainUpstreamsStmt: %w", cerr)
 		}
 	}
 	if q.listReplayCandidatesStmt != nil {
@@ -746,6 +789,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setRunLastCallStmt: %w", cerr)
 		}
 	}
+	if q.setUpstreamHashStmt != nil {
+		if cerr := q.setUpstreamHashStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setUpstreamHashStmt: %w", cerr)
+		}
+	}
 	if q.startRunTraceStmt != nil {
 		if cerr := q.startRunTraceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing startRunTraceStmt: %w", cerr)
@@ -820,6 +868,7 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 type Queries struct {
 	db                             DBTX
 	tx                             *sql.Tx
+	cancelRunGatesStmt             *sql.Stmt
 	countCallsWithIDStmt           *sql.Stmt
 	countGatesStmt                 *sql.Stmt
 	countReplayedWritesStmt        *sql.Stmt
@@ -857,6 +906,7 @@ type Queries struct {
 	getRunByTakenTraceStmt         *sql.Stmt
 	getRunByTraceIDStmt            *sql.Stmt
 	getRunHolderStmt               *sql.Stmt
+	getRunningCompensationStmt     *sql.Stmt
 	getStepStmt                    *sql.Stmt
 	getStepByClientCallIDStmt      *sql.Stmt
 	getStepByKeyStmt               *sql.Stmt
@@ -871,14 +921,17 @@ type Queries struct {
 	insertWithdrawnCallStmt        *sql.Stmt
 	listAdoptableGatesStmt         *sql.Stmt
 	listArmedReplaysOfServerStmt   *sql.Stmt
+	listCompensationRunsStmt       *sql.Stmt
 	listExecutorsStmt              *sql.Stmt
 	listExpiredGatesStmt           *sql.Stmt
 	listGatesStmt                  *sql.Stmt
 	listLastOutcomesStmt           *sql.Stmt
+	listLostCompensationsStmt      *sql.Stmt
 	listNextGateExpiryStmt         *sql.Stmt
 	listOpenRunGatesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
 	listOtherRunsOfCallStmt        *sql.Stmt
+	listPlainUpstreamsStmt         *sql.Stmt
 	listReplayCandidatesStmt       *sql.Stmt
 	listRunExecutorsStmt           *sql.Stmt
 	listRunGatesStmt               *sql.Stmt
@@ -907,6 +960,7 @@ type Queries struct {
 	putUndoItemStmt                *sql.Stmt
 	registerExecutorStmt           *sql.Stmt
 	setRunLastCallStmt             *sql.Stmt
+	setUpstreamHashStmt            *sql.Stmt
 	startRunTraceStmt              *sql.Stmt
 	takeTraceStmt                  *sql.Stmt
 	updateGateStmt                 *sql.Stmt
@@ -920,6 +974,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
 		db:                             tx,
 		tx:                             tx,
+		cancelRunGatesStmt:             q.cancelRunGatesStmt,
 		countCallsWithIDStmt:           q.countCallsWithIDStmt,
 		countGatesStmt:                 q.countGatesStmt,
 		countReplayedWritesStmt:        q.countReplayedWritesStmt,
@@ -957,6 +1012,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		getRunByTakenTraceStmt:         q.getRunByTakenTraceStmt,
 		getRunByTraceIDStmt:            q.getRunByTraceIDStmt,
 		getRunHolderStmt:               q.getRunHolderStmt,
+		getRunningCompensationStmt:     q.getRunningCompensationStmt,
 		getStepStmt:                    q.getStepStmt,
 		getStepByClientCallIDStmt:      q.getStepByClientCallIDStmt,
 		getStepByKeyStmt:               q.getStepByKeyStmt,
@@ -971,14 +1027,17 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertWithdrawnCallStmt:        q.insertWithdrawnCallStmt,
 		listAdoptableGatesStmt:         q.listAdoptableGatesStmt,
 		listArmedReplaysOfServerStmt:   q.listArmedReplaysOfServerStmt,
+		listCompensationRunsStmt:       q.listCompensationRunsStmt,
 		listExecutorsStmt:              q.listExecutorsStmt,
 		listExpiredGatesStmt:           q.listExpiredGatesStmt,
 		listGatesStmt:                  q.listGatesStmt,
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
+		listLostCompensationsStmt:      q.listLostCompensationsStmt,
 		listNextGateExpiryStmt:         q.listNextGateExpiryStmt,
 		listOpenRunGatesStmt:           q.listOpenRunGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
 		listOtherRunsOfCallStmt:        q.listOtherRunsOfCallStmt,
+		listPlainUpstreamsStmt:         q.listPlainUpstreamsStmt,
 		listReplayCandidatesStmt:       q.listReplayCandidatesStmt,
 		listRunExecutorsStmt:           q.listRunExecutorsStmt,
 		listRunGatesStmt:               q.listRunGatesStmt,
@@ -1007,6 +1066,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		putUndoItemStmt:                q.putUndoItemStmt,
 		registerExecutorStmt:           q.registerExecutorStmt,
 		setRunLastCallStmt:             q.setRunLastCallStmt,
+		setUpstreamHashStmt:            q.setUpstreamHashStmt,
 		startRunTraceStmt:              q.startRunTraceStmt,
 		takeTraceStmt:                  q.takeTraceStmt,
 		updateGateStmt:                 q.updateGateStmt,

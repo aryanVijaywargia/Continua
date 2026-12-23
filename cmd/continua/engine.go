@@ -27,7 +27,7 @@ func engineCmd() *cobra.Command {
 		Short: "Show, test and change the policy for the tool calls of agents",
 	}
 	policy.AddCommand(policyApplyCmd(), policyShowCmd(), policyTestCmd())
-	cmd.AddCommand(policy, gatesCmd(), decideCmd())
+	cmd.AddCommand(policy, gatesCmd(), decideCmd(), engineUndoCmd())
 	return cmd
 }
 

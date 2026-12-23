@@ -2,13 +2,61 @@ package api
 
 import (
 	"net/http"
+	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
+	"github.com/continua-ai/continua/internal/api/middleware"
+	"github.com/continua-ai/continua/internal/engine/shim"
 	"github.com/continua-ai/continua/internal/engine/undo"
 )
 
-// The undo of an engine v2 run (#602). internal/engine/undo plans it; the handlers here read
+// The undo of an engine v2 run (#602, #603). internal/engine/undo plans it; the handlers here read
 // requests and write answers.
+
+// The waits of a poll (ExecutorPollRequest).
+const (
+	defaultPollWait = 25 * time.Second
+	maxPollWaitMS   = 55_000
+)
+
+// PollExecutor implements ServerInterface.
+func (s *Server) PollExecutor(w http.ResponseWriter, r *http.Request) {
+	engine, ok := s.engineV2(w)
+	if !ok {
+		return
+	}
+	var req ExecutorPollRequest
+	if !decodeJSONRequest(w, r, &req) {
+		return
+	}
+	if req.ExecutorId == "" || len(req.Servers) == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "executor_id and servers are required")
+		return
+	}
+	wait := defaultPollWait
+	if req.WaitMs != nil {
+		if *req.WaitMs < 0 || *req.WaitMs > maxPollWaitMS {
+			writeError(w, http.StatusBadRequest, "invalid_request", "wait_ms is between 0 and 55000")
+			return
+		}
+		wait = time.Duration(*req.WaitMs) * time.Millisecond
+	}
+	work, err := undo.Poll(r.Context(), engine, req.ExecutorId, req.Servers, wait)
+	switch {
+	case err != nil:
+		writeEngineV2Error(w, r, err)
+	case work == nil:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		st := &work.Step
+		writeJSON(w, http.StatusOK, ExecutorWork{
+			RunId: st.RunID, ProjectId: work.Run.ProjectID, Seq: st.Seq, ClientCallId: *st.ClientCallID,
+			Server: *st.Server, Tool: *st.Tool, Args: work.Args, IdempotencyKey: work.IdempotencyKey(), Attempt: int32(st.Attempt),
+		})
+	}
+}
 
 // maxUndoSeqs and maxUndoNote bound what one request holds.
 const (
@@ -23,7 +71,7 @@ func (s *Server) GetUndoPlan(w http.ResponseWriter, r *http.Request, id RunId, _
 		return
 	}
 	plan, err := undo.Current(r.Context(), engine, projectID, id)
-	writeUndoPlan(w, r, &plan, err)
+	s.writeUndoPlan(w, r, projectID, &plan, err)
 }
 
 // UndoRun implements ServerInterface.
@@ -46,12 +94,12 @@ func (s *Server) UndoRun(w http.ResponseWriter, r *http.Request, id RunId) {
 	}
 	if req.DryRun != nil && *req.DryRun {
 		plan, err := undo.Preview(r.Context(), engine, projectID, id, &sel)
-		writeUndoPlan(w, r, &plan, err)
+		s.writeUndoPlan(w, r, projectID, &plan, err)
 		return
 	}
 	acknowledged := req.AcknowledgeCannotUndo != nil && *req.AcknowledgeCannotUndo
 	plan, err := undo.Start(r.Context(), engine, projectID, id, &sel, acknowledged)
-	writeUndoPlan(w, r, &plan, err)
+	s.writeUndoPlan(w, r, projectID, &plan, err)
 }
 
 // MarkUndoDone implements ServerInterface.
@@ -69,10 +117,19 @@ func (s *Server) MarkUndoDone(w http.ResponseWriter, r *http.Request, id RunId, 
 		return
 	}
 	plan, err := undo.Settle(r.Context(), engine, projectID, id, seq, undo.Outcome(req.Outcome), req.Note)
-	writeUndoPlan(w, r, &plan, err)
+	s.writeUndoPlan(w, r, projectID, &plan, err)
 }
 
-func writeUndoPlan(w http.ResponseWriter, r *http.Request, plan *undo.Plan, err error) {
+// undoCommand returns the command that runs the undo of the run in the shell of the user.
+func undoCommand(project string, runID uuid.UUID) string {
+	command := "continua engine undo --run " + runID.String()
+	if project == middleware.DefaultProjectName {
+		return command
+	}
+	return command + " --project=" + shim.ShellWord(project)
+}
+
+func (s *Server) writeUndoPlan(w http.ResponseWriter, r *http.Request, projectID uuid.UUID, plan *undo.Plan, err error) {
 	if err != nil {
 		writeEngineV2Error(w, r, err)
 		return
@@ -82,8 +139,12 @@ func writeUndoPlan(w http.ResponseWriter, r *http.Request, plan *undo.Plan, err 
 		out.Items[i] = undoItemToAPI(&plan.Items[i])
 	}
 	if plan.NeedsCLI() {
-		command := "continua engine undo --run " + plan.RunID.String()
-		out.CliCommand = &command
+		project, err := s.store.GetProject(r.Context(), projectID)
+		if err != nil {
+			writeEngineV2Error(w, r, err)
+			return
+		}
+		out.CliCommand = stringPtr(undoCommand(project.Name, plan.RunID))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -101,6 +162,9 @@ func undoItemToAPI(item *undo.Item) UndoPlanItem {
 	if c := item.Compensation; c != nil {
 		attempt := int32(c.Attempt)
 		out.CompensationSeq, out.Attempt = &c.Seq, &attempt
+	}
+	if item.Upstream != nil {
+		out.UpstreamExecutorId = &item.Upstream.ID
 	}
 	if item.Gate != nil {
 		id := item.Gate.String()

@@ -191,8 +191,25 @@ When a write completes, Continua fills its `undo` and stores it with the step as
 later policy does not change it. The steps of the run show its tool or its text, and
 `GET /v1/runs/{id}` also has the arguments. `POST /v1/runs/{id}/undo` with
 `{"from_seq": 3, "dry_run": true}` lists what an undo of step 3 and of each later step would do, the
-step that completed last first. Without `dry_run` it queues the calls, but nothing runs them yet. An agent that starts the run again still gets the
-recorded result of a step that you undid.
+step that completed last first. Without `dry_run` it queues the calls. They run one at a time, and
+the plan stops at one that fails. An agent that starts the run again still gets the recorded result
+of a step that you undid.
+
+Continua has no credentials of your MCP servers, so it does not make these calls itself:
+
+- `continua mcp wrap` and the HTTP front make them on the connection of an agent that is open now.
+  It must have the same command or URL as the server in the run, and the same working directory.
+  Continua does not compare the environment and the headers. When these pick the account, start the
+  agent with the account of the run.
+- Without such an agent, `continua engine undo --run <run>` starts the server as the run had it,
+  with the environment of your shell, makes the calls and ends the server. It shows each command
+  first and asks. For a command with a secret in it, or a URL that is not in `continua mcp add`, it
+  says how to give the whole one.
+
+Each call has a key in `_meta`, `continua/idempotencyKey`, which is the same each time. When the
+answer is lost, a call with `idempotent: true` runs again, three times at most. Any other one waits
+on a gate, as a call of an agent does: approve to run it again, supply a result when you see that it
+ran, or reject.
 
 - **`tool`** and **`args`** are the call that undoes the write. `server` is needed only for a tool
   of another server. `idempotent: true` says that this call is safe to send again. The default is

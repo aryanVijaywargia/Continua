@@ -83,6 +83,9 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 		case item.State == StateQueued:
 			return nil
 		case item.State == StateFailed, item.State == StateInDoubt && compensation != nil:
+			if err := cancelGate(ctx, tx, compensation); err != nil {
+				return err
+			}
 			return queue(ctx, tx, &item.Step, compensation)
 		}
 		return conflict
@@ -104,7 +107,7 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 		return err
 	}
 	if compensation != nil {
-		if err := endByHand(ctx, tx, compensation, outcome); err != nil {
+		if err := endByHand(ctx, tx, b.runID, compensation, outcome); err != nil {
 			return err
 		}
 	}
@@ -121,23 +124,49 @@ func settle(ctx context.Context, tx *journal.Tx, b *book, item *Item, outcome Ou
 	return nil
 }
 
-// endByHand ends a compensation that the user settled. One that waited did not run. One in doubt
-// ran when the user says that the step is undone. One that failed stays failed.
-func endByHand(ctx context.Context, tx *journal.Tx, compensation *journal.Step, outcome Outcome) error {
+// endByHand ends a compensation that the user settled. One that may have run did so when the user
+// says that the step is undone. One that waits for its first attempt did not run. One that failed
+// stays failed.
+func endByHand(ctx context.Context, tx *journal.Tx, runID uuid.UUID, compensation *journal.Step, outcome Outcome) error {
 	now := tx.Now()
 	c := *compensation
+	mayHaveRun := c.Status == journal.StepStatusInDoubt || c.Status == journal.StepStatusPending && c.RanAt != nil
 	switch {
-	case c.Status == journal.StepStatusPending:
-		c.Status = journal.StepStatusAbandoned
-	case c.Status == journal.StepStatusInDoubt && outcome == OutcomeDone:
+	case mayHaveRun && outcome == OutcomeDone:
 		c.Status = journal.StepStatusCompleted
-	case c.Status == journal.StepStatusInDoubt:
+	case mayHaveRun:
 		message := leftOpen
 		c.Status, c.Error = journal.StepStatusFailed, &message
+	case c.Status == journal.StepStatusPending:
+		c.Status = journal.StepStatusAbandoned
 	default:
 		return nil
 	}
 	c.EndedAt = &now
-	_, err := tx.UpdateStep(ctx, &c)
+	if _, err := tx.UpdateStep(ctx, &c); err != nil || !mayHaveRun {
+		return err
+	}
+	if err := cancelGate(ctx, tx, &c); err != nil {
+		return err
+	}
+	run, err := tx.Run(ctx, runID)
+	if err != nil {
+		return err
+	}
+	return closeSpan(ctx, tx, &run, &c, journal.SpanPayload{})
+}
+
+// cancelGate cancels the gate of a compensation that is no longer in doubt, when nobody decided it.
+func cancelGate(ctx context.Context, tx *journal.Tx, compensation *journal.Step) error {
+	if compensation.GateID == nil {
+		return nil
+	}
+	gate, err := tx.Gate(ctx, *compensation.GateID)
+	if err != nil || gate.Status != journal.GateStatusPending || gate.Expired(tx.Now()) {
+		return err
+	}
+	_, err = tx.UpdateGate(ctx, gate.ID, journal.GateStatusPending, func(g *journal.Gate) {
+		g.Status = journal.GateStatusCancelled
+	})
 	return err
 }

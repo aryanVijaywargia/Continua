@@ -233,6 +233,7 @@ func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
 	if c.err != nil {
 		return Step{}, fmt.Errorf("encode step %q of run %s: %w", st.StepKey, st.RunID, c.err)
 	}
+	t.changedUndo = t.changedUndo || st.Kind == StepKindUndo
 	row, err := t.q.InsertStep(ctx, params)
 	if err != nil {
 		return Step{}, fmt.Errorf("insert step %q of run %s: %w", st.StepKey, st.RunID, err)
@@ -290,6 +291,7 @@ func (t *Tx) UpdateStep(ctx context.Context, st *Step) (Step, error) {
 	if c.err != nil {
 		return Step{}, fmt.Errorf("encode step %d of run %s: %w", st.Seq, st.RunID, c.err)
 	}
+	t.changedUndo = t.changedUndo || st.Kind == StepKindUndo
 	row, err := t.q.UpdateStep(ctx, params)
 	if err != nil {
 		return Step{}, rowErr(err, stepName(st.RunID, st.Seq))

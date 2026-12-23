@@ -55,7 +55,8 @@ type Completion struct {
 // another session of the agent waits for the end (cancelled).
 //
 // A write that completes also stores how to undo it, as the policy version of its run says
-// (prepareUndo). What goes wrong there never fails the completion.
+// (prepareUndo). What goes wrong there never fails the completion. The end of a compensation
+// settles the undo of its step instead (plans.Finish).
 //
 // A caller that abandoned the step and then completes it contradicts itself. The step stays
 // abandoned, and Complete logs a warning: the call went upstream, and the journal says that
@@ -97,10 +98,17 @@ func Complete(
 				return lookup
 			}
 		}
-		if err != nil {
+		before := errors.Is(err, ErrNotHeld) && plans.WasAttempt(&held, c.ClientCallID)
+		if err != nil && !before {
 			return err
 		}
 		st = held
+		if st.Kind == journal.StepKindUndo {
+			st, err = plans.Finish(ctx, tx, &run, &held, &plans.End{
+				Output: output, IsError: c.IsError, Error: c.Error, OutcomeUnknown: c.OutcomeUnknown,
+			}, before)
+			return err
+		}
 		open := st.Status == journal.StepStatusRunning || st.Status == journal.StepStatusInDoubt
 		if !open && !hasOutcome(&st) {
 			return fmt.Errorf("step %d of run %s is %s: %w", seq, runID, st.Status, ErrNotHeld)
@@ -147,7 +155,7 @@ func Complete(
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
 			return err
 		}
-		if err := plans.Completed(ctx, tx, &st); err != nil {
+		if err := plans.Ended(ctx, tx, &st); err != nil {
 			return err
 		}
 		if err := settleGate(ctx, tx, &st); err != nil {
@@ -173,9 +181,10 @@ func Complete(
 //
 // A write that would have run again is not abandoned but in doubt again: this attempt did not
 // run, and an earlier one may have. Its next call waits for a decision, also when the abandoned
-// one had an approval, because a claim uses that up.
+// one had an approval, because a claim uses that up. A compensation has its own rules
+// (plans.NotSent), and reason is only for one.
 func Abandon(
-	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, clientCallID string,
+	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, seq int64, clientCallID string, reason *string,
 ) (st journal.Step, err error) {
 	if clientCallID == "" {
 		return journal.Step{}, fmt.Errorf("%w: client_call_id is required", ErrInvalidCall)
@@ -186,6 +195,10 @@ func Abandon(
 			return err
 		}
 		st = held
+		if st.Kind == journal.StepKindUndo {
+			st, err = plans.NotSent(ctx, tx, &run, &st, reason)
+			return err
+		}
 		switch st.Status {
 		case journal.StepStatusRunning, journal.StepStatusInDoubt, journal.StepStatusAwaitingGate:
 		case journal.StepStatusAbandoned:
@@ -230,6 +243,9 @@ func abandon(ctx context.Context, tx *journal.Tx, run *journal.Run, st *journal.
 		return journal.Step{}, err
 	}
 	if err := giveGateBack(ctx, tx, &updated); err != nil {
+		return journal.Step{}, err
+	}
+	if err := plans.Ended(ctx, tx, &updated); err != nil {
 		return journal.Step{}, err
 	}
 	message := NotUpstream
@@ -323,6 +339,8 @@ func withdraw(ctx context.Context, tx *journal.Tx, projectID uuid.UUID, st *jour
 		return err
 	}
 	switch {
+	case st.Kind == journal.StepKindUndo:
+		return nil // no pass is owed its outcome
 	case hasOutcome(st):
 		return tx.DenyCall(ctx, st, clientCallID, *st.PassID)
 	case st.Status == journal.StepStatusAwaitingGate,
@@ -347,7 +365,7 @@ func heldStep(
 		return journal.Run{}, journal.Step{}, err
 	}
 	if st.ClientCallID == nil || *st.ClientCallID != clientCallID {
-		return journal.Run{}, st, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
+		return run, st, fmt.Errorf("step %d of run %s: %w", seq, runID, ErrNotHeld)
 	}
 	return run, st, nil
 }

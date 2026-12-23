@@ -93,6 +93,8 @@ type Tx struct {
 	now      time.Time
 	// changedGates is true once the Tx opened or changed a gate (ChangedGates).
 	changedGates bool
+	// changedUndo is true once the Tx changed the undo of a run (ChangedUndo).
+	changedUndo bool
 }
 
 // Now is the transaction's clock: every time that the store sets in it is this one.

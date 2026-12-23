@@ -112,3 +112,13 @@ LIMIT sqlc.arg(max_gates);
 -- When the next pending gate expires, in the past for one that no write recorded. No row
 -- without a pending gate.
 SELECT expires_at FROM engine_gates WHERE status = 'pending' ORDER BY expires_at LIMIT 1;
+
+-- name: CancelRunGates :exec
+-- Cancels the run's pending gates whose time has not passed. A gate that expired stays
+-- pending in the row, and every read shows it expired: it stays expired. An undo goes on after
+-- the end of the run, so the gate of a compensation stays pending.
+UPDATE engine_gates
+SET status = 'cancelled'
+WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
+  AND engine_gates.seq NOT IN (
+      SELECT engine_steps.seq FROM engine_steps WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.kind = 'undo');

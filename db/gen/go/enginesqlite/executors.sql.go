@@ -164,6 +164,40 @@ func (q *Queries) ListExecutors(ctx context.Context, executorIds []string) ([]En
 	return items, nil
 }
 
+const listPlainUpstreams = `-- name: ListPlainUpstreams :many
+SELECT executor_id, upstream_sha256 FROM engine_executors
+WHERE upstream_sha256 IS NOT NULL AND upstream_sha256 NOT LIKE 'hmac:%'
+`
+
+type ListPlainUpstreamsRow struct {
+	ExecutorID     string
+	UpstreamSha256 *string
+}
+
+// The executors whose upstream hash is not sealed: an older continua stored it as it came.
+func (q *Queries) ListPlainUpstreams(ctx context.Context) ([]ListPlainUpstreamsRow, error) {
+	rows, err := q.query(ctx, q.listPlainUpstreamsStmt, listPlainUpstreams)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlainUpstreamsRow{}
+	for rows.Next() {
+		var i ListPlainUpstreamsRow
+		if err := rows.Scan(&i.ExecutorID, &i.UpstreamSha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunExecutors = `-- name: ListRunExecutors :many
 SELECT executor_id, kind, server, upstream_argv, upstream_url, cwd, pid_chain, client_info, capture_group, run_id, registered_at, updated_at, upstream_sha256, run_binding, pass_id FROM engine_executors
 WHERE engine_executors.run_id = ?1
@@ -298,4 +332,18 @@ func (q *Queries) RegisterExecutor(ctx context.Context, arg RegisterExecutorPara
 		&i.PassID,
 	)
 	return i, err
+}
+
+const setUpstreamHash = `-- name: SetUpstreamHash :exec
+UPDATE engine_executors SET upstream_sha256 = ?1 WHERE executor_id = ?2
+`
+
+type SetUpstreamHashParams struct {
+	UpstreamSha256 *string
+	ExecutorID     string
+}
+
+func (q *Queries) SetUpstreamHash(ctx context.Context, arg SetUpstreamHashParams) error {
+	_, err := q.exec(ctx, q.setUpstreamHashStmt, setUpstreamHash, arg.UpstreamSha256, arg.ExecutorID)
+	return err
 }

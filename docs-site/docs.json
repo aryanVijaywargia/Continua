@@ -46,6 +46,7 @@
             "pages": [
               "index",
               "guides/quickstart",
+              "guides/resume-an-agent",
               "guides/instrument-your-app",
               "guides/opentelemetry",
               "guides/installation",

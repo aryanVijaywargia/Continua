@@ -60,3 +60,11 @@ WHERE engine_executors.run_id = sqlc.arg(run_id)
        UNION
        SELECT engine_steps.ran_executor_id FROM engine_steps WHERE engine_steps.run_id = sqlc.arg(run_id))
 ORDER BY engine_executors.registered_at;
+
+-- name: ListPlainUpstreams :many
+-- The executors whose upstream hash is not sealed: an older continua stored it as it came.
+SELECT executor_id, upstream_sha256 FROM engine_executors
+WHERE upstream_sha256 IS NOT NULL AND upstream_sha256 NOT LIKE 'hmac:%';
+
+-- name: SetUpstreamHash :exec
+UPDATE engine_executors SET upstream_sha256 = sqlc.arg(upstream_sha256) WHERE executor_id = sqlc.arg(executor_id);

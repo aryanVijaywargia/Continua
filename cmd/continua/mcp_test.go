@@ -419,7 +419,7 @@ func TestWrapRecordsEachCall(t *testing.T) {
 	}
 	require.Equal(t, http.StatusOK,
 		engineRequest(t, http.MethodGet, server+"/v1/runs/"+run.Id.String()+"/tool-catalogs/toy", "", &catalog))
-	assert.Len(t, catalog.Tools, 3)
+	assert.Len(t, catalog.Tools, 4)
 
 	var executor api.Executor
 	requireExecutor := func() {
@@ -431,7 +431,7 @@ func TestWrapRecordsEachCall(t *testing.T) {
 	assert.True(t, executor.Attached)
 	assert.Equal(t, api.ExecutorKindShim, executor.Kind)
 	assert.Equal(t, []string{args[3], "--api-key", "[HIDDEN]"}, *executor.UpstreamArgv)
-	assert.Len(t, *executor.UpstreamSha256, 64)
+	assert.Regexp(t, "^hmac:[0-9a-f]{64}$", *executor.UpstreamSha256, "the arguments can hold a secret")
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	assert.Equal(t, cwd, executor.Cwd)

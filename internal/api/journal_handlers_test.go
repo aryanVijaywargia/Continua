@@ -27,42 +27,6 @@ import (
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
-// Every engine v2 route of the contract (#583) that no story has built yet reaches the
-// handler of its own operation through the chi router, the colon verbs included, and
-// answers 501 not_implemented.
-func TestEngineV2RoutesAnswerNotImplemented(t *testing.T) {
-	t.Parallel()
-	platformStore := testutil.NewStore(t)
-	router := newProjectRouter(NewServer(platformStore, nil), platformStore)
-
-	routes := []struct{ method, path, operation string }{
-		{http.MethodPost, "/v1/executors/poll", "pollExecutor"},
-	}
-	for _, route := range routes {
-		t.Run(route.operation, func(t *testing.T) {
-			t.Parallel()
-			req := httptest.NewRequest(route.method, route.path, strings.NewReader(`{}`))
-			req.Header.Set("Content-Type", "application/json")
-			rec := httptest.NewRecorder()
-			router.ServeHTTP(rec, req)
-
-			assert.Equal(t, http.StatusNotImplemented, rec.Code, "%s %s", route.method, route.path)
-			body := decodeJSONBody[Error](t, rec)
-			assert.Equal(t, errNotImplemented, body.Code)
-			assert.Equal(t, "Engine v2 does not implement "+route.operation+" yet.", body.Message)
-
-			// A page on another site can send a text body without a preflight.
-			if route.method != http.MethodGet {
-				req = httptest.NewRequest(route.method, route.path, strings.NewReader(`{}`))
-				req.Header.Set("Content-Type", "text/plain")
-				rec = httptest.NewRecorder()
-				router.ServeHTTP(rec, req)
-				assert.Equal(t, http.StatusUnsupportedMediaType, rec.Code, "%s %s", route.method, route.path)
-			}
-		})
-	}
-}
-
 // The generated wrapper parses {seq} up to the colon of the verb, so a seq that is
 // not a number is a 400 and never reaches the handler.
 func TestEngineV2CallSeqMustBeANumber(t *testing.T) {
@@ -122,15 +86,17 @@ func TestRegisterAndGetExecutor(t *testing.T) {
 		"upstream_url":"https://mcp.example","upstream_sha256":"`+strings.Repeat("ab", 32)+`","client_info":{"name":"claude-code","version":"2.1"},"capture_group":"pid:41"}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	version, server, url, group := "2.1", "github", "https://mcp.example", "pid:41"
-	hash := strings.Repeat("ab", 32)
+	stored := decodeJSONBody[Executor](t, rec)
+	require.NotNil(t, stored.UpstreamSha256)
+	assert.Regexp(t, "^hmac:[0-9a-f]{64}$", *stored.UpstreamSha256, "the hash that came would let a reader of the file test guesses of a secret")
 	want := Executor{
 		ExecutorId: "shim-1", Kind: ExecutorKindShim, Cwd: "/other",
 		PidChain: []ProcessIdentity{{Pid: 41, StartTime: 1700000000000}}, Server: &server,
-		UpstreamArgv: &[]string{"npx", "-y", "server"}, UpstreamUrl: &url, UpstreamSha256: &hash,
+		UpstreamArgv: &[]string{"npx", "-y", "server"}, UpstreamUrl: &url, UpstreamSha256: stored.UpstreamSha256,
 		ClientInfo: &ClientInfo{Name: "claude-code", Version: &version}, CaptureGroup: &group,
 		RegisteredAt: registered.RegisteredAt,
 	}
-	assert.Equal(t, want, decodeJSONBody[Executor](t, rec))
+	assert.Equal(t, want, stored)
 	rec = call(router, http.MethodGet, "/v1/executors/shim-1", "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.Equal(t, want, decodeJSONBody[Executor](t, rec))
@@ -303,6 +269,7 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		{http.MethodPost, "/v1/executors"},
 		{http.MethodGet, "/v1/executors/shim-1"},
 		{http.MethodGet, "/v1/executors/shim-1/attach"},
+		{http.MethodPost, "/v1/executors/poll"},
 		{http.MethodPost, "/v1/runs"},
 		{http.MethodGet, "/v1/runs"},
 		{http.MethodGet, run},
