@@ -12,6 +12,11 @@ const SKILL_FOLDERS: Record<CodingAgentId, string> = {
   claude_code: '.claude/skills',
   codex: '.agents/skills',
   gemini_cli: '.gemini/skills',
+  opencode: '.agents/skills',
+  antigravity: '.agents/skills',
+  pi: '.agents/skills',
+  grok: '.agents/skills',
+  cursor: '.agents/skills',
 };
 
 /** What the history does not say, so the user has to. */

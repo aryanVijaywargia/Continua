@@ -25,13 +25,33 @@ export const AGENT_NAMES: Record<CodingAgentId, string> = {
   claude_code: 'Claude Code',
   codex: 'Codex',
   gemini_cli: 'Gemini CLI',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+  pi: 'Pi',
+  grok: 'Grok',
+  cursor: 'Cursor',
+};
+
+/** Joins names, as in "Claude Code, Codex, and Pi". */
+export const LIST = new Intl.ListFormat('en');
+
+/** What the user should know about the reader of an agent, or what its histories leave out. */
+export const AGENT_NOTES: Partial<Record<CodingAgentId, string>> = {
+  antigravity:
+    'Sessions that Antigravity stored in its older format cannot be read. Without its database, a session has no token counts.',
+  pi: 'Tried only with sessions of Pi 1.11 that were made for the test. If a number looks wrong, please report it.',
 };
 
 /** A mark for each agent, so a chart or a list does not need its color. */
 export const AGENT_MARKS: Record<CodingAgentId, string> = {
   claude_code: '●',
   codex: '■',
-  gemini_cli: '▲',
+  gemini_cli: '▼',
+  opencode: '◆',
+  antigravity: '▲',
+  pi: '✚',
+  grok: '★',
+  cursor: '⬢',
 };
 
 /** The pages of the section. */
@@ -49,6 +69,14 @@ export const PATHS = {
 } as const;
 
 export const UNTITLED_SESSION = 'Untitled session';
+
+const DAY_MS = 86_400_000;
+
+/** The name of a session without a title. Continua deletes titles with the other old text. */
+export function untitledText(at: string, keepTextDays = 0): string {
+  const isOld = keepTextDays > 0 && Date.now() - Date.parse(at) > keepTextDays * DAY_MS;
+  return isOld ? `Text deleted after ${keepTextDays} days` : UNTITLED_SESSION;
+}
 
 export function uncheckedText({ agent, agent_version }: CodingSession): string {
   const version = agent_version ? `version ${agent_version}` : 'this version';
@@ -295,7 +323,13 @@ export function toolName(name: string): string {
   return tool ? `${tool} of ${serverName(server)}` : name;
 }
 
-/** All kinds of tokens together. */
+/** Beside a request of a plugin or a script. */
+export const NOT_TYPED = 'Not typed, a program asked for it';
+
+/** What a page says instead of a 0 that no history tells. */
+export const NOT_KNOWN = 'Not known';
+
+/** All kinds of tokens together. Every answer has some, so 0 means that the history has no counts. */
 export const allTokens = ({ cache_read, cache_write, input, output }: CodingTokens) =>
   input + cache_write + cache_read + output;
 

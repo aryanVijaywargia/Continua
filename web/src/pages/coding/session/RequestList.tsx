@@ -60,7 +60,10 @@ export function RequestList({
               className="block w-full rounded-[6px] px-2.5 py-2 text-left hover:bg-hover aria-[current]:bg-sel"
             >
               <span className="flex items-baseline justify-between gap-2 text-xs tabular-nums text-fg-3">
-                <span>{request.inherited ? `${request.number}, copied` : request.number}</span>
+                <span>
+                  {request.number}
+                  {request.inherited ? ', copied' : request.automatic ? ', not typed' : ''}
+                </span>
                 <span>
                   {formatDuration(request.length_ms)}, {plural(request.step_count, 'step')}
                 </span>

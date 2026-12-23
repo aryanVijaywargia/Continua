@@ -915,7 +915,11 @@ func search(ctx context.Context, q *question, args json.RawMessage) (answer, err
 	if err := decodeCoding(args, &in); err != nil {
 		return nil, err
 	}
-	if err := oneOf("agent", &in.Agent, "", string(agentlog.ClaudeCode), string(agentlog.Codex)); err != nil {
+	agents := []string{""}
+	for _, agent := range agentlog.Agents {
+		agents = append(agents, string(agent))
+	}
+	if err := oneOf("agent", &in.Agent, agents...); err != nil {
 		return nil, err
 	}
 	if err := oneOf("match", &in.Match, "all", "any"); err != nil {

@@ -4,10 +4,10 @@ import type { CodingExtension } from '../../../api/coding';
 import { Label, LoadError, QUIET_ACTION, Waiting } from '../kit';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useSomeCodingSessions } from '../queries';
+import { useSomeCodingSessions, useTitleOf } from '../queries';
 import { sessionsPath } from '../sessionsSearch';
 import { useAllTime, useCodingView } from '../view';
-import { sessionPath, shortAge, UNTITLED_SESSION } from '../words';
+import { sessionPath, shortAge } from '../words';
 
 const SHOWN = 5;
 
@@ -22,6 +22,7 @@ export function SessionsWith({
   const { query } = useCodingView();
   const allTime = useAllTime();
   const lookOf = useProjectLook();
+  const titleOf = useTitleOf();
   const used = { extension: name, extension_kind: kind };
   const { data, error, isFetching, refetch } = useSomeCodingSessions({
     ...(isAllTime ? allTime : query),
@@ -50,7 +51,7 @@ export function SessionsWith({
                 className="flex min-h-[32px] items-center gap-2.5 rounded-[6px] px-2 hover:bg-hover max-md:min-h-[40px]"
               >
                 <ProjectIcon name={repository.name} tint={lookOf(repository.id).tint} />
-                <span className="min-w-0 flex-1 truncate">{title ?? UNTITLED_SESSION}</span>
+                <span className="min-w-0 flex-1 truncate">{titleOf({ last_activity_at, title })}</span>
                 <span className="max-w-[35%] shrink-0 truncate text-xs text-fg-3">
                   {fullName(repository)}
                 </span>

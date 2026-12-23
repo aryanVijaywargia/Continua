@@ -11359,6 +11359,11 @@ components:
         - claude_code
         - codex
         - gemini_cli
+        - opencode
+        - antigravity
+        - pi
+        - grok
+        - cursor
       description: A coding agent whose session histories Continua can read
     CodingStatus:
       type: object
@@ -12106,6 +12111,9 @@ components:
         inherited:
           type: boolean
           description: True when the request is a copy from the session that this one continues
+        automatic:
+          type: boolean
+          description: True when nobody typed the request, such as one of a plugin or a script
         facts:
           type: array
           items:

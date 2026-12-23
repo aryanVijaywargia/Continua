@@ -150,9 +150,14 @@ const (
 
 // Defines values for CodingAgentId.
 const (
-	ClaudeCode CodingAgentId = "claude_code"
-	Codex      CodingAgentId = "codex"
-	GeminiCli  CodingAgentId = "gemini_cli"
+	Antigravity CodingAgentId = "antigravity"
+	ClaudeCode  CodingAgentId = "claude_code"
+	Codex       CodingAgentId = "codex"
+	Cursor      CodingAgentId = "cursor"
+	GeminiCli   CodingAgentId = "gemini_cli"
+	Grok        CodingAgentId = "grok"
+	Opencode    CodingAgentId = "opencode"
+	Pi          CodingAgentId = "pi"
 )
 
 // Defines values for CodingCheckVerdict.
@@ -3043,8 +3048,10 @@ type CodingRepository struct {
 // have the subagents that it started in them. An inherited request keeps its own numbers
 // here; they count in no total of this session.
 type CodingRequest struct {
-	EndedAt *time.Time   `json:"ended_at,omitempty"`
-	Facts   []CodingFact `json:"facts"`
+	// Automatic True when nobody typed the request, such as one of a plugin or a script
+	Automatic *bool        `json:"automatic,omitempty"`
+	EndedAt   *time.Time   `json:"ended_at,omitempty"`
+	Facts     []CodingFact `json:"facts"`
 
 	// FirstSeq The `seq` of its first step. Absent when it has none.
 	FirstSeq *int64 `json:"first_seq,omitempty"`

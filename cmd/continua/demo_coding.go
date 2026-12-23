@@ -10,8 +10,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/continua-ai/continua/internal/agentlog/antigravity"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/codex"
+	"github.com/continua-ai/continua/internal/agentlog/opencode"
+	"github.com/continua-ai/continua/internal/agentlog/pi"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/config"
@@ -43,6 +46,11 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 	if _, err := samplekit.WriteCodex(dir, options); err != nil {
 		return err
 	}
+	for _, write := range []func(string, samplekit.Options) error{samplekit.WriteOpenCode, samplekit.WriteAntigravity, samplekit.WritePi} {
+		if err := write(dir, options); err != nil {
+			return err
+		}
+	}
 
 	announceMigration(ctx, out, path, codingFile)
 	db, err := coding.Open(ctx, path)
@@ -50,7 +58,13 @@ func runCodingDemo(ctx context.Context, out io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	progress, err := db.ReadOnce(ctx, claudecode.NewHistory(filepath.Join(dir, "claude", "projects")), codex.NewHistory(filepath.Join(dir, "codex")))
+	progress, err := db.ReadOnce(ctx,
+		claudecode.NewHistory(filepath.Join(dir, "claude", "projects")),
+		codex.NewHistory(filepath.Join(dir, "codex")),
+		opencode.NewHistory(opencode.Places{Data: filepath.Join(dir, "opencode"), Config: filepath.Join(dir, "opencode-config")}),
+		antigravity.NewHistory(filepath.Join(dir, "gemini")),
+		pi.NewHistory(filepath.Join(dir, "pi")),
+	)
 	if err != nil {
 		return err
 	}

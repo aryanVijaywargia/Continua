@@ -22,6 +22,7 @@ import type {
   CodingSameProject,
   CodingFilter,
   CodingLatestSessions,
+  CodingSession,
   CodingSessionList,
   CodingSessionsQuery,
   CodingSetupQuery,
@@ -30,6 +31,7 @@ import type {
   CodingStep,
 } from '../../api/coding';
 import { useCodingApi } from './CodingApiContext';
+import { untitledText } from './words';
 
 const IMPORT_POLL_MS = 1000;
 /** How often an open page asks whether anything changed. */
@@ -63,6 +65,14 @@ export function useCodingStatus(pollMs: number | false = false) {
     queryFn: ({ signal }) => api.getStatus(signal),
     refetchInterval: (query) => (query.state.data?.state === 'importing' ? IMPORT_POLL_MS : pollMs),
   });
+}
+
+/** Returns the title of a session, or what to show in its place. */
+export function useTitleOf() {
+  const { data } = useCodingStatus();
+  const days = data?.settings.keep_text_days;
+  return ({ last_activity_at, title }: Pick<CodingSession, 'last_activity_at' | 'title'>) =>
+    title ?? untitledText(last_activity_at, days);
 }
 
 /** Loads what grows again after a change of the stored data, but not all the time. */

@@ -546,7 +546,7 @@ describe('Home', () => {
   it('says that Continua reads only some projects', async () => {
     open('/agents', createSampleApi({ onlyProjects: ['harbor-api'] }));
     expect(
-      await screen.findByRole('link', { name: 'Continua reads only some projects of Claude Code' })
+      await screen.findByRole('link', { name: 'Continua does not read all sessions of Claude Code, Codex, and Gemini CLI' })
     ).toBeInTheDocument();
   });
 
@@ -1675,6 +1675,40 @@ describe('a session', () => {
       name: 'Kept running a command that failed',
     });
     expect(within(section).getAllByRole('link', { name: /^Open the step/ })).toHaveLength(1);
+  });
+
+  it('says that nobody typed a request', async () => {
+    const api = createSampleApi();
+    const getSession = api.getSession.bind(api);
+    api.getSession = async (id) => {
+      const detail = await getSession(id);
+      const [first, ...others] = detail.requests;
+      return { ...detail, requests: [{ ...first, automatic: true }, ...others] };
+    };
+    const page = `/agents/sessions/${await idOf(api, 'nested tables')}`;
+    const { user } = open(page, api);
+    expect(await screen.findByText('Not typed, a program asked for it')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show every step' }));
+    expect(await screen.findByText('Not typed, a program asked for it')).toBeInTheDocument();
+  });
+
+  it('does not show a 0 for tokens that the history leaves out', async () => {
+    const api = createSampleApi();
+    const none = { input: 0, cache_write: 0, cache_read: 0, output: 0 };
+    const getSession = api.getSession.bind(api);
+    api.getSession = async (id) => {
+      const detail = await getSession(id);
+      return {
+        ...detail,
+        session: { ...detail.session, estimated_cost: undefined, tokens: none },
+        requests: detail.requests.map((request) => ({ ...request, tokens: none })),
+      };
+    };
+    open(`/agents/sessions/${await idOf(api, 'nested tables')}`, api);
+    const numbers = await screen.findByRole('group', { name: 'This session in numbers' });
+    expect(numbers).toHaveTextContent('Claude Code kept no counts for it');
+    expect(numbers).toHaveTextContent('without tokens there is no cost');
+    expect(document.body).not.toHaveTextContent('0 output');
   });
 
   it('opens a link to a step of a nested subagent', async () => {
@@ -2959,6 +2993,28 @@ describe('the other pages', () => {
     await router.navigate(PATHS.sessions);
     expect(await screen.findAllByRole('link', { name: 'Untitled session' })).toHaveLength(44);
     expect(document.body).not.toHaveTextContent(/quill|tidepool/);
+  });
+
+  it('says why an old session has no title', async () => {
+    const api = createSampleApi();
+    const real = api.listSessions.bind(api);
+    vi.spyOn(api, 'listSessions').mockImplementation(async (...args) => {
+      const list = await real(...args);
+      const [first, second, ...rest] = list.sessions;
+      const old = new Date(Date.now() - 91 * 86_400_000).toISOString();
+      return {
+        ...list,
+        sessions: [
+          { ...first, title: undefined, last_activity_at: old },
+          { ...second, title: undefined, last_activity_at: new Date().toISOString() },
+          ...rest,
+        ],
+      };
+    });
+    open(PATHS.sessions, api);
+    const old = await screen.findAllByRole('link', { name: /Text deleted after 90 days/ });
+    expect(old.length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: /Untitled session/ }).length).toBeGreaterThan(0);
   });
 
   it('asks before it deletes older text, and not before it keeps text for longer', async () => {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
 	"github.com/continua-ai/continua/internal/tools"
@@ -51,9 +52,11 @@ type checkupAnswer struct {
 	New         int      `json:"new_since_then,omitempty"`
 	Gone        int      `json:"gone_since_then,omitempty"`
 	CanAsk      []string `json:"user_can_ask,omitempty"`
-	Next        string   `json:"next"`
-	URL         string   `json:"url"`
-	Trust       string   `json:"content_trust,omitempty"`
+	// NotRead says which agents have sessions that the user did not allow.
+	NotRead string `json:"not_read,omitempty"`
+	Next    string `json:"next"`
+	URL     string `json:"url"`
+	Trust   string `json:"content_trust,omitempty"`
 }
 
 func (a *checkupAnswer) shorten() bool {
@@ -70,7 +73,7 @@ func (s *server) addCheckup(m *mcp.Server) {
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		answer, ask, err := s.checkup(ctx, req)
 		if err == nil && ask != nil {
-			return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{allowRead: ask}, RequestState: coding.ProjectFolder(s.Coding.Folder)}, nil
+			return &mcp.CallToolResult{InputRequests: mcp.InputRequestMap{allowRead: ask}, RequestState: askedFor(coding.ProjectFolder(s.Coding.Folder), s.inUse())}, nil
 		}
 		return codingResult(answer, checkupLimit, err), nil
 	})
@@ -101,12 +104,13 @@ func (s *server) checkup(ctx context.Context, req *mcp.CallToolRequest) (result 
 		// Only the client can put an answer here, which it gets from the user. An argument of the
 		// model never allows anything.
 		reply, _ := req.Params.InputResponses[allowRead].(*mcp.ElicitResult)
+		histories := s.inUse()
 		switch {
-		case reply != nil && reply.Action == "accept" && req.Params.RequestState != project:
-			// The folder became a part of another project while the user read the question.
-			return nil, permissionQuestion(project, settings), nil
+		case reply != nil && reply.Action == "accept" && req.Params.RequestState != askedFor(project, histories):
+			// The folder became a part of another project while the user read the question, or another agent has sessions now.
+			return nil, permissionQuestion(project, histories, settings), nil
 		case reply != nil && reply.Action == "accept":
-			if err := coding.AllowProject(ctx, s.Coding.Path, project, s.Coding.Histories...); err != nil {
+			if err := coding.AllowProject(ctx, s.Coding.Path, project, histories...); err != nil {
 				return nil, nil, err
 			}
 		case reply != nil:
@@ -121,7 +125,7 @@ func (s *server) checkup(ctx context.Context, req *mcp.CallToolRequest) (result 
 				Next: "Ask the user to run continua serve and to allow it on the page in url. Then call this tool again.",
 			}, nil, nil
 		default:
-			return nil, permissionQuestion(project, settings), nil
+			return nil, permissionQuestion(project, histories, settings), nil
 		}
 	}
 	result, err = s.runCheckup(ctx)
@@ -151,9 +155,57 @@ func (s *server) allowed(ctx context.Context, project string) (settings coding.S
 	return settings, allowed, err
 }
 
+// inUse returns the histories that have sessions, and all when none has any.
+func (s *server) inUse() []agentlog.History {
+	histories := slices.DeleteFunc(slices.Clone(s.Coding.Histories), func(history agentlog.History) bool {
+		files, _ := history.Count()
+		return files == 0
+	})
+	if len(histories) == 0 {
+		return s.Coding.Histories
+	}
+	return histories
+}
+
+// notRead says which agents have sessions here and got no yes for the project, such as one that the user
+// started to use after the yes. It is not a question: a no would have to be kept, or it would come each time.
+func (s *server) notRead(ctx context.Context, db *coding.DB) (string, error) {
+	var agents []agentlog.History
+	for _, history := range s.inUse() {
+		may, err := db.MayReadOf(ctx, history.Agent(), coding.ProjectFolder(s.Coding.Folder))
+		if err != nil {
+			return "", err
+		}
+		if files, _ := history.Count(); files > 0 && !may {
+			agents = append(agents, history)
+		}
+	}
+	if len(agents) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("Continua does not read the sessions of %s. The user can allow it on %s/settings", namesOf(agents), s.agentsURL()), nil
+}
+
+// askedFor says what a question was about, to see whether the answer is still about the same.
+func askedFor(project string, histories []agentlog.History) string {
+	return project + "\n" + namesOf(histories)
+}
+
+// namesOf returns the names of the agents of some histories, as in "Claude Code, Codex and Pi".
+func namesOf(histories []agentlog.History) string {
+	names := make([]string, len(histories))
+	for i, history := range histories {
+		names[i] = history.Agent().Name()
+	}
+	if last := len(names) - 1; last > 0 {
+		return strings.Join(names[:last], ", ") + " and " + names[last]
+	}
+	return strings.Join(names, "")
+}
+
 // permissionQuestion is what the user reads. Continua writes it and not the model, so it always
 // says what they allow.
-func permissionQuestion(project string, settings coding.Settings) *mcp.ElicitParams {
+func permissionQuestion(project string, histories []agentlog.History, settings coding.Settings) *mcp.ElicitParams {
 	kept := "Continua keeps a copy on this computer, with secrets masked. "
 	switch {
 	case settings.HideText:
@@ -162,10 +214,10 @@ func permissionQuestion(project string, settings coding.Settings) *mcp.ElicitPar
 		kept += fmt.Sprintf("It deletes the text after %d days. ", settings.KeepTextDays)
 	}
 	return &mcp.ElicitParams{
-		Message: fmt.Sprintf("May Continua read the past Claude Code and Codex sessions of the project “%s” (%s)?\n\n"+
+		Message: fmt.Sprintf("May Continua read the past %s sessions of the project “%s” (%s)?\n\n"+
 			"These are your prompts, the answers, the commands and their results. %sIt sends them nowhere. "+
 			"What your coding agent looks up in them goes to its model, like all that it reads.\n\n"+
-			"You can take this back and delete the copy in Continua, in the settings of the coding agents.", filepath.Base(project), project, kept),
+			"You can take this back and delete the copy in Continua, in the settings of the coding agents.", namesOf(histories), filepath.Base(project), project, kept),
 		RequestedSchema: json.RawMessage(`{"type":"object","properties":{}}`),
 	}
 }
@@ -233,11 +285,15 @@ func (s *server) runCheckup(ctx context.Context) (result answer, err error) {
 		return nil, err
 	}
 	q.setup = s.setupOf(q.project)
-	return q.checkup(ctx, db, progress.FilesFailed)
+	notRead, err := s.notRead(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return q.checkup(ctx, db, progress.FilesFailed, notRead)
 }
 
 // checkup says what the sessions show, compared with the check-up before, which is in file.
-func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (answer, error) {
+func (q *question) checkup(ctx context.Context, file *coding.DB, unread int, notRead string) (answer, error) {
 	activity, err := q.db.Activity(ctx, &coding.Filter{Projects: []string{q.project.ID}})
 	if err != nil {
 		return nil, err
@@ -261,7 +317,7 @@ func (q *question) checkup(ctx context.Context, file *coding.DB, unread int) (an
 	}
 	groups := answers.Grouped(claims)
 	result := &checkupAnswer{
-		Project: q.project.Name, State: "done", Unread: unread, Sessions: len(activity.Sessions), Total: len(groups), RepeatedWork: repeated,
+		Project: q.project.Name, State: "done", Unread: unread, NotRead: notRead, Sessions: len(activity.Sessions), Total: len(groups), RepeatedWork: repeated,
 		CanAsk: questions(groups), URL: q.agents, Trust: trust,
 		Next: "Tell the user in at most 5 short sentences what you found, with the numbers, and then what they can ask. " +
 			"Change nothing before they agree. Then call coding_checkup with your summary. Continua cannot test skills yet, so do not say that it did.",

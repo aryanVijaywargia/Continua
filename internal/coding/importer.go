@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -477,7 +478,7 @@ func (im *importer) changed(ctx context.Context, history agentlog.History, file 
 			return false, fmt.Errorf("read the position in a history file: %w", err)
 		}
 		// A stop can come between two parts of a file.
-		if int(source.ReaderVersion) != history.ReaderVersion() || source.ReadOffset < source.FileSize {
+		if int(source.ReaderVersion) != history.ReaderVersion() || source.ReadOffset < source.FileSize && !folder.IsMade(history) {
 			return true, nil
 		}
 		task, err := im.storedTask(ctx, source.ID, stateOf(file).task)
@@ -634,7 +635,7 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 		}
 	}
 	position := positionOf(&source)
-	f, err := folder.Open(file.Path)
+	f, err := folder.OpenOf(history, file.Path)
 	if err != nil {
 		return err
 	}
@@ -650,12 +651,16 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 	}
 	goesOn := !isNew && !again && in.goOn(&position)
 	if f.Packed() && !isNew && !goesOn { // It can only be read from its start to its end.
-		start, err := folder.Open(file.Path)
+		start, ok := f.(io.Seeker)
+		if ok { // It is in memory.
+			_, err = start.Seek(0, io.SeekStart)
+		} else {
+			f.Close()
+			f, err = folder.OpenOf(history, file.Path)
+		}
 		if err != nil {
 			return err
 		}
-		f.Close()
-		f = start
 		if in, err = newInput(f, history.ReaderVersion()); err != nil {
 			return err
 		}

@@ -9,6 +9,7 @@ import { Dot, NUMBER, TD, TH } from '../kit';
 import { MatchText } from '../parts';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
+import { useTitleOf } from '../queries';
 import { LiveMark, Outcome } from '../SessionsTable';
 import {
   AGENT_NAMES,
@@ -23,7 +24,6 @@ import {
   problemOf,
   sessionPath,
   uncheckedText,
-  UNTITLED_SESSION,
   whenText,
 } from '../words';
 
@@ -236,6 +236,7 @@ const SessionRow = memo(function SessionRow({
   showsDay: boolean;
 }) {
   const navigate = useNavigate();
+  const titleOf = useTitleOf();
   const widest = onPick ? WIDEST.beside : WIDEST.alone;
   const { estimated_cost, found, id, models, repository, request_count } = session;
   const path = found && q ? matchPath(id, found.best, q) : sessionPath(id);
@@ -279,7 +280,7 @@ const SessionRow = memo(function SessionRow({
               }}
               className="block truncate font-medium text-fg underline-offset-[3px] max-md:line-clamp-2 max-md:min-h-[24px] max-md:whitespace-normal"
             >
-              {session.title ?? UNTITLED_SESSION}
+              {titleOf(session)}
             </Link>
             <span className="flex min-w-0 items-center gap-x-2 text-xs text-fg-3">
               <span className="truncate">
