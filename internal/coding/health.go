@@ -137,7 +137,7 @@ func (db *DB) Overview(ctx context.Context) (*Overview, error) {
 		if err != nil {
 			return nil, err
 		}
-		for i := range all {
+		for i := range slices.Backward(all) { // The last session says the name, as in Projects.
 			named[all[i].Repository.ID] = all[i].Repository
 		}
 	}
