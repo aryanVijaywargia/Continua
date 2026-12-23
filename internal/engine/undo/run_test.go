@@ -387,7 +387,7 @@ func TestACompensationThatWasNotSent(t *testing.T) {
 		notSent(t, f, work)
 		plan := f.current(t)
 		assertStates(t, plan, "1:failed")
-		assert.Equal(t, "The undo did not run: it did not reach the MCP server. No route.", plan.Items[0].Reason)
+		assert.Equal(t, "The undo did not run. No route.", plan.Items[0].Reason)
 		status, ended, _ := f.span(t, &work.Step)
 		assert.Equal(t, []any{"failed", true}, []any{status, ended})
 

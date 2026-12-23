@@ -52,6 +52,7 @@ from .exceptions import (
     RunEndedError,
     StepNameError,
     ToolError,
+    UndoWaitsError,
     ValidationError,
 )
 from .session import SessionContext, get_current_session, session
@@ -95,4 +96,5 @@ __all__ = [
     "RunEndedError",
     "StepNameError",
     "ToolError",
+    "UndoWaitsError",
 ]

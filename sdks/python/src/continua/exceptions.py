@@ -119,6 +119,18 @@ class RunBusyError(ContinuaError):
         self.run_id = run_id
 
 
+class UndoWaitsError(ContinuaError):
+    """Raised when an undo of the run began, and waits for you. The block did not run.
+
+    Attributes:
+        run_id: The run
+    """
+
+    def __init__(self, message: str, run_id: str) -> None:
+        super().__init__(message)
+        self.run_id = run_id
+
+
 class StepNameError(ContinuaError):
     """Raised when a step name cannot tell steps apart. The call did not run.
 
@@ -185,8 +197,11 @@ class ResultNotRecordedError(ContinuaError):
 
     Attributes:
         step: The key of the step, such as "refund#1"
+        server_away: True when the server did not answer after the call, so it can get the result
+            later. False when the journal cannot keep the result
     """
 
-    def __init__(self, step: str, reason: str) -> None:
+    def __init__(self, step: str, reason: str, server_away: bool = False) -> None:
         super().__init__(f"{step}: {reason}")
         self.step = step
+        self.server_away = server_away
