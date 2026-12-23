@@ -71,8 +71,11 @@ func skillsCheckCmd() *cobra.Command {
 			} else if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "The checks work: each right answer passes, each wrong one fails.\n"+
-				"The test takes %s. Start it in a terminal: continua skills test %s\n", t.Suite.Runs(false), args[0])
+			fmt.Fprintln(cmd.OutOrStdout(), "The checks work: each right answer passes, each wrong one fails.")
+			if others := t.OnBothSides(); others != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), skillsuite.Plain(others))
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "The test takes %s. Start it in a terminal: continua skills test %s\n", t.Suite.Runs(false), args[0])
 			return nil
 		},
 	}

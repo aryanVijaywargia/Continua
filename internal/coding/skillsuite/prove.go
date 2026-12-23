@@ -68,6 +68,39 @@ func (s *Suite) find(config string, markOf func(folder string) (string, error)) 
 	return nil, fmt.Errorf("%w: the skill %s is in the project and in %s, so nobody could say which one was tested", ErrSuite, s.Skill, config)
 }
 
+// OnBothSides says what else can teach an agent the rules of the skill, also on the side without it, or "" when there is
+// nothing. A test can't show what the skill adds to these.
+func (t *Test) OnBothSides() string {
+	others := []string{}
+	for _, name := range []string{"CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", ".claude/rules"} {
+		if isThere(filepath.Join(t.Suite.Project, filepath.FromSlash(name))) {
+			others = append(others, name)
+		}
+	}
+	for name, words := range map[string]string{"CLAUDE.md": "the person's own CLAUDE.md", "rules": "the person's own rules"} {
+		if isThere(filepath.Join(t.Person.Config, name)) {
+			others = append(others, words)
+		}
+	}
+	slices.Sort(others)
+	for _, folder := range []string{filepath.Join(t.Suite.Project, ".claude"), t.Person.Config} {
+		skills, err := os.ReadDir(filepath.Join(folder, "skills"))
+		if err != nil {
+			continue
+		}
+		for _, skill := range skills {
+			name := skill.Name()
+			if _, err := os.Stat(filepath.Join(folder, "skills", name, "SKILL.md")); err == nil && name != t.Suite.Skill {
+				others = append(others, "the skill "+name)
+			}
+		}
+	}
+	if len(others) == 0 {
+		return ""
+	}
+	return "The side without the skill can still use " + strings.Join(others, ", ") + ". A rule that is there too makes no difference in this test."
+}
+
 // onlyByPerson is the setting of a skill that an agent can't open.
 var onlyByPerson = regexp.MustCompile(`(?m)^disable-model-invocation:\s*["']?true\b`)
 
@@ -143,6 +176,17 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 			continue
 		}
 		right, almost := texts["right"], texts["wrong"]
+		for j := range t.Checks {
+			c := &t.Checks[j]
+			for _, place := range c.In {
+				if folder := (&Check{In: []string{place + "/"}}); !strings.HasSuffix(place, "/") && (folder.isInAny(right) || folder.isInAny(almost) || isFolderIn(project, place)) {
+					wrong, ok = append(wrong, fmt.Sprintf(`%s, check %d: %s is a folder, so write "%s/"`, t.Name, j+1, place, place)), false
+				}
+			}
+			if ok && len(c.In) > 0 && !c.isInAny(right) && !c.isInAny(almost) {
+				wrong = append(wrong, fmt.Sprintf("%s, check %d: neither the right nor the wrong answer has a file%s, so nobody can see if the check works", t.Name, j+1, c.inWords()))
+			}
+		}
 		if t.grade(answer(nil, project)) == "" {
 			wrong = append(wrong, t.Name+": all checks hold before anybody did the task")
 		}
@@ -157,6 +201,20 @@ func (s *Suite) Prove(ctx context.Context, project string) error {
 		return fmt.Errorf("%w:\n- %s", ErrSuite, strings.Join(wrong, "\n- "))
 	}
 	return nil
+}
+
+func isFolderIn(project, name string) bool {
+	info, err := os.Stat(filepath.Join(project, filepath.FromSlash(name)))
+	return err == nil && info.IsDir()
+}
+
+func (c *Check) isInAny(files map[string]*string) bool {
+	for name, text := range files {
+		if text != nil && c.isIn(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // hint helps with a check that finds a text which the file had before the task, and may keep.

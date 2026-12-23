@@ -298,7 +298,7 @@ func Plain(text string) string {
 func (c *Check) Text() string {
 	where := c.File
 	if where == "" {
-		where = "what the run adds"
+		where = "what the run adds" + c.inWords()
 	}
 	switch {
 	case c.Most != nil:

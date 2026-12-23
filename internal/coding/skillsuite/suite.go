@@ -70,6 +70,9 @@ type Task struct {
 // text look at the lines that the run added, in all files.
 type Check struct {
 	File string `json:"file,omitempty"`
+	// In is for a condition about the added lines. Only those in these files count: a folder ends with a slash, a name
+	// without one is in any folder, and * stands for a part of a name.
+	In []string `json:"in,omitempty"`
 
 	Is         *string  `json:"is,omitempty"`
 	Has        string   `json:"has,omitempty"`
@@ -227,12 +230,25 @@ func (c *Check) valid() error {
 		return errors.New("is, same and gone need a file")
 	case c.File != "" && len(c.Only) > 0:
 		return errors.New("only is about all files, so it has no file")
+	case len(c.In) > 0 && (c.File != "" || len(c.Only) > 0):
+		return errors.New("in is about the lines that the run adds, so it goes neither with file nor with only")
 	case c.MostAdded != nil && *c.MostAdded < 0:
 		return errors.New("most_added is below zero")
 	case c.Most != nil && c.Has == "" && c.Matches == "":
 		return errors.New("most needs has or matches beside it")
 	case c.Most != nil && *c.Most < 0:
 		return errors.New("most is below zero")
+	}
+	for _, place := range c.In {
+		if _, err := path.Match(place, ""); err != nil || !isFileName(strings.TrimSuffix(place, "/")) {
+			return fmt.Errorf(`in: %q is neither a file, such as "*_test.go", nor a folder, such as "tests/"`, place)
+		}
+		if strings.Contains(place, "**") {
+			return fmt.Errorf(`in: %q has a **, which is not known here; a name without a slash, such as "*_test.go", is in any folder`, place)
+		}
+		if strings.HasSuffix(place, "/") && strings.Contains(place, "*") {
+			return fmt.Errorf("in: a folder has its full name, so %q can't have a *", place)
+		}
 	}
 	for _, pattern := range []string{c.Matches, c.MatchesNot} {
 		if _, err := regexp.Compile(pattern); err != nil {

@@ -59,6 +59,8 @@ func TestCodingSkillTest(t *testing.T) {
 	}
 	putFile(t, home, ".claude/skills/release-notes/SKILL.md", "---\nname: release-notes\ndescription: Write release notes\n---\nStart each line about a change with the word Changed and a colon.\n")
 
+	putFile(t, home, ".claude/skills/style/SKILL.md", "---\nname: style\ndescription: Write short sentences\n---\nWrite short sentences.\n")
+
 	data := filepath.Join(home, ".continua")
 	facts, err := samplekit.WriteFacts(data, samplekit.Options{End: time.Now()})
 	require.NoError(t, err)
@@ -93,6 +95,7 @@ func TestCodingSkillTest(t *testing.T) {
 	assert.Equal(t, true, saved["works"], saved["problem"])
 	assert.Equal(t, "continua skills test notes", saved["command"])
 	assert.Contains(t, saved["next"], "Never start it yourself")
+	assert.Contains(t, saved["on_both_sides"], "the skill style")
 	folder := filepath.Join(data, skillsuite.FolderName, "notes")
 	assert.FileExists(t, filepath.Join(folder, skillsuite.FileName))
 
