@@ -128,6 +128,7 @@ function serve(
     detail: () =>
       jsonResponse({
         ...TRACE_DETAIL,
+        ended_at: overrides.traceStatus === 'COMPLETED' ? TRACE_DETAIL.ended_at : undefined,
         status: overrides.traceStatus ?? 'RUNNING',
         run_id: RUN_ID,
       }),
@@ -652,6 +653,26 @@ describe('a journal run on its trace page', () => {
     await act(() => vi.advanceTimersByTimeAsync(15_000));
     expect(screen.queryByText(/^No agent is connected to this run/)).not.toBeInTheDocument();
     expect(screen.queryByText('Inactive')).not.toBeInTheDocument();
+  });
+
+  it('is measured up to the last span of an agent that went on after its last call', async () => {
+    const at = (time: string) => `2026-03-14T${time}.000Z`;
+    serve({
+      run: () =>
+        jsonResponse(
+          runDetail({ status: 'inactive', created_at: at('10:00:00'), last_call_at: at('10:00:20'), steps: [] })
+        ),
+      spans: () => [
+        createSpan({ span_id: 'span-1', started_at: at('10:00:20'), ended_at: at('10:00:21') }),
+        createSpan({ span_id: 'span-2', started_at: at('10:01:00'), ended_at: at('10:02:00') }),
+      ],
+    });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}`]);
+
+    await screen.findByText(/^No agent is connected to this run/);
+    const duration = screen.getByTitle('Computed from the trace start and end timestamps.');
+    expect(duration).toHaveTextContent('2m');
   });
 
   it('shows the late result of a step in doubt after the trace ended', async () => {

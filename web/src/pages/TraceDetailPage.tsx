@@ -6,6 +6,7 @@ import {
   fetchTrace,
   isRecordNotFoundError,
   type Span,
+  type TimelineEvent,
   type Trace,
 } from '../api/client';
 import { CopilotDock } from '../components/ai/CopilotDock';
@@ -20,6 +21,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
 import { getTraceTiming, traceLabel } from '../utils/format';
+import { deriveWaterfallWindow } from '../utils/waterfallTime';
 import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
@@ -276,7 +278,10 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       projectId={currentProjectId}
       returnTo={returnTo}
       nowMs={
-        run?.status === 'inactive' ? lastActivityMs(run) : spansQuery.dataUpdatedAt || Date.now()
+        run?.status === 'inactive'
+          ? // The trace can have spans of the agent after the last call of the run.
+            latestActivityMs(lastActivityMs(run), spans, timeline.events)
+          : spansQuery.dataUpdatedAt || Date.now()
       }
     >
       <TraceDetailBody
@@ -288,6 +293,11 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       />
     </TraceDetailWorkspaceProvider>
   );
+}
+
+/** The latest time of the spans and events, and not before `sinceMs`. */
+function latestActivityMs(sinceMs: number, spans: Span[], events: TimelineEvent[]): number {
+  return deriveWaterfallWindow({ spans, events, runningUntilMs: sinceMs })?.endMs ?? sinceMs;
 }
 
 const EVENTS_VIEW_OPTIONS = [
