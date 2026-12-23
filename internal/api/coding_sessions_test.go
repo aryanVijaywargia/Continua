@@ -81,6 +81,8 @@ func getCoding[T any](t *testing.T, router http.Handler, target string) T {
 	t.Helper()
 	rec := codingRequestTo(router, http.MethodGet, target, "")
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	// Nothing in the contract can be null, and the pages read each list without a question.
+	assert.NotRegexp(t, `"\w+":null`, rec.Body.String())
 	return decodeJSONBody[T](t, rec)
 }
 
