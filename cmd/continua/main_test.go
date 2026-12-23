@@ -1093,21 +1093,11 @@ func newEmptyTestDatabase(t *testing.T) string {
 	return databaseURL
 }
 
+// dropIsolatedDatabase ends the open connections in the same statement: the pool of a server that a
+// test does not stop could connect again between two.
 func dropIsolatedDatabase(ctx context.Context, adminPool *pgxpool.Pool, databaseName string) error {
-	if _, err := adminPool.Exec(ctx, `
-		SELECT pg_terminate_backend(pid)
-		FROM pg_stat_activity
-		WHERE datname = $1
-		  AND pid <> pg_backend_pid()
-		  AND backend_type = 'client backend'
-	`, databaseName); err != nil {
-		return fmt.Errorf("terminate active connections: %w", err)
-	}
-
-	if _, err := adminPool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s", quoteIdentifier(databaseName))); err != nil {
-		return fmt.Errorf("drop database: %w", err)
-	}
-	return nil
+	_, err := adminPool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", quoteIdentifier(databaseName)))
+	return err
 }
 
 func withDatabaseName(databaseURL, databaseName string) (string, error) {

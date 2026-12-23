@@ -15,6 +15,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
 	"github.com/continua-ai/continua/internal/tools"
 )
 
@@ -45,6 +46,8 @@ type question struct {
 	db *coding.DB
 	// project is the one that the agent works in.
 	project *coding.Repository
+	// setup is where the agents keep what this project has.
+	setup *answers.SetupScope
 	// agents is the address of the pages about coding agents.
 	agents string
 	// folder is where the agent works, and places where the setup of the user is.
@@ -204,11 +207,20 @@ func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.R
 		return tookBack(), tool.limit, err
 	}
 	db.Only(q.project.ID)
+	q.setup = s.setupOf(q.project)
 	result, err = tool.run(ctx, q, args)
 	if errors.Is(err, coding.ErrNotFound) {
 		return nil, 0, errors.New("this project has nothing with this id: take one from the answer of another coding tool")
 	}
 	return result, q.limit, err
+}
+
+// setupOf says where to look for the setup of the project. Its stored path is not there when the user
+// hides the text.
+func (s *server) setupOf(project *coding.Repository) *answers.SetupScope {
+	here := *project
+	here.Path = coding.ProjectFolder(s.Coding.Folder)
+	return &answers.SetupScope{Places: &s.Coding.Places, Projects: []coding.Repository{here}}
 }
 
 func tookBack() answer {

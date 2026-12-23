@@ -96,7 +96,7 @@ type Overview struct {
 }
 
 // Summarize answers for the sessions that the filter picks.
-func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Overview, error) {
+func Summarize(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter) (*Overview, error) {
 	var overview *Overview
 	var claims []Claim
 	var reads errgroup.Group
@@ -105,7 +105,7 @@ func Summarize(ctx context.Context, db *coding.DB, filter *coding.Filter) (*Over
 		return err
 	})
 	reads.Go(func() (err error) {
-		claims, err = Claims(ctx, db, filter)
+		claims, err = Claims(ctx, db, setup, filter)
 		return err
 	})
 	if err := reads.Wait(); err != nil {

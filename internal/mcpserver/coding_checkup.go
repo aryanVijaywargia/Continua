@@ -232,6 +232,7 @@ func (s *server) runCheckup(ctx context.Context) (result answer, err error) {
 	if err != nil {
 		return nil, err
 	}
+	q.setup = s.setupOf(q.project)
 	return q.checkup(ctx, db, progress.FilesFailed)
 }
 

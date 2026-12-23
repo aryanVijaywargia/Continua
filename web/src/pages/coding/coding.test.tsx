@@ -495,7 +495,7 @@ describe('Home', () => {
     expect(getOverview).toHaveBeenCalledTimes(asked);
     revision = 'b';
     await later(16_000);
-    expect(getOverview).toHaveBeenCalledTimes(asked + 1);
+    await waitFor(() => expect(getOverview).toHaveBeenCalledTimes(asked + 1));
     expect(listClaims.mock.calls.length).toBeGreaterThan(askedClaims);
     revision = 'c';
     await later(16_000);
@@ -503,7 +503,7 @@ describe('Home', () => {
     await later(16_000);
     expect(getOverview).toHaveBeenCalledTimes(asked + 1);
     await later(40_000);
-    expect(getOverview).toHaveBeenCalledTimes(asked + 2);
+    await waitFor(() => expect(getOverview).toHaveBeenCalledTimes(asked + 2));
   });
 
   it('says when Continua can read another agent that the person has', async () => {
