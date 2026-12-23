@@ -396,6 +396,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listProjectsWithUseStmt, err = db.PrepareContext(ctx, listProjectsWithUse); err != nil {
 		return nil, fmt.Errorf("error preparing query ListProjectsWithUse: %w", err)
 	}
+	if q.listProjectsWithoutPathStmt, err = db.PrepareContext(ctx, listProjectsWithoutPath); err != nil {
+		return nil, fmt.Errorf("error preparing query ListProjectsWithoutPath: %w", err)
+	}
 	if q.listPromptsForTestsStmt, err = db.PrepareContext(ctx, listPromptsForTests); err != nil {
 		return nil, fmt.Errorf("error preparing query ListPromptsForTests: %w", err)
 	}
@@ -1294,6 +1297,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listProjectsWithUseStmt: %w", cerr)
 		}
 	}
+	if q.listProjectsWithoutPathStmt != nil {
+		if cerr := q.listProjectsWithoutPathStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listProjectsWithoutPathStmt: %w", cerr)
+		}
+	}
 	if q.listPromptsForTestsStmt != nil {
 		if cerr := q.listPromptsForTestsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listPromptsForTestsStmt: %w", cerr)
@@ -1912,6 +1920,7 @@ type Queries struct {
 	listNotableStepsStmt          *sql.Stmt
 	listProjectConsentsStmt       *sql.Stmt
 	listProjectsWithUseStmt       *sql.Stmt
+	listProjectsWithoutPathStmt   *sql.Stmt
 	listPromptsForTestsStmt       *sql.Stmt
 	listRefusedCommandsStmt       *sql.Stmt
 	listRequestSpansStmt          *sql.Stmt
@@ -2133,6 +2142,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listNotableStepsStmt:          q.listNotableStepsStmt,
 		listProjectConsentsStmt:       q.listProjectConsentsStmt,
 		listProjectsWithUseStmt:       q.listProjectsWithUseStmt,
+		listProjectsWithoutPathStmt:   q.listProjectsWithoutPathStmt,
 		listPromptsForTestsStmt:       q.listPromptsForTestsStmt,
 		listRefusedCommandsStmt:       q.listRefusedCommandsStmt,
 		listRequestSpansStmt:          q.listRequestSpansStmt,

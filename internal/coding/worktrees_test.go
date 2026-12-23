@@ -177,6 +177,40 @@ func TestFindProjects_DeletedWorktreeOfTheUser(t *testing.T) {
 	}
 }
 
+// A repository whose path went away can be the one of the worktree just as well.
+func TestFindProjects_DeletedWorktreeOfALostRepository(t *testing.T) {
+	ctx := context.Background()
+	db, root := openTestDB(t), realTempDir(t)
+	worktree := filepath.Join(root, ".tool/worktrees/shop/fix")
+	writeTree(t, root, map[string]string{"b/shop/.git/": ""})
+	inFolder(t, db, "/home/dev/a/shop", 200, "a")
+	inFolder(t, db, filepath.Join(root, "b/shop"), 4, "b")
+	inFolder(t, db, worktree, 5, "fix")
+	require.NoError(t, db.ExpireText(ctx))
+	require.NoError(t, db.FindProjects(ctx, nil))
+	row, err := db.q.GetFolder(ctx, repositoryID(worktree))
+	require.NoError(t, err)
+	assert.Equal(t, row.ID, *row.Project)
+
+	require.NoError(t, db.FindProjects(ctx, map[string]string{repositoryID("/home/dev/a/shop"): "/home/dev/a/shop"}))
+	row, err = db.q.GetFolder(ctx, row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, row.ID, *row.Project, "two repositories have the name")
+}
+
+// unreadable is the history of an agent that the user did not allow.
+type unreadable struct {
+	agentlog.History
+	t *testing.T
+}
+
+func (unreadable) Agent() agentlog.Agent { return agentlog.Codex }
+
+func (u unreadable) Files(bool) ([]agentlog.File, error) {
+	u.t.Error("this opens the files")
+	return nil, nil
+}
+
 // The path of an old folder goes away with its text, but the history file still says it.
 func TestImporter_DeletedWorktreeOfAnOldSession(t *testing.T) {
 	ctx := context.Background()
@@ -209,6 +243,7 @@ func TestImporter_DeletedWorktreeOfAnOldSession(t *testing.T) {
 	assert.Equal(t, repositoryID(main), *row.Project)
 	assert.Nil(t, row.Path)
 
+	im.histories = append(im.histories, unreadable{t: t})
 	none, err := im.oldFolders(ctx, &Permission{})
 	require.NoError(t, err)
 	assert.Empty(t, none, "the user takes the permission back")

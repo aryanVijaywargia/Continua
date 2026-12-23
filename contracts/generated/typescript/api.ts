@@ -5815,7 +5815,8 @@ export interface components {
             id: string;
             /** @description The last part of the folder's path. It stays when old text goes away, so the list of
              *     projects is still of use. When `hide_text` is on, it is `repository-` and the start
-             *     of `id`, so the filter still works.
+             *     of `id`, so the filter still works. All chats that an app such as T3 Code keeps in
+             *     folders of its own are one project, `Chats without a project`.
              *      */
             name: string;
             /** @description The folder, with `~` for the home folder. Private text, which goes away with the old

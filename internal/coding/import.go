@@ -515,8 +515,11 @@ const (
 func storeRepository(ctx context.Context, q *codingsqlite.Queries, folder string, keep keeps) error {
 	temporary := flag(isTemporary(folder))
 	row := codingsqlite.UpsertRepositoryParams{ID: repositoryID(folder), Temporary: &temporary}
+	name := chatsName
+	if chatsFolder(folder) != folder {
+		name = path.Base(clean(agentlog.Branch, folder).text)
+	}
 	folder = clean(agentlog.Branch, folder).text
-	name := path.Base(folder)
 	if keep >= onlyName {
 		row.Name = &name
 	}

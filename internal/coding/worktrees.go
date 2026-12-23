@@ -66,6 +66,15 @@ func (db *DB) mainsOfDeleted(ctx context.Context, rows []codingsqlite.Repository
 	if err := w.read(ctx); err != nil {
 		return nil, err
 	}
+	lost, err := db.q.ListProjectsWithoutPath(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the projects without a path: %w", err)
+	}
+	for _, project := range lost {
+		if w.projects[project.ID] == nil { // Its path can be in a history file.
+			w.unknown[deref(project.Name)] = true
+		}
+	}
 	joins, err := readSame(ctx, db.q)
 	if err != nil {
 		return nil, err

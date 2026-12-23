@@ -183,6 +183,9 @@ func projectFolder(folder string) (project string, there bool) {
 	if isHome(folder) {
 		return "", true
 	}
+	if chats := chatsFolder(folder); chats != "" {
+		return chats, true
+	}
 	target, err := filepath.EvalSymlinks(folder)
 	if err != nil {
 		return folder, false

@@ -920,6 +920,40 @@ func (q *Queries) ListFormerFolders(ctx context.Context) ([]ListFormerFoldersRow
 	return items, nil
 }
 
+const listProjectsWithoutPath = `-- name: ListProjectsWithoutPath :many
+SELECT id, name FROM repositories
+WHERE path IS NULL AND name IS NOT NULL AND project = id AND coalesce(temporary, 0) = 0
+`
+
+type ListProjectsWithoutPathRow struct {
+	ID   string
+	Name *string
+}
+
+// A worktree can be of one of these.
+func (q *Queries) ListProjectsWithoutPath(ctx context.Context) ([]ListProjectsWithoutPathRow, error) {
+	rows, err := q.query(ctx, q.listProjectsWithoutPathStmt, listProjectsWithoutPath)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectsWithoutPathRow{}
+	for rows.Next() {
+		var i ListProjectsWithoutPathRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSources = `-- name: ListSources :many
 SELECT sources.id, sources.file_key, sources.missing FROM sources
 JOIN sessions ON sessions.id = sources.session

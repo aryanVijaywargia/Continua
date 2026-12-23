@@ -328,6 +328,9 @@ func (im *importer) oldFolders(ctx context.Context, allowed *Permission) (map[st
 	}
 	old := map[string]string{}
 	for _, history := range im.histories {
+		if im.ask && !slices.Contains(allowed.Agents, history.Agent()) && len(allowed.Projects[history.Agent()]) == 0 {
+			continue // To list the files opens them.
+		}
 		files, _ := history.Files(true) // Those that can be listed are enough.
 		for i := range files {
 			row := rowOf[files[i].Source.Key]

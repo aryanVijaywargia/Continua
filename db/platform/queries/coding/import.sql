@@ -100,6 +100,11 @@ JOIN sources ON sources.repository = repositories.id
 WHERE repositories.path IS NULL AND repositories.name IS NOT NULL AND sources.missing = 0
 ORDER BY sources.id;
 
+-- name: ListProjectsWithoutPath :many
+-- A worktree can be of one of these.
+SELECT id, name FROM repositories
+WHERE path IS NULL AND name IS NOT NULL AND project = id AND coalesce(temporary, 0) = 0;
+
 -- name: GetFolder :one
 SELECT * FROM repositories WHERE id = ?;
 

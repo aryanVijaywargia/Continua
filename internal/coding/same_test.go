@@ -658,3 +658,29 @@ func TestAllowProject_ThroughADeletedOne(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, may)
 }
+
+// The chats of an app that makes a folder for each of them are one project, and no temporary folders.
+func TestProjects_ChatsWithoutAProject(t *testing.T) {
+	ctx := context.Background()
+	db, root := openTestDB(t), realTempDir(t)
+	one, gone := filepath.Join(root, ".t3/scratch/one"), filepath.Join(root, ".t3/scratch/gone")
+	writeTree(t, one, map[string]string{".git/": ""})
+	inFolder(t, db, one, 1, "a")
+	inFolder(t, db, gone, 2, "b")
+	inFolder(t, db, "/home/dev/scratch/try", 3, "c")
+	// So did an older version store them.
+	require.NoError(t, db.file.WithSQLTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE repositories SET project = id, temporary = 1 WHERE path LIKE '%/.t3/scratch/%'")
+		return err
+	}))
+	require.NoError(t, db.FindProjects(ctx, nil))
+
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	require.Len(t, projects, 2)
+	assert.Equal(t, "Chats without a project", projects[0].Repository.Name)
+	assert.Equal(t, filepath.Join(root, ".t3/scratch"), projects[0].Repository.Path)
+	assert.False(t, projects[0].Repository.Temporary)
+	assert.Equal(t, 2, projects[0].Sessions)
+	assert.True(t, projects[1].Repository.Temporary)
+}
