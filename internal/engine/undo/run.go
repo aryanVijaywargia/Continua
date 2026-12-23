@@ -247,10 +247,10 @@ func dropSkip(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
 }
 
 // notSent is the error of a compensation that did not go upstream.
-const notSent = "The undo did not run: it did not reach the MCP server."
+const notSent = "The undo did not run."
 
 // notSentAgain is the error of one in doubt whose last attempt did not go upstream.
-const notSentAgain = "Nobody knows whether an earlier attempt of this undo ran. The last one did not reach the MCP server."
+const notSentAgain = "Nobody knows whether an earlier attempt of this undo ran. The last one did not run."
 
 // NotSent records that the last attempt of the compensation st did not go upstream. That is a
 // failure, unless an earlier attempt may have run: then the outcome is still unknown. The same

@@ -88,7 +88,8 @@ What a recorded call gives you today:
 - **Undo:** a completed write stores [how to undo it](/guides/agents/policy#undo), also one in
   doubt whose result you supply. `POST /v1/runs/{id}/undo` lists what an undo of the run would
   do, with `dry_run`, or starts it. The shim or the front of an open agent makes the calls, or
-  `continua engine undo --run <run>`. Nothing runs the undo of a tool of an SDK program yet.
+  `continua engine undo --run <run>`. The undo of a tool of an SDK program runs in that program,
+  with [`on_failure="undo"`](/sdk/python/durable-runs#undo-when-the-program-fails).
 
 ## Test results with Claude Code
 
