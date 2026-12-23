@@ -22,7 +22,7 @@ import {
 import { ROOMY } from '../findings/look';
 import { useDecideCoding } from '../queries';
 import { Stats } from '../sessions/SessionPeek';
-import { plainSentence, plural, shortAge } from '../words';
+import { ageText, plainSentence, plural } from '../words';
 import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
 import { Decided, Noted } from './Decided';
 import { TypeAndPlace, TypeIcon, Updating } from './parts';
@@ -123,8 +123,9 @@ function Numbers({
   const made = findings.filter(({ decision }) => decision.state === 'applied');
   const results = made.flatMap(({ comparison }) => comparison?.result ?? []);
   const again = results.filter((result) => result === 'seen_again').length;
+  const stayedAway = results.filter((result) => result === 'not_seen').length;
   const gone =
-    results.filter((result) => result === 'not_seen').length +
+    stayedAway +
     findings.filter(({ decision, kind }) => decision.state === 'open' && kind === 'not_seen_again')
       .length;
   const rejected = decided('rejected');
@@ -134,10 +135,7 @@ function Numbers({
       <NumberCard
         name="To decide"
         value={count(open.length)}
-        note={types
-          .slice(0, 3)
-          .map((one) => `${one.count} ${TYPES[one.type].name.toLowerCase()}`)
-          .join(', ')}
+        note={types.map((one) => countOf(one.type, one.count)).join(', ')}
       >
         <PartsBar
           colors={types.map(({ type }) => TYPES[type].color)}
@@ -152,16 +150,23 @@ function Numbers({
       <NumberCard
         name="Changes you made"
         value={count(changed)}
-        note={`${again} came back, ${changed - again} did not or cannot be told yet`}
+        note={
+          changed > 0
+            ? [
+                [again, 'came back'],
+                [stayedAway, 'did not'],
+                [changed - again - stayedAway, 'cannot be told yet'],
+              ]
+                .filter(([number]) => number)
+                .map((part) => part.join(' '))
+                .join(', ')
+            : 'none yet'
+        }
         noteTone={again > 0 ? 'text-err' : 'text-fg-3'}
       >
         <PartsBar
           colors={['var(--ok)', 'var(--alarm)', 'var(--bar)']}
-          parts={[
-            results.filter((result) => result === 'not_seen').length,
-            again,
-            changed - again - results.filter((result) => result === 'not_seen').length,
-          ]}
+          parts={[stayedAway, again, changed - again - stayedAway]}
         />
       </NumberCard>
       <NumberCard
@@ -171,6 +176,12 @@ function Numbers({
       />
     </NumberCards>
   );
+}
+
+/** "5 problems", "1 cost", but "2 worth a look". */
+function countOf(type: SuggestionType, number: number): string {
+  const name = TYPES[type].name.toLowerCase();
+  return type === 'problem' || type === 'cost' ? plural(number, name) : `${count(number)} ${name}`;
 }
 
 const TYPE_ORDER: readonly SuggestionType[] = ['problem', 'cost', 'repeated', 'clean_up', 'other'];
@@ -389,8 +400,8 @@ function Seen({ suggestion: { claim, reasons } }: { suggestion: Suggestion }) {
       items={[
         ['Seen', plural(claim.times, 'time')],
         ['In sessions', `${claim.sessions} of ${claim.of_sessions}`],
-        ['First', `${shortAge(claim.first_seen_at, now)} ago`],
-        ['Last', shortAge(claim.last_seen_at, now)],
+        ['First', ageText(claim.first_seen_at, now)],
+        ['Last', ageText(claim.last_seen_at, now)],
         ...(reasons.length > 1 ? [['One change for', `${reasons.length} things`] as const] : []),
       ]}
     />

@@ -194,6 +194,18 @@ func TestSessions(t *testing.T) {
 	assert.Empty(t, page.Facts)
 	assert.Empty(t, page.Sessions)
 	assert.Equal(t, 1, page.Total)
+
+	// A problem and a fact are one filter, so the choices beside the chosen one keep their numbers.
+	page, err = db.Sessions(ctx, &SessionQuery{Fact: FailedAgain, Limit: 10})
+	require.NoError(t, err)
+	assert.Zero(t, page.Total)
+	assert.Equal(t, 1, page.Problems)
+	all, err := db.Sessions(ctx, &SessionQuery{})
+	require.NoError(t, err)
+	withProblem, err := db.Sessions(ctx, &SessionQuery{Problem: true})
+	require.NoError(t, err)
+	assert.Equal(t, all.Facts, withProblem.Facts)
+	assert.Equal(t, 1, withProblem.Problems)
 }
 
 // The work of a subagent counts in the request that started it, through every parent.

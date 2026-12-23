@@ -3003,7 +3003,8 @@ class CodingFacetValue(BaseModel):
 class Facets(BaseModel):
     """
     The values of each filter with their number of sessions. A filter's own values are
-    counted without that filter, so the other choices stay visible.
+    counted without that filter, so the other choices stay visible. `fact` and `problem` are
+    one filter here.
 
     """
 
@@ -3011,6 +3012,9 @@ class Facets(BaseModel):
     repositories: list[CodingFacetValue]
     machines: list[CodingFacetValue]
     facts: list[CodingFacetValue]
+    problems: int = Field(
+        ..., description="How many sessions the `problem` filter picks"
+    )
 
 
 class CodingProblemKind(Enum):
@@ -5464,7 +5468,7 @@ class CodingSessionList(BaseModel):
     total: int = Field(..., description="How many sessions match the filters")
     facets: Facets = Field(
         ...,
-        description="The values of each filter with their number of sessions. A filter's own values are\ncounted without that filter, so the other choices stay visible.\n",
+        description="The values of each filter with their number of sessions. A filter's own values are\ncounted without that filter, so the other choices stay visible. `fact` and `problem` are\none filter here.\n",
     )
 
 

@@ -94,6 +94,7 @@ func TestCheckup(t *testing.T) {
 	const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
 	c.ask(t, "coding_checkup", map[string]any{"summary": "The ports check needs pnpm. " + secret})
 	again := c.ask(t, "coding_checkup", nil)
+	assert.Contains(t, again["next"], "coding_skill_test")
 	assert.Len(t, c.asked, 1, "the user is asked one time")
 	assert.Nil(t, again["last_checkup"], "it is still the same one")
 	seen := c.ask(t, "coding_overview", nil)["last_checkup"].(map[string]any)

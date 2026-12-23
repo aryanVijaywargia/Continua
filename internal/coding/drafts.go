@@ -90,7 +90,8 @@ func skillFolder(agent agentlog.Agent) string {
 }
 
 // promptOf reads the request that a case belongs to. For a case in a subagent that is the
-// task that its parent wrote.
+// task that its parent wrote. A later request alone, such as "look again", is no task, so what
+// the session began with stands before it.
 func (db *DB) promptOf(ctx context.Context, r *run) (string, error) {
 	if r.request == 0 {
 		return fillIn, nil
@@ -99,7 +100,16 @@ func (db *DB) promptOf(ctx context.Context, r *run) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return cmp.Or(strings.TrimSpace(prompt.Text), fillIn), nil
+	task := cmp.Or(strings.TrimSpace(prompt.Text), fillIn)
+	if r.request == 1 {
+		return task, nil
+	}
+	first, err := db.text(ctx, r.source, agentlog.Prompt, 1)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s\n\n%s: what was done until here, in place of this line. Then the user asked:\n\n%s",
+		cmp.Or(strings.TrimSpace(first.Text), fillIn), fillIn, task), nil
 }
 
 // lesson is what a finding says, in the parts that a skill and an eval need.

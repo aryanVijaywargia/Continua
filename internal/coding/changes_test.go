@@ -366,6 +366,24 @@ func TestChanges_SwitchedOff(t *testing.T) {
 	assert.False(t, c.Open)
 }
 
+// Off and back on between two sessions changed nothing, and one that goes again is still one name.
+func TestChanges_SwitchedOffAndBack(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(50, 40, func(_ int, h *history) { h.lists(agentlog.Skill, "forms") })...)
+	at := day(30, "").at.Add(-time.Minute)
+	put := func(item int, after, off time.Duration) {
+		execute(t, db, `INSERT INTO setup_changes (item, agent, kind, name, project, subject, state, at, undone_at)
+			VALUES (?, 'claude_code', 'skill', 'forms', '', '', 'back', ?, ?)`, item, at.Add(after).UnixMicro(), at.Add(after+off).UnixMicro())
+	}
+	put(1, -time.Hour, 5*time.Minute)
+	assert.Empty(t, changesOf(t, db, &Filter{}))
+	put(2, 0, 2*time.Minute)
+	put(3, time.Second, 2*time.Minute)
+	changes := changesOf(t, db, &Filter{})
+	require.Len(t, changes, 1)
+	assert.Equal(t, []Changed{{"skill", "forms"}}, changes[0].Names)
+}
+
 func TestChanges_SwitchedOffPlugin(t *testing.T) {
 	db := openTestDB(t)
 	storeAll(t, db, daily(50, 40, func(i int, h *history) {

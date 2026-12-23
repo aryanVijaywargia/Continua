@@ -13,7 +13,7 @@ import { Check, Folder, Pin, Plus, Search, X } from 'lucide-react';
 import { windowHeightFor, zoomOf } from '../../../utils/zoomOf';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, isUnused, useProjectLook, type Project } from '../projectLook';
-import { plural, shortAge } from '../words';
+import { ageText, plural } from '../words';
 
 /** The popover goes up over its button rather than have less room than this. */
 const ROOM = 360;
@@ -126,8 +126,7 @@ export function ProjectPopover({
           <ProjectName
             name={name}
             hint={
-              hint ??
-              (isUnused(lastUsed) ? `used ${shortAge(lastUsed, new Date())} ago` : undefined)
+              hint ?? (isUnused(lastUsed) ? `used ${ageText(lastUsed, new Date())}` : undefined)
             }
           />
         </button>

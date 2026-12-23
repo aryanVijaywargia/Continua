@@ -54,7 +54,7 @@ export function Cost({
       <Card label={priced ? 'About this estimate' : 'What the tokens are'}>
         <p className="m-0 max-w-[76ch] text-fg-2">
           {priced
-            ? 'From the token counts in the logs and public list prices. If you pay for a plan, your bill is another one.'
+            ? 'From the tokens in the files of your agents and public list prices. An agent can use more than it writes there. If you pay for a plan, your bill is another one.'
             : estimated_cost
               ? 'With each answer, the model reads the whole chat again. That costs much less than new text.'
               : 'Continua knows no list price for the models of these sessions, so it shows their tokens.'}

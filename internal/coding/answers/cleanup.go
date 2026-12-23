@@ -670,17 +670,20 @@ func bringBack(ctx context.Context, db *coding.DB, ids []string) ([]SetupResult,
 	}
 	results := make([]SetupResult, len(ids))
 	for i, id := range ids {
-		results[i] = SetupResult{ID: id, Problem: "It is back already. Look again."}
+		results[i] = SetupResult{ID: id, Problem: "Continua knows no such change. Look again."}
 	}
 	// The last one first: a rule can be a part of one that went after it.
 	for at := range changes {
 		change := &changes[at]
 		id := change.ID()
 		i := slices.Index(ids, id)
-		if i < 0 || change.State == coding.SetupBack {
+		if i < 0 {
 			continue
 		}
-		results[i].Name = change.Name
+		results[i].Name, results[i].Problem = change.Name, "It is back already. Look again."
+		if change.State == coding.SetupBack {
+			continue
+		}
 		err := db.BringBack(ctx, id)
 		if errors.Is(err, coding.ErrNotFound) {
 			continue // Another request was faster.

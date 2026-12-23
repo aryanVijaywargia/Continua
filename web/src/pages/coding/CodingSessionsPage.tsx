@@ -119,7 +119,7 @@ export function CodingSessionsPage() {
           All
         </Pill>
         <Pill
-          count={own.problem ? known : undefined}
+          count={facets?.problems}
           isOn={Boolean(own.problem)}
           onClick={() => change({ problem: own.problem ? undefined : '1', fact: undefined })}
         >

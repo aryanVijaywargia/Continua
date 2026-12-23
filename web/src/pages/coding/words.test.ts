@@ -4,6 +4,7 @@ import { findingFor } from './problemFinding';
 import { differenceText, problemShareText } from './home/compare';
 import { fullName, hintOf } from './projectLook';
 import {
+  ageText,
   factText,
   modelName,
   noProblemText,
@@ -126,6 +127,7 @@ it('says how long ago in a few letters', () => {
   const ages = ['2026-12-15T11:59:40Z', '2026-12-15T11:36:00Z', '2026-12-15T09:00:00Z'];
   expect(ages.map((time) => shortAge(time, now))).toEqual(['now', '24m', '3h']);
   expect(shortAge('2026-12-10T11:00:00Z', now)).toBe('5d');
+  expect(ages.map((time) => ageText(time, now))).toEqual(['just now', '24m ago', '3h ago']);
 });
 
 describe('the length of what an agent did', () => {
