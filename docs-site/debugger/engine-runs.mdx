@@ -63,7 +63,8 @@ them first, check **Undo the steps after N first**. The dialog then shows the pl
 [their undo](#undo-steps-of-a-run) and starts it, and you can arm the fork when each of these steps
 is undone or skipped. A step that nothing can undo does not hold up the fork, unless the undo waits
 for you to skip it. A later call that waits for a decision can still run after the undo, so decide on
-it first, unless its agent has stopped. Decide also on a step in doubt that has an open gate. A
+it first, unless its agent has stopped. Decide also on a step in doubt that has an open gate. An agent
+of this run that is still there can make new calls beside the fork, so stop it before you start one. A
 replayed step changed nothing in this run: undo it in the source run. The same option in the API is
 `undo_after`: until then, the request answers `409` with code `undo_not_ended`.
 

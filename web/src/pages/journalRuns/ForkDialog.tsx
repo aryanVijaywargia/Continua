@@ -66,16 +66,15 @@ export function ForkDialog({
     ({ effect, kind, seq }) => seq > step.seq && effect === 'write' && kind !== 'undo'
   );
   const laterWrites = later.filter(({ status }) => HAPPENED.includes(status));
-  const waiting = later.filter(
-    ({ status }) => status === 'awaiting_gate' && run.status !== 'cancelled'
-  );
-  // An approval runs a write in doubt again, also one that the user undid.
+  // An approval still runs these in this run: calls that wait, and writes in doubt, also undone ones.
   const undecided = later.filter(
-    (call) =>
-      waiting.includes(call) ||
-      (call.status === 'in_doubt' &&
-        run.gates.some(({ id, status }) => id === call.gate_id && status === 'pending'))
+    ({ seq }) =>
+      !run.ended_at &&
+      run.gates.some(
+        (gate) => gate.run_id === run.id && gate.seq === seq && gate.status === 'pending'
+      )
   );
+  const waiting = undecided.filter(({ status }) => status !== 'in_doubt');
   const undoState = undoFirst ? undoStateOf(undo) : 'settled';
   const text = outputText ?? (recorded.value === undefined ? '' : formatJson(recorded.value));
 
@@ -199,8 +198,8 @@ export function ForkDialog({
         <p className="m-0 text-warn">
           {waiting.map((call) => `Step ${call.seq} (${runStepName(call)})`).join(', ')}{' '}
           {waiting.length === 1
-            ? 'waits for a decision and did not run. When you approve it, it still runs in this run, also after you fork.'
-            : 'wait for a decision and did not run. When you approve them, they still run in this run, also after you fork.'}
+            ? 'waits for a decision and did not run. If you approve it, its agent can still run it in this run, also after you fork.'
+            : 'wait for a decision and did not run. If you approve them, their agent can still run them in this run, also after you fork.'}
         </p>
       ) : null}
       {undoFirst ? (
@@ -295,7 +294,7 @@ function UndoFirst({
               ? `Nothing is left to undo after step ${seq}: each write is undone or skipped, or nothing can undo it.`
               : `No write after step ${seq} changed something in this run, so there is nothing to undo here.`}{' '}
             {undecided.length > 0
-              ? `Decide on step ${undecided.map(({ seq: waits }) => waits).join(', ')} first: an approval runs it in this run, also after the fork.`
+              ? `Decide on step ${undecided.map(({ seq: waits }) => waits).join(', ')} first, unless the agent of this run has stopped.`
               : 'You can arm the fork now.'}
           </p>
           {plan ?? <UndoItems items={undo.items} label="Undo plan" />}

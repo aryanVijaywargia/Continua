@@ -477,30 +477,101 @@ func TestAForkAfterAWriteThatNobodyUndid(t *testing.T) {
 }
 
 // A later call that waits for a decision holds up the fork while its caller is there: an approval
-// runs it after the undo. An equal call of the fork takes the gate of a caller that is gone.
+// runs it after the undo. A caller that is gone cannot come back to it after the fork.
 func TestAForkWhileALaterCallWaits(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixture(t)
-	fork := func(through int64) error {
-		_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: &through, UndoAfter: true})
-		return err
+	type waiting struct {
+		*fixture
+		die     func()
+		gate    uuid.UUID
+		fork    func(through int64) error
+		decide  func(t *testing.T, v journal.GateVerdict)
+		claim   func() (calls.Answer, error)
+		abandon func(t *testing.T)
 	}
-	die := f.attach(t, shim("other", "github", "/work", "a"))
-	server, tool := "github", "pay"
-	answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, &calls.Call{
-		ClientCallID: "pay", ExecutorID: "other", PassID: "other pass", Occurrence: 1,
-		Kind: journal.StepKindMCP, Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":1}`),
+	wait := func(t *testing.T) *waiting {
+		t.Helper()
+		f := newFixture(t)
+		w := &waiting{fixture: f, die: f.attach(t, shim("other", "github", "/work", "a"))}
+		server, tool := "github", "pay"
+		answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, &calls.Call{
+			ClientCallID: "pay", ExecutorID: "other", PassID: "other pass", Occurrence: 1,
+			Kind: journal.StepKindMCP, Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":1}`),
+		})
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionWait, answer.Action)
+		w.gate = answer.Gate.ID
+		w.fork = func(through int64) error {
+			_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: &through, UndoAfter: true})
+			return err
+		}
+		w.decide = func(t *testing.T, v journal.GateVerdict) {
+			t.Helper()
+			_, err := gates.Decide(ctx, f.engine, f.project, w.gate, &gates.Decision{ID: "d", Verdict: v, DecidedBy: "test"})
+			require.NoError(t, err)
+		}
+		w.claim = func() (calls.Answer, error) {
+			return calls.Claim(ctx, f.engine, f.project, f.run.ID, 1, calls.Claimant{ClientCallID: "pay", ExecutorID: "other"}, 0)
+		}
+		w.abandon = func(t *testing.T) {
+			t.Helper()
+			_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, 1, "pay", nil)
+			require.NoError(t, err)
+		}
+		return w
+	}
+	refused := func(t *testing.T, err error, text string) {
+		t.Helper()
+		require.ErrorIs(t, err, undo.ErrNotEnded)
+		require.ErrorContains(t, err, text)
+	}
+	t.Run("approved", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		refused(t, w.fork(0), "decide on it first")
+		require.NoError(t, w.fork(1), "it is not after the fork")
+		w.decide(t, journal.GateVerdictApprove)
+		refused(t, w.fork(0), "is approved")
+		answer, err := w.claim()
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionExecute, answer.Action)
+		refused(t, w.fork(0), "undo or skip step 1")
 	})
-	require.NoError(t, err)
-	require.Equal(t, calls.ActionWait, answer.Action)
-
-	err = fork(0)
-	require.ErrorIs(t, err, undo.ErrNotEnded)
-	require.ErrorContains(t, err, "decide on it first")
-	require.NoError(t, fork(1), "it is not after the fork")
-	die()
-	require.NoError(t, fork(0))
+	t.Run("rejected", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		w.decide(t, journal.GateVerdictReject)
+		require.NoError(t, w.fork(0), "also when its agent did not ask yet")
+	})
+	t.Run("given up by an agent that is there", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		w.abandon(t)
+		refused(t, w.fork(0), "decide on it first")
+		w.decide(t, journal.GateVerdictApprove)
+		require.NoError(t, w.fork(0), "maybe the agent does not make the call again")
+	})
+	t.Run("the run ended", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		_, err := calls.EndRun(ctx, w.engine, w.project, w.run.ID, &calls.RunEnd{Status: journal.RunStatusCompleted})
+		require.NoError(t, err)
+		require.NoError(t, w.fork(0))
+	})
+	t.Run("the agent comes back after the fork", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		w.die()
+		require.NoError(t, w.fork(0))
+		w.decide(t, journal.GateVerdictApprove)
+		back, err := w.engine.Attach(ctx, "other")
+		require.NoError(t, err)
+		t.Cleanup(back)
+		answer, err := w.claim()
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionDeny, answer.Action)
+	})
 }
 
 // More steps join a plan that is in progress.
@@ -654,11 +725,12 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 		_, err = gates.Decide(ctx, f.engine, f.project, answer.Gate.ID,
 			&gates.Decision{ID: "yes", Verdict: journal.GateVerdictApprove, DecidedBy: "test"})
 		require.NoError(t, err)
-		require.ErrorIs(t, fork(), undo.ErrNotEnded)
+		require.NoError(t, fork(), "maybe nobody takes the approval")
 		answer, err = calls.Claim(ctx, f.engine, f.project, f.run.ID, seq,
 			calls.Claimant{ClientCallID: again.ClientCallID, ExecutorID: again.ExecutorID}, time.Second)
 		require.NoError(t, err)
 		require.Equal(t, calls.ActionExecute, answer.Action)
+		require.ErrorIs(t, fork(), undo.ErrNotEnded, "it runs")
 		assert.Nil(t, f.preview(t, from(1)).Items[0].Gate, "the gate decided already")
 		undoAgain(t, f, again, seq)
 	})

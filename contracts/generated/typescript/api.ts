@@ -551,8 +551,8 @@ export interface paths {
          * @description Marks the run and its trace `completed` or `failed`. `continua run` calls it when
          *     its command exits. No call can begin on the run afterwards, but the result of a
          *     call that still runs is recorded while its executor is attached. A read of an executor
-         *     that is gone becomes `failed`. The calls of an SDK program that wait for a decision become
-         *     `abandoned`, and their gates `cancelled`. A run that has this status already stays as it
+         *     that is gone becomes `failed`. The calls of tools of an SDK program that wait for a decision
+         *     become `abandoned`, and their gates `cancelled`. The gates of MCP calls stay. A run that has this status already stays as it
          *     is; one with another end gets `409`.
          *
          */

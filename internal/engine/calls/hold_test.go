@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
@@ -66,6 +67,12 @@ func TestTheEndOfARunEndsTheWaitsOfItsProgram(t *testing.T) {
 			_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, left.Step.Seq, gaveUp.ClientCallID, nil)
 			require.NoError(t, err)
 			f.begin(t, merge(f.attach(t, "shim")))
+			book := "book"
+			decided := program.stepCall(book, `{}`)
+			decided.Kind, decided.Tool = journal.StepKindTool, &book
+			_, err = gates.Decide(ctx, f.engine, f.project, f.begin(t, decided).Gate.ID,
+				&gates.Decision{ID: "yes", Verdict: journal.GateVerdictApprove, DecidedBy: "test"})
+			require.NoError(t, err)
 
 			_, err = calls.EndRun(ctx, f.engine, f.project, f.run.ID, &calls.RunEnd{Status: status})
 			require.NoError(t, err)
@@ -76,6 +83,7 @@ func TestTheEndOfARunEndsTheWaitsOfItsProgram(t *testing.T) {
 			}
 			assert.Equal(t, []journal.StepStatus{
 				journal.StepStatusAbandoned, journal.StepStatusAbandoned, journal.StepStatusAwaitingGate,
+				journal.StepStatusAbandoned,
 			}, steps)
 			gates := map[int64]journal.GateStatus{}
 			for i := range detail.Gates {
@@ -83,6 +91,7 @@ func TestTheEndOfARunEndsTheWaitsOfItsProgram(t *testing.T) {
 			}
 			assert.Equal(t, map[int64]journal.GateStatus{
 				1: journal.GateStatusCancelled, 2: journal.GateStatusCancelled, 3: journal.GateStatusPending,
+				4: journal.GateStatusApproved,
 			}, gates)
 
 			// The program can still give the call up.

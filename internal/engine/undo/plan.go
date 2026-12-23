@@ -110,29 +110,18 @@ func (b *book) add(ctx context.Context, tx *journal.Tx, item *Item) error {
 }
 
 // Settled returns ErrNotEnded when a write of the run after the step `after` still has an effect
-// that somebody can undo, or can have one: nobody asked for its undo, or the undo did not end. A
-// step that the user skipped, one that nothing can undo, and one that did not run are settled. A call
-// that waits for a decision can still run while its caller is there: an approval would run it after
-// the undo. Nobody runs the call of a cancelled run, or of a caller that is gone. An equal call of
-// the fork can take the gate of the second one over. A step in doubt with an open gate waits too,
-// also when the user undid it: an approval of its gate runs the write again. The step does not name
-// the calls that wait on that gate, so it waits until the decision, whoever is there.
-func Settled(ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx, run *journal.Run, after int64) error {
+// that somebody can undo, or can have one: nobody asked for its undo, or the undo did not end, or an
+// approval can still run it (waits). A step that the user skipped, one that nothing can undo, and one
+// that did not run are settled.
+//
+// left are the steps that wait for a decision and whose caller is gone. They do not hold up a fork,
+// but the caller can come back, so the fork gives them up.
+func Settled(
+	ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx, run *journal.Run, after int64,
+) (left []journal.Step, err error) {
 	record, err := tx.UndoRecord(ctx, run.ID)
 	if err != nil {
-		return err
-	}
-	waits := func(st *journal.Step) (bool, error) {
-		switch {
-		case st.Status == journal.StepStatusAwaitingGate:
-			return run.Status != journal.RunStatusCancelled && st.ExecutorID != nil && !engine.Lost(*st.ExecutorID), nil
-		case st.Status == journal.StepStatusInDoubt && st.GateID != nil:
-			gate, err := tx.Gate(ctx, *st.GateID)
-			open := gate.Status == journal.GateStatusPending && !gate.Expired(tx.Now()) || gate.Status == journal.GateStatusApproved
-			return open, err
-		default:
-			return false, nil
-		}
+		return nil, err
 	}
 	b := newBook(run.ID, &record)
 	for i := range b.Writes {
@@ -140,18 +129,53 @@ func Settled(ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx,
 		if st.Seq <= after {
 			continue
 		}
-		undecided, err := waits(st)
-		switch {
-		case err != nil:
-			return err
-		case undecided:
-			return fmt.Errorf("%w: step %d of run %s waits for your decision and can still run: decide on it first",
-				ErrNotEnded, st.Seq, run.ID)
-		case !b.settled(st):
-			return fmt.Errorf("%w: undo or skip step %d of run %s first", ErrNotEnded, st.Seq, run.ID)
+		// A run that ended runs no call.
+		if run.EndedAt == nil {
+			if err := waits(ctx, engine, tx, st); err != nil {
+				return nil, err
+			}
+			if st.Status == journal.StepStatusAwaitingGate && engine.Lost(*st.ExecutorID) {
+				left = append(left, *st)
+			}
+		}
+		if !b.settled(st) {
+			return nil, fmt.Errorf("%w: undo or skip step %d of run %s first", ErrNotEnded, st.Seq, run.ID)
 		}
 	}
-	return nil
+	return left, nil
+}
+
+// waits returns ErrNotEnded when an approval can still run the write in its run, after the undo:
+//
+//   - The call waits, or it gave up and its agent was told to make it again, and its executor is
+//     there. An equal call of the fork takes the gate of one that is gone over.
+//   - The write is in doubt, also when the user undid it. The step does not name the calls that wait
+//     on its gate, so the gate counts until the decision, whoever is there. After an approval, a call
+//     that waits takes it at once and the write runs, and without one the fork would wait forever.
+func waits(ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx, st *journal.Step) error {
+	if st.GateID == nil {
+		return nil
+	}
+	gate, err := tx.Gate(ctx, *st.GateID)
+	if err != nil {
+		return err
+	}
+	gate.ExpireOnRead(tx.Now())
+	pending := gate.Status == journal.GateStatusPending && gate.RunID == st.RunID && gate.Seq == st.Seq
+	live := st.ExecutorID != nil && !engine.Lost(*st.ExecutorID)
+	approved := gate.Status == journal.GateStatusApproved && gate.Decision.Verdict == journal.GateVerdictApprove ||
+		gate.Status == journal.GateStatusExpired && gate.OnTimeout == journal.GateTimeoutAllow
+	switch {
+	case pending && live && (st.Status == journal.StepStatusAwaitingGate || st.Status == journal.StepStatusAbandoned),
+		pending && gate.Kind == journal.GateKindInDoubt && st.Status == journal.StepStatusInDoubt:
+		return fmt.Errorf("%w: step %d of run %s waits for your decision and can still run: decide on it first",
+			ErrNotEnded, st.Seq, st.RunID)
+	case approved && live && st.Status == journal.StepStatusAwaitingGate:
+		return fmt.Errorf("%w: step %d of run %s is approved, and its agent did not run it yet: wait for it, or stop the agent",
+			ErrNotEnded, st.Seq, st.RunID)
+	default:
+		return nil
+	}
 }
 
 func loadTx(ctx context.Context, tx *journal.Tx, projectID, runID uuid.UUID) (*book, error) {

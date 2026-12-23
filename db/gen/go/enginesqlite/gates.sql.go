@@ -536,7 +536,7 @@ func (q *Queries) ListNextGateExpiry(ctx context.Context) ([]int64, error) {
 }
 
 const listOpenProgramGates = `-- name: ListOpenProgramGates :many
-SELECT engine_gates.id, engine_gates.seq FROM engine_gates
+SELECT engine_gates.id FROM engine_gates
 JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
 WHERE engine_gates.run_id = ?1 AND engine_gates.status = 'pending'
   AND engine_gates.expires_at > ?2 AND engine_steps.kind NOT IN ('undo', 'mcp')
@@ -548,26 +548,21 @@ type ListOpenProgramGatesParams struct {
 	Now   int64
 }
 
-type ListOpenProgramGatesRow struct {
-	ID  uuid.UUID
-	Seq int64
-}
-
 // The gates of ListOpenRunGates that only this run can use: those of the calls of an SDK program. A
 // later run can take the gate of an equal MCP call over (ListAdoptableGates).
-func (q *Queries) ListOpenProgramGates(ctx context.Context, arg ListOpenProgramGatesParams) ([]ListOpenProgramGatesRow, error) {
+func (q *Queries) ListOpenProgramGates(ctx context.Context, arg ListOpenProgramGatesParams) ([]uuid.UUID, error) {
 	rows, err := q.query(ctx, q.listOpenProgramGatesStmt, listOpenProgramGates, arg.RunID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListOpenProgramGatesRow{}
+	items := []uuid.UUID{}
 	for rows.Next() {
-		var i ListOpenProgramGatesRow
-		if err := rows.Scan(&i.ID, &i.Seq); err != nil {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

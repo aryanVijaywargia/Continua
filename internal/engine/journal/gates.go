@@ -409,19 +409,15 @@ func (t *Tx) CancelGates(ctx context.Context, runID uuid.UUID) error {
 	return t.endGates(ctx, ids, GateStatusCancelled)
 }
 
-// CancelProgramGates cancels the pending gates of the calls of an SDK program in the run, and returns
-// the seqs of their steps. Once the run ended, nobody can use a decision on them. The gates of MCP
-// calls stay: an equal call of a later run can take them over.
-func (t *Tx) CancelProgramGates(ctx context.Context, runID uuid.UUID) (seqs []int64, err error) {
-	rows, err := t.q.ListOpenProgramGates(ctx, enginesqlite.ListOpenProgramGatesParams{RunID: runID, Now: t.now.UnixMicro()})
+// CancelProgramGates cancels the pending gates of the calls of an SDK program in the run. Once the run
+// ended, nobody can use a decision on them. The gates of MCP calls stay: an equal call of a later
+// run can take them over.
+func (t *Tx) CancelProgramGates(ctx context.Context, runID uuid.UUID) error {
+	ids, err := t.q.ListOpenProgramGates(ctx, enginesqlite.ListOpenProgramGatesParams{RunID: runID, Now: t.now.UnixMicro()})
 	if err != nil {
-		return nil, fmt.Errorf("list the open gates of the program in run %s: %w", runID, err)
+		return fmt.Errorf("list the open gates of the program in run %s: %w", runID, err)
 	}
-	ids := make([]uuid.UUID, 0, len(rows))
-	for i := range rows {
-		ids, seqs = append(ids, rows[i].ID), append(seqs, rows[i].Seq)
-	}
-	return seqs, t.endGates(ctx, ids, GateStatusCancelled)
+	return t.endGates(ctx, ids, GateStatusCancelled)
 }
 
 // runGates returns the gates that the run holds or opened, oldest first. A gate whose

@@ -189,23 +189,19 @@ func EndRun(
 	return run, err
 }
 
-// endWaits gives up the calls of an SDK program that wait for a decision when their run ends: nobody
-// can make them again in this run, and no other run can take their gates over (adoptedOf). Else the
-// inbox asks the user for a decision that changes nothing.
+// endWaits gives up the calls of an SDK program that wait for a decision, or did not take theirs, when
+// their run ends: nobody can make them again in this run, and no other run can take their gates over
+// (adoptedOf). Else the inbox asks the user for a decision that changes nothing.
 func endWaits(ctx context.Context, tx *journal.Tx, run *journal.Run) error {
-	seqs, err := tx.CancelProgramGates(ctx, run.ID)
+	if err := tx.CancelProgramGates(ctx, run.ID); err != nil {
+		return err
+	}
+	waiting, err := tx.WaitingProgramSteps(ctx, run.ID)
 	if err != nil {
 		return err
 	}
-	for _, seq := range seqs {
-		st, err := tx.Step(ctx, run.ID, seq)
-		if err != nil {
-			return err
-		}
-		if st.Status != journal.StepStatusAwaitingGate {
-			continue // the caller gave it up before, or it may have run
-		}
-		if _, err := abandon(ctx, tx, run, &st); err != nil {
+	for i := range waiting {
+		if _, err := abandon(ctx, tx, run, &waiting[i]); err != nil {
 			return err
 		}
 	}
