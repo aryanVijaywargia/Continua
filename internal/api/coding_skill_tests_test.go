@@ -1,0 +1,71 @@
+package api
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentsetup"
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
+	"github.com/continua-ai/continua/internal/coding/verdict"
+)
+
+func TestCodingSkillTests(t *testing.T) {
+	const target = "/api/coding/skill-tests"
+	router, section := newCodingRouter(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	section.SetPlaces(&agentsetup.Places{ClaudeFolder: filepath.Join(home, ".claude")})
+	storeCodingSession(t, section, "s1")
+	assert.Equal(t, CodingSkillTestList{Tests: []CodingSkillTest{}}, getCoding[CodingSkillTestList](t, router, target))
+
+	put := func(name string, value any) {
+		text, isText := value.(string)
+		if !isText {
+			data, err := json.Marshal(value)
+			require.NoError(t, err)
+			text = string(data)
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
+		require.NoError(t, os.WriteFile(name, []byte(text), 0o600))
+	}
+	put(filepath.Join(home, ".claude", "skills", "tides", "SKILL.md"), "---\nname: tides\n---\nText\n")
+	require.NoError(t, os.Mkdir(filepath.Join(home, "shop"), 0o700))
+	requests := []skillsuite.Request{}
+	for kind, n := range map[verdict.RequestKind]int{verdict.Named: 6, verdict.Unnamed: 6, verdict.Near: 8} {
+		for i := range n {
+			requests = append(requests, skillsuite.Request{Kind: kind, Ask: string(kind) + " request " + string(rune('a'+i))})
+		}
+	}
+	folder := filepath.Join(section.Folder(), skillsuite.FolderName, "sea")
+	put(filepath.Join(folder, skillsuite.FileName), skillsuite.Suite{Skill: "tides", Project: filepath.Join(home, "shop"), Promise: "It knows the tides.", Requests: requests})
+	put(filepath.Join(folder, "0123abcd", "made-by-continua"), "")
+	put(filepath.Join(folder, "0123abcd", "result.json"), skillsuite.Report{
+		Skill: "tides", Model: "claude-opus-5-6", FinishedAt: time.Now(), Runs: 40, Versions: []string{"2.1.357"},
+		Verdict: &skillsuite.Verdict{Word: verdict.Helps, First: verdict.Helps, PassedWith: 1, Low: 0.5, High: 1, Tasks: []skillsuite.TaskCount{{Name: "a", Runs: 2, With: 2, Opened: 2}}},
+		Opening: &skillsuite.Opening{Opening: &verdict.Opening{Reach: verdict.Opens, Named: verdict.Count{Runs: 6, Opened: 6}}},
+	})
+	put(filepath.Join(section.Folder(), skillsuite.FolderName, "broken", skillsuite.FileName), "{")
+
+	list := getCoding[CodingSkillTestList](t, router, target).Tests
+	require.Len(t, list, 2)
+	assert.Equal(t, []any{"broken", CodingSkillTestStateInvalid}, []any{list[0].Name, list[0].State})
+	assert.NotNil(t, list[0].Why)
+	sea := list[1]
+	assert.Equal(t, []any{"sea", CodingSkillTestStateChanged, "continua skills test sea", "tides", "~/shop"}, []any{sea.Name, sea.State, sea.Command, *sea.Skill, *sea.Project})
+	require.Len(t, sea.Results, 1)
+	result := sea.Results[0]
+	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --again", result.Again)
+	assert.False(t, sea.SkillInProject)
+	assert.Equal(t, CodingSkillVerdictWord("helps"), result.Verdict.Word)
+	assert.Equal(t, "The skill helps with these tasks.", result.Verdict.Says[0])
+	assert.Equal(t, []CodingSkillTaskCount{{Name: "a", Runs: 2, PassedWith: 2, Opened: 2}}, result.Verdict.Tasks)
+	assert.Nil(t, result.Verdict.CostSays)
+	assert.Equal(t, []CodingSkillRequestCount{{About: "needs it, with its words", Runs: 6, Opened: 6}}, result.Opening.Requests)
+	assert.Contains(t, result.Notes[0], "40 runs")
+}

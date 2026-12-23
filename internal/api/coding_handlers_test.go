@@ -40,6 +40,7 @@ func TestCodingRoutes_WithoutTheSection(t *testing.T) {
 		{http.MethodGet, "/api/coding/extensions", ""},
 		{http.MethodGet, "/api/coding/skills", ""},
 		{http.MethodGet, "/api/coding/skills/pdf/missed", ""},
+		{http.MethodGet, "/api/coding/skill-tests", ""},
 		{http.MethodGet, "/api/coding/tools", ""},
 		{http.MethodGet, "/api/coding/health", ""},
 		{http.MethodGet, "/api/coding/clean-up", ""},

@@ -73,9 +73,9 @@ export function ToolsPage() {
     return place === -1 || place >= SERIES ? REST : `var(--series-${place + 1})`;
   };
   const tagOf = (server: CodingExtension) => {
-    if (failing(server.name)) return { text: 'Fails often', tone: 'bg-err-bg text-err' };
+    if (failing(server.name)) return { text: 'Fails often', tone: 'bad' as const };
     const { text, tone } = verdictOf(server, period, everOf(server));
-    return tone === 'look' ? { text, tone: 'bg-warn-bg text-warn' } : undefined;
+    return tone === 'look' ? { text, tone } : undefined;
   };
   const open = servers.find(({ name }) => name === wanted) ?? servers[0];
   const peek = open ? (

@@ -16,7 +16,7 @@ const GROUPS: ReadonlyArray<{ group: Group; title: string; lead: string }> = [
   {
     group: 'try_without',
     title: 'Try without',
-    lead: 'No session used these. Agents can also miss a skill that would help them.',
+    lead: 'No session used these, or a test showed that they do not help.',
   },
   {
     group: 'worth_a_test',

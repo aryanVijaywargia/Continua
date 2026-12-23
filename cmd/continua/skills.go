@@ -6,12 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -22,8 +20,6 @@ import (
 	"github.com/continua-ai/continua/internal/coding/skilltest"
 	"github.com/continua-ai/continua/internal/config"
 )
-
-const skillModel = "claude-opus-5-6"
 
 func skillsCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -66,7 +62,7 @@ func skillsCheckCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := skillSignals(cmd)
 			defer stop()
-			t, err := skillTest(cmd, args[0], skillModel)
+			t, err := skillTest(cmd, args[0], skillsuite.Model)
 			if err != nil {
 				return err
 			}
@@ -113,7 +109,7 @@ new test. So far, only macOS was tried with a real model.`,
 			return runSkillTest(ctx, cmd, t, args[0], yes, again)
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", skillModel, "the full name of the model")
+	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model")
 	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
 	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on")
@@ -128,7 +124,7 @@ func skillSignals(cmd *cobra.Command) (context.Context, context.CancelFunc) {
 func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, name string, yes, again bool) (err error) {
 	defer func() { err = errors.Join(err, t.Close()) }()
 	command := "continua skills test " + name
-	if t.Model != skillModel {
+	if t.Model != skillsuite.Model {
 		command += " --model " + t.Model
 	}
 	out, in := cmd.OutOrStdout(), cmd.InOrStdin()
@@ -231,9 +227,6 @@ func describe(out io.Writer, t *skillsuite.Test) {
 	}
 }
 
-// testName is a name, not a path.
-var testName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-
 func dataFolder() (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -246,52 +239,21 @@ func dataFolder() (string, error) {
 }
 
 func skillTest(cmd *cobra.Command, name, model string) (*skillsuite.Test, error) {
-	if !testName.MatchString(name) {
-		return nil, fmt.Errorf("%q is not the name of a test: it has small letters, digits and dashes", name)
-	}
 	data, err := dataFolder()
 	if err != nil {
 		return nil, err
 	}
-	if place, err := filepath.EvalSymlinks(data); err == nil { // The lock closes paths, not links to them.
-		data = place
-	}
-	folder := filepath.Join(data, skillsuite.FolderName, name)
-	text, err := os.ReadFile(filepath.Join(folder, skillsuite.FileName)) //nolint:gosec // G304: a name in the folder of Continua.
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("there is no test %s: %s does not have a %s. Your agent can write one: continua skills guide", name, folder, skillsuite.FileName)
+	t, err := skillsuite.Open(data, name)
+	if errors.Is(err, skillsuite.ErrNoTest) {
+		return nil, fmt.Errorf("%w. Your agent can write one: continua skills guide", err)
 	}
 	if err != nil {
 		return nil, err
 	}
-	suite, err := skillsuite.Parse(text)
-	if err != nil {
-		return nil, err
-	}
-	if suite.Project, err = filepath.EvalSymlinks(suite.Project); err != nil {
-		return nil, fmt.Errorf("the project of the test: %w", err)
-	}
-	program, err := exec.LookPath("claude")
-	if err != nil {
+	if t.Claude, err = exec.LookPath("claude"); err != nil {
 		return nil, errors.New("there is no claude on the PATH; only skills of Claude Code can be tested yet")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	if home, err = filepath.EvalSymlinks(home); err != nil {
-		return nil, err
-	}
-	person, err := skilltest.ReadPerson(os.Environ(), home)
-	if err != nil {
-		return nil, err
-	}
-	skill, err := suite.Find(person.Config)
-	if err != nil {
-		return nil, err
-	}
-	return &skillsuite.Test{
-		Suite: suite, Skill: skill, Model: model, Claude: program, Home: home, Person: person, Data: data, Folder: folder,
-		Runs: skillsuite.RunsIn(home, folder), Say: func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }, Do: skillsuite.Claude,
-	}, nil
+	t.Model, t.Do = model, skillsuite.Claude
+	t.Say = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }
+	return t, nil
 }

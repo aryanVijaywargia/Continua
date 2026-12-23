@@ -180,7 +180,7 @@ func (l *loaders) read(folder string, settings, instructions, roots, projects []
 	}
 	for _, file := range filesIn(filepath.Join(folder, "agents"), isMarkdown) {
 		var agent struct{ Skills, Hooks any }
-		matter := frontMatter(textAt(file))
+		matter, _ := frontMatter(textAt(file))
 		if yaml.Unmarshal(matter, &agent) != nil {
 			if line := skillsLine.FindSubmatch(matter); line != nil {
 				agent.Skills = strings.NewReplacer("\n", ",", "- ", " ", "[", "", "]", "").Replace(string(line[1]))

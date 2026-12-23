@@ -1,0 +1,287 @@
+import { useState, type ReactNode } from 'react';
+import { CopyButton } from '../../../components/CopyButton';
+import type { CodingSkillTest } from '../../../api/coding';
+import { Bar, Chip, NUMBER, QUIET_ACTION, Segmented, TD, TH } from '../kit';
+import { dayText, modelName, plural } from '../words';
+import { chipOf, type SkillResult } from './testWords';
+
+/** How many tasks show before the person asks for more. */
+const FIRST = 4;
+const PRICE =
+  'The runs use a part of the limit of your plan, or cost money with an API key. Continua can’t see which one you have.';
+
+/** What the tests of a skill showed, the answer first. */
+export function SkillAnswer({
+  heading: Heading,
+  results,
+  tests,
+}: {
+  heading: 'h2' | 'h3';
+  results: readonly SkillResult[];
+  tests: readonly CodingSkillTest[];
+}) {
+  const [picked, setPicked] = useState<string>();
+  const [isOpen, setIsOpen] = useState(false);
+  const result = results.find(({ label }) => label === picked) ?? results[0];
+  if (!result) return null;
+  const { finished_at, notes, opening, runs, skill_changed, test, test_changed, verdict } = result;
+  const chip = chipOf(result);
+  const [answer, ...reasons] = verdict?.says ?? opening?.says ?? [];
+  const tasks = [...(verdict?.tasks ?? [])].sort((a, b) => differenceOf(b) - differenceOf(a));
+  const others = verdict ? (opening?.says ?? []) : [];
+  return (
+    <section aria-label="Does it help?" className="mt-5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <Heading className="m-0 text-[13px] font-semibold">Does it help?</Heading>
+        {chip ? <Chip tone={chip.tone}>{chip.text}</Chip> : null}
+        {results.length > 1 ? (
+          <span className="ml-auto">
+            <Segmented
+              label="Model of the test"
+              onChange={setPicked}
+              options={results.map(({ label }) => ({ value: label, label }))}
+              value={result.label}
+            />
+          </span>
+        ) : null}
+      </div>
+      <p className="m-0 mt-1.5 max-w-[76ch] text-[15px] font-medium leading-[1.45]">{answer}</p>
+      {skill_changed || test_changed ? (
+        <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-warn">
+          {test.state === 'invalid'
+            ? 'This result can be out of date.'
+            : skill_changed
+              ? 'The skill was changed after this test, so this can be wrong now.'
+              : 'The test was changed after this result.'}
+        </p>
+      ) : null}
+      {[...reasons, ...(verdict?.cost_says ? [verdict.cost_says] : []), ...others].map((says) => (
+        <p key={says} className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-fg-2">
+          {says}
+        </p>
+      ))}
+      {verdict && tasks.length > 0 ? (
+        <>
+          <dl className="m-0 mt-3 grid max-w-[640px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
+            <Share name="Right without it" share={verdict.passed_without} color="var(--bar)" />
+            <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
+          </dl>
+          <table
+            aria-label="Tasks of the test"
+            className="mt-2.5 w-full max-w-[640px] table-fixed border-separate border-spacing-0"
+          >
+            <thead>
+              <tr>
+                <th scope="col" className={TH}>
+                  Task
+                </th>
+                <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
+                  Without it
+                </th>
+                <th scope="col" className={`${TH} ${NUMBER} w-[88px]`}>
+                  With it
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {tasks.slice(0, isOpen ? undefined : FIRST).map((task) => (
+                <tr key={task.name}>
+                  <th
+                    scope="row"
+                    className={`${TD} truncate text-left font-mono text-xs font-normal`}
+                  >
+                    {task.name}
+                  </th>
+                  <td className={`${TD} ${NUMBER} text-fg-2`}>
+                    {task.passed_without} of {task.runs}
+                  </td>
+                  <td className={`${TD} ${NUMBER} font-medium`}>
+                    {task.passed_with} of {task.runs}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
+      {isOpen ? (
+        <div className="max-w-[76ch] text-xs leading-[1.6] text-fg-2">
+          {verdict && verdict.word !== 'not_tested' ? (
+            <p className="m-0 mt-2.5">
+              The difference is most likely between {points(verdict.low)} and {points(verdict.high)}{' '}
+              points.
+            </p>
+          ) : null}
+          {opening ? (
+            <ul aria-label="Requests of the test" className="m-0 mt-2.5 list-none p-0">
+              {opening.requests.map(({ about, opened, runs: all }) => (
+                <li key={about}>
+                  Opened in {opened} of {plural(all, 'run')} when the request{' '}
+                  {REQUESTS[about] ?? about}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {notes.map((note) => (
+            <p key={note} className="m-0 mt-2.5">
+              {note}
+            </p>
+          ))}
+          {test.promise ? <p className="m-0 mt-2.5">Promise of the skill: {test.promise}</p> : null}
+          <p className="m-0 mt-2.5">To test it again:</p>
+          <Command text={result.again} />
+        </div>
+      ) : null}
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 text-xs text-fg-3">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          className={`-ml-2 ${QUIET_ACTION}`}
+          onClick={() => setIsOpen(!isOpen)}
+        >
+          {isOpen ? 'Show less' : 'Show more'}
+        </button>
+        <span>
+          {modelName(result.model)}, {dayText(new Date(finished_at))}, {plural(runs, 'run')}
+          {test.project ? ` in ${test.project}` : ''}
+        </span>
+      </div>
+      {tests
+        .filter(({ state }) => state === 'started' || state === 'over' || state === 'invalid')
+        .map((one) => (
+          <div key={one.name} className="mt-2 max-w-[76ch] text-xs leading-[1.5] text-fg-3">
+            <WithTest test={one} />
+          </div>
+        ))}
+    </section>
+  );
+}
+
+/** The words of the server are for a table. These end a sentence. */
+const REQUESTS: Record<string, string> = {
+  'needs it, with its words': 'needs it and has its words',
+  'needs it, in other words': 'needs it, in other words',
+  'sounds like it, but does not need it': 'only sounds like it',
+  'about something else': 'is about something else',
+};
+
+const differenceOf = ({
+  passed_with,
+  passed_without,
+  runs,
+}: {
+  passed_with: number;
+  passed_without: number;
+  runs: number;
+}) => Math.abs(passed_with - passed_without) / Math.max(1, runs);
+
+const points = (part: number) => `${part > 0 ? '+' : ''}${Math.round(100 * part)}`;
+
+function Share({ color, name, share }: { color: string; name: string; share: number }) {
+  return (
+    <>
+      <dt className="text-fg-2">{name}</dt>
+      <span aria-hidden="true">
+        <Bar color={color} share={share} />
+      </span>
+      <dd className={`m-0 font-medium ${NUMBER}`}>{Math.round(100 * share)}%</dd>
+    </>
+  );
+}
+
+/** How the person gets an answer for a skill that has none. */
+export function SkillNotTested({
+  canTest,
+  heading: Heading,
+  name,
+  tests,
+}: {
+  canTest: boolean;
+  heading: 'h2' | 'h3';
+  name: string;
+  tests: readonly CodingSkillTest[];
+}) {
+  // A test that has a part of its runs matters more than one that nobody started.
+  const test =
+    tests.find(({ state }) => state === 'started') ??
+    tests.find(({ state }) => state === 'over') ??
+    tests.find(({ state }) => state === 'ready') ??
+    tests[0];
+  return (
+    <section aria-label="Does it help?" className="mt-5 border-t border-line pt-3.5">
+      <Heading className="m-0 text-[13px] font-semibold">Does it help?</Heading>
+      <div className="max-w-[76ch] text-xs leading-[1.5] text-fg-3">
+        {test ? <WithTest test={test} /> : <WithoutTest canTest={canTest} name={name} />}
+      </div>
+    </section>
+  );
+}
+
+function WithTest({ test }: { test: CodingSkillTest }) {
+  const { command, fewest_runs = 0, most_runs = 0, name, runs_done = 0, state, why } = test;
+  if (state === 'invalid') {
+    return (
+      <>
+        <p className="m-0">
+          The test {name} can’t start: <span className="break-words">{why}</span>
+        </p>
+        <p className="m-0 mt-1">Ask your agent to repair it.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="m-0">
+        {state === 'started'
+          ? `A test has started: ${runs_done} of at most ${plural(most_runs, 'run')} are done. The same command goes on with it.`
+          : state === 'over'
+            ? `The last test stopped: ${why ?? 'it can’t go on'}. This starts a new one.`
+            : `A test is ready. It takes ${fewest_runs} to ${plural(most_runs, 'run')} of Claude Code. Start it in a terminal:`}
+      </p>
+      <Command text={command} />
+      <p className="m-0 mt-1.5">{PRICE}</p>
+    </>
+  );
+}
+
+function WithoutTest({ canTest, name }: { canTest: boolean; name: string }) {
+  if (!canTest) {
+    return (
+      <p className="m-0">
+        Not tested. Continua can test only skills in a folder .claude/skills that the agent opens
+        itself, not commands and not the skills of a plugin or of Codex yet.
+      </p>
+    );
+  }
+  return (
+    <>
+      <p className="m-0">
+        Not tested yet. A test does the same tasks with it and without it, and compares how often
+        the result is right. Your agent writes it, you start it. Say to your agent:
+      </p>
+      <Command
+        text={`Write a Continua test for my skill ${name}. The tool coding_skill_test has the guide, and so does the command "continua skills guide". Don't start the runs, tell me the command.`}
+        isWords
+      />
+    </>
+  );
+}
+
+function Command({ isWords = false, text }: { isWords?: boolean; text: string }): ReactNode {
+  return (
+    <div className="mt-1.5 flex max-w-[640px] items-start gap-2 rounded-[8px] border border-line bg-soft py-1.5 pl-3 pr-1.5 text-fg-2">
+      <span
+        className={`min-w-0 flex-1 py-1 text-xs leading-[1.5] [overflow-wrap:anywhere] ${isWords ? '' : 'font-mono'}`}
+      >
+        {text}
+      </span>
+      <CopyButton
+        bare
+        value={text}
+        idleLabel="Copy"
+        errorLabel="Could not copy"
+        className={`shrink-0 ${QUIET_ACTION}`}
+      />
+    </div>
+  );
+}

@@ -68,6 +68,8 @@ type SetupItem struct {
 type SetupScope struct {
 	Places   *agentsetup.Places
 	Projects []coding.Repository
+	// Data is the folder of Continua, with the tests of skills. Only Skills reads it.
+	Data string
 	// Others is true to list also what the user switched off in any other project.
 	Others bool
 	// Reading is true while Continua has not read all sessions. It calls nothing unused then.

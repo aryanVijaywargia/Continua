@@ -2,6 +2,7 @@ package coding
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 )
@@ -11,7 +12,7 @@ import (
 // Code and its command list, and the system skills in the repository of Codex.
 var builtInSkills = map[agentlog.Agent][]string{
 	agentlog.ClaudeCode: {
-		"artifact-capabilities", "artifact-diagramming", "batch", "checkup", "claude-api", "claude-approvals", "claude-in-chrome",
+		"artifact-capabilities", "artifact-design", "artifact-diagramming", "batch", "checkup", "claude-api", "claude-approvals", "claude-in-chrome",
 		"code-review", "dataviz", "debug", "design", "design-sync", "doctor", "eval-builder", "fewer-permission-prompts", "init",
 		"keybindings-help", "loop", "motion", "plugin-authoring", "proactive", "review", "run", "run-skill-generator", "schedule",
 		"security-review", "session-start-hook", "simplify", "slides", "statusline", "statusline-setup", "update-config", "verify",
@@ -20,6 +21,11 @@ var builtInSkills = map[agentlog.Agent][]string{
 	agentlog.Codex: {"imagegen", "openai-docs", "plugin-creator", "skill-creator", "skill-installer"},
 }
 
+// ofTheApp starts the names of the skills that the Claude app gives to Claude Code. They come from the app or from the
+// account of the user, and have no file that Continua could read or change.
+var ofTheApp = []string{"anthropic-skills:", "visualize:"}
+
 func (e *extensionOf) isBuiltIn() bool {
-	return e.kind == agentlog.Skill && slices.Contains(builtInSkills[e.agent], e.name)
+	return e.kind == agentlog.Skill && (slices.Contains(builtInSkills[e.agent], e.name) ||
+		e.agent == agentlog.ClaudeCode && slices.ContainsFunc(ofTheApp, func(start string) bool { return strings.HasPrefix(e.name, start) }))
 }

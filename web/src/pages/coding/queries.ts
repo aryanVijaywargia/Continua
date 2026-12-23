@@ -39,7 +39,10 @@ const RELOAD_MS = 60_000;
 /** Time alone changes little: which session is live, and what is too old for a finding. */
 const SLOW_POLL_MS = 5 * 60_000;
 /** For what grows while the agents work. `useReloadAfterChanges` asks for it again. */
-export const GROWS = { refetchInterval: SLOW_POLL_MS, meta: { grows: true } } as const;
+export const GROWS = {
+  refetchInterval: SLOW_POLL_MS,
+  meta: { grows: true },
+} as const;
 /** How soon to ask again while the server still searches what the agents did last. */
 const SEARCH_POLL_MS = 4000;
 /** A page that opens this soon after another one takes the same answers. */
@@ -479,7 +482,11 @@ function showDecision(client: QueryClient, { ids, reason, skill, state }: Coding
   );
   client.setQueriesData<CodingClaimList>(
     { queryKey: [...CODING_KEY, 'claims'] },
-    (list) => list && { ...list, claims: list.claims.filter(({ id }) => !ids.includes(id)) }
+    (list) =>
+      list && {
+        ...list,
+        claims: list.claims.filter(({ id }) => !ids.includes(id)),
+      }
   );
 }
 
@@ -510,6 +517,19 @@ export function useCodingSkills(filter: CodingFilter) {
   return useQuery({
     queryKey: [...CODING_KEY, 'skills', query],
     queryFn: ({ signal }) => api.listSkills(query, signal),
+  });
+}
+
+/** The tests are files that an agent and a terminal write, so no change of the stored data tells of them. */
+export function useCodingSkillTests() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'skill-tests'],
+    queryFn: ({ signal }) => api.listSkillTests(signal),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: true,
+    refetchInterval: ({ state }) =>
+      state.data?.tests.some((test) => test.state === 'started') ? CHANGE_POLL_MS : SLOW_POLL_MS,
   });
 }
 

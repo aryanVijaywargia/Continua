@@ -52,6 +52,9 @@ export type CodingOverview = Schemas['CodingOverview'];
 export type CodingSkillAdvice = Schemas['CodingSkillAdvice'];
 export type CodingSkillFact = Schemas['CodingSkillFact'];
 export type CodingSkillList = Schemas['CodingSkillList'];
+export type CodingSkillTest = Schemas['CodingSkillTest'];
+export type CodingSkillTestList = Schemas['CodingSkillTestList'];
+export type CodingSkillTestResult = Schemas['CodingSkillTestResult'];
 export type CodingSpentOn = Schemas['CodingSpentOn'];
 export type CodingProblem = Schemas['CodingProblem'];
 export type CodingProblemCount = Schemas['CodingProblemCount'];
@@ -198,6 +201,8 @@ export interface CodingApi {
   listExtensions(query: CodingFilter, signal?: AbortSignal): Promise<CodingExtensionList>;
   /** What to do with each skill, from its files and all sessions. */
   listSkills(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingSkillList>;
+  /** The tests of skills, and what they showed. */
+  listSkillTests(signal?: AbortSignal): Promise<CodingSkillTestList>;
   /** Requests that a skill was maybe made for, and after which nobody opened it. */
   listMissed(
     skill: string,
@@ -259,12 +264,16 @@ export const codingServerApi: CodingApi = {
   listFindings: (query, signal) => get('findings', query, signal),
   getFinding: (finding, query, signal) => get(`findings/${id(finding)}`, query, signal),
   decide: async (body) => {
-    await requestAPI('/api/coding/decisions', { method: 'PUT', body: JSON.stringify(body) });
+    await requestAPI('/api/coding/decisions', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
   },
   reviewFinding: (finding, body) => send('PUT', `findings/${id(finding)}/review`, body),
   getDraft: (finding, kind, signal) => get(`findings/${id(finding)}/drafts/${kind}`, {}, signal),
   listExtensions: (query, signal) => get('extensions', query, signal),
   listSkills: (query, signal) => get('skills', query, signal),
+  listSkillTests: (signal) => get('skill-tests', {}, signal),
   listMissed: (skill, query, signal) => get(`skills/${id(skill)}/missed`, query, signal),
   listTools: (query, signal) => get('tools', query, signal),
   getHealth: (signal) => get('health', {}, signal),

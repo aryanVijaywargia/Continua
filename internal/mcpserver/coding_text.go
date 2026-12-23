@@ -14,7 +14,7 @@ import (
 // first 512 characters, so the first paragraph says all that matters.
 const codingInstructions = `Continua knows what happened in the past coding agent sessions of this project. Ask it when a shell command failed twice or before a costly or risky one (coding_check_command), when the user asks about past work, problems, tokens or skills (coding_overview), or when you look for how something was solved before (coding_search). Do not ask at the start of every task.
 
-The other coding tools: coding_checkup is the first look at a project, and later says what is new; it asks the user for permission when it needs one. coding_suggestions has changes that make the setup better, coding_changes says if a change helped, coding_extensions says which skills and MCP servers are used, coding_skills what to do with each skill, and coding_open shows the proof behind an id. Only coding_clean_up changes a file: it switches off what the user does not need in their setup, asks them itself, and can bring it back.
+The other coding tools: coding_checkup is the first look at a project, and later says what is new; it asks the user for permission when it needs one. coding_suggestions has changes that make the setup better, coding_changes says if a change helped, coding_extensions says which skills and MCP servers are used, coding_skills what to do with each skill, coding_skill_test tests if a skill helps, and coding_open shows the proof behind an id. Only coding_clean_up changes the setup: it switches off what the user does not need in their setup, asks them itself, and can bring it back.
 
 A claim has numbers, dates and proof. still_true says yes, no or unknown: unknown means that the last sessions do not show it, so check before you rely on it. Open one case with coding_open before you change something because of a claim. Tell the user the numbers, and change files only after they agree. When a command was refused, ask the user, and do not look for a way around it.
 
@@ -115,13 +115,15 @@ Change nothing before I agree.`,
 Change nothing before I agree.`,
 	},
 	{
-		Prompt: mcp.Prompt{Name: "test_skills", Title: "Check my skills", Description: "Which skills and MCP servers are used here, which fail, and which nobody needs."},
+		Prompt: mcp.Prompt{Name: "test_skills", Title: "Check my skills", Description: "Which skills and MCP servers are used here, which fail, which nobody needs, and which help."},
 		text: `Check the skills and MCP servers of this project.
 
 1. Call coding_skills, and then again with name for each one in the group fix. Open one proof of each with coding_open.
 2. Call coding_extensions with kind "mcp_server" for the servers, and coding_overview with focus "skills" for repeated work that could be a skill.
-3. Tell me what to fix first and how, which skills nobody used, which are worth a test, and which new skill would be worth it. Give the numbers.
+3. Call coding_skill_test for the tests that were done and what they showed.
+4. Tell me what to fix first and how, which skills nobody used, which are worth a test, and which new skill would be worth it. Give the numbers.
+5. Offer to write a test for one skill that is worth it. I start the test myself, because its runs use my plan.
 
-These numbers say how often a skill was opened, not whether its result was better than without it: say so. Change nothing before I agree.`,
+How often a skill was opened does not say whether its result was better than without it: only a test shows that. Change nothing before I agree.`,
 	},
 }

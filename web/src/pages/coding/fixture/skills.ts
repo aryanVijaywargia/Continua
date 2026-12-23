@@ -157,6 +157,8 @@ export function sampleSkills(
             ? []
             : [`~/.claude/skills/${name}/SKILL.md`],
           clean_up: Boolean(unused?.change),
+          tests: [],
+          can_test: !name.includes(":"),
           seen:
             own.length > 0
               ? own

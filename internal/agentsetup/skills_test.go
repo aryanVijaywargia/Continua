@@ -181,3 +181,16 @@ func TestPartsOf_LongParagraph(t *testing.T) {
 	assert.Less(t, long, 30*short)
 	t.Logf("%s and %s", short, long)
 }
+
+func TestReadSkill(t *testing.T) {
+	for text, want := range map[string]bool{
+		"<!-- made\nby a tool -->\nText":                       true,
+		"---\nname: x\n---\n\n<!-- x -->\nText":                true,
+		"---\ndescription: x\n---\n<!-- x -->\nText":           false,
+		"# Title\n<!-- x -->":                                  false,
+		"---\r\nallowed-tools: x\r\n---\r\n<!-- x -->\r\nText": true,
+	} {
+		_, skill := readSkill([]byte(text))
+		assert.Equal(t, want, skill.OnlyComment, text)
+	}
+}

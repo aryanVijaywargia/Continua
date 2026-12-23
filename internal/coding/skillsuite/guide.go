@@ -21,7 +21,18 @@ const FolderName = "skill-tests"
 
 // Guide says how to write a test. It is for the person's agent. data is the folder of Continua.
 func Guide(data string) string {
-	return strings.Replace(guide, "%s", filepath.Join(data, FolderName), 1)
+	return strings.Replace(guide, "%s", fmt.Sprintf(`Write it to `+"`%s/<name>/test.json`"+`. The folder is outside of the project on purpose, so that no run finds the
+answers. Choose a short name of small letters, digits and dashes. Then run `+"`continua skills check <name>`"+`, which costs
+nothing, and repair what it says.
+`, filepath.Join(data, FolderName)), 1)
+}
+
+// ToolGuide is Guide for an agent that has a tool to save the test.
+func ToolGuide(tool string) string {
+	return strings.Replace(guide, "%s", fmt.Sprintf(`Call `+"`%s`"+` with a `+"`name`"+` (small letters, digits and dashes) and the `+"`test`"+`. It saves the test outside of the
+project, so that no run finds the answers, and tries its checks, which costs nothing. Repair what it says and call it
+again with the same name.
+`, tool), 1)
 }
 
 // Results are the folders with what all tests came to. data is the folder of Continua.
@@ -63,6 +74,9 @@ func HoldAll(data string) (all *AllTests, err error) {
 		tests[filepath.Dir(name)] = true
 	}
 	for _, test := range sorted(tests) {
+		if checked := filepath.Join(test, checkedName); isThere(checked) {
+			all.leftovers = append(all.leftovers, checked)
+		}
 		hasResults := slices.ContainsFunc(results, func(folder string) bool { return filepath.Dir(folder) == test })
 		for _, name := range []string{lockName, checkLockName} {
 			release, err := skilltest.Hold(filepath.Join(test, name))
@@ -80,12 +94,17 @@ func HoldAll(data string) (all *AllTests, err error) {
 		}
 		runs := RunsIn(home, test)
 		for _, folder := range []string{runs, checksIn(runs)} {
-			if _, err := os.Lstat(folder); err == nil {
+			if isThere(folder) {
 				all.leftovers = append(all.leftovers, folder)
 			}
 		}
 	}
 	return all, nil
+}
+
+func isThere(name string) bool {
+	_, err := os.Lstat(name)
+	return err == nil
 }
 
 // HasLeftovers says if Forget has something to delete.

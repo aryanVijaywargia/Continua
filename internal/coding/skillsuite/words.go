@@ -3,6 +3,7 @@ package skillsuite
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -59,51 +60,90 @@ func (r *Report) Text() string {
 	say("%s with %s", r.Skill, r.Model)
 	say("Promise: %s", Plain(r.Promise))
 	if o := r.Opening; o != nil {
-		say("\n%s", reaches[o.Reach])
-		if o.TooBroad {
-			say("It also opens the skill for requests that do not need it.")
+		say("")
+		for _, line := range o.Says() {
+			say("%s", line)
 		}
-		for _, line := range []struct {
-			about string
-			count verdict.Count
-		}{
-			{"needs it, with its words", o.Named}, {"needs it, in other words", o.Unnamed},
-			{"sounds like it, but does not need it", o.Near}, {"about something else", o.Far},
-		} {
-			if line.count.Runs > 0 {
-				say("  opened in %d of %d runs: %s", line.count.Opened, line.count.Runs, line.about)
-			}
+		for _, line := range o.Lines() {
+			say("  opened in %d of %d runs: %s", line.Opened, line.Runs, line.About)
 		}
 	}
 	if v := r.Verdict; v != nil {
 		v.text(say)
 	}
-	say("\n%d runs with Claude Code %s, %d of them broken and not counted.", r.Runs, strings.Join(r.Versions, ", "), r.Broken)
-	if r.Refused > 0 {
-		say("The lock refused %d calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.", r.Refused)
-	}
-	if r.Dollars < 0.01 { // Claude Code does not say it for a run that is stopped early, or for a new model.
-		say("How much these runs cost is not known. With a paid API key they cost money, and on a plan they use a part of its limit.")
-	} else {
-		say("With a paid API key these runs would cost about $%.2f. On a plan they use a part of its limit.", r.Dollars)
+	say("")
+	for _, line := range r.Notes() {
+		say("%s", line)
 	}
 	return text.String()
 }
 
-func (v *Verdict) text(say func(string, ...any)) {
-	say("\n%s", words[v.Word])
+// Notes says how the runs of the test went.
+func (r *Report) Notes() []string {
+	notes := []string{fmt.Sprintf("%d runs with Claude Code %s, %d of them broken and not counted.", r.Runs, strings.Join(r.Versions, ", "), r.Broken)}
+	if r.Refused > 0 {
+		notes = append(notes, fmt.Sprintf("The lock refused %d calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.", r.Refused))
+	}
+	if r.Dollars < 0.01 { // Claude Code does not say it for a run that is stopped early, or for a new model.
+		return append(notes, "How much these runs cost is not known. With a paid API key they cost money, and on a plan they use a part of its limit.")
+	}
+	return append(notes, fmt.Sprintf("With a paid API key these runs would cost about $%.2f. On a plan they use a part of its limit.", r.Dollars))
+}
+
+// Says is what the opening check showed, the answer first.
+func (o *Opening) Says() []string {
+	says := []string{reaches[o.Reach]}
+	if o.TooBroad {
+		says = append(says, "It also opens the skill for requests that do not need it.")
+	}
+	return says
+}
+
+// OpeningLine is about one kind of request.
+type OpeningLine struct {
+	About string
+	verdict.Count
+}
+
+// Lines has the kinds of requests that the check had.
+func (o *Opening) Lines() []OpeningLine {
+	return slices.DeleteFunc([]OpeningLine{
+		{"needs it, with its words", o.Named}, {"needs it, in other words", o.Unnamed},
+		{"sounds like it, but does not need it", o.Near}, {"about something else", o.Far},
+	}, func(line OpeningLine) bool { return line.Runs == 0 })
+}
+
+// Says is the answer of the test and its reasons, the answer first.
+func (v *Verdict) Says() []string {
+	says := []string{words[v.Word]}
 	for _, reason := range v.Reasons {
-		say("%s", reasons[reason])
+		says = append(says, reasons[reason])
 	}
 	if v.First != "" && v.First == v.Word {
-		say("New runs showed the same again. The numbers are from these new runs.")
+		says = append(says, "New runs showed the same again. The numbers are from these new runs.")
+	}
+	return says
+}
+
+// CostText says how much more or less a run with the skill costs, or "" when nobody knows.
+func (v *Verdict) CostText() string {
+	if v.Cost == nil {
+		return ""
+	}
+	return costText(v.Cost)
+}
+
+func (v *Verdict) text(say func(string, ...any)) {
+	say("")
+	for _, line := range v.Says() {
+		say("%s", line)
 	}
 	say("  done right without it: %.0f%%, with it: %.0f%%", 100*v.PassedWithout, 100*v.PassedWith)
 	if v.Word != verdict.NotTested {
 		say("  difference: most likely between %+.0f and %+.0f points", 100*v.Low, 100*v.High)
 	}
-	if c := v.Cost; c != nil {
-		say("  %s", costText(c))
+	if cost := v.CostText(); cost != "" {
+		say("  %s", cost)
 	}
 	say("  task: done right without / with it, and in how many runs with it the agent opened it")
 	for _, task := range v.Tasks {
@@ -115,13 +155,13 @@ func costText(c *verdict.Cost) string {
 	share := math.Abs(100 * c.Share)
 	switch c.Price {
 	case verdict.Dearer:
-		return fmt.Sprintf("a run with it costs about %.0f%% more, of a plan's limit or in money", share)
+		return fmt.Sprintf("A run with it costs about %.0f%% more, of a plan's limit or in money.", share)
 	case verdict.Cheaper:
-		return fmt.Sprintf("a run with it costs about %.0f%% less, of a plan's limit or in money", share)
+		return fmt.Sprintf("A run with it costs about %.0f%% less, of a plan's limit or in money.", share)
 	case verdict.SamePrice:
-		return "a run with it costs about as much as one without it"
+		return "A run with it costs about as much as one without it."
 	}
-	return "it is not clear if a run with it costs more or less"
+	return "It is not clear if a run with it costs more or less."
 }
 
 // Plain is a text from the file of a test for a terminal. An agent wrote it, and it must not hide anything from the

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -38,7 +39,9 @@ type codingTool struct {
 	name, description, schema string
 	// limit is how many bytes an answer has at most.
 	limit int
-	run   func(ctx context.Context, q *question, args json.RawMessage) (answer, error)
+	// writes is true for a tool that can save a file.
+	writes bool
+	run    func(ctx context.Context, q *question, args json.RawMessage) (answer, error)
 }
 
 // question is one call of a tool.
@@ -53,8 +56,10 @@ type question struct {
 	// folder is where the agent works, and places where the setup of the user is.
 	folder string
 	places *agentsetup.Places
-	now    time.Time
-	limit  int
+	// data is the folder of Continua.
+	data  string
+	now   time.Time
+	limit int
 }
 
 // answer is the result of a tool. shorten leaves out the thing that matters least, and reports
@@ -104,6 +109,14 @@ var codingTools = []codingTool{
 			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
 	},
 	{
+		name: skillTestTool, limit: 8192, writes: true, run: skillTest,
+		description: "Tests if a skill helps: the same tasks with it and without it. Without arguments it has the tests of this project and what they showed. With guide it says how to write a test, with name and test it saves one and tries its checks. It starts no runs: the user does that. Use it when the user asks if a skill is worth it.",
+		schema: `{"guide":{"type":"boolean","description":"Read this before you write a test"},
+			"name":{"type":"string","description":"The name of the test, in small letters, digits and dashes"},
+			"test":{"type":"object","description":"The test, in the form of the guide"},
+			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
+	},
+	{
 		name: "coding_search", limit: 5120, run: search,
 		description: "Finds past sessions of this project by words in their prompts, answers, commands and outputs. Each session has all the words, in any order. To look for one thing under several names, put them in one search with match any.",
 		schema: `{"query":{"type":"string","description":"One to six words, such as an error or a file name"},
@@ -121,11 +134,15 @@ var codingTools = []codingTool{
 }
 
 func (s *server) addCodingTools(m *mcp.Server) {
+	no := false
 	for i := range codingTools {
 		tool := &codingTools[i]
+		hints := &mcp.ToolAnnotations{ReadOnlyHint: true}
+		if tool.writes {
+			hints = &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no}
+		}
 		m.AddTool(&mcp.Tool{
-			Name: tool.name, Description: tool.description, InputSchema: codingSchema(tool.name, tool.schema),
-			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+			Name: tool.name, Description: tool.description, InputSchema: codingSchema(tool.name, tool.schema), Annotations: hints,
 		}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			result, limit, err := s.answerCoding(ctx, tool, req.Params.Arguments)
 			return codingResult(result, limit, err), nil
@@ -177,7 +194,7 @@ type says struct {
 func (*says) shorten() bool { return false }
 
 func (s *server) answerCoding(ctx context.Context, tool *codingTool, args json.RawMessage) (result answer, limit int, err error) {
-	q := &question{agents: s.agentsURL(), folder: s.Coding.Folder, places: &s.Coding.Places, now: time.Now(), limit: tool.limit}
+	q := &question{agents: s.agentsURL(), folder: s.Coding.Folder, places: &s.Coding.Places, data: filepath.Dir(s.Coding.Path), now: time.Now(), limit: tool.limit}
 	db, err := coding.OpenReadOnly(ctx, s.Coding.Path)
 	switch {
 	case errors.Is(err, coding.ErrNoConsent):

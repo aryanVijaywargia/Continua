@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingExtension } from '../../../api/coding';
 import { useModelColor } from '../home/useHomeChart';
-import { Bar, Dot, NUMBER, TD, TH } from '../kit';
+import { Bar, Chip, Dot, NUMBER, TD, TH, type ChipTone } from '../kit';
 import { modelName } from '../words';
 import { usesIn, type UseSlots } from './uses';
 import { lastUseText } from './verdict';
@@ -12,7 +12,7 @@ const WIDE = 'max-md:hidden';
 const WIDEST = { alone: 'max-[1279px]:hidden', beside: 'max-[1849px]:hidden' };
 interface Tag {
   text: string;
-  tone: string;
+  tone: ChipTone;
 }
 
 /** Skills or servers, the most used one first, with their use over time. */
@@ -90,10 +90,8 @@ export function UseList({
                     {nameOf(extension)}
                   </Link>
                   {next ? (
-                    <span
-                      className={`shrink-0 rounded-[5px] px-1.5 text-[11px] font-medium leading-[18px] ${next.tone}`}
-                    >
-                      {next.text}
+                    <span className="flex shrink-0">
+                      <Chip tone={next.tone}>{next.text}</Chip>
                     </span>
                   ) : null}
                 </span>

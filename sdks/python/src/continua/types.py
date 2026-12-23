@@ -3451,7 +3451,7 @@ class CodingEffectNumber(BaseModel):
 class Group(Enum):
     """
     - `fix`: something in it does not work, or the agent does not see when to use it
-    - `try_without`: no session used it
+    - `try_without`: no session used it, or a test showed that it does not help
     - `worth_a_test`: agents open it often, and nothing says whether it helps
     - `fine`: nothing to do
 
@@ -3476,6 +3476,8 @@ class Kind8(Enum):
     - `too_early`: too few sessions had it
     - `not_opened`: nobody opened it so far
     - `in_use`: it was opened now and then
+    - `test_helps`, `test_hurts`, `test_not_needed`, `test_cant_tell`: what a test of the skill as it is
+      now showed for one model
 
     """
 
@@ -3490,12 +3492,60 @@ class Kind8(Enum):
     too_early = "too_early"
     not_opened = "not_opened"
     in_use = "in_use"
+    test_helps = "test_helps"
+    test_hurts = "test_hurts"
+    test_not_needed = "test_not_needed"
+    test_cant_tell = "test_cant_tell"
 
 
 class CodingSkillOnModel(BaseModel):
     model: str
     sessions: int
     opened_sessions: int
+
+
+class State4(Enum):
+    """
+    - `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not
+      work. `why` says it.
+    - `ready`: no run is done
+    - `started`: some runs are done, and it can be running now. `command` goes on.
+    - `over`: its last runs can't go on. `why` says it.
+    - `finished`: the last runs came to a result about the test and the skill as they are now
+    - `changed`: all results are from before a change of the test or the skill
+
+    """
+
+    invalid = "invalid"
+    ready = "ready"
+    started = "started"
+    over = "over"
+    finished = "finished"
+    changed = "changed"
+
+
+class Word(Enum):
+    helps = "helps"
+    hurts = "hurts"
+    not_needed = "not_needed"
+    cant_tell = "cant_tell"
+    not_tested = "not_tested"
+
+
+class CodingSkillTaskCount(BaseModel):
+    name: str
+    runs: int = Field(..., description="How many runs each side had")
+    passed_without: int
+    passed_with: int
+    opened: int = Field(
+        ..., description="In how many runs with the skill the agent opened it"
+    )
+
+
+class CodingSkillRequestCount(BaseModel):
+    about: str = Field(..., description="What the requests have to do with the skill")
+    runs: int
+    opened: int
 
 
 class CodingMissedRequest(BaseModel):
@@ -3528,7 +3578,7 @@ class Reason3(Enum):
     old_rule = "old_rule"
 
 
-class State4(Enum):
+class State5(Enum):
     off = "off"
     kept = "kept"
 
@@ -3556,7 +3606,7 @@ class CodingSetupItem(BaseModel):
     by_hand: str | None = Field(
         None, description="What the user can do when Continua does not change it"
     )
-    state: State4 | None = None
+    state: State5 | None = None
     at: AwareDatetime | None = Field(None, description="When the user decided")
 
 
@@ -4850,7 +4900,7 @@ class CodingEffect(BaseModel):
 class CodingSkillFact(BaseModel):
     kind: Kind8 = Field(
         ...,
-        description="- `gone`: it names a file, a target or a script that is not there\n- `command_fails`: a command that it says to run does not work\n- `only_name`: the agent sees its name without its description\n- `no_description`: it has no description\n- `unused`: no session used it\n- `not_tested`: agents open it often, and nothing says whether it helps\n- `user_starts`: the user starts it\n- `kept`: no session used it, and the user keeps it\n- `too_early`: too few sessions had it\n- `not_opened`: nobody opened it so far\n- `in_use`: it was opened now and then\n",
+        description="- `gone`: it names a file, a target or a script that is not there\n- `command_fails`: a command that it says to run does not work\n- `only_name`: the agent sees its name without its description\n- `no_description`: it has no description\n- `unused`: no session used it\n- `not_tested`: agents open it often, and nothing says whether it helps\n- `user_starts`: the user starts it\n- `kept`: no session used it, and the user keeps it\n- `too_early`: too few sessions had it\n- `not_opened`: nobody opened it so far\n- `in_use`: it was opened now and then\n- `test_helps`, `test_hurts`, `test_not_needed`, `test_cant_tell`: what a test of the skill as it is\n  now showed for one model\n",
     )
     agent: CodingAgentId
     says: str
@@ -4872,6 +4922,43 @@ class CodingSkillSeen(BaseModel):
     last_opened_at: AwareDatetime | None = None
     models: list[CodingSkillOnModel] = Field(
         ..., description="The same per model that did most of the work of a session"
+    )
+
+
+class CodingSkillVerdict(BaseModel):
+    """
+    What the tasks showed
+    """
+
+    word: Word
+    says: list[str] = Field(
+        ..., description="Sentences for the user, the answer first and then the reasons"
+    )
+    cost_says: str | None = Field(
+        None,
+        description="What a run with the skill costs, compared with one without it",
+    )
+    passed_without: float = Field(
+        ...,
+        description="The part of the runs without the skill that did the task right, from 0 to 1",
+    )
+    passed_with: float
+    low: float = Field(
+        ...,
+        description="The difference is most likely between `low` and `high`, from -1 to 1",
+    )
+    high: float
+    tasks: list[CodingSkillTaskCount]
+
+
+class CodingSkillOpening(BaseModel):
+    """
+    Whether the agent opens the skill when a request needs it
+    """
+
+    says: list[str]
+    requests: list[CodingSkillRequestCount] = Field(
+        ..., description="One entry for each kind of request"
     )
 
 
@@ -5406,7 +5493,7 @@ class CodingSkillAdvice(BaseModel):
     name: str
     group: Group = Field(
         ...,
-        description="- `fix`: something in it does not work, or the agent does not see when to use it\n- `try_without`: no session used it\n- `worth_a_test`: agents open it often, and nothing says whether it helps\n- `fine`: nothing to do\n",
+        description="- `fix`: something in it does not work, or the agent does not see when to use it\n- `try_without`: no session used it, or a test showed that it does not help\n- `worth_a_test`: agents open it often, and nothing says whether it helps\n- `fine`: nothing to do\n",
     )
     facts: list[CodingSkillFact] = Field(
         ...,
@@ -5422,6 +5509,30 @@ class CodingSkillAdvice(BaseModel):
     clean_up: bool = Field(
         ..., description="True when `PUT /api/coding/clean-up` can switch it off"
     )
+    tests: list[str] = Field(
+        ..., description="The names of its tests in `GET /api/coding/skill-tests`"
+    )
+    can_test: bool = Field(
+        ...,
+        description="False when Continua can't test it yet, such as a skill of a plugin or of Codex",
+    )
+
+
+class CodingSkillTestResult(BaseModel):
+    again: str = Field(
+        ...,
+        description="What the user runs in a terminal to test it again with this model",
+    )
+    model: str
+    finished_at: AwareDatetime
+    skill_changed: bool = Field(
+        ..., description="True when the skill is another one now, or gone"
+    )
+    test_changed: bool
+    runs: int = Field(..., description="How many runs of the agent it took")
+    notes: list[str] = Field(..., description="Sentences about the runs")
+    verdict: CodingSkillVerdict | None = None
+    opening: CodingSkillOpening | None = None
 
 
 class CodingExtensionList(BaseModel):
@@ -5488,3 +5599,49 @@ class CodingSkillList(BaseModel):
     built_in: int = Field(
         ..., description="How many skills of the agents themselves are left out"
     )
+
+
+class CodingSkillTest(BaseModel):
+    name: str = Field(..., description="The name of the test, not of the skill")
+    state: State4 = Field(
+        ...,
+        description="- `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not\n  work. `why` says it.\n- `ready`: no run is done\n- `started`: some runs are done, and it can be running now. `command` goes on.\n- `over`: its last runs can't go on. `why` says it.\n- `finished`: the last runs came to a result about the test and the skill as they are now\n- `changed`: all results are from before a change of the test or the skill\n",
+    )
+    why: str | None = None
+    command: str = Field(
+        ...,
+        description="What the user runs in a terminal to start the test, or to go on",
+    )
+    skill: str | None = Field(
+        None,
+        description="The name of the folder of the skill. A test that is `invalid` can have none.",
+    )
+    skill_in_project: bool = Field(
+        ...,
+        description="True when the skill belongs to the project, so that another project can have one of this name",
+    )
+    project: str | None = Field(
+        None, description="The folder of the project in which the tasks are done"
+    )
+    promise: str | None = Field(
+        None, description="What the skill is for, in one sentence"
+    )
+    tasks: int | None = Field(
+        None,
+        description="How many tasks it has. A test that only asks if the agent opens the skill has none.",
+    )
+    fewest_runs: int | None = Field(
+        None, description="How many runs of the agent a new test takes at least"
+    )
+    most_runs: int | None = None
+    runs_done: int | None = Field(
+        None, description="How many runs are done, for `started` and `over`"
+    )
+    results: list[CodingSkillTestResult] = Field(
+        ...,
+        description="The last result of each model, the newest first. One about the skill and the test as they are now goes before\na newer one from before a change. A model can have two: one with a verdict, and one of a check that only\nlooked if the agent opens the skill.\n",
+    )
+
+
+class CodingSkillTestList(BaseModel):
+    tests: list[CodingSkillTest]

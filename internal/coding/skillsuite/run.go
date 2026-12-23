@@ -80,6 +80,7 @@ type Report struct {
 	Project    string    `json:"project"`
 	Promise    string    `json:"promise"`
 	SkillMark  string    `json:"skill_mark"`
+	SuiteMark  string    `json:"suite_mark"`
 	Model      string    `json:"model"`
 	Versions   []string  `json:"versions"`
 	FinishedAt time.Time `json:"finished_at"`
@@ -140,6 +141,15 @@ func hash(texts ...string) string {
 	return hex.EncodeToString(sum.Sum(nil)[:4])
 }
 
+// mark changes with each change of the test.
+func (s *Suite) mark() string {
+	text, err := json.Marshal(s)
+	if err != nil { // It has only texts and numbers.
+		return ""
+	}
+	return hash(string(text))
+}
+
 // Play does all runs of the test and writes the report. After a stop it goes on where it was.
 func (t *Test) Play(ctx context.Context) (*Report, error) {
 	before, err := skilltest.State(ctx, t.Suite.Project)
@@ -168,7 +178,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 }
 
 func (t *Test) playAll(ctx context.Context) (*Report, error) {
-	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, Model: t.Model}
+	r := &Report{Skill: t.Suite.Skill, Project: t.Suite.Project, Promise: t.Suite.Promise, SkillMark: t.Skill.Mark, SuiteMark: t.Suite.mark(), Model: t.Model}
 	if len(t.Suite.Requests) > 0 {
 		if err := t.openings(ctx, r); err != nil {
 			return nil, err

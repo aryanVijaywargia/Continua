@@ -411,6 +411,7 @@ func TestPrepare_Refuses(t *testing.T) {
 	test = ready(t, false, nil)
 	require.NoError(t, os.RemoveAll(filepath.Join(test.Suite.Project, ".git")))
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", test.Suite.Project).Run())
+	require.NoError(t, Save(test.Data, "notes", test.Suite))
 	require.ErrorContains(t, test.Check(t.Context()), "at least one commit")
 }
 

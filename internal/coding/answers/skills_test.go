@@ -2,10 +2,13 @@ package answers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,8 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
+	"github.com/continua-ai/continua/internal/coding/verdict"
 )
 
 // openSkills returns 30 sessions over 58 days in a project whose skills differ in what the user can do.
@@ -36,6 +41,7 @@ func openSkills(t *testing.T) (*coding.DB, *SetupScope, *madeUpSetup) {
 			Skills: []string{
 				"release: Makes a release", "pdf-forms: Fills forms", "rare: Moves the database", "started: Plans the week",
 				named("lost", "Checks a contract", i >= 8), named("lost-too", "Checks", i >= 8), named("bare", "", false), named("wanted-short", "x", i >= 8),
+				"plan:apply: <!-- made by a tool -->", "plan:good: Says when", "artifact-design: Comes with the agent", "anthropic-skills:pdf: Comes with the app",
 			},
 		}
 		turn := samplekit.StoryTurn{Prompt: fmt.Sprintf("Do part %d", i), Answer: "Done."}
@@ -81,6 +87,8 @@ func openSkills(t *testing.T) (*coding.DB, *SetupScope, *madeUpSetup) {
 	s.write(t, "harbor/.claude/skills/lost/SKILL.md", about("Checks a contract"))
 	s.write(t, "harbor/.claude/skills/lost-too/SKILL.md", about("Checks"))
 	s.write(t, "harbor/.claude/skills/bare/SKILL.md", "Text.\n")
+	s.write(t, "harbor/.claude/commands/plan/apply.md", "<!-- made by a tool -->\nApply the plan.\n")
+	s.write(t, ".claude/commands/plan/good.md", about("Says when"))
 	out, err := exec.Command("git", "-C", s.project, "add", ".").CombinedOutput()
 	require.NoError(t, err, string(out))
 	service := coding.NewService(filepath.Join(dir, "coding.db"), claudecode.NewHistory(t.TempDir()))
@@ -118,6 +126,7 @@ func TestSkills(t *testing.T) {
 	assert.Equal(t, []string{
 		"fix release: command_fails gone not_tested",
 		"fix lost: only_name in_use",
+		"fix plan:apply: no_description not_opened",
 		"try_without bare: unused no_description",
 		"try_without lost-too: unused",
 		"try_without pdf-forms: unused",
@@ -126,6 +135,7 @@ func TestSkills(t *testing.T) {
 		"fine wanted-short: in_use",
 		"fine by-hand: user_starts",
 		"fine new-one: too_early",
+		"fine plan:good: not_opened",
 		"fine tide-tables: too_early",
 	}, got)
 	byName := skillsNamed(list)
@@ -140,7 +150,7 @@ func TestSkills(t *testing.T) {
 	assert.Contains(t, byName["bare"].Facts[1].Says, "It has no description, so the agent saw only its name in the last 30 sessions")
 	assert.True(t, byName["pdf-forms"].CleanUp)
 	require.Len(t, list.Notes, 1)
-	assert.Contains(t, list.Notes[0].Says, "only the name of 3 of your 8 skills")
+	assert.Contains(t, list.Notes[0].Says, "only the name of 3 of your 10 skills")
 
 	// What the user corrects or keeps is no task any more.
 	s.write(t, "harbor/.claude/skills/release/SKILL.md", "---\ndescription: x\n---\nRun `make test`.\n")
@@ -174,6 +184,24 @@ func TestSkills(t *testing.T) {
 }
 
 // A skill that one agent uses is no skill to try without, and a filter for that agent has only its facts.
+// TestSkills_Commands has command files, which Claude Code lists as skills, and skills without a file.
+func TestSkills_Commands(t *testing.T) {
+	db, scope, _ := openSkills(t)
+	list, err := Skills(context.Background(), db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	skills := skillsNamed(list)
+	apply := skills["plan:apply"]
+	require.NotNil(t, apply)
+	assert.Equal(t, SkillFix, apply.Group)
+	assert.Equal(t, SkillNoDescription, apply.Facts[0].Kind)
+	assert.Contains(t, apply.Facts[0].Do, ".claude/commands/plan/apply.md")
+	assert.False(t, apply.CleanUp)
+	require.NotNil(t, skills["plan:good"])
+	assert.Equal(t, SkillFine, skills["plan:good"].Group)
+	assert.Equal(t, []string{"~/.claude/commands/plan/good.md"}, skills["plan:good"].Files)
+	assert.ElementsMatch(t, []string{"artifact-design", "anthropic-skills:pdf"}, list.BuiltIn)
+}
+
 func TestSkills_TwoAgents(t *testing.T) {
 	now := time.Now()
 	look := func(agents ...agentlog.Agent) *SkillAdvice {
@@ -236,4 +264,76 @@ func TestSkills_TwoProjects(t *testing.T) {
 	for _, fact := range skillsNamed(list)["release"].Facts {
 		assert.NotEqual(t, SkillCommandFails, fact.Kind)
 	}
+}
+
+// TestSkills_Tested has a test for a skill that agents open often.
+func TestSkills_Tested(t *testing.T) {
+	db, scope, s := openSkills(t)
+	scope.Data = t.TempDir()
+	name := "release"
+	folder := filepath.Join(scope.Data, skillsuite.FolderName, "one")
+	put := func(name string, value any) {
+		text, err := json.Marshal(value)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(folder, name)), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(folder, name), text, 0o600))
+	}
+	suite := &skillsuite.Suite{Skill: name, Project: s.project, Promise: "Good releases."}
+	for kind, n := range map[verdict.RequestKind]int{verdict.Named: 6, verdict.Unnamed: 6, verdict.Near: 8} {
+		for i := range n {
+			suite.Requests = append(suite.Requests, skillsuite.Request{Kind: kind, Ask: fmt.Sprintf("%s %d", kind, i)})
+		}
+	}
+	skill, err := suite.Find(s.places.ClaudeFolder)
+	require.NoError(t, err)
+	put(skillsuite.FileName, suite)
+	result := func(id, model, mark string, word verdict.Word, age time.Duration) {
+		put(id+"/made-by-continua", "")
+		put(id+"/result.json", skillsuite.Report{Skill: name, Project: s.project, SkillMark: mark, Model: model, FinishedAt: time.Now().Add(-age), Verdict: &skillsuite.Verdict{Word: word}})
+	}
+	look := func() *SkillAdvice {
+		list, err := Skills(t.Context(), db, scope, &coding.Filter{}, time.Now())
+		require.NoError(t, err)
+		return skillsNamed(list)[name]
+	}
+	kinds := func(advice *SkillAdvice) (kinds []string) {
+		for i := range advice.Facts {
+			if strings.HasPrefix(advice.Facts[i].Kind, "test_") {
+				kinds = append(kinds, advice.Facts[i].Kind)
+			}
+		}
+		return kinds
+	}
+	assert.Empty(t, kinds(look()))
+
+	result("0a", "claude-opus-5-6", "of an older skill", verdict.Helps, 0)
+	assert.Empty(t, kinds(look()), "the skill was another one")
+	result("0a", "claude-opus-5-6", skill.Mark, verdict.NotNeeded, time.Hour)
+	advice := look()
+	assert.Equal(t, []string{SkillNotNeeded}, kinds(advice))
+	fact := advice.Facts[slices.IndexFunc(advice.Facts, func(f SkillFact) bool { return f.Kind == SkillNotNeeded })]
+	assert.Contains(t, fact.Says, "The agent does these tasks as well without the skill. That is from a test with `claude-opus-5-6` on ")
+	assert.NotEmpty(t, fact.Do)
+	assert.False(t, slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Kind == SkillNoResult }))
+
+	// It is no skill to go without when it helps another model.
+	s.write(t, "harbor/.claude/skills/release/SKILL.md", "---\ndescription: Makes a release\n---\nText.\n")
+	skill, err = suite.Find(s.places.ClaudeFolder)
+	require.NoError(t, err)
+	result("0a", "claude-opus-5-6", skill.Mark, verdict.NotNeeded, time.Hour)
+	assert.Equal(t, SkillTryWithout, look().Group)
+	result("0b", "claude-haiku-5-5", skill.Mark, verdict.Helps, time.Hour)
+	advice = look()
+	assert.ElementsMatch(t, []string{SkillHelps, SkillNotNeeded}, kinds(advice))
+	assert.Equal(t, SkillFine, advice.Group)
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "0a", "result.json"), []byte("{"), 0o600))
+	advice = look()
+	assert.Equal(t, []string{SkillHelps}, kinds(advice), "a broken file hides nothing else")
+	assert.Equal(t, []any{[]string{"one"}, true}, []any{advice.Tests, advice.CanTest})
+	list, err := Skills(t.Context(), db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	assert.Empty(t, skillsNamed(list)["rare"].Tests)
+	assert.False(t, skillsNamed(list)["plan:good"].CanTest, "it is a command file")
+	require.NoError(t, os.WriteFile(filepath.Join(folder, skillsuite.FileName), []byte("{"), 0o600))
+	assert.Equal(t, []string{"one"}, look().Tests, "its result says which skill it is about")
 }

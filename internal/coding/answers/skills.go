@@ -40,6 +40,10 @@ const (
 	SkillTooEarly      = "too_early"
 	SkillNotOpened     = "not_opened"
 	SkillInUse         = "in_use"
+	SkillHelps         = "test_helps"
+	SkillHurts         = "test_hurts"
+	SkillNotNeeded     = "test_not_needed"
+	SkillCantTell      = "test_cant_tell"
 )
 
 const (
@@ -75,6 +79,9 @@ type SkillAdvice struct {
 	Files []string
 	// CleanUp is true when the clean-up can switch it off.
 	CleanUp bool
+	// Tests has the names of its tests. CanTest is false when Continua can't test it yet, such as a skill of a plugin.
+	Tests   []string
+	CanTest bool
 
 	// wantsOnlyName is true when the user took the description out of the list.
 	wantsOnlyName bool
@@ -87,14 +94,14 @@ type SkillList struct {
 	// Notes are about the list of an agent as a whole.
 	Notes  []SkillFact
 	Skills []SkillAdvice
-	// BuiltIn has the names of the skills that come with the agents. The user did not add them, so there is
+	// BuiltIn has the names of the skills that come with the agents and the Claude app. They have no file, so there is
 	// nothing to do with them. Off has those that the user switched off.
 	BuiltIn, Off []string
 }
 
 // Skills says what to do with each skill of the user and of these projects. It compares the files of the
-// skills with what the sessions show, over all the time that is stored, and stores nothing. It says
-// nothing about how good a skill is, because no session can show that.
+// skills with what the sessions show, over all the time that is stored, and stores nothing. Only a test says
+// how good a skill is, because no session can show that.
 func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *coding.Filter, now time.Time) (*SkillList, error) {
 	setup, err := cleanUp(ctx, db, scope, agentsetup.ReadSkills)
 	if err != nil {
@@ -112,6 +119,11 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 			continue
 		}
 		files[skillOf{item.Agent, item.Name}] = append(files[skillOf{item.Agent, item.Name}], item)
+	}
+	for i := range setup.setup.Commands {
+		if item := &setup.setup.Commands[i]; a.isPicked(item.Agent) {
+			files[skillOf{item.Agent, item.Name}] = append(files[skillOf{item.Agent, item.Name}], item)
+		}
 	}
 	known := map[skillOf]bool{}
 	for i := range seen {
@@ -139,6 +151,9 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 		}
 	}
 	a.settle(&setup.Cleaning)
+	if err := a.tests(scope, files); err != nil {
+		return nil, err
+	}
 	a.notes()
 	return a.list(), nil
 }
@@ -226,6 +241,11 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		described = described || skill.Description != ""
 		if !slices.Contains(advice.Files, where) {
 			advice.Files = append(advice.Files, where)
+		}
+		seesText := seen.Listed == 0 || seen.Described > 0 // Else onlyName says it.
+		if skill.OnlyComment && seesText && !skill.OnlyUser && !skill.OnlyName && item.Agent == agentlog.ClaudeCode {
+			add(SkillNoDescription, "It has no description, and its text begins with a comment. So the agent sees only that comment and cannot know when to open it.",
+				fmt.Sprintf("Write a `description` at the start of %s that says in one sentence when to use it. When only you start it, write `disable-model-invocation: true` there.", command(where)))
 		}
 		for _, gone := range skill.Gone {
 			if slices.ContainsFunc(failures, func(f coding.SkillFailure) bool {
@@ -388,20 +408,21 @@ func (a *adviser) notes() {
 // groupOf returns the group for each kind of fact.
 var groupOf = map[string]SkillGroup{
 	SkillUnused: SkillTryWithout, SkillGone: SkillFix, SkillCommandFails: SkillFix, SkillOnlyName: SkillFix, SkillNoDescription: SkillFix,
-	SkillNoResult: SkillWorthATest,
+	SkillNoResult: SkillWorthATest, SkillHurts: SkillTryWithout, SkillNotNeeded: SkillTryWithout,
 }
 
 // list gives each skill its group. A skill that nobody uses does not need a repair. One that another agent
-// uses is no skill to try without.
+// uses, or that helps another model, is no skill to try without.
 func (a *adviser) list() *SkillList {
 	for _, advice := range a.byName {
-		isUsed := slices.ContainsFunc(advice.Seen, func(s coding.SkillSeen) bool { return s.Opened > 0 }) //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		isUsed := slices.ContainsFunc(advice.Seen, func(s coding.SkillSeen) bool { return s.Opened > 0 })  //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		helps := slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Kind == SkillHelps }) //nolint:gocritic // As above.
 		order := []SkillGroup{SkillTryWithout, SkillFix, SkillWorthATest, SkillFine}
 		if isUsed {
 			order = skillGroups
 		}
 		rank := func(f SkillFact) int {
-			if isUsed && f.Kind == SkillUnused {
+			if isUsed && f.Kind == SkillUnused || helps && (f.Kind == SkillHurts || f.Kind == SkillNotNeeded) {
 				return slices.Index(order, SkillFine)
 			}
 			return slices.Index(order, cmp.Or(groupOf[f.Kind], SkillFine))

@@ -16,7 +16,7 @@ import (
 	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
-// markName is in each folder with results. Only a folder with it is ours to delete.
+// markName is in each folder with results, and has the name of the model. Only a folder with it is ours to delete.
 const markName = "made-by-continua"
 
 // ErrChanged is for a skill that the person changed during its test.
@@ -28,14 +28,18 @@ var isModel = regexp.MustCompile(`^claude-[a-z0-9.-]*\d[a-z0-9.-]*$`)
 // Check proves the checks of the test on the project as it is now, and that its runs can be locked in. It touches no
 // results, so it can run during a test.
 func (t *Test) Check(ctx context.Context) error {
-	if err := t.canStart(ctx); err != nil {
-		return err
-	}
 	release, err := skilltest.Hold(filepath.Join(t.Folder, checkLockName))
 	if err != nil {
 		return fmt.Errorf("check the test: %w", err)
 	}
 	defer func() { _ = release() }()
+	return noteCheck(ctx, t.Folder, t.Suite, t.Skill, t.check(ctx))
+}
+
+func (t *Test) check(ctx context.Context) error {
+	if err := t.canStart(ctx); err != nil {
+		return err
+	}
 	folder := checksIn(t.Runs)
 	if err := takeAway(folder); err != nil { // From a check that was killed.
 		return err
@@ -48,7 +52,7 @@ func (t *Test) Check(ctx context.Context) error {
 	if err := t.copyProject(ctx, project); err != nil {
 		return err
 	}
-	_, err = t.prove(ctx, project, filepath.Join(folder, "copy"))
+	_, err := t.prove(ctx, project, filepath.Join(folder, "copy"))
 	return err
 }
 
@@ -83,7 +87,7 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (report *Report, err e
 	if err := os.MkdirAll(t.Folder, 0o700); err != nil {
 		return nil, fmt.Errorf("make the folder of the test: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(t.Folder, markName), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(t.Folder, markName), []byte(t.Model), 0o600); err != nil {
 		return nil, fmt.Errorf("make the folder of the test: %w", err)
 	}
 	done, err := t.done()
@@ -98,7 +102,7 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (report *Report, err e
 		t.Say(fmt.Sprintf("This goes on with the test from before: %d runs are done, with the project as it was then.", done))
 	}
 	t.lines, err = t.prove(ctx, t.project, filepath.Join(t.Runs, hash(t.Folder, "without")))
-	return nil, err
+	return nil, noteCheck(ctx, filepath.Dir(t.Folder), t.Suite, t.Skill, err)
 }
 
 // These are the files beside a test that one process at a time holds: for its runs, and for a check.
@@ -193,24 +197,17 @@ func (t *Test) lock(run string, with bool) *skilltest.Lock {
 
 // choose finds the folder of the runs. Each new start has its own, whose name is made from all that must stay the same.
 func (t *Test) choose(isAgain bool) (*Report, error) {
-	text, err := json.Marshal(t.Suite)
+	last, err := t.last()
 	if err != nil {
 		return nil, err
 	}
-	root, last := t.Folder, 0
+	root := t.Folder
 	place := func(n int) {
-		t.Folder = filepath.Join(root, hash(string(text), t.Skill.Mark, t.Model, strconv.Itoa(n)))
-		t.project = filepath.Join(t.Folder, "project")
-	}
-	for ; ; last++ {
-		place(last + 1)
-		if done, err := t.done(); err != nil {
-			return nil, err
-		} else if done == 0 {
-			break
-		}
+		t.Folder = root
+		t.place(n)
 	}
 	if last == 0 {
+		place(1)
 		return nil, nil //nolint:nilnil // There is no report yet.
 	}
 	place(last)
@@ -237,6 +234,23 @@ func (t *Test) choose(isAgain bool) (*Report, error) {
 	return nil, nil //nolint:nilnil // As above.
 }
 
+// place goes from the folder of the test to that of its nth start.
+func (t *Test) place(n int) {
+	t.Folder = filepath.Join(t.Folder, hash(t.Suite.mark(), t.Skill.Mark, t.Model, strconv.Itoa(n)))
+	t.project = filepath.Join(t.Folder, "project")
+}
+
+// last is the number of the last start that has a run, or 0.
+func (t *Test) last() (n int, err error) {
+	for ; ; n++ {
+		at := *t
+		at.place(n + 1)
+		if done, err := at.done(); err != nil || done == 0 {
+			return n, err
+		}
+	}
+}
+
 // end is the report of a finished test, or why one can't go on, or nothing.
 func (t *Test) end() (report *Report, why string, err error) {
 	for _, name := range []string{resultName, overName} {
@@ -251,7 +265,10 @@ func (t *Test) end() (report *Report, why string, err error) {
 			return nil, string(data), nil
 		}
 		report = &Report{}
-		return report, "", json.Unmarshal(data, report)
+		if json.Unmarshal(data, report) != nil {
+			return nil, "the file with its result is damaged", nil
+		}
+		return report, "", nil
 	}
 	return nil, "", nil
 }

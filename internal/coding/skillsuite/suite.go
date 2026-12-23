@@ -29,6 +29,7 @@ const (
 	mostRequests          = 40
 	mostText              = 20_000
 	mostFile              = 1 << 20
+	mostSuite             = 4 << 20
 )
 
 // ErrSuite is for a file that can't be a test. Its text says what to change.

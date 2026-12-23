@@ -1,12 +1,11 @@
 # How to write a test for a skill
 
-You write one file, and the person starts the test. The test does each task several times with the skill and
-without it, in copies of the project, and compares how often the result is right.
+The test does each task several times with the skill and without it, in copies of the project, and compares how often
+the result is right. You write the test, and the person starts it.
 
-Write the file to `%s/<name>/test.json`. The folder is outside of the project on purpose, so that no run finds the
-answers. Choose a short name of small letters, digits and dashes. Then run `continua skills check <name>`, which costs
-nothing, and repair what it says. At the end tell the person to run `continua skills test <name>` in their terminal.
-Don't start it yourself: it uses a part of the limit of their plan, or costs money with an API key.
+%s
+At the end tell the person to run `continua skills test <name>` in their terminal. Don't start it yourself: it uses a
+part of the limit of their plan, or costs money with an API key.
 
 ## What makes a test good
 
@@ -25,7 +24,7 @@ Don't start it yourself: it uses a part of the limit of their plan, or costs mon
    a good answer in full, and `wrong` is the mistake that an agent without the skill would most likely make.
 8. Don't look at results and then change tasks until the skill wins.
 
-## The file
+## The test
 
 ```json
 {
@@ -71,7 +70,7 @@ lines that the run added. No check can run a command, so a test can't yet say if
 
 ## Does the agent open the skill at all?
 
-A file can have `requests` too, or only them. Each is one request, and the runs stop as soon as the agent opened the
+A test can have `requests` too, or only them. Each is one request, and the runs stop as soon as the agent opened the
 skill or began to work:
 
 ```json

@@ -426,9 +426,32 @@ const (
 	CodingSkillFactKindNotOpened     CodingSkillFactKind = "not_opened"
 	CodingSkillFactKindNotTested     CodingSkillFactKind = "not_tested"
 	CodingSkillFactKindOnlyName      CodingSkillFactKind = "only_name"
+	CodingSkillFactKindTestCantTell  CodingSkillFactKind = "test_cant_tell"
+	CodingSkillFactKindTestHelps     CodingSkillFactKind = "test_helps"
+	CodingSkillFactKindTestHurts     CodingSkillFactKind = "test_hurts"
+	CodingSkillFactKindTestNotNeeded CodingSkillFactKind = "test_not_needed"
 	CodingSkillFactKindTooEarly      CodingSkillFactKind = "too_early"
 	CodingSkillFactKindUnused        CodingSkillFactKind = "unused"
 	CodingSkillFactKindUserStarts    CodingSkillFactKind = "user_starts"
+)
+
+// Defines values for CodingSkillTestState.
+const (
+	CodingSkillTestStateChanged  CodingSkillTestState = "changed"
+	CodingSkillTestStateFinished CodingSkillTestState = "finished"
+	CodingSkillTestStateInvalid  CodingSkillTestState = "invalid"
+	CodingSkillTestStateOver     CodingSkillTestState = "over"
+	CodingSkillTestStateReady    CodingSkillTestState = "ready"
+	CodingSkillTestStateStarted  CodingSkillTestState = "started"
+)
+
+// Defines values for CodingSkillVerdictWord.
+const (
+	CantTell  CodingSkillVerdictWord = "cant_tell"
+	Helps     CodingSkillVerdictWord = "helps"
+	Hurts     CodingSkillVerdictWord = "hurts"
+	NotNeeded CodingSkillVerdictWord = "not_needed"
+	NotTested CodingSkillVerdictWord = "not_tested"
 )
 
 // Defines values for CodingStatusState.
@@ -465,10 +488,10 @@ const (
 
 // Defines values for CompareDiffStatus.
 const (
-	BaselineOnly  CompareDiffStatus = "baseline_only"
-	CandidateOnly CompareDiffStatus = "candidate_only"
-	Changed       CompareDiffStatus = "changed"
-	Unchanged     CompareDiffStatus = "unchanged"
+	CompareDiffStatusBaselineOnly  CompareDiffStatus = "baseline_only"
+	CompareDiffStatusCandidateOnly CompareDiffStatus = "candidate_only"
+	CompareDiffStatusChanged       CompareDiffStatus = "changed"
+	CompareDiffStatusUnchanged     CompareDiffStatus = "unchanged"
 )
 
 // Defines values for CompareMatchSource.
@@ -3335,6 +3358,9 @@ type CodingSinceChange struct {
 
 // CodingSkillAdvice A skill. The same name in several agents is one.
 type CodingSkillAdvice struct {
+	// CanTest False when Continua can't test it yet, such as a skill of a plugin or of Codex
+	CanTest bool `json:"can_test"`
+
 	// CleanUp True when `PUT /api/coding/clean-up` can switch it off
 	CleanUp bool `json:"clean_up"`
 
@@ -3345,7 +3371,7 @@ type CodingSkillAdvice struct {
 	Files []string `json:"files"`
 
 	// Group - `fix`: something in it does not work, or the agent does not see when to use it
-	// - `try_without`: no session used it
+	// - `try_without`: no session used it, or a test showed that it does not help
 	// - `worth_a_test`: agents open it often, and nothing says whether it helps
 	// - `fine`: nothing to do
 	Group CodingSkillAdviceGroup `json:"group"`
@@ -3353,10 +3379,13 @@ type CodingSkillAdvice struct {
 
 	// Seen What the sessions of each agent show. Empty when no session had it.
 	Seen []CodingSkillSeen `json:"seen"`
+
+	// Tests The names of its tests in `GET /api/coding/skill-tests`
+	Tests []string `json:"tests"`
 }
 
 // CodingSkillAdviceGroup - `fix`: something in it does not work, or the agent does not see when to use it
-// - `try_without`: no session used it
+// - `try_without`: no session used it, or a test showed that it does not help
 // - `worth_a_test`: agents open it often, and nothing says whether it helps
 // - `fine`: nothing to do
 type CodingSkillAdviceGroup string
@@ -3380,22 +3409,26 @@ type CodingSkillFact struct {
 	// - `too_early`: too few sessions had it
 	// - `not_opened`: nobody opened it so far
 	// - `in_use`: it was opened now and then
+	// - `test_helps`, `test_hurts`, `test_not_needed`, `test_cant_tell`: what a test of the skill as it is
+	//   now showed for one model
 	Kind  CodingSkillFactKind `json:"kind"`
 	Proof *[]CodingProof      `json:"proof,omitempty"`
 	Says  string              `json:"says"`
 }
 
 // CodingSkillFactKind - `gone`: it names a file, a target or a script that is not there
-// - `command_fails`: a command that it says to run does not work
-// - `only_name`: the agent sees its name without its description
-// - `no_description`: it has no description
-// - `unused`: no session used it
-// - `not_tested`: agents open it often, and nothing says whether it helps
-// - `user_starts`: the user starts it
-// - `kept`: no session used it, and the user keeps it
-// - `too_early`: too few sessions had it
-// - `not_opened`: nobody opened it so far
-// - `in_use`: it was opened now and then
+//   - `command_fails`: a command that it says to run does not work
+//   - `only_name`: the agent sees its name without its description
+//   - `no_description`: it has no description
+//   - `unused`: no session used it
+//   - `not_tested`: agents open it often, and nothing says whether it helps
+//   - `user_starts`: the user starts it
+//   - `kept`: no session used it, and the user keeps it
+//   - `too_early`: too few sessions had it
+//   - `not_opened`: nobody opened it so far
+//   - `in_use`: it was opened now and then
+//   - `test_helps`, `test_hurts`, `test_not_needed`, `test_cant_tell`: what a test of the skill as it is
+//     now showed for one model
 type CodingSkillFactKind string
 
 // CodingSkillList defines model for CodingSkillList.
@@ -3418,6 +3451,21 @@ type CodingSkillOnModel struct {
 	Sessions       int    `json:"sessions"`
 }
 
+// CodingSkillOpening Whether the agent opens the skill when a request needs it
+type CodingSkillOpening struct {
+	// Requests One entry for each kind of request
+	Requests []CodingSkillRequestCount `json:"requests"`
+	Says     []string                  `json:"says"`
+}
+
+// CodingSkillRequestCount defines model for CodingSkillRequestCount.
+type CodingSkillRequestCount struct {
+	// About What the requests have to do with the skill
+	About  string `json:"about"`
+	Opened int    `json:"opened"`
+	Runs   int    `json:"runs"`
+}
+
 // CodingSkillSeen defines model for CodingSkillSeen.
 type CodingSkillSeen struct {
 	// Agent A coding agent whose session histories Continua can read
@@ -3438,6 +3486,127 @@ type CodingSkillSeen struct {
 	// Sessions How many sessions had it
 	Sessions int `json:"sessions"`
 }
+
+// CodingSkillTaskCount defines model for CodingSkillTaskCount.
+type CodingSkillTaskCount struct {
+	Name string `json:"name"`
+
+	// Opened In how many runs with the skill the agent opened it
+	Opened        int `json:"opened"`
+	PassedWith    int `json:"passed_with"`
+	PassedWithout int `json:"passed_without"`
+
+	// Runs How many runs each side had
+	Runs int `json:"runs"`
+}
+
+// CodingSkillTest defines model for CodingSkillTest.
+type CodingSkillTest struct {
+	// Command What the user runs in a terminal to start the test, or to go on
+	Command string `json:"command"`
+
+	// FewestRuns How many runs of the agent a new test takes at least
+	FewestRuns *int `json:"fewest_runs,omitempty"`
+	MostRuns   *int `json:"most_runs,omitempty"`
+
+	// Name The name of the test, not of the skill
+	Name string `json:"name"`
+
+	// Project The folder of the project in which the tasks are done
+	Project *string `json:"project,omitempty"`
+
+	// Promise What the skill is for, in one sentence
+	Promise *string `json:"promise,omitempty"`
+
+	// Results The last result of each model, the newest first. One about the skill and the test as they are now goes before
+	// a newer one from before a change. A model can have two: one with a verdict, and one of a check that only
+	// looked if the agent opens the skill.
+	Results []CodingSkillTestResult `json:"results"`
+
+	// RunsDone How many runs are done, for `started` and `over`
+	RunsDone *int `json:"runs_done,omitempty"`
+
+	// Skill The name of the folder of the skill. A test that is `invalid` can have none.
+	Skill *string `json:"skill,omitempty"`
+
+	// SkillInProject True when the skill belongs to the project, so that another project can have one of this name
+	SkillInProject bool `json:"skill_in_project"`
+
+	// State - `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not
+	//   work. `why` says it.
+	// - `ready`: no run is done
+	// - `started`: some runs are done, and it can be running now. `command` goes on.
+	// - `over`: its last runs can't go on. `why` says it.
+	// - `finished`: the last runs came to a result about the test and the skill as they are now
+	// - `changed`: all results are from before a change of the test or the skill
+	State CodingSkillTestState `json:"state"`
+
+	// Tasks How many tasks it has. A test that only asks if the agent opens the skill has none.
+	Tasks *int    `json:"tasks,omitempty"`
+	Why   *string `json:"why,omitempty"`
+}
+
+// CodingSkillTestState - `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not
+//
+//	work. `why` says it.
+//
+// - `ready`: no run is done
+// - `started`: some runs are done, and it can be running now. `command` goes on.
+// - `over`: its last runs can't go on. `why` says it.
+// - `finished`: the last runs came to a result about the test and the skill as they are now
+// - `changed`: all results are from before a change of the test or the skill
+type CodingSkillTestState string
+
+// CodingSkillTestList defines model for CodingSkillTestList.
+type CodingSkillTestList struct {
+	Tests []CodingSkillTest `json:"tests"`
+}
+
+// CodingSkillTestResult defines model for CodingSkillTestResult.
+type CodingSkillTestResult struct {
+	// Again What the user runs in a terminal to test it again with this model
+	Again      string    `json:"again"`
+	FinishedAt time.Time `json:"finished_at"`
+	Model      string    `json:"model"`
+
+	// Notes Sentences about the runs
+	Notes []string `json:"notes"`
+
+	// Opening Whether the agent opens the skill when a request needs it
+	Opening *CodingSkillOpening `json:"opening,omitempty"`
+
+	// Runs How many runs of the agent it took
+	Runs int `json:"runs"`
+
+	// SkillChanged True when the skill is another one now, or gone
+	SkillChanged bool `json:"skill_changed"`
+	TestChanged  bool `json:"test_changed"`
+
+	// Verdict What the tasks showed
+	Verdict *CodingSkillVerdict `json:"verdict,omitempty"`
+}
+
+// CodingSkillVerdict What the tasks showed
+type CodingSkillVerdict struct {
+	// CostSays What a run with the skill costs, compared with one without it
+	CostSays *string `json:"cost_says,omitempty"`
+	High     float64 `json:"high"`
+
+	// Low The difference is most likely between `low` and `high`, from -1 to 1
+	Low        float64 `json:"low"`
+	PassedWith float64 `json:"passed_with"`
+
+	// PassedWithout The part of the runs without the skill that did the task right, from 0 to 1
+	PassedWithout float64 `json:"passed_without"`
+
+	// Says Sentences for the user, the answer first and then the reasons
+	Says  []string               `json:"says"`
+	Tasks []CodingSkillTaskCount `json:"tasks"`
+	Word  CodingSkillVerdictWord `json:"word"`
+}
+
+// CodingSkillVerdictWord defines model for CodingSkillVerdict.Word.
+type CodingSkillVerdictWord string
 
 // CodingSpentOn A part of what was spent. For `long_conversations` it is all of the answers of main agents
 // that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
@@ -7729,6 +7898,9 @@ type ServerInterface interface {
 	// Change the privacy settings of the section
 	// (PUT /api/coding/settings)
 	UpdateCodingSettings(w http.ResponseWriter, r *http.Request)
+	// List the tests of skills and what they showed
+	// (GET /api/coding/skill-tests)
+	ListCodingSkillTests(w http.ResponseWriter, r *http.Request)
 	// Say what the user can do with each skill
 	// (GET /api/coding/skills)
 	ListCodingSkills(w http.ResponseWriter, r *http.Request, params ListCodingSkillsParams)
@@ -8245,6 +8417,12 @@ func (_ Unimplemented) ListCodingSteps(w http.ResponseWriter, r *http.Request, i
 // Change the privacy settings of the section
 // (PUT /api/coding/settings)
 func (_ Unimplemented) UpdateCodingSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the tests of skills and what they showed
+// (GET /api/coding/skill-tests)
+func (_ Unimplemented) ListCodingSkillTests(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10772,6 +10950,26 @@ func (siw *ServerInterfaceWrapper) UpdateCodingSettings(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateCodingSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingSkillTests operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingSkillTests(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingSkillTests(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14040,6 +14238,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/coding/settings", wrapper.UpdateCodingSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/skill-tests", wrapper.ListCodingSkillTests)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/skills", wrapper.ListCodingSkills)

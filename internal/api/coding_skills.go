@@ -63,6 +63,7 @@ func (s *Server) scopeOf(r *http.Request, db *coding.DB, wanted []string) (scope
 func codingSkillAdvice(skill *answers.SkillAdvice) CodingSkillAdvice {
 	return CodingSkillAdvice{
 		Name: skill.Name, Group: CodingSkillAdviceGroup(skill.Group), CleanUp: skill.CleanUp, Files: slices.Concat([]string{}, skill.Files),
+		Tests: slices.Concat([]string{}, skill.Tests), CanTest: skill.CanTest,
 		Facts: mapAll(skill.Facts, codingSkillFact), Seen: mapAll(skill.Seen, codingSkillSeen),
 	}
 }

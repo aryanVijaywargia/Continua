@@ -2557,13 +2557,88 @@ describe('the other pages', () => {
 
     // The page of the evals names the same skills.
     await act(() => router.navigate(PATHS.evals));
-    api.listSkills = vi.fn(api.listSkills).mockRejectedValueOnce(new Error('Broken'));
+    const listSkills = api.listSkills;
+    api.listSkills = async () => Promise.reject(new Error('Broken'));
     await user.click(screen.getByRole('button', { name: /Claude Code/ }));
-    await user.click(await screen.findByRole('button', { name: /again/i }));
+    const again = await screen.findByRole('button', { name: /again/i });
+    api.listSkills = listSkills;
+    await user.click(again);
     const toTest = await screen.findByRole('region', { name: 'Skills worth a test' });
-    expect(within(toTest).getAllByRole('link')).toHaveLength(1);
+    expect(within(toTest).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(toTest).getByRole('link', { name: 'How to test it' })).toHaveAttribute(
+      'href',
+      `/agents/skills/${skill.name}`
+    );
     expect(within(toTest).getByRole('link', { name: skill.name })).toBeInTheDocument();
     expect(toTest).toHaveTextContent('Opened in 11 of 20 sessions');
+  });
+
+  it('says what the tests of the skills showed, the answer first', async () => {
+    const api = createSampleApi({ manySkills: true });
+    const { router, user } = open(PATHS.skills, api);
+    const list = await screen.findByRole('table', { name: 'Skills in use' });
+    const row = (name: string) => within(list).getByRole('rowheader', { name: new RegExp(name) });
+    await waitFor(() => expect(row('commit-message')).toHaveTextContent('Helps'));
+    expect(row('database-change')).toHaveTextContent('Hurts');
+    expect(row('changelog')).toHaveTextContent('Old result');
+    expect(row('go-tests')).toHaveTextContent(/^go-tests$/);
+    const help = () => screen.findByRole('region', { name: 'Does it help?' });
+
+    await act(() => router.navigate('/agents/skills/commit-message'));
+    expect(await help()).toHaveTextContent('The skill helps with these tasks.');
+    const tasks = within(await help()).getByRole('table', { name: 'Tasks of the test' });
+    expect(within(tasks).getAllByRole('row')).toHaveLength(5);
+    await user.click(within(await help()).getByRole('button', { name: 'Show more' }));
+    expect(within(tasks).getAllByRole('row')).toHaveLength(9);
+    expect(await help()).toHaveTextContent('Opened in 10 of 12 runs when the request needs it');
+    expect(await help()).toHaveTextContent(
+      'With a paid API key these runs would cost about $9.40.'
+    );
+    await user.click(within(await help()).getByRole('button', { name: 'Sonnet 5.6' }));
+    expect(await help()).toHaveTextContent('test commit-message --model claude-sonnet-5-6 --again');
+
+    await act(() => router.navigate('/agents/skills/changelog'));
+    expect(await help()).toHaveTextContent('The skill was changed after this test');
+    await act(() => router.navigate('/agents/skills/go-tests'));
+    expect(await help()).toHaveTextContent('41 of at most 128 runs are done');
+    expect(await help()).toHaveTextContent('continua skills test go-tests');
+
+    await act(() => router.navigate(PATHS.evals));
+    expect(await screen.findByText('1 helps, 1 not needed, 1 hurts')).toBeVisible();
+  });
+
+  it('says how to get a test for a skill, also when its test has a fault', async () => {
+    const api = createSampleApi();
+    const { router } = open('/agents/skills/release-notes', api);
+    const help = () => screen.findByRole('region', { name: 'Does it help?' });
+    expect(await help()).toHaveTextContent('Write a Continua test for my skill release-notes.');
+    await act(() => router.navigate('/agents/skills/design-kit%3Aicons'));
+    expect(await help()).toHaveTextContent('Continua can test only skills in a folder');
+    const list = await api.listSkills({});
+    api.listSkills = async () => ({
+      ...list,
+      skills: list.skills.map((skill) =>
+        skill.name === 'release-notes' ? { ...skill, tests: ['notes'] } : skill
+      ),
+    });
+    api.listSkillTests = async () => ({
+      tests: [
+        {
+          name: 'notes',
+          state: 'invalid',
+          why: 'the project is gone',
+          command: 'continua skills test notes',
+          skill: 'release-notes',
+          skill_in_project: false,
+          results: [],
+        },
+      ],
+    });
+    cleanup();
+    open('/agents/skills/release-notes', api);
+    await waitFor(async () =>
+      expect(await help()).toHaveTextContent('The test notes can’t start: the project is gone')
+    );
   });
 
   it('says on which models a skill was opened, also when nobody opened it lately', async () => {

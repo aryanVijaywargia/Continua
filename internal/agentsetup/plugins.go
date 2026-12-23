@@ -206,9 +206,8 @@ func (p *Plugin) read(folder string) (manifest pluginManifest) {
 	}
 	commands := filepath.Join(folder, "commands")
 	_ = filepath.WalkDir(commands, func(path string, _ fs.DirEntry, err error) error {
-		if name, isText := strings.CutSuffix(path, ".md"); err == nil && isText {
-			// The command in db/migrate.md is /plugin:db:migrate.
-			name = strings.ReplaceAll(strings.TrimPrefix(name, commands+string(filepath.Separator)), string(filepath.Separator), ":")
+		if err == nil && strings.HasSuffix(path, ".md") {
+			name := commandName(commands, path)
 			p.parts[name] = true
 			p.Commands = append(p.Commands, name)
 		}
