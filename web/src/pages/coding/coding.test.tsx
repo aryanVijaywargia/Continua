@@ -484,11 +484,7 @@ describe('Home', () => {
     api.getStatus = async () => ({ ...(await getStatus()), revision });
     const getOverview = vi.spyOn(api, 'getOverview');
     const listClaims = vi.spyOn(api, 'listClaims');
-    const later = async (ms: number) => {
-      await act(() => vi.advanceTimersByTimeAsync(ms));
-      // The effects run when act ends, and the timers that they start need a turn of their own.
-      await act(() => vi.advanceTimersByTimeAsync(1));
-    };
+    const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
     expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(6);
