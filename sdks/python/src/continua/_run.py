@@ -1099,7 +1099,7 @@ class Call:
             return Recorded(self._recorded(answer))
         if answer.get("recorded") and self._kind == "mcp":
             return Failed(answer["reason"])
-        gate = answer.get("gate")
+        gate = answer.get("gate") or (yield from self._gate_of(answer["seq"]))
         if gate is not None and gate["status"] == "rejected":
             self._error = GateRejectedError(
                 self._key, answer["reason"], gate["id"], gate["decision"].get("comment")
@@ -1107,6 +1107,23 @@ class Call:
         else:
             self._error = CallDeniedError(self._key, answer["reason"])
         raise self._error
+
+    def _gate_of(self, seq: int) -> Flow[dict[str, Any] | None]:
+        """Return the gate of a denied call that came without it.
+
+        A pass after the one that got the rejection gets only the recorded reason. It must raise
+        the same error, because the program can handle a rejection and go on.
+        """
+        journal = self.owner.journal
+        try:
+            step = yield from journal.request("GET", f"/v1/runs/{self.owner.run_id}/steps/{seq}")
+            if "gate_id" not in step:
+                return None
+            gate: dict[str, Any] = yield from journal.request("GET", f"/v1/gates/{step['gate_id']}")
+            return gate
+        except ContinuaError as error:
+            logger.debug("Continua: the gate of the step %s could not be read: %s", seq, error)
+            return None
 
     def _differs(self, before: dict[str, Any] | None) -> Flow[bool]:
         """Return whether the call has other arguments than the step. ``before`` names those."""
