@@ -212,3 +212,45 @@ func TestEffect_Numbers(t *testing.T) {
 		assert.Equal(t, want, thousands(value))
 	}
 }
+
+func TestEffect_Several(t *testing.T) {
+	at := func(day int) time.Time { return time.Date(2026, 5, day, 12, 0, 0, 0, time.Local) }
+	added := &coding.Change{Kind: coding.ChangeAdded, Names: []coding.Changed{{Kind: "skill", Name: "maps"}, {Kind: "skill", Name: "forms"}}}
+	gone := &coding.Change{Kind: coding.ChangeRemoved, Names: []coding.Changed{{Kind: "skill", Name: "old"}}}
+	model := &coding.Change{Kind: coding.ChangeModel, Names: []coding.Changed{{Name: "new"}, {Name: "older"}}}
+	several := func(parts ...*coding.Change) *coding.Change {
+		return &coding.Change{
+			Kind: coding.ChangeSeveral, From: at(4), At: at(4), Before: 40, After: 40, Together: parts,
+			Problems: compared(0.5, 0.1, 40, coding.TrendLower), Setup: compared(20_000, 10_000, 40, coding.TrendLower),
+		}
+	}
+	e := effectOf(several(added, model))
+	assert.Equal(t, "3 things changed at about the same time", e.Title)
+	assert.Equal(t, []string{"The skills `maps` and `forms` are new", "`new` became the main model, after `older`"}, e.Parts)
+	assert.Equal(t, VerdictBetter, e.Verdict)
+	assert.Equal(t, "It is better since then: less went wrong. Nobody can say which of these changes did it.", e.Says)
+	assert.Len(t, e.Numbers, 1, "each model counts its own tokens")
+
+	c := several(gone, gone)
+	c.Problems.Trend = coding.TrendSame
+	assert.Equal(t, VerdictBetter, effectOf(c).Verdict, "all of it went out, so a smaller start is better")
+	c.Together = append(c.Together, added)
+	assert.Equal(t, VerdictSame, effectOf(c).Verdict)
+
+	c.At = at(7)
+	assert.Equal(t, "4 things changed within 3 days", titleOf(c))
+
+	c = several(gone)
+	c.At, c.Elsewhere, c.TooLong, c.Problems.Trend, c.Setup.Trend = at(20), 2, true, coding.TrendUnknown, coding.TrendUnknown
+	e = effectOf(c)
+	assert.Equal(t, "1 thing changed here, and 2 changes came in other projects within 16 days", e.Title)
+	assert.Equal(t, "Nobody can say, because one change came after another for 16 days. In so long a time the work changes too.", e.Says)
+}
+
+func TestAdvice(t *testing.T) {
+	early, crowded, better := Effect{Change: &coding.Change{}, Verdict: VerdictUnknown}, Effect{Change: &coding.Change{Crowded: true}, Verdict: VerdictUnknown}, Effect{Change: &coding.Change{}, Verdict: VerdictBetter}
+	assert.Empty(t, Advice(nil))
+	assert.Empty(t, Advice([]Effect{crowded, better}))
+	assert.Contains(t, Advice([]Effect{early}), "It takes 10 sessions or more before a change and after it")
+	assert.Contains(t, Advice([]Effect{early, crowded}), "change one thing and then nothing else for 20 sessions or more")
+}

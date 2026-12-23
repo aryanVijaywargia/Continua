@@ -13,7 +13,9 @@ const shownChanges = 6
 
 type setupEffect struct {
 	Title string `json:"title"`
-	On    string `json:"on"`
+	// Parts are what several changes were.
+	Parts []string `json:"parts,omitempty"`
+	On    string   `json:"on"`
 	// Undone is the day on which the user took it back.
 	Undone string `json:"undone,omitempty"`
 	Agent  string `json:"agent"`
@@ -29,6 +31,8 @@ type changesAnswer struct {
 	Project string        `json:"project"`
 	Changes []setupEffect `json:"changes"`
 	Total   int           `json:"changes_total"`
+	// Advice is why no change has an answer.
+	Advice string `json:"advice,omitempty"`
 	rest
 	Next  string `json:"next"`
 	URL   string `json:"url"`
@@ -38,7 +42,7 @@ type changesAnswer struct {
 func (a *changesAnswer) shorten() bool {
 	if len(a.Changes) == 1 { // The next page starts after it, so it stays.
 		c := &a.Changes[0]
-		return drop(&c.Numbers) || cutLongest(&c.Title, &c.Beside)
+		return drop(&c.Numbers) || drop(&c.Parts) || cutLongest(&c.Title, &c.Beside)
 	}
 	dropped := drop(&a.Changes)
 	a.page(len(a.Changes), a.Total)
@@ -64,7 +68,7 @@ func changes(ctx context.Context, q *question, args json.RawMessage) (answer, er
 	}
 	for i := in.Offset; i < min(in.Offset+shownChanges, len(effects)); i++ {
 		e := &effects[i]
-		effect := setupEffect{Title: e.Title, On: date(e.At), Agent: string(e.Agent), Scope: "project", Verdict: string(e.Verdict), Says: e.Says, Beside: e.Beside}
+		effect := setupEffect{Title: e.Title, Parts: e.Parts, On: date(e.At), Agent: string(e.Agent), Scope: "project", Verdict: string(e.Verdict), Says: e.Says, Beside: e.Beside}
 		if e.Scope != coding.ScopeProject {
 			effect.Scope = "setup"
 		}
@@ -77,6 +81,9 @@ func changes(ctx context.Context, q *question, args json.RawMessage) (answer, er
 		result.Changes = append(result.Changes, effect)
 	}
 	result.page(len(result.Changes), result.Total)
+	if result.Advice = answers.Advice(effects); result.Advice != "" {
+		result.Next = "Tell the user the advice first. No change has an answer, so do not guess from the numbers which one helped."
+	}
 	if result.Total == 0 {
 		result.Next = "Continua knows of no change in the setup of this project, so it cannot say if one helped. Say so."
 	}

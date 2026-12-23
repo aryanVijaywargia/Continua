@@ -1,0 +1,107 @@
+package coding
+
+import (
+	"cmp"
+	"maps"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+// standsAlone reports whether enough sessions show the change without any other one. A suggestion is judged by
+// its own problem, whatever came beside it.
+func (c *Change) standsAlone() bool {
+	return len(c.Answered) > 0 || !c.Crowded && min(c.Before, c.After) >= comparedSessions
+}
+
+// closeTogether returns the changes with fewer than comparedSessions sessions between them, so that nobody can
+// tell what each one did. One that is close to no other is in no group.
+func closeTogether(changes []*Change, sessions map[agentlog.Agent][]*Session) (groups [][]*Change) {
+	rest := slices.Clone(changes)
+	slices.SortFunc(rest, func(a, b *Change) int { return cmp.Or(a.From.Compare(b.From), cmp.Compare(a.ID, b.ID)) })
+	for len(rest) > 0 {
+		group := []*Change{rest[0]}
+		rest = rest[1:]
+		for i := 0; i < len(group); i++ { // Each can bring others.
+			c := group[i]
+			rest = slices.DeleteFunc(rest, func(other *Change) bool {
+				isIt := c.meets(other) && c.isCloseTo(other, sessions[c.Agent])
+				if isIt {
+					group = append(group, other)
+				}
+				return isIt
+			})
+		}
+		if len(group) > 1 {
+			slices.SortFunc(group, func(a, b *Change) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
+			groups = append(groups, group)
+		}
+	}
+	return groups
+}
+
+// isCloseTo reports whether fewer than comparedSessions ran between the two, in the projects that both are in.
+func (c *Change) isCloseTo(other *Change, sessions []*Session) bool {
+	first, second := c, other
+	if second.From.Before(first.From) {
+		first, second = second, first
+	}
+	from, _ := slices.BinarySearchFunc(sessions, first.At, func(s *Session, at time.Time) int { return s.StartedAt.Compare(at) })
+	between := 0
+	for _, s := range sessions[from:] {
+		if between >= comparedSessions || !s.StartedAt.Before(second.From) {
+			break
+		}
+		between += int(flag(!s.Live && s.LastActivity.Before(second.From) && first.isIn(s) && second.isIn(s)))
+	}
+	return between < comparedSessions
+}
+
+func (c *Change) isIn(s *Session) bool { return c.projects == nil || c.projects[s.Repository.ID] }
+
+// asOne makes one change of all in the group, from the first to the last.
+func asOne(group []*Change) *Change {
+	first := group[0]
+	c := &Change{Kind: ChangeSeveral, Agent: first.Agent, From: first.From, At: first.At, projects: map[string]bool{}}
+	for _, part := range group {
+		if part.From.Before(c.From) {
+			c.From = part.From
+		}
+		if part.At.After(c.At) {
+			c.At = part.At
+		}
+		switch {
+		case part.projects == nil:
+			c.projects = nil
+		case c.projects != nil:
+			maps.Copy(c.projects, part.projects)
+		}
+		if part.outside {
+			c.Elsewhere++
+		} else {
+			c.Together = append(c.Together, part)
+		}
+	}
+	switch {
+	case c.projects == nil:
+		c.Scope = ScopeAllProjects
+	case len(c.projects) > 1:
+		c.Scope = ScopeSomeProjects
+	default:
+		c.Scope, c.Repository = first.Scope, first.Repository
+	}
+	c.ID = "effect_" + idOf(string(c.Kind), string(c.Agent), strconv.FormatInt(c.From.UnixMicro(), 10), strconv.FormatInt(c.At.UnixMicro(), 10), first.ID)
+	return c
+}
+
+// takenBack is when the user took the change back, or the first of several, or zero.
+func (c *Change) takenBack() (at time.Time) {
+	for _, part := range c.Together {
+		if part.Until.After(c.At) && (at.IsZero() || part.Until.Before(at)) {
+			at = part.Until
+		}
+	}
+	return cmp.Or(at, c.Until)
+}

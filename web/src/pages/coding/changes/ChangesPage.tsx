@@ -84,6 +84,13 @@ export function ChangesPage() {
       ) : (
         <>
           <Numbers changes={data.changes} />
+          {data.advice ? (
+            <Card label="What you can do">
+              <p className="m-0 max-w-[76ch] leading-[1.5] text-fg-2">
+                <Sentence>{data.advice}</Sentence>
+              </p>
+            </Card>
+          ) : null}
           <Changes changes={known} title="What your sessions show" />
           <Changes changes={open} folds title="Too early or not clear" />
         </>
@@ -197,7 +204,7 @@ function Changes({
 }
 
 function Change({ change }: { change: CodingEffect }) {
-  const { agent, at, beside, numbers, repository, says, scope, title, until, verdict } = change;
+  const { agent, at, beside, numbers, parts = [], repository, says, scope, title, until, verdict } = change;
   return (
     <li className="grid gap-x-8 gap-y-3 border-t border-line py-3.5 first:border-t-0 first:pt-1 min-[1181px]:grid-cols-2">
       <div className="min-w-0">
@@ -221,6 +228,7 @@ function Change({ change }: { change: CodingEffect }) {
             ) : null}
           </span>
         </div>
+        <Parts parts={parts} />
         {verdict !== 'same' ? (
           <p className="m-0 mt-2 max-w-[76ch] leading-[1.5] text-fg-2">{says}</p>
         ) : null}
@@ -238,6 +246,37 @@ function Change({ change }: { change: CodingEffect }) {
         </ul>
       ) : null}
     </li>
+  );
+}
+
+/** So many of the things that changed together show at first. */
+const SHOWN_PARTS = 5;
+
+/** What each of several changes was. */
+function Parts({ parts }: { parts: readonly string[] }) {
+  const isLong = parts.length > SHOWN_PARTS + 1;
+  const list = (some: readonly string[]) => (
+    <ul className="m-0 list-disc space-y-0.5 pl-4 [overflow-wrap:anywhere]">
+      {some.map((part, index) => (
+        <li key={index}>
+          <Sentence>{part}</Sentence>
+        </li>
+      ))}
+    </ul>
+  );
+  if (parts.length === 0) return null;
+  return (
+    <div className="mt-2 max-w-[76ch] leading-[1.5] text-fg-2">
+      {list(isLong ? parts.slice(0, SHOWN_PARTS) : parts)}
+      {isLong ? (
+        <details className="mt-0.5">
+          <summary className="cursor-pointer text-xs text-fg-3">
+            {parts.length - SHOWN_PARTS} more
+          </summary>
+          {list(parts.slice(SHOWN_PARTS))}
+        </details>
+      ) : null}
+    </div>
   );
 }
 

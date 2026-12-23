@@ -53,7 +53,11 @@ func TestCoding_Changes(t *testing.T) {
 	assert.NotContains(t, strings.Join(c.said, "\n"), "heliotrope")
 
 	other := newCodingClient(t, path, "/home/dev/other").ask(t, "coding_changes", nil)
-	assert.EqualValues(t, 3, other["changes_total"])
-	assert.Contains(t, list(other, "changes")[1]["beside"], "`boats`")
+	assert.EqualValues(t, 2, other["changes_total"])
+	assert.Nil(t, other["advice"], "one of them has an answer")
+	several := list(other, "changes")[0]
+	assert.Equal(t, "3 things changed within 5 days", several["title"])
+	assert.Equal(t, []any{"The skill `boats` is new", "The skill `heliotrope` is new", "An agent changed the skill `heliotrope`"}, several["parts"])
+	assert.Equal(t, "The skill `boats` is new", list(other, "changes")[1]["title"], "it has more sessions in another project")
 	assert.Empty(t, newCodingClient(t, path, "/home/dev/other").ask(t, "coding_changes", map[string]any{"offset": 3})["changes"])
 }

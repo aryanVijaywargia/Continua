@@ -217,7 +217,7 @@ func TestChanges_SkillOfAnAgent(t *testing.T) {
 				h.edits(file)
 			}
 		})...)
-		changes := changesOf(t, db, &Filter{})
+		changes := singleChanges(t, db, &Filter{})
 		if writes == 33 {
 			assert.Len(t, changes, 2, "a skill from elsewhere that an agent changed later")
 			continue
@@ -242,7 +242,7 @@ func TestChanges_EditsWithoutText(t *testing.T) {
 				h.lists(agentlog.Skill, "forms")
 			}
 		})...)
-		c := changesOf(t, db, &Filter{})[0]
+		c := singleChanges(t, db, &Filter{})[0]
 		assert.Equal(t, []Changed{{"skill", "forms"}}, c.Names)
 		assert.Equal(t, want, []bool{c.Crowded, c.Unseen})
 	}
@@ -262,7 +262,7 @@ func TestChanges_ForAllFromElsewhere(t *testing.T) {
 				}
 			}), run)...)
 			for _, filter := range []*Filter{{}, {Projects: []string{RepositoryIn("/home/dev/shop").ID}}} {
-				changes := changesOf(t, db, filter)
+				changes := singleChanges(t, db, filter)
 				c := changes[len(changes)-1]
 				assert.Equal(t, []Changed{{"skill", "forms"}}, c.Names)
 				assert.True(t, c.Crowded)
@@ -302,14 +302,14 @@ func TestChanges_GoneTogether(t *testing.T) {
 					h.lists(agentlog.Skill, "maps")
 				}
 			})...)
-			changes := changesOf(t, db, &Filter{})
+			changes := singleChanges(t, db, &Filter{})
 			require.Equal(t, tt.want, names(changes))
 			if len(changes) == 1 {
 				assert.Equal(t, []int{30, 20}, []int{changes[0].Before, changes[0].After})
 				assert.False(t, changes[0].Crowded)
 				assert.Equal(t, ScopeSomeProjects, changes[0].Scope)
 			}
-			inShop := changesOf(t, db, &Filter{Projects: []string{RepositoryIn("/home/dev/shop").ID}})
+			inShop := singleChanges(t, db, &Filter{Projects: []string{RepositoryIn("/home/dev/shop").ID}})
 			require.Equal(t, [][]Changed{{{"skill", "maps"}}}, names(inShop), "this project never had the other skill")
 			last := changes[len(changes)-1]
 			assert.Equal(t, []int{last.Before, last.After}, []int{inShop[0].Before, inShop[0].After}, "the same answer in each view")

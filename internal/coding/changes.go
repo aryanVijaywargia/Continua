@@ -20,6 +20,9 @@ import (
 const (
 	// comparedFor is how long before and after a change the sessions are compared.
 	comparedFor = 60 * 24 * time.Hour
+	// Changes that came close together are judged as one when they took no longer than togetherFor. In made-up
+	// histories without any effect, longer ones got a wrong answer up to three times as often as a single change.
+	togetherFor = 7 * 24 * time.Hour
 	// A list of extensions can show with so much delay what the user said about one, or before it.
 	saidWithin = 7 * 24 * time.Hour
 	// writtenWithin is how long after a session with a new skill began the agent can have written it there.
@@ -49,6 +52,8 @@ const (
 	ChangeAdded        ChangeKind = "added"
 	ChangeRemoved      ChangeKind = "removed"
 	ChangeInstructions ChangeKind = "instructions"
+	// ChangeSeveral is for changes that came close together.
+	ChangeSeveral ChangeKind = "several"
 )
 
 // Changed is a thing that a change was about. Kind is an ExtensionKind, KindRule, KindPlugin,
@@ -96,6 +101,10 @@ type Change struct {
 	Names []Changed
 	// Answered is only there for ChangeSuggestion.
 	Answered []Answered
+	// Together is only there for ChangeSeveral, in the order of time. Elsewhere is how many more came with
+	// them that no project of the filter had.
+	Together  []*Change
+	Elsewhere int
 	// Before and After are how many sessions are compared. Open is true while more can come.
 	Before, After int
 	Open          bool
@@ -105,6 +114,8 @@ type Change struct {
 	// Unseen is true for a crowded change when the reason is that the text of sessions close to it is hidden
 	// or deleted: nobody knows if one of them changed the instructions.
 	Unseen bool
+	// TooLong is true when Together took so long that other work is a reason too. Then nothing has a trend.
+	TooLong bool
 	// Problems is the part of the sessions with a problem, Cost what one request took in dollars, and
 	// Setup how many tokens the agent read before it began.
 	Problems, Cost, Setup Compared
@@ -176,23 +187,47 @@ func (db *DB) Changes(ctx context.Context, filter *Filter) ([]*Change, error) {
 		return !settings.HideText && !s.StartedAt.Before(textSince) && !hasNoText[s.row.ID]
 	}
 	changes := finder.changes
+	compare := func(c *Change, all []*Change) { c.compare(finder.byAgent[c.Agent], all, finder.unseen, hasText, now) }
 	for _, c := range changes {
-		if c.outside {
+		if !c.outside {
+			compare(c, changes)
+		}
+	}
+	shown := slices.DeleteFunc(slices.Clone(changes), func(c *Change) bool { return c.outside })
+	near := slices.Clone(shown)
+	slices.SortFunc(near, lastFirst)
+	for _, group := range closeTogether(changes, finder.byAgent) {
+		isPart := func(c *Change) bool { return slices.Contains(group, c) }
+		isNoAnswer := func(c *Change) bool { return isPart(c) && !c.standsAlone() }
+		if !slices.ContainsFunc(shown, isNoAnswer) {
 			continue
 		}
-		c.compare(finder.byAgent[c.Agent], changes, finder.unseen, hasText, now)
+		one := asOne(group)
+		compare(one, slices.DeleteFunc(slices.Clone(changes), isPart))
+		shown = append(slices.DeleteFunc(shown, isNoAnswer), one)
 	}
-	slices.SortFunc(changes, func(a, b *Change) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
-	for _, c := range changes {
-		for _, other := range changes {
-			undone := other.Until.After(c.since) && other.Until.Before(c.until)
-			if !c.isAlone && !other.outside && c.meets(other) && (undone || other.From.Before(c.until) && other.At.After(c.since)) {
-				c.Near = append(c.Near, other)
-			}
+	for _, c := range slices.Concat(near, shown) {
+		c.setNear(near)
+	}
+	slices.SortFunc(shown, lastFirst)
+	return slices.DeleteFunc(shown, func(c *Change) bool { return !filter.covers(c.At) }), nil
+}
+
+func lastFirst(a, b *Change) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) }
+
+// setNear finds which of the others were while the compared sessions ran.
+func (c *Change) setNear(others []*Change) {
+	c.Near = nil
+	if c.isAlone {
+		return
+	}
+	for _, other := range others {
+		undone := other.Until.After(c.since) && other.Until.Before(c.until)
+		if c.meets(other) && !slices.Contains(c.Together, other) && (undone || other.From.Before(c.until) && other.At.After(c.since)) {
+			c.Near = append(c.Near, other)
 		}
-		slices.SortStableFunc(c.Near, func(a, b *Change) int { return cmp.Compare(a.At.Sub(c.At).Abs(), b.At.Sub(c.At).Abs()) })
 	}
-	return slices.DeleteFunc(changes, func(c *Change) bool { return c.outside || !filter.covers(c.At) }), nil
+	slices.SortStableFunc(c.Near, func(a, b *Change) int { return cmp.Compare(a.At.Sub(c.At).Abs(), b.At.Sub(c.At).Abs()) })
 }
 
 // meets reports whether the sessions of both changes can be the same ones.
@@ -326,8 +361,8 @@ type inProject struct{ before, after []*Session }
 // sessions between this one and the next ones say something about them.
 func (c *Change) compare(sessions []*Session, changes []*Change, unseen map[agentIn][]window, hasText func(s *Session) bool, now time.Time) {
 	c.since, c.until = c.From.Add(-comparedFor), c.At.Add(comparedFor)
-	if !c.Until.IsZero() && c.Until.Before(c.until) {
-		c.until = c.Until
+	if back := c.takenBack(); !back.IsZero() && back.Before(c.until) {
+		c.until = back
 	}
 	alone, in := *c, c.between(changes, unseen)
 	between := alone.count(sessions, in)
@@ -363,7 +398,8 @@ func (c *Change) compare(sessions []*Session, changes []*Change, unseen map[agen
 		return float64(s.row.CostNanos) / 1e9 / float64(max(1, s.Requests)), s.row.CostNanos > 0 && s.row.UnpricedAnswers == 0 && s.Requests > 0
 	})
 	c.Setup = valuesIn(projects, func(s *Session) (float64, bool) { return float64(s.row.SetupTokens), s.row.SetupTokens > 0 })
-	if c.Crowded {
+	c.TooLong = len(c.Together) > 0 && c.At.Sub(c.From) > togetherFor
+	if c.Crowded || c.TooLong {
 		for _, number := range []*Compared{&c.Problems, &c.Cost, &c.Setup} {
 			number.Trend, number.Gradual = TrendUnknown, false
 		}

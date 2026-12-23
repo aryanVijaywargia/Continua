@@ -2739,6 +2739,9 @@ export interface paths {
          *     ones count, or those of the 10 nearest days when they are more. A session that ran during the
          *     change is on neither side.
          *
+         *     Changes with fewer than 10 sessions between them are one entry of the kind `several`, because
+         *     nobody can say what each one did. It gets no verdict when they took longer than 7 days.
+         *
          *     A difference counts only when it came with the change, and not when it can be one that grew
          *     little by little. For every number but `its_problem`, only the sessions between the change
          *     and the next other ones count. An agent's edit whose text is hidden or deleted can be such a
@@ -6643,6 +6646,10 @@ export interface components {
             read_up_to?: string;
         };
         CodingEffects: {
+            /** @description Why no change has an answer, and what the user can do about it. It is only there when all
+             *     verdicts are `unknown`.
+             *      */
+            advice?: string;
             /** @description True when the agents did something since Continua last searched all sessions. The numbers of
              *     the suggestions are from before that, and the server searches again on its own, so ask again
              *     after some seconds.
@@ -6653,7 +6660,7 @@ export interface components {
         CodingEffect: {
             id: string;
             /** @enum {string} */
-            kind: "suggestion" | "switched_off" | "model" | "added" | "removed" | "instructions";
+            kind: "suggestion" | "switched_off" | "model" | "added" | "removed" | "instructions" | "several";
             agent: components["schemas"]["CodingAgentId"];
             /** @description The project, for the scope `project` */
             repository?: components["schemas"]["CodingRepository"];
@@ -6672,6 +6679,8 @@ export interface components {
             until?: string;
             /** @description What changed, in a sentence without its period. Names and commands are in backticks. */
             title: string;
+            /** @description What each of `several` changes was, in the order of time, as `title` says it */
+            parts?: string[];
             /**
              * @description A suggestion is judged by its problem, and any other change by `problems`. The cost and
              *     the setup decide nothing, because they do not show what a change is good for. Only when
