@@ -83,7 +83,7 @@ type Attempt struct {
 	Models  []string
 	// Opened is true when the agent, or one that it started, read the skill.
 	Opened bool
-	// Others are the other skills that it opened with the tool for skills.
+	// Others are the other skills that it opened, with the tool for skills or by reading the file.
 	Others []string
 	Turns  int
 	// Refused is how many calls the lock did not allow. A skill that needs more than the lock gives, such as the
@@ -485,7 +485,7 @@ func (r *reading) blocks(content json.RawMessage, parent string) {
 			if slices.ContainsFunc(r.expect.Lines, func(line string) bool { return strings.Contains(text, line) }) {
 				r.Opened = true
 			}
-			if name := r.askedOther[b.ToolUse]; name != "" && !b.IsError && !slices.Contains(r.Others, name) {
+			if name := r.askedOther[b.ToolUse]; name != "" && !b.IsError && !slices.ContainsFunc(r.Others, func(other string) bool { return lastOf(other) == lastOf(name) }) {
 				r.Others = append(r.Others, name)
 			}
 			delete(r.asked, b.ToolUse)
@@ -510,7 +510,16 @@ func (r *reading) other(b *block, parent string) {
 			Skill string `json:"skill"`
 		}
 		if json.Unmarshal(b.Input, &input) == nil {
-			r.askedOther[b.ID] = input.Skill
+			r.askedOther[b.ID] = strings.TrimPrefix(input.Skill, "/")
+		}
+	case "Read":
+		var input struct {
+			Path string `json:"file_path"`
+		}
+		if json.Unmarshal(b.Input, &input) == nil {
+			if parts := strings.Split(input.Path, "/"); len(parts) > 3 && parts[len(parts)-1] == "SKILL.md" && parts[len(parts)-3] == "skills" {
+				r.askedOther[b.ID] = parts[len(parts)-2]
+			}
 		}
 	}
 }
@@ -537,6 +546,9 @@ func (r *reading) opens(b *block) bool {
 func (r *reading) isSkill(name string) bool {
 	return name == r.expect.Skill || strings.HasSuffix(name, ":"+r.expect.Skill)
 }
+
+// lastOf is the name of a skill without the folder before it. Its file says only this one.
+func lastOf(name string) string { return name[strings.LastIndex(name, ":")+1:] }
 
 // textOf is what a tool gave back: a text, or a list with texts in it.
 func textOf(content json.RawMessage) string {

@@ -216,13 +216,13 @@ func TestSupply(t *testing.T) {
 	text, err = os.ReadFile(filepath.Join(project, "web/node_modules/left/token.js"))
 	require.NoError(t, err)
 	assert.Contains(t, string(text), "ghp_", "the file of the person")
-	const hasKey = ": a file with such a name or text can have a password or a key"
+	const hasKey = ", because of names or texts that can belong to a password or a key"
 	assert.Equal(t, []string{
-		".venv/pip.conf" + hasKey,
-		"web/node_modules/corp-skills/skills/harbor, web/node_modules/corp-skills/harbor: " + ofSkill,
-		"web/node_modules/.npmrc, web/node_modules/left/server.key, web/node_modules/left/service-account.json" + hasKey,
-		"web/node_modules/other, web/node_modules/whole: a link that leads out of the project",
-		"github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc/docs/harbor.mdx: " + ofSkill,
+		"1 file or folder in .venv" + hasKey,
+		"2 files or folders in web/node_modules, because of " + ofSkill,
+		"3 files or folders in web/node_modules" + hasKey,
+		"2 files or folders in web/node_modules, because of links that lead out of the project",
+		"1 file or folder in the modules of Go, because of " + ofSkill,
 	}, s.Missing)
 
 	// All that a run can read, without the lock.

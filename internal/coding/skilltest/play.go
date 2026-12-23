@@ -48,6 +48,9 @@ type Result struct {
 	Limit string `json:"limit,omitempty"`
 	// KnowsLimit is Attempt.KnowsLimit.
 	KnowsLimit bool `json:"knows_limit,omitempty"`
+	// FailedCheck is the place of the first check of the task that did not hold, from 1. It is 0 for a run that passed or
+	// did not come to its end.
+	FailedCheck int `json:"failed_check,omitempty"`
 	// Others is Attempt.Others.
 	Others []string `json:"others,omitempty"`
 }

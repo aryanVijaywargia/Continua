@@ -413,6 +413,11 @@ func TestRead(t *testing.T) {
 	got, err = Read(strings.NewReader(begin+call("Skill", `{"skill":"tide"}`, "Unknown skill", true)+ready), &Expect{Skill: "harbor", With: true, Model: "claude-opus-5-6"})
 	require.NoError(t, err)
 	assert.Empty(t, got.Others, "it did not open")
+	got, err = Read(strings.NewReader(begin+call("Read", `{"file_path":"/h/.claude/skills/tide/SKILL.md"}`, "x", false)+
+		call("Skill", `{"skill":"/web:tide"}`, "x", false)+call("Read", `{"file_path":"/h/docs/tide/SKILL.md"}`, "x", false)+
+		call("Read", `{"file_path":"/h/.claude/skills/reef/SKILL.md"}`, "no such file", true)+ready), &Expect{Skill: "harbor", With: true, Model: "claude-opus-5-6"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tide"}, got.Others, "opened as a file")
 
 	// The same work costs the same, whether the start was in the cache or not.
 	answer := func(id, parent string, read, written int) string {
