@@ -259,7 +259,7 @@ type group struct {
 	// leftOut has the failures for which something worked instead, but it was refused elsewhere.
 	leftOut map[string]bool
 	// hooks has what a hook said that blocked a command.
-	hooks map[*run]string
+	hooks map[*run]hookBlock
 }
 
 type answer struct {

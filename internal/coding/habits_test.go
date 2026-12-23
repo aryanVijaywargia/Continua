@@ -327,7 +327,7 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 		byHook bool
 	}{
 		"a rule": {
-			[]*history{push(9, guard+"force push is off\nAsk first.", agentlog.HookBlocked), push(8, guard+"force push is off", agentlog.HookBlocked), push(7, guard+"force push is off", agentlog.HookBlocked)},
+			[]*history{push(9, guard+"force push is off", agentlog.HookBlocked), push(8, guard+"force push is off", agentlog.HookBlocked), push(7, guard+"force push is off", agentlog.HookBlocked)},
 			"force push is off", true,
 		},
 		"a new rule, not yet often": {
@@ -353,16 +353,77 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 	}
 }
 
-func TestHookSays(t *testing.T) {
+func TestBlockOf(t *testing.T) {
 	for output, want := range map[string]string{
 		"PreToolUse:Bash hook error: [guard.sh]: use rg, not grep":                   "use rg, not grep",
 		"PreToolUse:Bash hook error: use rg, not grep":                               "use rg, not grep",
 		"Command blocked by PreToolUse hook: use rg, not grep. Command: grep -r x .": "use rg, not grep",
-		"use rg, not grep\nIt is faster.":                                            "use rg, not grep",
-		"":                                                                           "",
+		"BLOCKED\n\nReason: use rg, not grep":                                        "BLOCKED Reason: use rg, not grep",
+		"PreToolUse:Bash hook error: [guard.sh]: No stderr output":                   "",
+		"": "",
 	} {
-		assert.Equal(t, want, hookSays(output), output)
+		assert.Equal(t, want, blockOf(output, "grep -r x .").says, output)
 	}
+	const guard, other = "PreToolUse:Bash hook error: [guard.sh]: ", "PreToolUse:Bash hook error: [other.sh]: "
+	assert.Equal(t, blockOf(guard+"rm -rf dist is not allowed", "rm -rf dist").rule, blockOf(guard+"rm -rf build is not allowed", "rm -rf build").rule)
+	assert.NotEqual(t, blockOf(guard+"no", "ls a").rule, blockOf(other+"no", "ls a").rule)
+	assert.NotEqual(t, blockOf(guard+"BLOCKED\nno reset", "ls a").rule, blockOf(guard+"BLOCKED\nno delete", "ls a").rule)
+}
+
+func TestWithoutFolder(t *testing.T) {
+	for line, want := range map[string]string{
+		"cd /home/dev/a-long-folder && mkdir -p out": "mkdir -p out",
+		`cd "/home/dev/my shop"; git push`:           "git push",
+		`cd /home/dev/my\ shop && git push`:          "git push",
+		"cd web && export A=1 && cat .env && npm t":  "export A=1 && cat .env && npm t",
+		"cd web":            "cd web",
+		"cd web || exit 1":  "cd web || exit 1",
+		"cat .env && npm t": "cat .env && npm t",
+	} {
+		assert.Equal(t, want, withoutFolder(line), line)
+	}
+}
+
+// A rule of a hook is over when the same commands run again, or the hook says something else.
+func TestHabits_ARuleOfAHookEnds(t *testing.T) {
+	const yarn, pnpm = "PreToolUse:Bash hook error: [guard.sh]: use yarn", "PreToolUse:Bash hook error: [guard.sh]: use pnpm"
+	for name, test := range map[string]struct {
+		output string
+		mark   agentlog.Mark
+		want   map[string]Truth
+	}{
+		"it runs":     {"added 3 packages", agentlog.OK, map[string]Truth{"use yarn": NoLonger}},
+		"another one": {pnpm, agentlog.HookBlocked, map[string]Truth{"use yarn": NoLonger, "use pnpm": StillTrue}},
+	} {
+		db := openTestDB(t)
+		for daysAgo := 20; daysAgo > 8; daysAgo-- {
+			output, mark := yarn, agentlog.HookBlocked
+			if daysAgo <= 16 {
+				output, mark = test.output, test.mark
+			}
+			store(t, db, mainFile(fmt.Sprint(daysAgo)), &day(daysAgo, "x").sh("npm install", output, mark).Batch)
+		}
+		habits, err := db.Habits(context.Background(), &Filter{})
+		require.NoError(t, err)
+		got := map[string]Truth{}
+		for i := range habits {
+			if habits[i].Kind == HabitRefused {
+				got[habits[i].HookSays] = habits[i].StillTrue
+			}
+		}
+		assert.Equal(t, test.want, got, name)
+	}
+}
+
+// A program that the user began to refuse is no exception, however often it ran before.
+func TestMostlyAllowed(t *testing.T) {
+	at := func(day int, mark agentlog.Mark) *run { return &run{at: time.Unix(int64(day)*86400, 0), mark: mark} }
+	ran := []*run{at(1, agentlog.OK), at(2, agentlog.OK), at(3, agentlog.Failed), at(4, agentlog.Denied)}
+	last := ran[3].at
+	assert.False(t, mostlyAllowed(ran, 1, last))
+	assert.True(t, mostlyAllowed(append(ran, at(5, agentlog.OK)), 1, last))
+	assert.False(t, mostlyAllowed(append(ran, at(5, agentlog.OK)), 4, last))
+	assert.False(t, mostlyAllowed(append(ran, at(5, agentlog.Interrupted)), 1, last))
 }
 
 // A hook has one rule for many programs, so it is one habit, and what a person refused is another one.
@@ -375,7 +436,7 @@ func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
 		day(7, "x").sh("cat /dev/disk2", devices, agentlog.HookBlocked).sh("cp .env x", secrets, agentlog.HookBlocked).sh("cat d.go", "", agentlog.OK),
 		day(6, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cat e.go", "", agentlog.OK).sh("cat f.go", "", agentlog.OK).sh("cat g.go", "", agentlog.OK),
 		day(5, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cat h.go", "", agentlog.OK).sh("cat i.go", "", agentlog.OK).sh("cat j.go", "", agentlog.OK),
-		day(4, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cat k.go", "", agentlog.OK).sh("cat l.go", "", agentlog.OK).sh("cat m.go", "", agentlog.OK).sh("cat n.go", "", agentlog.OK),
+		day(4, "x").sh("cat notes.txt", "no", agentlog.Denied).sh("cp .env x", "no", agentlog.Denied).sh("cat k.go", "", agentlog.OK).sh("cat l.go", "", agentlog.OK).sh("cat m.go", "", agentlog.OK).sh("cat n.go", "", agentlog.OK),
 	)
 	habits, err := db.Habits(context.Background(), &Filter{})
 	require.NoError(t, err)
@@ -390,6 +451,7 @@ func TestHabits_OneForEachRuleOfAHook(t *testing.T) {
 	assert.Equal(t, 3, found["no device files"].Times)
 	assert.Equal(t, []string{"cat", "cp"}, found["no secrets"].Programs)
 	assert.Equal(t, "cp .env x", found["no secrets"].Last)
+	assert.Equal(t, []bool{false, true}, []bool{found["no device files"].AlsoDenied, found["no secrets"].AlsoDenied})
 	user := found[""]
 	assert.Equal(t, []any{"cat", 3, false, true}, []any{user.Name, user.Times, user.ByHook, user.MostlyAllowed})
 }

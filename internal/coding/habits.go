@@ -82,6 +82,8 @@ type Habit struct {
 	// Programs has what a hook blocked with one sentence, the most often blocked first. It is nil for
 	// a habit about one program.
 	Programs []string
+	// AlsoDenied is true when the user or a rule refused one of the commands that a hook blocked.
+	AlsoDenied bool
 	// MostlyAllowed is true when a refused command is the exception for its program.
 	MostlyAllowed bool
 	// Class is why a command failed.
@@ -341,6 +343,19 @@ func (g *group) failingCommands(failures []Finding) (habits []Habit) {
 	return habits
 }
 
+// mostlyAllowed reports whether a program ran more often than it was refused, and also after the last
+// refusal. Else the user can have begun to refuse all of it.
+func mostlyAllowed(tried []*run, refused int, last time.Time) bool {
+	ran, since := 0, false
+	for _, r := range tried {
+		if r.mark == agentlog.OK || r.mark == agentlog.Failed {
+			ran++
+			since = since || r.at.After(last)
+		}
+	}
+	return since && ran > refused
+}
+
 // refusedCommands finds the commands that the user, a rule or a hook refused: what a hook says again
 // and again, and for the rest each program.
 func (g *group) refusedCommands() (habits []Habit) {
@@ -366,7 +381,7 @@ func (g *group) refusedCommands() (habits []Habit) {
 		}
 		h := g.habit(HabitRefused, what, cases)
 		h.Name, h.OfTimes, h.OfSessions = g.does(cases), len(tried[what]), len(sessionsOf(tried[what]))
-		h.MostlyAllowed = h.OfTimes > 2*refused[what]
+		h.MostlyAllowed = mostlyAllowed(tried[what], refused[what], h.LastSeen)
 		h.Last = g.lastRefused(&h)
 		h.StillTrue = g.truth(cases, tried[what])
 		g.setHook(&h)

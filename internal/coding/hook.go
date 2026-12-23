@@ -3,8 +3,10 @@ package coding
 import (
 	"cmp"
 	"context"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 )
@@ -15,7 +17,7 @@ const hookSessions = 2
 
 // readHooks reads what the hooks said that blocked the commands of a group.
 func (db *DB) readHooks(ctx context.Context, g *group) error {
-	g.hooks = map[*run]string{}
+	g.hooks = map[*run]hookBlock{}
 	for _, lane := range g.lanes {
 		for _, r := range lane {
 			if r.program == "" || r.mark != agentlog.HookBlocked {
@@ -25,8 +27,8 @@ func (db *DB) readHooks(ctx context.Context, g *group) error {
 			if err != nil {
 				return err
 			}
-			if says := hookSays(output.Text); says != "" {
-				g.hooks[r] = says
+			if block := blockOf(output.Text, r.text); block.says != "" {
+				g.hooks[r] = block
 			}
 		}
 	}
@@ -37,38 +39,58 @@ func (db *DB) readHooks(ctx context.Context, g *group) error {
 // there, so it is one habit.
 func (g *group) hookRules(tried map[string][]*run) (habits []Habit, explained map[*run]bool) {
 	explained = map[*run]bool{}
-	bySentence := map[string][]*run{}
+	byRule := map[string][]*run{}
 	for _, lane := range g.lanes {
 		for _, r := range lane {
-			if says := g.hooks[r]; says != "" {
-				bySentence[says] = append(bySentence[says], r)
+			if block, ok := g.hooks[r]; ok {
+				byRule[block.rule] = append(byRule[block.rule], r)
 			}
 		}
 	}
-	for _, says := range sortedKeys(bySentence) {
-		cases := bySentence[says]
+	for _, rule := range sortedKeys(byRule) {
+		cases := byRule[rule]
 		if !cameBack(cases) {
 			continue
 		}
-		times := map[string]int{}
+		times, texts := map[string]int{}, map[string]bool{}
 		for _, r := range cases {
-			explained[r] = true
+			explained[r], texts[r.text] = true, true
 			times[r.what()]++
 		}
-		h := g.habit(HabitRefused, "hook\x00"+says, cases)
-		h.HookSays, h.ByHook = says, true
-		h.Programs = sortedKeys(times)
+		h := g.habit(HabitRefused, "hook\x00"+rule, cases)
+		h.HookSays, h.ByHook, h.Programs = g.hooks[h.cases[0]].says, true, sortedKeys(times)
 		slices.SortStableFunc(h.Programs, func(a, b string) int { return cmp.Compare(times[b], times[a]) })
-		var uses []*run
+		var uses, same []*run
 		for _, program := range h.Programs {
 			uses = append(uses, tried[program]...)
 		}
+		for _, r := range uses {
+			if texts[r.text] {
+				same = append(same, r)
+			}
+		}
 		h.Name, h.OfTimes, h.OfSessions = strings.Join(h.Programs, ", "), len(uses), len(sessionsOf(uses))
 		h.Last = g.lastRefused(&h)
+		h.AlsoDenied = slices.ContainsFunc(same, func(r *run) bool { return r.mark == agentlog.Denied })
 		h.StillTrue = g.lately(cases) // That the program runs says nothing about what the hook looks for.
+		if g.ruleEnded(rule, h.LastSeen, same) {
+			h.StillTrue = NoLonger
+		}
 		habits = append(habits, h)
 	}
 	return habits, explained
+}
+
+// ruleEnded reports whether the same commands ran later in several sessions, or the hook said
+// something else about them.
+func (g *group) ruleEnded(rule string, last time.Time, same []*run) bool {
+	var later []*run
+	for _, r := range same {
+		if r.at.After(last) && (r.mark == agentlog.OK || r.mark == agentlog.Failed || r.mark == agentlog.HookBlocked && g.hooks[r].rule != rule) {
+			later = append(later, r)
+		}
+	}
+	return len(sessionsOf(later)) >= quietUses
 }
 
 // setHook says for a habit about a program if only a hook refused it, and the newest sentence that
@@ -77,14 +99,14 @@ func (g *group) setHook(h *Habit) {
 	h.ByHook = !slices.ContainsFunc(h.cases, func(r *run) bool { return r.mark != agentlog.HookBlocked })
 	said := map[string]map[*Session]bool{}
 	for _, r := range h.cases {
-		says := g.hooks[r]
-		if said[says] == nil {
-			said[says] = map[*Session]bool{}
+		rule := g.hooks[r].rule
+		if said[rule] == nil {
+			said[rule] = map[*Session]bool{}
 		}
-		said[says][r.session] = true
+		said[rule][r.session] = true
 	}
-	if i := slices.IndexFunc(h.cases, func(r *run) bool { return g.hooks[r] != "" && len(said[g.hooks[r]]) >= hookSessions }); i >= 0 {
-		h.HookSays = g.hooks[h.cases[i]]
+	if i := slices.IndexFunc(h.cases, func(r *run) bool { return g.hooks[r].says != "" && len(said[g.hooks[r].rule]) >= hookSessions }); i >= 0 {
+		h.HookSays = g.hooks[h.cases[i]].says
 	}
 }
 
@@ -94,21 +116,53 @@ func (g *group) lastRefused(h *Habit) string {
 	if i < 0 {
 		return ""
 	}
-	return oneLine(g.project.parse(h.cases[i].text).FromMain())
+	return oneLine(withoutFolder(h.cases[i].text))
 }
 
-// hookSays takes the first line of what a hook said out of the text that the agent makes of it.
-func hookSays(output string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(output), "\n")
-	if _, says, ok := strings.Cut(line, "hook error: "); ok && strings.HasPrefix(line, "PreToolUse:") { // Claude Code.
-		if _, rest, named := strings.Cut(says, "]: "); named && strings.HasPrefix(says, "[") {
-			says = rest
+var changesFolder = regexp.MustCompile(`^\s*cd\s+(?:"[^"]*"|'[^']*'|(?:\\.|[^\s;&|"'\\])+)\s*(?:&&|;|\n)\s*`)
+
+// withoutFolder leaves out the `cd` with which a line starts. A long folder can hide all the rest.
+func withoutFolder(line string) string {
+	return line[len(changesFolder.FindString(line)):]
+}
+
+// hookBlock is what a hook said when it blocked a command.
+type hookBlock struct {
+	says string
+	// rule is the hook with what it said, and equal for two commands that it names in the same sentence.
+	rule string
+}
+
+// saysNothing is what Claude Code writes for a hook that gave no reason.
+const saysNothing = "No stderr output"
+
+// blockOf takes what a hook said about a command out of the text that the agent makes of it.
+func blockOf(output, command string) hookBlock {
+	hook, says := "", strings.TrimSpace(output)
+	if _, rest, ok := strings.Cut(says, "hook error: "); ok && strings.HasPrefix(says, "PreToolUse:") { // Claude Code.
+		says = rest
+		if name, rest, named := strings.Cut(says, "]: "); named && strings.HasPrefix(name, "[") {
+			hook, says = name[1:], rest
 		}
-		return oneLine(says)
+	} else if _, rest, ok := strings.Cut(says, "blocked by PreToolUse hook: "); ok { // Codex adds the command.
+		says, _, _ = strings.Cut(rest, ". Command: ")
 	}
-	if _, says, ok := strings.Cut(line, "blocked by PreToolUse hook: "); ok { // Codex adds the command.
-		says, _, _ = strings.Cut(says, ". Command: ")
-		return oneLine(says)
+	words := strings.Fields(says)
+	says = strings.Join(words, " ")
+	if says == "" || says == saysNothing {
+		return hookBlock{}
 	}
-	return oneLine(line)
+	const around = "\"'`.,:;()"
+	named := map[string]bool{}
+	if args := strings.Fields(command); len(args) > 1 {
+		for _, arg := range args[1:] {
+			named[strings.Trim(arg, around)] = true
+		}
+	}
+	for i, word := range words {
+		if word = strings.Trim(word, around); word != "" && named[word] {
+			words[i] = "<argument>"
+		}
+	}
+	return hookBlock{says: shorten(says, maxTitle), rule: hook + "\x00" + strings.Join(words, " ")}
 }

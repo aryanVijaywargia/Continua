@@ -282,6 +282,9 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 		if err != nil {
 			return nil, err
 		}
+		if ask && claims[i].Kind == string(coding.HabitRefused) {
+			mapped.Next = askFirst // Its own advice can be about other runs of the program.
+		}
 		result.Claims = append(result.Claims, mapped)
 	}
 	result.Known = history != nil || len(result.Claims) > 0 || refused != nil
@@ -316,10 +319,12 @@ func checkCommand(ctx context.Context, q *question, args json.RawMessage) (answe
 		}
 	}
 	if ask {
-		result.Next = "Ask the user before you run it, and do not look for a way around a refusal."
+		result.Next = askFirst
 	}
 	return result, nil
 }
+
+const askFirst = "Ask the user before you run it, and do not look for a way around a refusal."
 
 func saysHistory(h *coding.CommandHistory) string {
 	what := "It ran"
