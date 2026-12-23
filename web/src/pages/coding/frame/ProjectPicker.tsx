@@ -66,8 +66,11 @@ export function ProjectPicker() {
   };
   const other = layout === 'projects' ? 'latest' : 'projects';
   // Of all projects, so that a choice of them moves nothing either.
-  const lines = known.filter((project) => isPinned(project) || !isUnused(project.lastUsed)).length;
-  const height = (lines < known.length ? lines + 1 : lines) * LINE + SESSIONS;
+  const aside = known.filter(
+    (project) => !isPinned(project) && (project.temporary || isUnused(project.lastUsed))
+  );
+  const groups = new Set(aside.map(({ temporary }) => temporary ?? false)).size;
+  const height = (known.length - aside.length + groups) * LINE + SESSIONS;
   const showOnly = (ids: string[]) => {
     setProjects(ids);
     // What was clicked is gone then.

@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { Check, Folder, Pin, Plus, Search, X } from 'lucide-react';
 import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, isUnused, useProjectLook, type Project } from '../projectLook';
-import { shortAge } from '../words';
+import { plural, shortAge } from '../words';
 
 /** The popover goes up over its button rather than have less room than this. */
 const ROOM = 360;
@@ -55,6 +55,14 @@ export function ProjectPopover({
   const [text, setText] = useState('');
   // A pin or a new session moves no line while the person looks at it.
   const [order] = useState(() => projects.map(({ id }) => id));
+  const [aside] = useState(() =>
+    projects.every((project) => project.temporary)
+      ? []
+      : projects
+          .filter(({ id, temporary }) => temporary && !pins.includes(id) && !chosen.includes(id))
+          .map(({ id }) => id)
+  );
+  const [showsTemporary, setShowsTemporary] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const place = usePlaceBelow(anchor);
@@ -68,6 +76,8 @@ export function ProjectPopover({
       [name, hint, path].some((part) => part?.toLowerCase().includes(wanted))
     );
   const hasAll = wanted === '';
+  const isAside = ({ id }: Project) => hasAll && aside.includes(id);
+  const temporary = found.filter(isAside);
   const first = hasAll ? 'all projects' : found[0] && `only ${fullName(found[0])}`;
 
   const pick = (event: MouseEvent, id: string) => (event.shiftKey ? onToggle(id) : onOnly(id));
@@ -91,6 +101,60 @@ export function ProjectPopover({
       // The letter goes to the field.
       input.current?.focus();
     }
+  };
+
+  const line = (project: Project) => {
+    const { hint, id, lastUsed, name, path } = project;
+    const isOn = chosen.includes(id);
+    const addLabel = `${isOn ? 'Leave out' : 'Also show'} ${fullName(project)}`;
+    const pinned = pins.includes(id);
+    return (
+      <li key={id} className={`${ROW} ${FIRST}`}>
+        <button
+          type="button"
+          data-line=""
+          aria-label={fullName(project)}
+          aria-pressed={isOn}
+          title={path}
+          onClick={(event) => pick(event, id)}
+          className={MAIN}
+        >
+          <Badge on={isOn}>
+            <ProjectIcon name={name} tint={lookOf(id).tint} />
+          </Badge>
+          <ProjectName
+            name={name}
+            hint={
+              hint ??
+              (isUnused(lastUsed) ? `used ${shortAge(lastUsed, new Date())} ago` : undefined)
+            }
+          />
+        </button>
+        <button
+          type="button"
+          aria-label={addLabel}
+          title={addLabel}
+          onClick={() => onToggle(id)}
+          className={SMALL}
+        >
+          {isOn ? (
+            <X aria-hidden="true" className="h-3.5 w-3.5" />
+          ) : (
+            <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          )}
+        </button>
+        <button
+          type="button"
+          aria-label={`Pin ${fullName(project)}`}
+          aria-pressed={pinned}
+          title={pinned ? 'Unpin' : 'Pin to the top'}
+          onClick={() => onPin(id)}
+          className={`${SMALL} aria-pressed:text-fg-2`}
+        >
+          <Pin aria-hidden="true" className={`h-3.5 w-3.5 ${pinned ? 'fill-current' : ''}`} />
+        </button>
+      </li>
+    );
   };
 
   return createPortal(
@@ -144,64 +208,21 @@ export function ProjectPopover({
               </button>
             </li>
           ) : null}
-          {found.map((project) => {
-            const { hint, id, lastUsed, name, path } = project;
-            const isOn = chosen.includes(id);
-            const addLabel = `${isOn ? 'Leave out' : 'Also show'} ${fullName(project)}`;
-            const pinned = pins.includes(id);
-            return (
-              <li key={id} className={`${ROW} ${FIRST}`}>
-                <button
-                  type="button"
-                  data-line=""
-                  aria-label={fullName(project)}
-                  aria-pressed={isOn}
-                  title={path}
-                  onClick={(event) => pick(event, id)}
-                  className={MAIN}
-                >
-                  <Badge on={isOn}>
-                    <ProjectIcon name={name} tint={lookOf(id).tint} />
-                  </Badge>
-                  <ProjectName
-                    name={name}
-                    hint={
-                      hint ??
-                      (isUnused(lastUsed)
-                        ? `used ${shortAge(lastUsed, new Date())} ago`
-                        : undefined)
-                    }
-                  />
-                </button>
-                <button
-                  type="button"
-                  aria-label={addLabel}
-                  title={addLabel}
-                  onClick={() => onToggle(id)}
-                  className={SMALL}
-                >
-                  {isOn ? (
-                    <X aria-hidden="true" className="h-3.5 w-3.5" />
-                  ) : (
-                    <Plus aria-hidden="true" className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Pin ${fullName(project)}`}
-                  aria-pressed={pinned}
-                  title={pinned ? 'Unpin' : 'Pin to the top'}
-                  onClick={() => onPin(id)}
-                  className={`${SMALL} aria-pressed:text-fg-2`}
-                >
-                  <Pin
-                    aria-hidden="true"
-                    className={`h-3.5 w-3.5 ${pinned ? 'fill-current' : ''}`}
-                  />
-                </button>
-              </li>
-            );
-          })}
+          {found.filter((project) => !isAside(project)).map(line)}
+          {temporary.length > 0 ? (
+            <li className={`${ROW} ${FIRST}`}>
+              <button
+                type="button"
+                data-line=""
+                aria-expanded={showsTemporary}
+                onClick={() => setShowsTemporary(!showsTemporary)}
+                className={`${MAIN} !text-fg-3`}
+              >
+                {showsTemporary ? 'Hide' : 'Show'} {plural(temporary.length, 'temporary folder')}
+              </button>
+            </li>
+          ) : null}
+          {showsTemporary ? temporary.map(line) : null}
           {found.length === 0 ? (
             <li className="px-2 py-1.5 text-xs text-fg-3">No matching projects.</li>
           ) : null}

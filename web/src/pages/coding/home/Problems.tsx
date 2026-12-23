@@ -75,7 +75,7 @@ function Group({ count, kind }: { count: number; kind: ProblemFact }) {
       </div>
       <div className="min-w-0 flex-1">
         <h3 className="m-0 text-[13px] font-semibold">{title}</h3>
-        <p className="m-0 mt-0.5 max-w-[92ch] text-fg-2">{why}</p>
+        <p className="m-0 mt-0.5 max-w-[76ch] text-fg-2">{why}</p>
         {known && where.length > 0 ? (
           <p className="m-0 mt-1 text-xs text-fg-3">
             Where:{' '}

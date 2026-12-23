@@ -146,7 +146,7 @@ export function PageTitle({ children, lead }: { children: ReactNode; lead?: Reac
       <InBar>
         <h1 className={inBar ? 'm-0 min-w-0 text-sm font-semibold text-fg' : HERO}>{children}</h1>
       </InBar>
-      {lead ? <p className="m-0 max-w-[90ch] text-fg-3">{lead}</p> : null}
+      {lead ? <p className="m-0 max-w-[76ch] text-fg-3">{lead}</p> : null}
     </>
   );
 }

@@ -970,6 +970,40 @@ describe('the projects in the side menu', () => {
     expect(screen.queryByRole('button', { name: /not used for/ })).not.toBeInTheDocument();
   });
 
+  it('keeps temporary folders in one folded line, and finds them by name', async () => {
+    const api = changedApi(({ repository }) => {
+      if (['harbor-api', 'ferry-maps'].includes(repository.name)) repository.temporary = true;
+    });
+    const { user } = open('/agents', api);
+    const line = await screen.findByRole('button', { name: '2 temporary folders' });
+    expect(await names()).not.toContain('ferry-maps');
+    await user.click(line);
+    expect((await names()).slice(-2).sort()).toEqual(['ferry-maps', 'harbor-api']);
+
+    await user.click(await trigger());
+    const popover = within(screen.getByRole('dialog', { name: 'Choose projects' }));
+    expect(popover.queryByRole('button', { name: 'ferry-maps' })).not.toBeInTheDocument();
+    await user.click(popover.getByRole('button', { name: 'Show 2 temporary folders' }));
+    expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+    // Its line stays where it is after a pin goes, so the keys still work.
+    await user.click(popover.getByRole('button', { name: 'Pin ferry-maps' }));
+    await user.click(popover.getByRole('button', { name: 'Pin ferry-maps' }));
+    expect(popover.getByRole('button', { name: 'Pin ferry-maps' })).toHaveFocus();
+    await user.click(popover.getByRole('button', { name: 'Hide 2 temporary folders' }));
+    await user.type(popover.getByRole('searchbox'), 'ferry');
+    expect(popover.getByRole('button', { name: 'ferry-maps' })).toBeInTheDocument();
+  });
+
+  it('opens the first project that is not in a temporary folder', async () => {
+    const api = changedApi(({ repository }) => {
+      if (repository.name === 'quill-parser') repository.temporary = true;
+    });
+    open('/agents', api);
+    await screen.findByRole('button', { name: '1 temporary folder' });
+    expect(await names()).not.toContain('quill-parser');
+    expect(screen.getAllByRole('list', { name: /^Sessions of / })).toHaveLength(1);
+  });
+
   it('shows only the sessions of the one chosen project, whose name is on the button', async () => {
     const { user } = open('/agents');
     await screen.findByRole('list', { name: 'Sessions of quill-parser' });

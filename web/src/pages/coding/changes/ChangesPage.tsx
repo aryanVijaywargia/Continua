@@ -71,7 +71,7 @@ export function ChangesPage() {
         )
       ) : data.changes.length === 0 ? (
         <Card label="Changes">
-          <p className="m-0 max-w-[90ch] leading-[1.5] text-fg-2">
+          <p className="m-0 max-w-[76ch] leading-[1.5] text-fg-2">
             Continua knows of no change yet. One shows up here when you take a suggestion, switch
             something off, or use another main model or a new skill, and when an agent changes your
             CLAUDE.md or AGENTS.md. What you change in an editor yourself is not in the sessions, so
@@ -163,10 +163,10 @@ function Change({ change }: { change: CodingEffect }) {
           </span>
         </div>
         {verdict !== 'same' ? (
-          <p className="m-0 mt-2 max-w-[90ch] leading-[1.5] text-fg-2">{says}</p>
+          <p className="m-0 mt-2 max-w-[76ch] leading-[1.5] text-fg-2">{says}</p>
         ) : null}
         {beside ? (
-          <p className="m-0 mt-2 max-w-[90ch] break-words text-xs leading-[1.5] text-fg-3">
+          <p className="m-0 mt-2 max-w-[76ch] break-words text-xs leading-[1.5] text-fg-3">
             <Sentence>{beside}</Sentence>
           </p>
         ) : null}
@@ -192,7 +192,7 @@ function NumberRow({ number: { after, before, says, trend } }: { number: CodingE
         <Bar share={before / most} color="var(--bar)" />
         <Bar share={after / most} color={bar} />
       </span>
-      <span className="min-w-0 max-w-[90ch] break-words leading-[1.45] text-fg">
+      <span className="min-w-0 max-w-[76ch] break-words leading-[1.45] text-fg">
         <span className="sr-only">{word}: </span>
         <Sentence>{says}</Sentence>
       </span>
