@@ -8,7 +8,12 @@ import {
   RouterProvider,
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CodingApi, CodingFindingKind, CodingLatestSessions } from '../../api/coding';
+import type {
+  CodingApi,
+  CodingFindingKind,
+  CodingLatestSessions,
+  CodingStatus,
+} from '../../api/coding';
 import { ThemeProvider } from '../../hooks/ThemeProvider';
 import { setMatchMediaMatches } from '../../test/matchMedia';
 import { CodingApiContext } from './CodingApiContext';
@@ -1090,6 +1095,86 @@ describe('the projects in the side menu', () => {
       place.mockRestore();
     }
   });
+
+  it('keeps the order while the page is open, and puts a new project last', async () => {
+    let turn = 0;
+    const api = createSampleApi();
+    const listLatestSessions = api.listLatestSessions.bind(api);
+    api.listLatestSessions = async (query, signal) => {
+      const { projects } = structuredClone(await listLatestSessions(query, signal));
+      const [first, second, ...others] = projects;
+      // Another project is used last each time, and one is new.
+      return { projects: turn === 0 ? [second, ...others] : [first, ...others, second] };
+    };
+    const { client } = open('/agents', api);
+    await waitFor(async () => expect(await names()).toHaveLength(4));
+    const before = await names();
+    turn = 1;
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    await waitFor(async () => expect(await names()).toHaveLength(5));
+    expect((await names()).slice(0, 4)).toEqual(before);
+    await act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    expect((await names()).slice(0, 4)).toEqual(before);
+    // The page loads anew.
+    cleanup();
+    open('/agents', api);
+    await waitFor(async () => expect((await names()).at(-1)).toBe(before[0]));
+  });
+
+  it('keeps the place of a project that is gone for a moment', async () => {
+    const api = createSampleApi();
+    const { projects } = await api.listLatestSessions({ per_project: 1 });
+    let shown = projects;
+    api.listLatestSessions = async () => ({ projects: shown });
+    const { client } = open('/agents', api);
+    await waitFor(async () => expect(await names()).toHaveLength(5));
+    const before = await names();
+    const refetch = () => act(() => client.refetchQueries({ queryKey: ['coding', 'latest'] }));
+    shown = projects.slice(1);
+    await refetch();
+    await waitFor(async () => expect(await names()).toEqual(before.slice(1)));
+    shown = projects;
+    await refetch();
+    await waitFor(async () => expect(await names()).toEqual(before));
+  });
+
+  it.each(['importing', 'ready'] as const)(
+    'sorts the projects once more after all sessions are read, from the state %s',
+    async (start) => {
+      const api = createSampleApi();
+      const { projects } = await api.listLatestSessions({ per_project: 1 });
+      const status = await api.getStatus();
+      let shown = projects;
+      let now: CodingStatus = {
+        ...status,
+        state: start,
+        import: { ...status.import!, finished_at: undefined },
+      };
+      api.listLatestSessions = async () => ({ projects: shown });
+      api.getStatus = async () => now;
+      const { client } = open('/agents', api);
+      const refetch = (key: string) =>
+        act(() => client.refetchQueries({ queryKey: ['coding', key] }));
+      await waitFor(async () => expect(await names()).toHaveLength(5));
+      const before = await names();
+      shown = [...projects].reverse();
+      await refetch('latest');
+      expect(await names()).toEqual(before);
+
+      now = status;
+      await refetch('status');
+      const after = [...before].reverse();
+      await waitFor(async () => expect(await names()).toEqual(after));
+      // Another start of the server sorts nothing.
+      shown = projects;
+      now = { ...status, import: { ...status.import!, finished_at: undefined } };
+      await refetch('status');
+      now = status;
+      await refetch('status');
+      await refetch('latest');
+      expect(await names()).toEqual(after);
+    }
+  );
 
   it('marks a project whose last session had a problem', async () => {
     const api = changedApi(({ repository, sessions }) => {

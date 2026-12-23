@@ -75,7 +75,7 @@ export function fullName({
   return last_used_at ? `${name}, last used ${whenInSentence(last_used_at)}` : name;
 }
 
-/** Every project that has a session, of any time. The one that was used last is the first. */
+/** Every project that has a session, of any time, in an order that stays (`useLatestSessions`). */
 export function useProjects() {
   const { data, isError, isFetching, refetch } = useLatestSessions();
   const projects = useMemo(
