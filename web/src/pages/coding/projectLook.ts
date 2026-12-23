@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { CodingSession } from '../../api/coding';
 import { useLatestSessions } from './activity';
 import { useCodingFacets } from './queries';
-import { whenInSentence, whenText } from './words';
+import { problemOf, whenInSentence, whenText } from './words';
 
 /** How many colors the charts have. The projects with the most sessions have them. */
 export const SERIES = 6;
@@ -57,6 +57,8 @@ export interface Project extends Repository {
   /** What tells it from another project of the same name, for a small word beside the name. */
   hint?: string;
   lastUsed: string;
+  /** Of its last session. */
+  hadProblem: boolean;
 }
 
 /** The folders above a project, or its last use, but only when another project has its name. */
@@ -73,11 +75,9 @@ export function fullName({
   return last_used_at ? `${name}, last used ${whenInSentence(last_used_at)}` : name;
 }
 
-const NO_FILTER = {};
-
 /** Every project that has a session, of any time. The one that was used last is the first. */
 export function useProjects() {
-  const { data, isError, isFetching, refetch } = useLatestSessions(NO_FILTER, 1);
+  const { data, isError, isFetching, refetch } = useLatestSessions();
   const projects = useMemo(
     () =>
       data?.projects.map(
@@ -85,6 +85,7 @@ export function useProjects() {
           ...repository,
           hint: hintOf(repository),
           lastUsed: sessions[0].last_activity_at,
+          hadProblem: problemOf(sessions[0]) !== undefined,
         })
       ),
     [data]
@@ -97,3 +98,19 @@ export const UNUSED_DAYS = 30;
 
 export const isUnused = (lastUsed: string) =>
   Date.now() - Date.parse(lastUsed) >= UNUSED_DAYS * 86_400_000;
+
+/** Splits off the projects that few people look for. A pinned one is never among them. */
+export function splitProjects(projects: readonly Project[], pins: readonly string[]) {
+  const isAside = ({ id }: Project) => !pins.includes(id);
+  // With nothing else to show, they are the list.
+  const temporary = projects.every((project) => project.temporary)
+    ? []
+    : projects.filter((project) => project.temporary && isAside(project));
+  const unused = projects.filter(
+    (project) => !project.temporary && isUnused(project.lastUsed) && isAside(project)
+  );
+  const shown = projects.filter(
+    (project) => !temporary.includes(project) && !unused.includes(project)
+  );
+  return { shown, temporary, unused };
+}

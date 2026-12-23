@@ -133,7 +133,6 @@ function Changes({ findings }: { findings: readonly CodingFinding[] }) {
               <th scope="row" className={`${TD} !py-1.5 text-left font-normal`}>
                 <Link
                   to={findingPath(id)}
-                  title={findingTitle(finding)}
                   className="block truncate font-medium underline-offset-[3px] hover:underline max-md:py-1"
                 >
                   {findingTitle(finding)}
