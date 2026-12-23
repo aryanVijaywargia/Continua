@@ -3378,6 +3378,7 @@ class Kind6(Enum):
     added = "added"
     removed = "removed"
     instructions = "instructions"
+    several = "several"
 
 
 class Scope(Enum):
@@ -4828,6 +4829,10 @@ class CodingEffect(BaseModel):
         ...,
         description="What changed, in a sentence without its period. Names and commands are in backticks.",
     )
+    parts: list[str] | None = Field(
+        None,
+        description="What each of `several` changes was, in the order of time, as `title` says it",
+    )
     verdict: Verdict3 = Field(
         ...,
         description="A suggestion is judged by its problem, and any other change by `problems`. The cost and\nthe setup decide nothing, because they do not show what a change is good for. Only when\nsomething was taken out, a smaller setup is better. `unknown` is for too few sessions, for\nother changes at about the same time, and for a difference that chance or time can explain.\n",
@@ -5391,6 +5396,10 @@ class CodingOverview(BaseModel):
 
 
 class CodingEffects(BaseModel):
+    advice: str | None = Field(
+        None,
+        description="Why no change has an answer, and what the user can do about it. It is only there when all\nverdicts are `unknown`.\n",
+    )
     outdated: bool = Field(
         ...,
         description="True when the agents did something since Continua last searched all sessions. The numbers of\nthe suggestions are from before that, and the server searches again on its own, so ask again\nafter some seconds.\n",

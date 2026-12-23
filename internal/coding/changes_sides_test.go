@@ -491,7 +491,7 @@ func TestChanges_EndAtModels(t *testing.T) {
 			}
 			h.lists(agentlog.Skill, "tides").answerOf(map[bool]string{true: "a", false: "b"}[i < 30+days], agentlog.Tokens{Output: 1})
 		})...)
-		changes := changesOf(t, db, &Filter{})
+		changes := singleChanges(t, db, &Filter{})
 		require.Len(t, changes, 2)
 		added := changes[1]
 		assert.Equal(t, ChangeAdded, added.Kind)

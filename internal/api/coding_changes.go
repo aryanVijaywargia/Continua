@@ -16,7 +16,7 @@ func (s *Server) ListCodingEffects(w http.ResponseWriter, r *http.Request, param
 		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
 		outdated := db.IsOutdated()
 		effects, err := answers.Effects(r.Context(), db, &filter)
-		return CodingEffects{Changes: mapAll(effects, codingEffect), Outdated: outdated}, err
+		return CodingEffects{Changes: mapAll(effects, codingEffect), Advice: present(answers.Advice(effects)), Outdated: outdated}, err
 	})
 }
 
@@ -30,6 +30,13 @@ func codingEffect(e *answers.Effect) CodingEffect {
 			}
 		}),
 		Beside: present(homePaths(e.Beside)),
+	}
+	if len(e.Parts) > 0 {
+		parts := make([]string, len(e.Parts))
+		for i, part := range e.Parts {
+			parts[i] = homePaths(part)
+		}
+		change.Parts = &parts
 	}
 	if e.Repository.ID != "" {
 		repository := codingRepository(&e.Repository)

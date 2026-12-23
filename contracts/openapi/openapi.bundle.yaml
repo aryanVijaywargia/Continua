@@ -5273,6 +5273,9 @@ paths:
         ones count, or those of the 10 nearest days when they are more. A session that ran during the
         change is on neither side.
 
+        Changes with fewer than 10 sessions between them are one entry of the kind `several`, because
+        nobody can say what each one did. It gets no verdict when they took longer than 7 days.
+
         A difference counts only when it came with the change, and not when it can be one that grew
         little by little. For every number but `its_problem`, only the sessions between the change
         and the next other ones count. An agent's edit whose text is hidden or deleted can be such a
@@ -12876,6 +12879,11 @@ components:
         - changes
         - outdated
       properties:
+        advice:
+          type: string
+          description: |
+            Why no change has an answer, and what the user can do about it. It is only there when all
+            verdicts are `unknown`.
         outdated:
           type: boolean
           description: |
@@ -12913,6 +12921,7 @@ components:
             - added
             - removed
             - instructions
+            - several
         agent:
           $ref: '#/components/schemas/CodingAgentId'
         repository:
@@ -12938,6 +12947,11 @@ components:
         title:
           type: string
           description: What changed, in a sentence without its period. Names and commands are in backticks.
+        parts:
+          type: array
+          description: What each of `several` changes was, in the order of time, as `title` says it
+          items:
+            type: string
         verdict:
           type: string
           description: |

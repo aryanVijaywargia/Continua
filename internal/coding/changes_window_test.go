@@ -217,7 +217,7 @@ func TestChanges_SkillOfAnAgent(t *testing.T) {
 				h.edits(file)
 			}
 		})...)
-		changes := changesOf(t, db, &Filter{})
+		changes := singleChanges(t, db, &Filter{})
 		if writes == 33 {
 			assert.Len(t, changes, 2, "a skill from elsewhere that an agent changed later")
 			continue
@@ -242,7 +242,7 @@ func TestChanges_EditsWithoutText(t *testing.T) {
 				h.lists(agentlog.Skill, "forms")
 			}
 		})...)
-		c := changesOf(t, db, &Filter{})[0]
+		c := singleChanges(t, db, &Filter{})[0]
 		assert.Equal(t, []Changed{{"skill", "forms"}}, c.Names)
 		assert.Equal(t, want, []bool{c.Crowded, c.Unseen})
 	}
@@ -262,11 +262,89 @@ func TestChanges_ForAllFromElsewhere(t *testing.T) {
 				}
 			}), run)...)
 			for _, filter := range []*Filter{{}, {Projects: []string{RepositoryIn("/home/dev/shop").ID}}} {
-				changes := changesOf(t, db, filter)
+				changes := singleChanges(t, db, filter)
 				c := changes[len(changes)-1]
 				assert.Equal(t, []Changed{{"skill", "forms"}}, c.Names)
 				assert.True(t, c.Crowded)
 			}
+		})
+	}
+}
+
+// Skills that went at one moment are one change, also when one was in more projects. No session can tell
+// their moments apart then, but one with only one of them can.
+func TestChanges_GoneTogether(t *testing.T) {
+	names := func(changes []*Change) (all [][]Changed) {
+		for _, c := range changes {
+			all = append(all, c.Names)
+		}
+		return all
+	}
+	for name, tt := range map[string]struct {
+		// maps and forms are the days on which each skill goes. Only the other project has forms.
+		maps, forms int
+		want        [][]Changed
+	}{
+		"at one moment":             {30, 30, [][]Changed{{{"skill", "forms"}, {"skill", "maps"}}}},
+		"with a session that shows": {30, 32, [][]Changed{{{"skill", "forms"}}, {{"skill", "maps"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestDB(t)
+			storeAll(t, db, daily(56, 50, func(i int, h *history) {
+				h.answer(1).lists(agentlog.Skill, "tides")
+				if i%2 == 1 {
+					h.Folder = "/home/dev/other"
+					if i < tt.forms {
+						h.lists(agentlog.Skill, "forms")
+					}
+				}
+				if i < tt.maps {
+					h.lists(agentlog.Skill, "maps")
+				}
+			})...)
+			changes := singleChanges(t, db, &Filter{})
+			require.Equal(t, tt.want, names(changes))
+			if len(changes) == 1 {
+				assert.Equal(t, []int{30, 20}, []int{changes[0].Before, changes[0].After})
+				assert.False(t, changes[0].Crowded)
+				assert.Equal(t, ScopeSomeProjects, changes[0].Scope)
+			}
+			inShop := singleChanges(t, db, &Filter{Projects: []string{RepositoryIn("/home/dev/shop").ID}})
+			require.Equal(t, [][]Changed{{{"skill", "maps"}}}, names(inShop), "this project never had the other skill")
+			last := changes[len(changes)-1]
+			assert.Equal(t, []int{last.Before, last.After}, []int{inShop[0].Before, inShop[0].After}, "the same answer in each view")
+			assert.Equal(t, len(last.Names)-1, inShop[0].Elsewhere, "what went only from the other project is a number")
+		})
+	}
+}
+
+// Two projects without a common skill have nothing to do with each other, until a third skill was in both.
+func TestChanges_GoneElsewhere(t *testing.T) {
+	for name, tt := range map[string]struct {
+		both []string
+		want [][]Changed
+	}{
+		"apart":    {nil, [][]Changed{{{"skill", "forms"}}, {{"skill", "maps"}}}},
+		"together": {[]string{"notes"}, [][]Changed{{{"skill", "forms"}, {"skill", "maps"}, {"skill", "notes"}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestDB(t)
+			storeAll(t, db, daily(56, 50, func(i int, h *history) {
+				h.answer(1).lists(agentlog.Skill, "tides")
+				own := "maps"
+				if i%2 == 1 {
+					h.Folder, own = "/home/dev/other", "forms"
+				}
+				if i < 30 {
+					h.lists(agentlog.Skill, append(tt.both, own)...)
+				}
+			})...)
+			got := make([][]Changed, 0, len(tt.want))
+			for _, c := range changesOf(t, db, &Filter{}) {
+				got = append(got, c.Names)
+				assert.False(t, c.Crowded)
+			}
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }

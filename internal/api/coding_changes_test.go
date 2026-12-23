@@ -11,6 +11,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/answers"
 )
 
 func TestCodingEffects(t *testing.T) {
@@ -33,7 +34,10 @@ func TestCodingEffects(t *testing.T) {
 			}, 0, &coding.Position{Offset: 1, Size: 1, ModTime: at, ReaderVersion: 1})
 		})
 	}))
-	changes := getCoding[CodingEffects](t, router, target).Changes
+	effects := getCoding[CodingEffects](t, router, target)
+	require.NotNil(t, effects.Advice)
+	assert.Contains(t, *effects.Advice, "It takes 10 sessions or more")
+	changes := effects.Changes
 	require.Len(t, changes, 1)
 	c := changes[0]
 	require.NotNil(t, c.Repository)
@@ -47,4 +51,11 @@ func TestCodingEffects(t *testing.T) {
 	assert.Empty(t, getCoding[CodingEffects](t, router, target+"?from="+at.AddDate(0, 0, 1).Format(time.RFC3339)).Changes)
 	assert.Len(t, getCoding[CodingEffects](t, router, target+"?project="+c.Repository.Id).Changes, 1)
 	assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodGet, target+"?problem=true", "").Code)
+}
+
+func TestCodingEffect_Parts(t *testing.T) {
+	t.Setenv("HOME", "/home/dev")
+	got := codingEffect(&answers.Effect{Change: &coding.Change{Kind: coding.ChangeSeveral}, Parts: []string{"An agent changed /home/dev/shop/CLAUDE.md"}})
+	assert.Equal(t, Several, got.Kind)
+	assert.Equal(t, &[]string{"An agent changed ~/shop/CLAUDE.md"}, got.Parts)
 }

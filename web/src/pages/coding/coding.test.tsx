@@ -157,13 +157,17 @@ describe('Did it help?', () => {
       'You switched off 7 skills such as logo-lab, slides-kit and tax-forms for all projects',
       'claude-opus-5-6 became the main model, after claude-sonnet-5-6',
       'You made a change because make lint failed',
+      '9 things changed within 3 days',
       'The skill release-notes is new',
     ]);
+    const several = within(rows[3].closest('li')!);
+    expect(several.getByText(/An agent changed AGENTS.md/)).toBeVisible();
+    expect(several.getByText('2 more')).toBeInTheDocument();
     const lint = within(rows[2].closest('li')!);
     expect(lint.getByText('Better')).toBeInTheDocument();
     expect(lint.getByText('It is better since then: the problem is rarer.')).toBeInTheDocument();
     expect(lint.getByText('quill-parser')).toBeInTheDocument();
-    expect(within(rows[3].closest('li')!).getByText('Some projects')).toBeInTheDocument();
+    expect(within(rows[4].closest('li')!).getByText('Some projects')).toBeInTheDocument();
     expect(lint.getAllByRole('listitem')[0]).toHaveTextContent(
       'Less than before: Before, make lint failed (a file was missing) in 11 of 20 sessions that ran it (55%), and since then in 1 of 16 (6%).'
     );
@@ -222,6 +226,18 @@ describe('Did it help?', () => {
     expect(folded.getAllByRole('heading', titles)).toHaveLength(10);
     await user.click(folded.getByRole('button', { name: 'Show 10 more' }));
     expect(folded.getAllByRole('heading', titles)).toHaveLength(20);
+  });
+
+  it('says what to do when no change has an answer', async () => {
+    const api = createSampleApi();
+    const { changes } = await createSampleApi().listEffects({});
+    const early = changes.filter(({ verdict }) => verdict === 'unknown');
+    const advice = 'No change has a clear answer. Change one thing.';
+    api.listEffects = async () => ({ outdated: false, changes: early, advice });
+    open(PATHS.changes, api);
+    expect(await screen.findByRole('region', { name: 'What you can do' })).toHaveTextContent(
+      advice
+    );
   });
 
   it('says what makes a change show up when there is none', async () => {
