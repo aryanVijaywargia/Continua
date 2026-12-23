@@ -30,6 +30,7 @@ func (b *beginning) adopted(ctx context.Context) (Answer, bool, error) {
 // was for this server, tool and arguments, so it also covers the call of another run and another
 // project: an agent that starts again can have either. That run can have a later policy version. The
 // call comes here only when that version does not deny it, and an open gate gets its terms (renew).
+// The server is the exact one, not only its name (sameUpstream).
 // The step has the effect of this call, and not that of the first one: the approval lets it run once
 // in either case, and only a read runs again after that.
 //
@@ -68,6 +69,11 @@ func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decide
 		if err != nil {
 			return Answer{}, false, err
 		}
+		if same, err := b.sameUpstream(ctx, *holder.ExecutorID); err != nil {
+			return Answer{}, false, err
+		} else if !same {
+			continue
+		}
 		if holder.Status == journal.StepStatusAwaitingGate {
 			if gone, err := b.gone(*holder.ExecutorID); err != nil {
 				return Answer{}, false, err
@@ -84,6 +90,26 @@ func (b *beginning) adoptedOf(ctx context.Context, kind journal.GateKind, decide
 		return Answer{}, false, b.leaving()
 	}
 	return Answer{}, false, nil
+}
+
+// sameUpstream reports whether the MCP server of the call is the one of the executor, which made an
+// equal call. Two repositories can each have a server with the name git, and the approval of a
+// commit in one is not for the other. So a stdio server has the same command and the same working
+// directory, and a remote one the same URL. Otherwise the call asks for its own decision.
+func (b *beginning) sameUpstream(ctx context.Context, executorID string) (bool, error) {
+	if b.call.Kind != journal.StepKindMCP || executorID == b.call.ExecutorID {
+		return true, nil
+	}
+	var executors [2]journal.Executor
+	for i, id := range []string{executorID, b.call.ExecutorID} {
+		var err error
+		if executors[i], err = b.tx.Executor(ctx, id); err != nil {
+			return false, err
+		}
+	}
+	one, other := &executors[0], &executors[1]
+	remote := one.UpstreamURL != nil && other.UpstreamURL != nil
+	return equal(one.UpstreamSHA256, other.UpstreamSHA256) && (remote || one.Cwd == other.Cwd), nil
 }
 
 // covers reports whether a decision on the gate is about this call. The arguments have the same hash.

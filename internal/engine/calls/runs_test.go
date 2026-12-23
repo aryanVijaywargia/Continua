@@ -1,6 +1,7 @@
 package calls_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,11 +46,11 @@ type connection struct {
 	old bool
 }
 
-// connect registers e and attaches it.
+// connect registers e and attaches it. Its directory is /work unless it has one.
 func (f *fixture) connect(t *testing.T, e *journal.Executor) *connection {
 	t.Helper()
 	ctx := context.Background()
-	e.Kind, e.Cwd = journal.ExecutorKindShim, "/work"
+	e.Kind, e.Cwd = journal.ExecutorKindShim, cmp.Or(e.Cwd, "/work")
 	_, err := calls.RegisterExecutor(ctx, f.engine, f.project, e)
 	require.NoError(t, err)
 	detach, err := f.engine.Attach(ctx, e.ID)

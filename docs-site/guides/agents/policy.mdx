@@ -132,6 +132,8 @@ call, with the same arguments.
 After that error you can still decide. When the agent then makes the same call again, the call
 takes your decision over: an approval runs it once, and a rejection denies it once. This also works
 after a restart of the agent, in another run and in another project, until the request expires.
+The MCP server must be the same one: the same URL, or the same command in the same directory. A
+server of the same name in another repository can write somewhere else, so its call asks again.
 When you did not decide yet, the call waits on the same request again. A call with other arguments
 is a new call and asks again. So does the same call after the request expired, also with
 `on_timeout: allow`: that runs only a call that waits when the time passes, so give such a rule a

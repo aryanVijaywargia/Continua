@@ -174,8 +174,8 @@ Know these limits:
   by the shim or by the Python SDK. The policy version of the run counts, also for a call that takes
   the approval of an earlier run over.
 - **One approval runs one call.** A call that waits for an approval did not run. When its agent
-  stops waiting or ends, the approval stays in the inbox, and the next equal call takes it over,
-  also in another run or project. Two equal calls that wait at the same time need two approvals.
+  stops waiting or ends, the approval stays in the inbox, and the next equal call to the same
+  server takes it over, also in another run or project. Two equal calls that wait at the same time need two approvals.
 - **One agent process is one pass.** An agent can open an MCP session for each call. All
   sessions of one agent process are one pass: a result that one of them got is used up for all
   of them, and each further equal write runs. When a session ends, or the agent cancels a call,

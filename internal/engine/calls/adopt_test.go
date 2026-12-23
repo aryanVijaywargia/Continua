@@ -240,6 +240,104 @@ func TestAGateThatNobodyAdopts(t *testing.T) {
 	})
 }
 
+// Two agents can each have an MCP server with one name that is not the same one: a git server in
+// another repository, or another account. An approval for one of them is not for the other.
+func TestAnApprovalIsForOneUpstream(t *testing.T) {
+	t.Parallel()
+	command, otherCommand, url := "sha-command", "sha-other-command", "https://mcp.example"
+	for name, tt := range map[string]struct {
+		first, next journal.Executor
+		adopts      bool
+	}{
+		"the same command":     {journal.Executor{UpstreamSHA256: &command}, journal.Executor{UpstreamSHA256: &command}, true},
+		"another command":      {journal.Executor{UpstreamSHA256: &command}, journal.Executor{UpstreamSHA256: &otherCommand}, false},
+		"another directory":    {journal.Executor{UpstreamSHA256: &command}, journal.Executor{UpstreamSHA256: &command, Cwd: "/other"}, false},
+		"a URL has no such":    {journal.Executor{UpstreamSHA256: &command, UpstreamURL: &url}, journal.Executor{UpstreamSHA256: &command, UpstreamURL: &url, Cwd: "/other"}, true},
+		"an old shim, no hash": {journal.Executor{}, journal.Executor{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, _ := heldFixture(t)
+			tt.first.ID, tt.next.ID = "first", "next"
+			first := f.connect(t, &tt.first)
+			call, held := first.held(`{"pr": 1}`)
+			approve(t, f, &held)
+			first.withdraw(call)
+			_, answer := f.connect(t, &tt.next).held(`{"pr": 1}`)
+			assert.Equal(t, tt.adopts, held.Gate.ID == answer.Gate.ID)
+			if !tt.adopts {
+				assert.Equal(t, journal.GateStatusApproved, f.gateOf(t, &held).Status, "the approval stays for its own server")
+			}
+		})
+	}
+}
+
+// A program with a run key is killed while its step waits, and starts again with the key. Its step gets
+// the gate that is there, decided or not, and a start after the end gets the recorded outcome.
+func TestAnSDKProgramThatStartsAgainKeepsItsGate(t *testing.T) {
+	t.Parallel()
+	pay, comment := "pay", "too much"
+	for name, tt := range map[string]struct {
+		decideFirst, tool bool
+		decision          gates.Decision
+		want              calls.Action
+	}{
+		"approved while it was gone": {decideFirst: true, decision: gates.Decision{Verdict: journal.GateVerdictApprove}, want: calls.ActionExecute},
+		"approved after the restart": {decision: gates.Decision{Verdict: journal.GateVerdictApprove}, want: calls.ActionExecute},
+		"a tool":                     {tool: true, decideFirst: true, decision: gates.Decision{Verdict: journal.GateVerdictApprove}, want: calls.ActionExecute},
+		"rejected while it was gone": {decideFirst: true, decision: gates.Decision{Verdict: journal.GateVerdictReject, Comment: &comment}, want: calls.ActionDeny},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			f.usePolicy(t, `{"servers": {"sdk": {"tools": [{"match": "pay", "verdict": "require_approval"}]}}}`)
+			start := func(id string) (*sdk, *calls.Call) {
+				program := f.sdk(id)
+				require.NoError(t, program.register())
+				program.attach(t)
+				c := program.stepCall(pay, `{"amount": 5}`)
+				if tt.tool {
+					c.Kind, c.Tool = journal.StepKindTool, &pay
+				}
+				return program, c
+			}
+			first, c := start("first")
+			held := f.begin(t, c)
+			require.Equal(t, calls.ActionWait, held.Action)
+			first.die()
+			if tt.decideFirst {
+				f.decide(t, &held, tt.decision)
+			}
+
+			second, c := start("second")
+			again := f.begin(t, c)
+			require.Equal(t, calls.ActionWait, again.Action, again.Reason)
+			require.Equal(t, held.Gate.ID, again.Gate.ID)
+			if !tt.decideFirst {
+				f.decide(t, &again, tt.decision)
+			}
+			claimed := f.claim(t, &again, c)
+			require.Equal(t, tt.want, claimed.Action, claimed.Reason)
+			if tt.want == calls.ActionExecute {
+				f.complete(t, &again, c.ClientCallID, `{"paid": 5}`)
+			}
+			second.die()
+
+			_, c = start("third")
+			third := f.begin(t, c)
+			assert.Equal(t, again.Step.Seq, third.Step.Seq)
+			if tt.want == calls.ActionExecute {
+				require.Equal(t, calls.ActionReplay, third.Action, third.Reason)
+				assert.JSONEq(t, `{"paid": 5}`, string(third.Value))
+				return
+			}
+			require.Equal(t, calls.ActionDeny, third.Action)
+			assert.True(t, third.Recorded)
+			assert.Contains(t, third.Reason, comment)
+		})
+	}
+}
+
 // A user who releases or cancels the armed replay ends its hold. Then the retry of a held call runs,
 // although nobody decided on its gate, and a decision that somebody took still counts for it.
 func TestAfterTheArmOnlyADecisionHolds(t *testing.T) {

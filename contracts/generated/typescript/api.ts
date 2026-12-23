@@ -827,7 +827,8 @@ export interface paths {
          *       same tool or `step_name` (changed arguments), or none (an unknown call). A read
          *       and a call of kind `model` run, as `diverged` steps. A write of the source without
          *       an outcome stays in the set for good: one that is `running` or `in_doubt` may have
-         *       run, and one that is `awaiting_gate` or `pending` can run once somebody decides.
+         *       run, and one that is `awaiting_gate` or `pending` can run once somebody decides. One
+         *       that waits because the policy asks is not in the set: the fork asks by itself.
          *       A write that the policy denies gets `deny` and no gate. One that needs an approval
          *       waits on the `divergence` gate alone, whose `policy_rule` says so.
          *     - Extra call: every step of the set is consumed. The call runs by rule 7: this is the
@@ -854,7 +855,9 @@ export interface paths {
          *     attachment after the start grace; the begin waits during that grace. A gate whose
          *     caller still waits stays with it, so two equal calls get two gates. A gate of kind
          *     `approval` for an MCP tool can come from any run of any project, and goes to the project
-         *     of the new holder. One of an SDK tool or step, and one of kind `divergence`, comes only
+         *     of the new holder. The executors of both calls must have the same `upstream_sha256`, and
+         *     the same `cwd` when the upstream has no `upstream_url`: a server of the same name in
+         *     another repository can write somewhere else. One of an SDK tool or step, and one of kind `divergence`, comes only
          *     from the run of the call. The earlier step becomes `superseded` when it still waited.
          *     A `pending` gate gets the `policy_version`, the timeout and the `on_timeout` of the policy
          *     of the new holder when these are other ones, and its time starts again. A decision counts
