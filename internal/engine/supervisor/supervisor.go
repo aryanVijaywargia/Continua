@@ -161,7 +161,16 @@ func New(db *sqlite.Store, grace time.Duration) *Supervisor {
 		undo:     make(chan struct{}),
 	}
 	s.stopping, s.stop = context.WithCancel(context.Background())
+	s.journal.SetConnected(s.connected)
 	return s
+}
+
+// connected returns the executors with an attachment, for the status of the open runs. Before the end of
+// the start grace the agents are still coming back, and a process that is not the owner has none.
+func (s *Supervisor) connected() (executorIDs []string, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Collect(maps.Keys(s.attached)), s.settled
 }
 
 // Start makes this process the owner of the engine and starts the engine, once: later

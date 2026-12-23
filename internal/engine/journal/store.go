@@ -64,6 +64,8 @@ var ErrSchemaTooNew = sqlite.ErrSchemaTooNew
 // Store is the journal on one platform SQLite store.
 type Store struct {
 	db *sqlite.Store
+	// connected tells which agents are connected (SetConnected).
+	connected Connected
 	// ready is true once the file had the engine tables at this binary's version.
 	// Another process can migrate them later: Migrate and CheckSchema look again.
 	ready atomic.Bool

@@ -361,6 +361,7 @@ const (
 	RunStatusCancelled   RunStatus = "cancelled"
 	RunStatusCompleted   RunStatus = "completed"
 	RunStatusFailed      RunStatus = "failed"
+	RunStatusInactive    RunStatus = "inactive"
 	RunStatusOpen        RunStatus = "open"
 	RunStatusWaitingGate RunStatus = "waiting_gate"
 )
@@ -1481,7 +1482,9 @@ type CallClaimRequest struct {
 	// ExecutorId The attached executor of the caller, which runs the call after an approval
 	ExecutorId string `json:"executor_id"`
 
-	// PassId The pass of the executor. Only for a call that waits as an MCP task.
+	// PassId The pass of the executor. Only for a call that waits as an MCP task. When such a claim
+	// gets the outcome of a write, the executor then says with completeCall and `undelivered`
+	// whether its agent has it.
 	PassId *string `json:"pass_id,omitempty"`
 
 	// WaitMs How long to wait for a decision, in milliseconds
@@ -2619,7 +2622,11 @@ type Run struct {
 	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: an open run that has a gate without a decision.
+	// join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+	// open run without a connected agent, for example because the agent ended. Nobody says that
+	// such a run ended, and a call can still join it: then it is `open` again. While the server
+	// does not know which agents are connected, just after its start, a run is `inactive`
+	// only 10 minutes after its last call.
 	Status     RunStatus      `json:"status"`
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
@@ -2697,7 +2704,11 @@ type RunDetail struct {
 	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: an open run that has a gate without a decision.
+	// join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+	// open run without a connected agent, for example because the agent ended. Nobody says that
+	// such a run ended, and a call can still join it: then it is `open` again. While the server
+	// does not know which agents are connected, just after its start, a run is `inactive`
+	// only 10 minutes after its last call.
 	Status     RunStatus      `json:"status"`
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 	Steps      []RunStep      `json:"steps"`
@@ -2891,7 +2902,11 @@ type RunDigestRun struct {
 	StartedAt   time.Time           `json:"started_at"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: an open run that has a gate without a decision.
+	// join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+	// open run without a connected agent, for example because the agent ended. Nobody says that
+	// such a run ended, and a call can still join it: then it is `open` again. While the server
+	// does not know which agents are connected, just after its start, a run is `inactive`
+	// only 10 minutes after its last call.
 	Status  RunStatus          `json:"status"`
 	TraceId openapi_types.UUID `json:"trace_id"`
 }
@@ -2981,7 +2996,11 @@ type RunOverride struct {
 }
 
 // RunStatus `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-// join it. `waiting_gate`: an open run that has a gate without a decision.
+// join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+// open run without a connected agent, for example because the agent ended. Nobody says that
+// such a run ended, and a call can still join it: then it is `open` again. While the server
+// does not know which agents are connected, just after its start, a run is `inactive`
+// only 10 minutes after its last call.
 type RunStatus string
 
 // RunStep defines model for RunStep.
@@ -3512,17 +3531,20 @@ type Trace struct {
 	EndedAt *time.Time `json:"ended_at,omitempty"`
 
 	// ErrorCount Count of failed spans in this trace
-	ErrorCount        *int                    `json:"error_count,omitempty"`
-	Id                openapi_types.UUID      `json:"id"`
-	Metadata          *map[string]interface{} `json:"metadata,omitempty"`
-	Name              string                  `json:"name"`
-	SessionExternalId *string                 `json:"session_external_id,omitempty"`
-	SessionId         *openapi_types.UUID     `json:"session_id,omitempty"`
-	StartedAt         time.Time               `json:"started_at"`
-	Status            TraceStatus             `json:"status"`
-	TotalCostUsd      *float32                `json:"total_cost_usd,omitempty"`
-	TotalTokensIn     *int                    `json:"total_tokens_in,omitempty"`
-	TotalTokensOut    *int                    `json:"total_tokens_out,omitempty"`
+	ErrorCount *int                    `json:"error_count,omitempty"`
+	Id         openapi_types.UUID      `json:"id"`
+	Metadata   *map[string]interface{} `json:"metadata,omitempty"`
+	Name       string                  `json:"name"`
+
+	// RunStatus The status of the engine v2 run of a trace that is still `RUNNING`, if it has one
+	RunStatus         *RunStatus          `json:"run_status,omitempty"`
+	SessionExternalId *string             `json:"session_external_id,omitempty"`
+	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
+	StartedAt         time.Time           `json:"started_at"`
+	Status            TraceStatus         `json:"status"`
+	TotalCostUsd      *float32            `json:"total_cost_usd,omitempty"`
+	TotalTokensIn     *int                `json:"total_tokens_in,omitempty"`
+	TotalTokensOut    *int                `json:"total_tokens_out,omitempty"`
 }
 
 // TraceStatus defines model for Trace.Status.
@@ -3569,7 +3591,10 @@ type TraceDetail struct {
 	Release                *string `json:"release,omitempty"`
 
 	// RunId The engine v2 run whose trace this is (getRun), if it has one
-	RunId             *openapi_types.UUID `json:"run_id,omitempty"`
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
+
+	// RunStatus The status of the engine v2 run of a trace that is still `RUNNING`, if it has one
+	RunStatus         *RunStatus          `json:"run_status,omitempty"`
 	SessionExternalId *string             `json:"session_external_id,omitempty"`
 	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
 	StartedAt         time.Time           `json:"started_at"`

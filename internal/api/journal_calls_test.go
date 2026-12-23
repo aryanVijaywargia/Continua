@@ -35,10 +35,12 @@ type callsFixture struct {
 	path   string
 }
 
-func newCallsFixture(t *testing.T) *callsFixture {
+func newCallsFixture(t *testing.T) *callsFixture { return newCallsFixtureWithGrace(t, time.Hour) }
+
+func newCallsFixtureWithGrace(t *testing.T, grace time.Duration) *callsFixture {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "continua.db")
-	server, router := newEngineServer(t, path)
+	server, router := newEngineServerWithGrace(t, path, grace)
 	server.ingestService = ingest.NewService(server.store, ingest.NewProcessor(server.store))
 	f := &callsFixture{server: server, router: router, path: path}
 	postOK[Executor](t, f, "/v1/executors", `{"executor_id":"shim-1","kind":"shim","cwd":"/work","pid_chain":[],"server":"github"}`)
@@ -131,6 +133,31 @@ func TestRunsAndCalls(t *testing.T) {
 	cancelled := postOK[Run](t, f, "/v1/runs", `{"origin":"sdk","name":"other"}`)
 	cancelled = postOK[Run](t, f, "/v1/runs/"+cancelled.Id.String()+"/cancel", ``)
 	assert.Equal(t, RunStatusCancelled, cancelled.Status)
+}
+
+// A trace runs until the end of its run. While it does, it says that its run waits for a decision or has
+// no agent (#910).
+func TestARunningTraceHasTheStatusOfItsRun(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixtureWithGrace(t, time.Millisecond)
+	run := postOK[Run](t, f, "/v1/runs", `{"origin":"gateway","name":"agent"}`)
+	check := func(want *RunStatus) {
+		t.Helper()
+		assert.Equal(t, want, getOK[TraceDetail](t, f, "/api/traces/"+run.TraceId.String()).RunStatus)
+		traces := getOK[TraceList](t, f, "/api/traces").Traces
+		require.Len(t, traces, 1)
+		assert.Equal(t, want, traces[0].RunStatus)
+	}
+	open, inactive := RunStatusOpen, RunStatusInactive
+	postOK[CallBeginResponse](t, f, "/v1/runs/"+run.Id.String()+"/calls:begin", beginBody("c1", `{"pr":1}`))
+	check(&open)
+	postOK[RunStep](t, f, "/v1/runs/"+run.Id.String()+"/calls/1:complete", `{"client_call_id":"c1","result":1}`)
+	require.Eventually(t, func() bool {
+		return getOK[RunList](t, f, "/v1/runs?status=inactive").Total == 1
+	}, 10*time.Second, 10*time.Millisecond, "shim-1 is not bound to the run")
+	check(&inactive)
+	postOK[Run](t, f, "/v1/runs/"+run.Id.String()+"/finish", `{"status":"completed"}`)
+	check(nil)
 }
 
 // An agent whose session ended before the answer gets the result with its next equal call, and

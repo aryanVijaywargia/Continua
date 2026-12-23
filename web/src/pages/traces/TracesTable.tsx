@@ -12,6 +12,7 @@ import {
   formatDuration,
   formatTokens,
   getTraceTiming,
+  shownTraceStatus,
   recordedName,
   shortId,
   UNNAMED_TRACE_LABEL,
@@ -189,7 +190,7 @@ function TraceRow({
     >
       <td className={`${TD_CLASS} group-focus-visible:shadow-[inset_3px_0_0_var(--mark)]`}>
         <StatusPill
-          status={trace.status}
+          status={shownTraceStatus(trace)}
           label={trace.status === 'COMPLETED' ? 'OK' : undefined}
           className="text-xs"
         />

@@ -476,6 +476,104 @@ func TestAForkAfterAWriteThatNobodyUndid(t *testing.T) {
 	require.NoError(t, fork())
 }
 
+// A later call that waits for a decision holds up the fork while its caller is there: an approval
+// runs it after the undo. A caller that is gone cannot come back to it after the fork.
+func TestAForkWhileALaterCallWaits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	type waiting struct {
+		*fixture
+		die     func()
+		gate    uuid.UUID
+		fork    func(through int64) error
+		decide  func(t *testing.T, v journal.GateVerdict)
+		claim   func() (calls.Answer, error)
+		abandon func(t *testing.T)
+	}
+	wait := func(t *testing.T) *waiting {
+		t.Helper()
+		f := newFixture(t)
+		w := &waiting{fixture: f, die: f.attach(t, shim("other", "github", "/work", "a"))}
+		server, tool := "github", "pay"
+		answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, &calls.Call{
+			ClientCallID: "pay", ExecutorID: "other", PassID: "other pass", Occurrence: 1,
+			Kind: journal.StepKindMCP, Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":1}`),
+		})
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionWait, answer.Action)
+		w.gate = answer.Gate.ID
+		w.fork = func(through int64) error {
+			_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: &through, UndoAfter: true})
+			return err
+		}
+		w.decide = func(t *testing.T, v journal.GateVerdict) {
+			t.Helper()
+			_, err := gates.Decide(ctx, f.engine, f.project, w.gate, &gates.Decision{ID: "d", Verdict: v, DecidedBy: "test"})
+			require.NoError(t, err)
+		}
+		w.claim = func() (calls.Answer, error) {
+			return calls.Claim(ctx, f.engine, f.project, f.run.ID, 1, calls.Claimant{ClientCallID: "pay", ExecutorID: "other"}, 0)
+		}
+		w.abandon = func(t *testing.T) {
+			t.Helper()
+			_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, 1, "pay", nil)
+			require.NoError(t, err)
+		}
+		return w
+	}
+	refused := func(t *testing.T, err error, text string) {
+		t.Helper()
+		require.ErrorIs(t, err, undo.ErrNotEnded)
+		require.ErrorContains(t, err, text)
+	}
+	t.Run("approved", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		refused(t, w.fork(0), "decide on it first")
+		require.NoError(t, w.fork(1), "it is not after the fork")
+		w.decide(t, journal.GateVerdictApprove)
+		refused(t, w.fork(0), "is approved")
+		answer, err := w.claim()
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionExecute, answer.Action)
+		refused(t, w.fork(0), "undo or skip step 1")
+	})
+	t.Run("rejected", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		w.decide(t, journal.GateVerdictReject)
+		require.NoError(t, w.fork(0), "also when its agent did not ask yet")
+	})
+	t.Run("given up by an agent that is there", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		w.abandon(t)
+		refused(t, w.fork(0), "decide on it first")
+		w.decide(t, journal.GateVerdictApprove)
+		require.NoError(t, w.fork(0), "maybe the agent does not make the call again")
+	})
+	t.Run("the run ended", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		_, err := calls.EndRun(ctx, w.engine, w.project, w.run.ID, &calls.RunEnd{Status: journal.RunStatusCompleted})
+		require.NoError(t, err)
+		require.NoError(t, w.fork(0))
+	})
+	t.Run("the agent comes back after the fork", func(t *testing.T) {
+		t.Parallel()
+		w := wait(t)
+		w.die()
+		require.NoError(t, w.fork(0))
+		w.decide(t, journal.GateVerdictApprove)
+		back, err := w.engine.Attach(ctx, "other")
+		require.NoError(t, err)
+		t.Cleanup(back)
+		answer, err := w.claim()
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionDeny, answer.Action)
+	})
+}
+
 // More steps join a plan that is in progress.
 func TestARequestJoinsThePlanInProgress(t *testing.T) {
 	t.Parallel()
@@ -615,16 +713,24 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 	t.Run("after a decision", func(t *testing.T) {
 		t.Parallel()
 		f, again, seq := lose(t, "merge")
+		fork := func() error {
+			_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+			return err
+		}
+		require.NoError(t, fork())
 		answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, again)
 		require.NoError(t, err)
 		require.Equal(t, calls.ActionWait, answer.Action)
+		require.ErrorContains(t, fork(), "decide on it first", "an approval runs the write again")
 		_, err = gates.Decide(ctx, f.engine, f.project, answer.Gate.ID,
 			&gates.Decision{ID: "yes", Verdict: journal.GateVerdictApprove, DecidedBy: "test"})
 		require.NoError(t, err)
+		require.NoError(t, fork(), "maybe nobody takes the approval")
 		answer, err = calls.Claim(ctx, f.engine, f.project, f.run.ID, seq,
 			calls.Claimant{ClientCallID: again.ClientCallID, ExecutorID: again.ExecutorID}, time.Second)
 		require.NoError(t, err)
 		require.Equal(t, calls.ActionExecute, answer.Action)
+		require.ErrorIs(t, fork(), undo.ErrNotEnded, "it runs")
 		assert.Nil(t, f.preview(t, from(1)).Items[0].Gate, "the gate decided already")
 		undoAgain(t, f, again, seq)
 	})
@@ -859,8 +965,8 @@ func TestTheUndoOfAReplay(t *testing.T) {
 	assertStates(t, f.preview(t, from(1)), "2:planned")
 }
 
-// A write of a replay that waits on its gate did not run. It never ends when somebody cancels the
-// run, so it does not hold up a fork.
+// A write of a replay that waits on its gate did not run, and can still run. It never ends when
+// somebody cancels the run, so it does not hold up a fork then.
 func TestAForkAfterAWriteThatNeverRan(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -876,10 +982,18 @@ func TestAForkAfterAWriteThatNeverRan(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, calls.ActionWait, answer.Action)
+	fork := func() error {
+		_, err := calls.ForkRun(ctx, f.engine, f.project, replay.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+		return err
+	}
+	require.ErrorContains(t, fork(), "decide on it first")
+	_, err = gates.Decide(ctx, f.engine, f.project, answer.Gate.ID,
+		&gates.Decision{ID: "live", Verdict: journal.GateVerdictGoLive, DecidedBy: "test"})
+	require.NoError(t, err)
+	require.ErrorContains(t, fork(), "is approved")
 	_, err = calls.EndRun(ctx, f.engine, f.project, replay.ID, &calls.RunEnd{Status: journal.RunStatusCancelled})
 	require.NoError(t, err)
-	_, err = calls.ForkRun(ctx, f.engine, f.project, replay.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
-	require.NoError(t, err)
+	require.NoError(t, fork())
 }
 
 func bound(e *journal.Executor, run uuid.UUID) *journal.Executor {

@@ -145,6 +145,8 @@ func claim(
 		Call: &Call{
 			ClientCallID: c.ClientCallID, ExecutorID: c.ExecutorID, PassID: passID,
 			Kind: st.Kind, Server: st.Server, Tool: st.Tool, StepName: st.StepName, JSONRPCID: st.JSONRPCID,
+			// Each poll of a task says later whether its agent got the outcome.
+			ConfirmsErrors: c.PassID != "",
 		},
 		// Only a begin evaluates the policy: a decision of a user is about this call already.
 		ruling:   ruling{Decision: policy.Decision{Verdict: policy.VerdictAllow, Effect: st.Effect}},
@@ -160,6 +162,7 @@ func claim(
 	}
 	switch {
 	case found:
+		given = true
 	case st.Status == journal.StepStatusAwaitingGate, st.Status == journal.StepStatusInDoubt && st.GateID != nil:
 		a, err = b.decided(ctx, &st, holds, supplied)
 		given = true
@@ -169,9 +172,11 @@ func claim(
 		a, err = b.settled(ctx, &st)
 		given = true
 	}
-	// As in begin: the session can end before the agent has the outcome. A task has a handle for that.
-	if err == nil && given && c.PassID == "" && b.tellsRead(&a) {
-		if err := tx.KeepUnreadAnswer(ctx, &a.Step, c.ClientCallID); err != nil {
+	// As in begin: the session can end before the agent has the outcome. The agent of a task can also
+	// make the call again and not poll. Then the outcome of an equal call that has the step now is not
+	// lost: that one got it.
+	if err == nil && given && equal(a.Step.ClientCallID, &c.ClientCallID) && b.tellsRead(&a) {
+		if err := tx.KeepUnreadAnswer(ctx, &a.Step, c.ClientCallID, c.ExecutorID); err != nil {
 			return Answer{}, err
 		}
 	}

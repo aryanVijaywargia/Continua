@@ -54,14 +54,16 @@ LIMIT 1;
 SELECT * FROM engine_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id);
 
 -- name: ListRuns :many
--- Newest first. A NULL filter matches every run. An open run with a gate that waits for a decision
--- has the status waiting_gate, which no row stores (ListWaitingRuns).
+-- Newest first. A NULL filter matches every run. The status is the one of ListRunStatuses.
 SELECT * FROM engine_runs
 WHERE engine_runs.project_id = sqlc.arg(project_id)
-  AND (sqlc.narg(status) IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
-          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
-            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
-        ) THEN 'waiting_gate' ELSE engine_runs.status END = sqlc.narg(status))
+  AND (sqlc.narg(status) IS NULL OR CASE
+          WHEN engine_runs.status <> 'open' THEN engine_runs.status
+          WHEN EXISTS (SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)) THEN 'waiting_gate'
+          WHEN COALESCE(engine_runs.last_call_at, engine_runs.created_at) <= CAST(sqlc.arg(quiet_since) AS INTEGER)
+            AND instr(CAST(sqlc.arg(active_runs) AS TEXT), engine_runs.id) = 0 THEN 'inactive'
+          ELSE 'open' END = sqlc.narg(status))
   AND (engine_runs.origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
   AND (engine_runs.name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
   AND (engine_runs.source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
@@ -70,19 +72,44 @@ WHERE engine_runs.project_id = sqlc.arg(project_id)
 ORDER BY engine_runs.created_at DESC, engine_runs.id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
 
--- name: ListWaitingRuns :many
--- Those of the runs that have a gate without a decision. The slice is last, because the arguments after
--- it would have wrong numbers.
-SELECT DISTINCT run_id FROM engine_gates
-WHERE expires_at > sqlc.arg(now) AND status = 'pending' AND run_id IN (sqlc.slice(run_ids));
+-- name: ListRunStatuses :many
+-- The runs with the status that ListRuns selects by. No row stores the statuses waiting_gate and inactive
+-- of an open run: a gate can end by its time alone, and only the server knows which agents are
+-- connected. active_runs is a text with the ids of the runs that have one. The slice is last, because the
+-- arguments after it would have wrong numbers.
+SELECT engine_runs.id, CAST(CASE
+          WHEN engine_runs.status <> 'open' THEN engine_runs.status
+          WHEN EXISTS (SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)) THEN 'waiting_gate'
+          WHEN COALESCE(engine_runs.last_call_at, engine_runs.created_at) <= CAST(sqlc.arg(quiet_since) AS INTEGER)
+            AND instr(CAST(sqlc.arg(active_runs) AS TEXT), engine_runs.id) = 0 THEN 'inactive'
+          ELSE 'open' END AS TEXT) AS status
+FROM engine_runs
+WHERE engine_runs.id IN (sqlc.slice(run_ids));
+
+-- name: ListRunsOfExecutors :many
+-- The runs that the next call of one of the executors joins.
+SELECT DISTINCT run_id FROM engine_executors
+WHERE run_id IS NOT NULL AND executor_id IN (sqlc.slice(executor_ids));
+
+-- name: ListRunsWithARunningStep :many
+SELECT DISTINCT run_id FROM engine_steps WHERE status = 'running';
+
+-- name: ListOpenProcessRuns :many
+-- The open runs of a `continua run` process.
+SELECT id, process_pid, process_start_time FROM engine_runs
+WHERE process_pid IS NOT NULL AND status = 'open';
 
 -- name: CountRuns :one
 SELECT count(*) FROM engine_runs
 WHERE engine_runs.project_id = sqlc.arg(project_id)
-  AND (sqlc.narg(status) IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
-          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
-            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
-        ) THEN 'waiting_gate' ELSE engine_runs.status END = sqlc.narg(status))
+  AND (sqlc.narg(status) IS NULL OR CASE
+          WHEN engine_runs.status <> 'open' THEN engine_runs.status
+          WHEN EXISTS (SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)) THEN 'waiting_gate'
+          WHEN COALESCE(engine_runs.last_call_at, engine_runs.created_at) <= CAST(sqlc.arg(quiet_since) AS INTEGER)
+            AND instr(CAST(sqlc.arg(active_runs) AS TEXT), engine_runs.id) = 0 THEN 'inactive'
+          ELSE 'open' END = sqlc.narg(status))
   AND (engine_runs.origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
   AND (engine_runs.name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
   AND (engine_runs.source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)

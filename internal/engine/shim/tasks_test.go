@@ -152,6 +152,9 @@ func TestATaskIsPolledToItsResult(t *testing.T) {
 	assert.Equal(t, begin.ClientCallId, end.ClientCallId)
 	assert.True(t, *end.Undelivered, "until a poll has it, the end is for the next equal call")
 	assert.Empty(t, f.sent("withdraw"))
+	told := requireSent[completeRequest](t, f, "cancelled", 3) // one for each poll that got the outcome
+	delivered := false
+	assert.Equal(t, completeRequest{ClientCallId: begin.ClientCallId, Undelivered: &delivered}, told)
 }
 
 // Only the capability in the request itself counts, and only from 2026-07-28 on. A call that is

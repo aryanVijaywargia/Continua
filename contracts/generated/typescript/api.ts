@@ -176,7 +176,8 @@ export interface paths {
          * @description Marks the run and its trace `completed` or `failed`. `continua run` calls it when
          *     its command exits. No call can begin on the run afterwards, but the result of a
          *     call that still runs is recorded while its executor is attached. A read of an executor
-         *     that is gone becomes `failed`. A run that has this status already stays as it
+         *     that is gone becomes `failed`. The calls of tools of an SDK program that wait for a decision
+         *     become `abandoned`, and their gates `cancelled`. The gates of MCP calls stay. A run that has this status already stays as it
          *     is; one with another end gets `409`.
          *
          */
@@ -244,8 +245,9 @@ export interface paths {
          *     With `undo_after`, the source's writes after `through_seq` have to be undone before there
          *     is a fork: undo them with undoRun. Until each one is undone or skipped, the answer is `409`
          *     with code `undo_not_ended`, and nothing is made. A write that runs or is in doubt holds up the
-         *     fork too. One that nothing can undo does not, unless an undo waits for the user to skip
-         *     it. A replayed write changed nothing in this run, so it does not count: its effect
+         *     fork too, and so does one that waits for a decision while its caller is there, and a step in
+         *     doubt with an open gate. One that nothing can undo does not, unless an undo waits for the
+         *     user to skip it. A replayed write changed nothing in this run, so it does not count: its effect
          *     belongs to the run that made the call.
          *
          *     The response has the command that starts the agent on the new run.
@@ -2550,6 +2552,8 @@ export interface components {
             /** @description Count of failed spans in this trace */
             error_count?: number;
             metadata?: Record<string, never>;
+            /** @description The status of the engine v2 run of a trace that is still `RUNNING`, if it has one */
+            run_status?: components["schemas"]["RunStatus"];
         };
         TraceDetail: components["schemas"]["Trace"] & {
             trace_id?: string;
@@ -3526,11 +3530,15 @@ export interface components {
         RunOrigin: "gateway" | "sdk";
         /**
          * @description `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-         *     join it. `waiting_gate`: an open run that has a gate without a decision.
+         *     join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+         *     open run without a connected agent, for example because the agent ended. Nobody says that
+         *     such a run ended, and a call can still join it: then it is `open` again. While the server
+         *     does not know which agents are connected, just after its start, a run is `inactive`
+         *     only 10 minutes after its last call.
          *
          * @enum {string}
          */
-        RunStatus: "armed" | "open" | "waiting_gate" | "completed" | "failed" | "cancelled";
+        RunStatus: "armed" | "open" | "waiting_gate" | "inactive" | "completed" | "failed" | "cancelled";
         /** @enum {string} */
         RunMode: "live" | "replay";
         /** @description The command that started the agent, for people to read. `continua run` sends only the
@@ -4186,7 +4194,10 @@ export interface components {
             client_call_id: string;
             /** @description The attached executor of the caller, which runs the call after an approval */
             executor_id: string;
-            /** @description The pass of the executor. Only for a call that waits as an MCP task. */
+            /** @description The pass of the executor. Only for a call that waits as an MCP task. When such a claim
+             *     gets the outcome of a write, the executor then says with completeCall and `undelivered`
+             *     whether its agent has it.
+             *      */
             pass_id?: string;
             /**
              * @description How long to wait for a decision, in milliseconds

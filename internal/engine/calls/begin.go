@@ -620,20 +620,32 @@ func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, erro
 	return err == nil && denied.Seq == st.Seq, err
 }
 
-// justEnded holds up a write when an equal one of another session of the pass ended less than
-// CrossingWait before it came, or a little more: the agent gets the result after the end. The agent
-// can have cancelled that one before it got the result: then its session says so within leaveWait,
-// and the call gets the result (owed). A write that began after this call is another one. After
-// unreadWait the call waits for no further one. The lookup is the call in its run, or in another
-// run of the pass.
+// justEnded holds up a write when an equal one of another session of the pass ended, or got its
+// recorded outcome, less than CrossingWait before it came, or a little more: the agent gets the
+// result after the end. The agent can have cancelled that one before it got the result: then its
+// session says so within leaveWait, and the call gets the result (owed). A write that began after
+// this call is another one. After unreadWait the call waits for no further one. The lookup is the
+// call in its run, or in another run of the pass.
 func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) error {
 	now := b.tx.Now()
 	if !b.heldSince.IsZero() && now.Sub(b.heldSince) >= unreadWait {
 		return nil
 	}
-	last, err := b.tx.LastOutcomes(ctx, lookup, b.arrived.Add(-CrossingWait-leaveWait))
+	since := b.arrived.Add(-CrossingWait - leaveWait)
+	last, err := b.tx.LastOutcomes(ctx, lookup, since)
 	if err != nil {
 		return err
+	}
+	// Both the word and the call can be late on a busy machine, so the wait starts with the later
+	// of the end and the call.
+	wait := func(end time.Time) error {
+		if end.Before(b.arrived) {
+			end = b.arrived
+		}
+		if until := end.Add(leaveWait); now.Before(until) {
+			return endedError{until: until}
+		}
+		return nil
 	}
 	for i := range last {
 		st := &last[i]
@@ -641,14 +653,19 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
 			continue
 		}
-		// Both the word and the call can be late on a busy machine, so the wait starts with the later
-		// of the end and the call.
-		from := b.arrived
-		if st.EndedAt.After(from) {
-			from = *st.EndedAt
+		if err := wait(*st.EndedAt); err != nil {
+			return err
 		}
-		if until := from.Add(leaveWait); now.Before(until) {
-			return endedError{until: until}
+	}
+	read, err := b.tx.ReadSteps(ctx, lookup.RunID, lookup.PassID, since)
+	if err != nil {
+		return err
+	}
+	for i := range read {
+		if st := &read[i]; b.call.is(&st.Step, lookup.ArgsHash) && st.HeldBy != b.call.ExecutorID && !st.StartedAt.After(b.arrived) {
+			if err := wait(*st.ReadAt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -678,19 +695,19 @@ func (b *beginning) inOtherRuns(ctx context.Context) error {
 		}
 		if lookup, found, err := b.lookupIn(ctx, &run); err != nil {
 			return err
-		} else if !found || !b.call.is(st, lookup.ArgsHash) {
+		} else if !found || !b.call.is(&st.Step, lookup.ArgsHash) {
 			continue
 		}
 		if waits, lost, err := b.unreadStep(st); err != nil {
 			return err
 		} else if waits {
-			return unreadError{executorID: *st.ExecutorID}
+			return unreadError{executorID: st.HeldBy}
 		} else if lost {
 			b.moved = &run
-			if err := b.tx.DenyCall(ctx, st, *st.ClientCallID, *st.PassID); err != nil {
+			if err := b.tx.DenyCall(ctx, &st.Step, *st.ClientCallID, *st.PassID); err != nil {
 				return err
 			}
-			return b.tx.DropUnreadAnswer(ctx, st, *st.ClientCallID)
+			return b.tx.DropUnreadAnswer(ctx, &st.Step, *st.ClientCallID)
 		}
 	}
 	runs, err := b.otherRunsOfCall(ctx)
@@ -789,7 +806,7 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 	}
 	for i := range steps {
 		st := &steps[i]
-		if !b.sameCall(st) {
+		if !b.sameCall(&st.Step) {
 			continue
 		}
 		waits, lost, err := b.unreadStep(st)
@@ -797,9 +814,9 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 		case err != nil:
 			return Answer{}, false, err
 		case waits:
-			return Answer{}, false, unreadError{executorID: *st.ExecutorID}
+			return Answer{}, false, unreadError{executorID: st.HeldBy}
 		case lost:
-			a, err := b.resume(ctx, st)
+			a, err := b.resume(ctx, &st.Step)
 			b.repeats(&a)
 			return a, true, err
 		}
@@ -810,11 +827,11 @@ func (b *beginning) unread(ctx context.Context) (a Answer, found bool, err error
 // unreadStep reports whether the call waits for the session that has the recorded outcome of the
 // equal step, or gets the outcome because that session is lost. Neither is true for one of the own
 // session: a session answers its calls itself, so it knows what became of an equal one.
-func (b *beginning) unreadStep(st *journal.Step) (waits, lost bool, err error) {
-	if equal(st.ExecutorID, &b.call.ExecutorID) {
+func (b *beginning) unreadStep(st *journal.UnreadStep) (waits, lost bool, err error) {
+	if st.HeldBy == b.call.ExecutorID {
 		return false, false, nil
 	}
-	gone, err := b.gone(*st.ExecutorID)
+	gone, err := b.gone(st.HeldBy)
 	lost = gone && b.lost
 	return err == nil && !lost, lost, err
 }

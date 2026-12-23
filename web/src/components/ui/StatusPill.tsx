@@ -22,6 +22,8 @@ const STATUS_PILLS: Record<string, { label: string; tone: PillTone }> = {
   ARMED: { label: 'Armed', tone: 'waiting' },
   OPEN: { label: 'Running', tone: 'running' },
   WAITING_GATE: { label: 'Waiting', tone: 'waiting' },
+  // No agent is connected to the open run.
+  INACTIVE: { label: 'Inactive', tone: 'stopped' },
   AWAITING_GATE: { label: 'Waiting for approval', tone: 'waiting' },
   IN_DOUBT: { label: 'In doubt', tone: 'waiting' },
   REPLAYED: { label: 'Replayed', tone: 'ok' },

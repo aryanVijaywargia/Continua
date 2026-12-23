@@ -30,13 +30,20 @@ tab (`status`), the page (`offset`, `limit`), and the selected run (`run`). Each
 status, the name, the origin (Gateway or SDK), the start time, the duration, and the number of
 steps. The step count also says how many steps failed and how many are in doubt.
 
+A run that has not ended is **Running** while its agent or program is connected, **Waiting**
+while a request waits for your decision, and **Inactive** when no agent is connected to it. An
+inactive run did not fail: nobody told Continua that it ended, and a later call can go on with
+it. Right after a start of the server the agents connect again, so a run becomes inactive only
+10 minutes after its last call until Continua knows its agents. The trace of the run shows the
+same status.
+
 Select a run to see its steps in order. A step shows its server and tool (or the name that the
 program gave it), its effect (`read` or `write`), its status, and its duration. `resumed` means
 that a later pass of the run got the recorded result, so the call did not run again.
 
 **A step in doubt** is a write that may have run: Continua did not get its result, for example
-because the process that made the call stopped. The write does not run again: Continua denies
-the same call in this run until the result arrives. Look in the system that the tool writes
+because the process that made the call stopped. The write does not run again by itself: the same call
+in this run waits for [your decision](#decide-a-gate). Look in the system that the tool writes
 to, and see if the change is there. When the call reports its result later, the step gets it,
 also after the run ended, and the open page shows it in 15 seconds or less.
 
@@ -62,8 +69,11 @@ When later steps of the run are writes, the dialog lists them: the fork does not
 them first, check **Undo the steps after N first**. The dialog then shows the plan of
 [their undo](#undo-steps-of-a-run) and starts it, and you can arm the fork when each of these steps
 is undone or skipped. A step that nothing can undo does not hold up the fork, unless the undo waits
-for you to skip it. A replayed step changed nothing in this run: undo it in the source run. The same
-option in the API is `undo_after`: until then, the request answers `409` with code `undo_not_ended`.
+for you to skip it. A later call that waits for a decision can still run after the undo, so decide on
+it first, unless its agent has stopped. Decide also on a step in doubt that has an open gate. An agent
+of this run that is still there can make new calls beside the fork, so stop it before you start one. A
+replayed step changed nothing in this run: undo it in the source run. The same option in the API is
+`undo_after`: until then, the request answers `409` with code `undo_not_ended`.
 
 The console does not start the agent. After it arms the fork, it shows the command that starts
 the agent on the fork, with a **Copy command** button. When the server returns no command
@@ -124,8 +134,8 @@ something else than the source run:
 
 The fork point, an edited output and a changed order are not divergences.
 
-Only `continua run` finishes its run when the agent exits. Any other run stays open, also when
-its agent is gone, until a client calls `POST /v1/runs/{id}/finish`. While a fork is open and
+Only `continua run` finishes its run when the agent exits. Any other run stays open, and is
+**Inactive** when its agent is gone, until a client calls `POST /v1/runs/{id}/finish`. While a fork is open and
 has not made every call of its source run, the page says so and shows the time of its last call.
 
 A replayed step shows its **new cost**, which is the cost that its span recorded: $0, because

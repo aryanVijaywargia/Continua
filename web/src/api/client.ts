@@ -280,6 +280,8 @@ export interface Trace {
   total_cost_usd?: number;
   error_count?: number;
   metadata?: Record<string, unknown>;
+  /** For a trace that is still running: the status of its engine v2 run (`Run`), if it has one. */
+  run_status?: Run['status'];
 }
 
 export interface TraceDetail extends Trace {

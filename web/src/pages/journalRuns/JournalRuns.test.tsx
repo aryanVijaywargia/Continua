@@ -119,9 +119,16 @@ function serve(
   } = {}
 ) {
   const platform = buildFetchHandler({
+    timeline: () =>
+      jsonResponse({
+        events: [],
+        trace_status: overrides.traceStatus ?? 'RUNNING',
+        has_more: false,
+      }),
     detail: () =>
       jsonResponse({
         ...TRACE_DETAIL,
+        ended_at: overrides.traceStatus === 'COMPLETED' ? TRACE_DETAIL.ended_at : undefined,
         status: overrides.traceStatus ?? 'RUNNING',
         run_id: RUN_ID,
       }),
@@ -195,6 +202,39 @@ describe('journal runs on the runs page', () => {
     expect(screen.getByRole('tab', { name: 'All 2' })).toBeInTheDocument();
   });
 
+  it('shows a run whose agent is gone as inactive, measured up to its last activity', async () => {
+    const user = userEvent.setup();
+    const gone = { status: 'inactive', last_call_at: '2026-12-16T10:00:20.000Z' } as const;
+    serve({
+      runs: () => jsonResponse({ runs: [{ ...LISTED_RUNS[0], ...gone }], total: 1 }),
+      run: () =>
+        jsonResponse(
+          runDetail({
+            ...gone,
+            steps: [
+              step(1, {
+                started_at: '2026-12-16T10:00:20.000Z',
+                ended_at: '2026-12-16T10:00:25.000Z',
+              }),
+            ],
+          })
+        ),
+    });
+
+    renderTraceRoutes(['/engine/runs']);
+    const row = (await screen.findByRole('link', { name: 'release-agent Gateway' })).closest('tr')!;
+    expect(within(row).getByText('Inactive')).toBeInTheDocument();
+    expect(within(row).getByText('20.00s')).toBeInTheDocument();
+
+    await user.click(within(row).getByRole('link'));
+    const panel = await screen.findByRole('complementary', { name: 'Selected run' });
+    expect(await within(panel).findByText(/^No agent is connected to this run/)).toHaveTextContent(
+      'so a call that belongs to it can go on with it'
+    );
+    expect(within(panel).getByText('Inactive')).toBeInTheDocument();
+    expect(within(panel).getByText('25.00s')).toBeInTheDocument();
+  });
+
   it('keeps the status tab in the URL and asks the server for that status', async () => {
     const user = userEvent.setup();
     serve({
@@ -266,7 +306,7 @@ describe('journal runs on the runs page', () => {
     expect(notice).toHaveTextContent('2 github/merge_pull_request');
     expect(notice).toHaveTextContent('This write may have run');
     expect(notice).toHaveTextContent(
-      'Continua denies the same call in this run until the result arrives'
+      'the same call in this run waits for your decision'
     );
   });
 
@@ -589,6 +629,46 @@ describe('a journal run on its trace page', () => {
     await within(inspector()).findByRole('heading', { level: 2, name: 'github/merge_pull_request' });
     expect(within(inspector()).getByText('In doubt')).toBeInTheDocument();
     expect(within(inspector()).getByText('write')).toBeInTheDocument();
+  });
+
+  it('is inactive when the agent of its run is gone, and runs again with the next agent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let status: Run['status'] = 'inactive';
+    serve({
+      run: () =>
+        jsonResponse(runDetail({ status, last_call_at: '2026-12-16T10:00:20.000Z', steps: [step(1)] })),
+    });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}`]);
+
+    expect(await screen.findByText(/^No agent is connected to this run/)).toBeInTheDocument();
+    expect(screen.getByText('Inactive')).toBeInTheDocument();
+    expect(screen.queryByText(/Actively executing/)).not.toBeInTheDocument();
+
+    status = 'open';
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(screen.queryByText(/^No agent is connected to this run/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Inactive')).not.toBeInTheDocument();
+  });
+
+  it('is measured up to the last span of an agent that went on after its last call', async () => {
+    const at = (time: string) => `2026-03-14T${time}.000Z`;
+    serve({
+      run: () =>
+        jsonResponse(
+          runDetail({ status: 'inactive', created_at: at('10:00:00'), last_call_at: at('10:00:20'), steps: [] })
+        ),
+      spans: () => [
+        createSpan({ span_id: 'span-1', started_at: at('10:00:20'), ended_at: at('10:00:21') }),
+        createSpan({ span_id: 'span-2', started_at: at('10:01:00'), ended_at: at('10:02:00') }),
+      ],
+    });
+
+    renderTraceRoutes([`/traces/${TRACE_DETAIL.id}`]);
+
+    await screen.findByText(/^No agent is connected to this run/);
+    const duration = screen.getByTitle('Computed from the trace start and end timestamps.');
+    expect(duration).toHaveTextContent('2m');
   });
 
   it('shows the late result of a step in doubt after the trace ended', async () => {

@@ -422,63 +422,6 @@ class Status1(Enum):
     FAILED = "FAILED"
 
 
-class Trace(BaseModel):
-    id: UUID
-    session_id: UUID | None = None
-    session_external_id: str | None = None
-    name: str
-    status: Status1
-    started_at: AwareDatetime
-    ended_at: AwareDatetime | None = None
-    total_tokens_in: int | None = None
-    total_tokens_out: int | None = None
-    total_cost_usd: float | None = None
-    error_count: int | None = Field(
-        None, description="Count of failed spans in this trace"
-    )
-    metadata: dict[str, Any] | None = None
-
-
-class TraceDetail(Trace):
-    trace_id: str | None = None
-    user_id: str | None = None
-    tags: list[str] | None = None
-    environment: str | None = None
-    release: str | None = None
-    input: Any | None = Field(
-        None, description="Trace input payload (any valid JSON), truncated past 64 KB"
-    )
-    input_truncated: bool | None = Field(
-        None, description="True when the stored input was truncated"
-    )
-    input_original_size_bytes: int | None = Field(
-        None, description="The size of the input as sent, when it was truncated"
-    )
-    input_truncation_reason: str | None = None
-    output: Any | None = Field(
-        None, description="Trace output payload (any valid JSON), truncated past 64 KB"
-    )
-    output_truncated: bool | None = Field(
-        None, description="True when the stored output was truncated"
-    )
-    output_original_size_bytes: int | None = Field(
-        None, description="The size of the output as sent, when it was truncated"
-    )
-    output_truncation_reason: str | None = None
-    run_id: UUID | None = Field(
-        None,
-        description="The engine v2 run whose trace this is (getRun), if it has one",
-    )
-
-
-class TraceList(BaseModel):
-    traces: list[Trace]
-    total: int = Field(
-        ...,
-        description="The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.",
-    )
-
-
 class Kind1(Enum):
     """
     The span's ingest type in upper case; the default type is CUSTOM
@@ -1567,13 +1510,18 @@ class RunOrigin(Enum):
 class RunStatus(Enum):
     """
     `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-    join it. `waiting_gate`: an open run that has a gate without a decision.
+    join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+    open run without a connected agent, for example because the agent ended. Nobody says that
+    such a run ended, and a call can still join it: then it is `open` again. While the server
+    does not know which agents are connected, just after its start, a run is `inactive`
+    only 10 minutes after its last call.
 
     """
 
     armed = "armed"
     open = "open"
     waiting_gate = "waiting_gate"
+    inactive = "inactive"
     completed = "completed"
     failed = "failed"
     cancelled = "cancelled"
@@ -1981,7 +1929,7 @@ class CallClaimRequest(BaseModel):
     )
     pass_id: str | None = Field(
         None,
-        description="The pass of the executor. Only for a call that waits as an MCP task.",
+        description="The pass of the executor. Only for a call that waits as an MCP task. When such a claim\ngets the outcome of a write, the executor then says with completeCall and `undelivered`\nwhether its agent has it.\n",
         min_length=1,
     )
     wait_ms: int | None = Field(
@@ -2745,6 +2693,67 @@ class AIRunEvent(BaseModel):
     usage: AIRunUsage | None = None
     status: AIRunStatus | None = None
     reason: Reason | None = None
+
+
+class Trace(BaseModel):
+    id: UUID
+    session_id: UUID | None = None
+    session_external_id: str | None = None
+    name: str
+    status: Status1
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    total_tokens_in: int | None = None
+    total_tokens_out: int | None = None
+    total_cost_usd: float | None = None
+    error_count: int | None = Field(
+        None, description="Count of failed spans in this trace"
+    )
+    metadata: dict[str, Any] | None = None
+    run_status: RunStatus | None = Field(
+        None,
+        description="The status of the engine v2 run of a trace that is still `RUNNING`, if it has one",
+    )
+
+
+class TraceDetail(Trace):
+    trace_id: str | None = None
+    user_id: str | None = None
+    tags: list[str] | None = None
+    environment: str | None = None
+    release: str | None = None
+    input: Any | None = Field(
+        None, description="Trace input payload (any valid JSON), truncated past 64 KB"
+    )
+    input_truncated: bool | None = Field(
+        None, description="True when the stored input was truncated"
+    )
+    input_original_size_bytes: int | None = Field(
+        None, description="The size of the input as sent, when it was truncated"
+    )
+    input_truncation_reason: str | None = None
+    output: Any | None = Field(
+        None, description="Trace output payload (any valid JSON), truncated past 64 KB"
+    )
+    output_truncated: bool | None = Field(
+        None, description="True when the stored output was truncated"
+    )
+    output_original_size_bytes: int | None = Field(
+        None, description="The size of the output as sent, when it was truncated"
+    )
+    output_truncation_reason: str | None = None
+    run_id: UUID | None = Field(
+        None,
+        description="The engine v2 run whose trace this is (getRun), if it has one",
+    )
+
+
+class TraceList(BaseModel):
+    traces: list[Trace]
+    total: int = Field(
+        ...,
+        description="The number of matching traces over every page. In a tool result of a project that redacts, q makes it a lower bound.",
+    )
 
 
 class TraceDigestSpan(BaseModel):

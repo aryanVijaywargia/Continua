@@ -431,7 +431,7 @@ func begin(
 			if b.again || !b.tellsRead(&answer) {
 				return nil
 			}
-			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID)
+			return tx.KeepUnreadAnswer(ctx, &answer.Step, c.ClientCallID, c.ExecutorID)
 		})
 		if errors.As(err, &undecided) {
 			continue

@@ -86,8 +86,8 @@ the server: `headers: { Authorization: "Bearer ${CONTINUA_AUTH_TOKEN}" }`.
 The OpenClaw gateway runs for a long time. Continua finds the run of each call by
 [its rules](/concepts/overview#the-run-of-a-call):
 
-- A run that `continua run` did not start does not end by itself: it stays open, and the
-  Runs page shows it as running.
+- A run that `continua run` did not start does not end by itself: it stays open. When
+  its agent is gone, the console shows it as **Inactive**.
 - **Through the shim**, the MCP sessions of one agent process share a run. After 10 minutes
   without a call, the next call starts a new run.
 - **Through the front without a run key**, each MCP session is a pass and a run of its own.

@@ -1,10 +1,12 @@
 import { FailureSummary } from '../../components/FailureSummary';
+import { InactiveRunNote } from '../journalRuns/InactiveRunNote';
+import { useJournalRun } from '../journalRuns/useJournalRun';
 import { RunningStatePanel } from './RunningStatePanel';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 /**
- * Failure-first trace state: the failure summary and the running-state
- * assessment. Renders nothing when neither applies.
+ * Failure-first trace state: the failure summary and the running-state assessment, or a
+ * note when no agent is left that runs. Renders nothing when none of them applies.
  */
 export function TraceStatePanels({
   onSelectSpan,
@@ -21,12 +23,15 @@ export function TraceStatePanels({
     spanIndex,
     timelineLoad,
     timelineStatus,
+    trace,
     waitStallAssessment,
   } = useTraceDetailWorkspace();
+  const run = useJournalRun(trace.run_id).data;
   const selectStep = onSelectSpan ?? selectSpanAndShowDetails;
 
   const showFailure = timelineStatus === 'FAILED';
-  if (!showFailure && !waitStallAssessment) {
+  const inactive = timelineStatus === 'RUNNING' && run?.status === 'inactive';
+  if (!showFailure && !inactive && !waitStallAssessment) {
     return null;
   }
 
@@ -41,7 +46,12 @@ export function TraceStatePanels({
         />
       ) : null}
 
-      {waitStallAssessment ? (
+      {inactive ? (
+        <InactiveRunNote
+          className="rounded-[3px] border border-line bg-panel px-3.5 py-3"
+          run={run}
+        />
+      ) : waitStallAssessment ? (
         <RunningStatePanel
           assessment={waitStallAssessment}
           events={events}

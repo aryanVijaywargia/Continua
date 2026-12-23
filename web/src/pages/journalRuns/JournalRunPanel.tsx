@@ -12,7 +12,8 @@ import { CloseButton, SelectedRunFrame } from '../engineRuns/SelectedRunFrame';
 import { queryErrorMessage } from '../traceDetail/queryError';
 import { ForkDialog } from './ForkDialog';
 import { InDoubtNotice } from './InDoubtNotice';
-import { RUN_ORIGIN_LABELS, isUndoableStep, stepHasOutcome } from './journalRunsView';
+import { InactiveRunNote } from './InactiveRunNote';
+import { RUN_ORIGIN_LABELS, isUndoableStep, lastActivityMs, stepHasOutcome } from './journalRunsView';
 import { ArmedForks, ForkLineage, StartedForks } from './RunForks';
 import { RunGates } from './RunGates';
 import { RunStepSummary } from './RunStepParts';
@@ -141,9 +142,16 @@ function RunDetails({
           </dd>
           <dt className="text-fg-3">duration</dt>
           <dd className="m-0">
-            {formatDuration(calculateDuration(run.created_at, run.ended_at, nowMs))}
+            {formatDuration(
+              calculateDuration(
+                run.created_at,
+                run.ended_at,
+                run.status === 'inactive' ? lastActivityMs(run) : nowMs
+              )
+            )}
           </dd>
         </dl>
+        {run.status === 'inactive' ? <InactiveRunNote run={run} /> : null}
         {run.error ? (
           <ClampedContent label="error">
             <p className="m-0 whitespace-pre-wrap rounded-[3px] border border-err-line bg-err-bg px-3 py-2 font-mono text-xs text-err [overflow-wrap:anywhere]">
