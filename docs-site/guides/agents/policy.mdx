@@ -159,7 +159,7 @@ changed: you approve the arguments that the request shows.
 
 Some tools take an argument that is new in each call, such as a request ID or a time. An agent that
 makes such a call again after a crash or a lost answer sends another value, so Continua takes it
-for a new call, and the write runs twice. Name the argument, and Continua takes the two for the same
+for a new call, and the write can run twice. Name the argument, and Continua takes the two for the same
 call:
 
 ```yaml
@@ -182,8 +182,10 @@ servers:
 - A run keeps the policy version that it started with, so this works in runs that start after you
   store the policy. A run from an older Continua compares MCP calls by all their arguments, and so do
   its replays.
-- When an older `continua mcp wrap` calls a tool with ignored arguments in such a run, the call fails and
-  does not run. Start the agent again with the new version.
+- An older `continua mcp wrap` does not know ignored arguments, and neither does an MCP call that an
+  SDK program makes itself. When such a caller makes the first MCP call of a run, that run compares
+  MCP calls by all their arguments. When it comes later, its call of a tool with ignored arguments
+  fails and does not run.
 
 ## Reads and writes
 

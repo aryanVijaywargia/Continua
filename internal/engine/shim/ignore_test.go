@@ -246,11 +246,11 @@ func TestIgnoredArgumentsOfAnOlderServer(t *testing.T) {
 		s.write(i, requestID)
 		assert.Equal(t, doneLine(i), s.next())
 	}
-	var occurrences []int32
-	for _, sent := range f.sent("begin") {
-		occurrences = append(occurrences, decodeBegin(t, sent.body).Occurrence)
+	begins := f.sent("begin")
+	require.Len(t, begins, 3)
+	for i, occurrence := range []int32{1, 1, 2} {
+		assert.Equal(t, occurrence, decodeBegin(t, begins[i].body).Occurrence)
 	}
-	assert.Equal(t, []int32{1, 1, 2}, occurrences)
 	assert.Len(t, sentArgs(t, server), 3)
 }
 

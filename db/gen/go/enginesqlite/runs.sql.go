@@ -563,10 +563,11 @@ func (q *Queries) ListArmedReplaysOfServer(ctx context.Context, arg ListArmedRep
 }
 
 const listOtherKeyingsOfPass = `-- name: ListOtherKeyingsOfPass :many
-SELECT DISTINCT policy_version, mcp_ignore_args FROM engine_runs
-WHERE id IN (SELECT engine_pass_calls.run_id FROM engine_pass_calls
-             WHERE engine_pass_calls.pass_id = ?1 AND engine_pass_calls.called = ?2
-               AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> ?3)
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS mcp_ignore_args
+FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = ?1 AND engine_pass_calls.called = ?2
+  AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> ?3
 `
 
 type ListOtherKeyingsOfPassParams struct {
@@ -581,7 +582,7 @@ type ListOtherKeyingsOfPassRow struct {
 }
 
 // How the other runs in which the pass began a call of this tool or name leave arguments out of its
-// key.
+// key. No join, as in GetPassExecutor.
 func (q *Queries) ListOtherKeyingsOfPass(ctx context.Context, arg ListOtherKeyingsOfPassParams) ([]ListOtherKeyingsOfPassRow, error) {
 	rows, err := q.query(ctx, q.listOtherKeyingsOfPassStmt, listOtherKeyingsOfPass, arg.PassID, arg.Called, arg.RunID)
 	if err != nil {

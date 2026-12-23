@@ -76,8 +76,9 @@ func policyNames(st *journal.Step) (server, tool string) {
 // ErrIgnoreArgs reports a call whose run leaves arguments out of its key, while its caller counts and
 // holds its calls by all of them (Call.IgnoreArgs). Such a caller would not hold back a call that the
 // server takes for an earlier one whose end is still on its way, and the write would run twice.
-var ErrIgnoreArgs = errors.New("the policy of the run ignores arguments of this call, and its caller is from an older " +
-	"Continua that does not know it: start the agent again with this version")
+var ErrIgnoreArgs = errors.New("the policy of the run ignores arguments of this call (ignore_args), and its caller compares " +
+	"calls by all their arguments. An older `continua mcp wrap` does that: start the agent again with this version. So does an " +
+	"SDK program that calls an MCP tool: use a run of its own for it")
 
 // ignoredArgs returns the paths of the arguments that a run with this keying leaves out of the
 // argument hash of the call, so that volatile values such as request ids or times do not keep

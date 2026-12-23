@@ -456,8 +456,9 @@ func (q *Queries) ListGates(ctx context.Context, arg ListGatesParams) ([]EngineG
 }
 
 const listKeyingsOfGates = `-- name: ListKeyingsOfGates :many
-SELECT DISTINCT engine_runs.policy_version, engine_runs.mcp_ignore_args FROM engine_gates
-JOIN engine_runs ON engine_runs.id = engine_gates.run_id
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_gates.run_id) AS mcp_ignore_args
+FROM engine_gates
 WHERE engine_gates.server IS ?1 AND engine_gates.tool IS ?2
   AND engine_gates.status IN ('pending', 'approved', 'rejected')
   AND engine_gates.kind = ?3 AND engine_gates.expires_at > ?4
@@ -476,7 +477,7 @@ type ListKeyingsOfGatesRow struct {
 }
 
 // How the runs with a gate of the tool that ListAdoptableGates can return leave arguments out of the
-// key of a call.
+// key of a call. No join, as in GetPassExecutor.
 func (q *Queries) ListKeyingsOfGates(ctx context.Context, arg ListKeyingsOfGatesParams) ([]ListKeyingsOfGatesRow, error) {
 	rows, err := q.query(ctx, q.listKeyingsOfGatesStmt, listKeyingsOfGates,
 		arg.Server,

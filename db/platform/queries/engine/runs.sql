@@ -123,11 +123,12 @@ WHERE id = sqlc.arg(trace_id);
 
 -- name: ListOtherKeyingsOfPass :many
 -- How the other runs in which the pass began a call of this tool or name leave arguments out of its
--- key.
-SELECT DISTINCT policy_version, mcp_ignore_args FROM engine_runs
-WHERE id IN (SELECT engine_pass_calls.run_id FROM engine_pass_calls
-             WHERE engine_pass_calls.pass_id = sqlc.arg(pass_id) AND engine_pass_calls.called = sqlc.arg(called)
-               AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> sqlc.arg(run_id));
+-- key. No join, as in GetPassExecutor.
+SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS policy_version,
+    (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS mcp_ignore_args
+FROM engine_pass_calls
+WHERE engine_pass_calls.pass_id = sqlc.arg(pass_id) AND engine_pass_calls.called = sqlc.arg(called)
+  AND engine_pass_calls.began = 1 AND engine_pass_calls.run_id <> sqlc.arg(run_id);
 
 -- name: ListArmedReplaysOfServer :many
 -- The armed runs of the project that replay a call of the server, the oldest first (#592): their

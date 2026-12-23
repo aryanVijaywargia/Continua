@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -289,7 +290,11 @@ func (t *Tx) GateKeyings(ctx context.Context, c *PassCall, kind GateKind) ([]Key
 	}
 	var keyings []Keying
 	for _, row := range rows {
-		keyings = append(keyings, (&Run{PolicyVersion: row.PolicyVersion, MCPIgnoreArgs: boolPtr(row.McpIgnoreArgs)}).Keying())
+		// Two different rows can be one keying: a run without an MCP call has none yet.
+		keying := (&Run{PolicyVersion: row.PolicyVersion, MCPIgnoreArgs: boolPtr(row.McpIgnoreArgs)}).Keying()
+		if !slices.Contains(keyings, keying) {
+			keyings = append(keyings, keying)
+		}
 	}
 	return keyings, nil
 }
