@@ -181,7 +181,7 @@ export function sampleSkills(
     });
   const order = ["fix", "try_without", "worth_a_test", "fine"];
   skills.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
-  return { reading: false, notes: [], skills, built_in: 0 };
+  return { reading: false, notes: [], skills, built_in: 0, other_tests: [] };
 }
 
 /** The requests with the words of the one made-up skill that somebody could have opened. */

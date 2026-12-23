@@ -15,6 +15,7 @@ import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
 import { createSampleApi } from './fixture/sampleApi';
+import { sampleSkillTests } from './fixture/skillTests';
 import { StartPage } from './StartPage';
 import { periodStart, type Period } from './view';
 import { draftPath, findingPath, PATHS, sessionPath, stepPath } from './words';
@@ -2627,9 +2628,8 @@ describe('the other pages', () => {
           name: 'notes',
           state: 'invalid',
           why: 'the project is gone',
-          command: 'continua skills test notes',
+          command: 'continua skills check notes',
           skill: 'release-notes',
-          skill_in_project: false,
           results: [],
         },
       ],
@@ -2639,6 +2639,21 @@ describe('the other pages', () => {
     await waitFor(async () =>
       expect(await help()).toHaveTextContent('The test notes can’t start: the project is gone')
     );
+    expect(await help()).toHaveTextContent('continua skills check notes');
+
+    // Its skill is switched off, so there is no advice for it.
+    const tests = sampleSkillTests()
+      .slice(0, 1)
+      .map((test) => ({ ...test, skill: 'release-notes' }));
+    api.listSkillTests = async () => ({ tests });
+    api.listSkills = async () => ({
+      ...list,
+      skills: list.skills.filter(({ name }) => name !== 'release-notes'),
+      other_tests: tests.map(({ name }) => name),
+    });
+    cleanup();
+    open('/agents/skills/release-notes', api);
+    await waitFor(async () => expect(await help()).toHaveTextContent('The skill helps'));
   });
 
   it('says on which models a skill was opened, also when nobody opened it lately', async () => {

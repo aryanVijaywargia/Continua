@@ -3439,6 +3439,10 @@ type CodingSkillList struct {
 	// Notes What is so for the whole list of an agent
 	Notes []CodingSkillFact `json:"notes"`
 
+	// OtherTests The names of the tests in `GET /api/coding/skill-tests` whose skill is not in `skills`, such as one that is
+	// switched off
+	OtherTests []string `json:"other_tests"`
+
 	// Reading True while Continua has not read all sessions. It does not say what is unused then.
 	Reading bool                `json:"reading"`
 	Skills  []CodingSkillAdvice `json:"skills"`
@@ -3502,7 +3506,7 @@ type CodingSkillTaskCount struct {
 
 // CodingSkillTest defines model for CodingSkillTest.
 type CodingSkillTest struct {
-	// Command What the user runs in a terminal to start the test, or to go on
+	// Command What the user runs in a terminal to start the test, to go on, or to check an `invalid` one
 	Command string `json:"command"`
 
 	// FewestRuns How many runs of the agent a new test takes at least
@@ -3529,8 +3533,9 @@ type CodingSkillTest struct {
 	// Skill The name of the folder of the skill. A test that is `invalid` can have none.
 	Skill *string `json:"skill,omitempty"`
 
-	// SkillInProject True when the skill belongs to the project, so that another project can have one of this name
-	SkillInProject bool `json:"skill_in_project"`
+	// SkillInProject True when the skill belongs to the project, so that another project can have one of this name. Absent
+	// while nobody can find the skill.
+	SkillInProject *bool `json:"skill_in_project,omitempty"`
 
 	// State - `invalid`: it can't start, because its file has a fault, the skill is not there or its checks do not
 	//   work. `why` says it.

@@ -128,8 +128,12 @@ export function SkillAnswer({
             </p>
           ))}
           {test.promise ? <p className="m-0 mt-2.5">Promise of the skill: {test.promise}</p> : null}
-          <p className="m-0 mt-2.5">To test it again:</p>
-          <Command text={result.again} />
+          {test.state === 'invalid' ? null : (
+            <>
+              <p className="m-0 mt-2.5">To test it again:</p>
+              <Command text={result.again} />
+            </>
+          )}
         </div>
       ) : null}
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 text-xs text-fg-3">
@@ -225,7 +229,8 @@ function WithTest({ test }: { test: CodingSkillTest }) {
         <p className="m-0">
           The test {name} can’t start: <span className="break-words">{why}</span>
         </p>
-        <p className="m-0 mt-1">Ask your agent to repair it.</p>
+        <p className="m-0 mt-1">Ask your agent to repair it. To check it again, without any run:</p>
+        <Command text={command} />
       </>
     );
   }

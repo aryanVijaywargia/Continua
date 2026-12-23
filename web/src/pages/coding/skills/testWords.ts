@@ -53,9 +53,20 @@ export function useSkillTests() {
   const { data } = useCodingSkillTests();
   const { data: advice } = useCodingSkills(useAllTime());
   const byName = new Map<string, TestsOfSkill>();
-  for (const { name, tests: names } of advice?.skills ?? []) {
-    const tests = data?.tests.filter((test) => names.includes(test.name)) ?? [];
-    if (tests.length > 0) byName.set(name, { tests, results: resultsOf(tests) });
+  const add = (skill: string, names: readonly string[]) => {
+    const tests = data?.tests.filter(({ name }) => names.includes(name)) ?? [];
+    if (tests.length > 0) byName.set(skill, { tests, results: resultsOf(tests) });
+  };
+  for (const { name, tests } of advice?.skills ?? []) add(name, tests);
+  // Skills that are switched off or gone have no advice. Their tests know the name.
+  const others = data?.tests.filter(({ name }) => advice?.other_tests.includes(name)) ?? [];
+  for (const skill of new Set(others.map((test) => test.skill))) {
+    if (skill) {
+      add(
+        skill,
+        others.filter((test) => test.skill === skill).map(({ name }) => name)
+      );
+    }
   }
   return {
     all: [...byName.values()],
@@ -70,15 +81,15 @@ const byWorth = (a: SkillResult, b: SkillResult) =>
 const byAge = (a: SkillResult, b: SkillResult) => b.finished_at.localeCompare(a.finished_at);
 
 export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {
-  const places = new Set(tests.map(placeOf));
+  const places = [...new Set(tests.map(placeOf))];
   const all = tests
     .flatMap((test) =>
       test.results.map((result) => ({
         ...result,
         test,
         label:
-          places.size > 1
-            ? `${modelName(result.model)}, ${placeOf(test) || 'all projects'}`
+          places.length > 1
+            ? `${modelName(result.model)}, ${shortPlace(placeOf(test), places)}`
             : modelName(result.model),
       }))
     )
@@ -88,12 +99,25 @@ export function resultsOf(tests: readonly CodingSkillTest[]): SkillResult[] {
       const own = all.filter((result) => result.label === label);
       // A check of the opening is a part of the answer, and does not take the place of a verdict.
       const best = own.find(chipOf) ?? own[0];
-      const opening = best.opening ?? own.find((result) => result.opening)?.opening;
+      const opening =
+        best.opening ??
+        own.find(
+          (one) =>
+            one.opening &&
+            one.skill_changed === best.skill_changed &&
+            one.test_changed === best.test_changed
+        )?.opening;
       return { ...best, opening };
     })
     .sort(byAge);
 }
 
-/** The project of a skill that belongs to one. */
+/** The project of a skill, or nothing for one that the person has in all projects. */
 const placeOf = ({ project, skill_in_project }: CodingSkillTest) =>
-  skill_in_project ? (project?.split('/').at(-1) ?? '') : '';
+  skill_in_project === false ? '' : (project ?? '');
+
+function shortPlace(place: string, places: readonly string[]) {
+  const last = (path: string) => path.split('/').at(-1);
+  const isUnique = places.filter((other) => last(other) === last(place)).length === 1;
+  return (isUnique ? last(place) : place) || 'all projects';
+}

@@ -6739,6 +6739,10 @@ export interface components {
             trend: "lower" | "higher" | "same" | "unknown";
         };
         CodingSkillList: {
+            /** @description The names of the tests in `GET /api/coding/skill-tests` whose skill is not in `skills`, such as one that is
+             *     switched off
+             *      */
+            other_tests: string[];
             /** @description True while Continua has not read all sessions. It does not say what is unused then.
              *      */
             reading: boolean;
@@ -6838,12 +6842,14 @@ export interface components {
              */
             state: "invalid" | "ready" | "started" | "over" | "finished" | "changed";
             why?: string;
-            /** @description What the user runs in a terminal to start the test, or to go on */
+            /** @description What the user runs in a terminal to start the test, to go on, or to check an `invalid` one */
             command: string;
             /** @description The name of the folder of the skill. A test that is `invalid` can have none. */
             skill?: string;
-            /** @description True when the skill belongs to the project, so that another project can have one of this name */
-            skill_in_project: boolean;
+            /** @description True when the skill belongs to the project, so that another project can have one of this name. Absent
+             *     while nobody can find the skill.
+             *      */
+            skill_in_project?: boolean;
             /** @description The folder of the project in which the tasks are done */
             project?: string;
             /** @description What the skill is for, in one sentence */

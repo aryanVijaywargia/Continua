@@ -73,6 +73,9 @@ func Save(data, name string, suite *Suite) error {
 		return err
 	}
 	folder := filepath.Join(data, FolderName, name)
+	if info, err := os.Lstat(folder); err == nil && !info.IsDir() {
+		return fmt.Errorf("%w: %s is a link or a file, not the folder of a test, take a new name", ErrSuite, folder)
+	}
 	if _, err := os.Stat(filepath.Join(folder, FileName)); err == nil {
 		switch skill, project := aboutOf(folder); {
 		case skill == "":
@@ -90,11 +93,26 @@ func Save(data, name string, suite *Suite) error {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return fmt.Errorf("save the test: %w", err)
 	}
-	half := filepath.Join(folder, FileName+".half")
-	if err := os.WriteFile(half, append(text, '\n'), 0o600); err != nil {
+	if err := replaceFile(folder, FileName, append(text, '\n')); err != nil {
 		return fmt.Errorf("save the test: %w", err)
 	}
-	return os.Rename(half, filepath.Join(folder, FileName))
+	return nil
+}
+
+// replaceFile writes a whole file or nothing. A link in its place goes away, and what it leads to stays as it is.
+func replaceFile(folder, name string, text []byte) error {
+	half, err := os.CreateTemp(folder, name+".*.half")
+	if err != nil {
+		return err
+	}
+	_, err = half.Write(text)
+	if err = errors.Join(err, half.Close()); err == nil {
+		err = os.Rename(half.Name(), filepath.Join(folder, name))
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(half.Name()))
+	}
+	return nil
 }
 
 // realPath is a folder without links and a slash at its end, or as it is when it is not there.

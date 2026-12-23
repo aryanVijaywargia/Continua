@@ -97,6 +97,8 @@ type SkillList struct {
 	// BuiltIn has the names of the skills that come with the agents and the Claude app. They have no file, so there is
 	// nothing to do with them. Off has those that the user switched off.
 	BuiltIn, Off []string
+	// OtherTests has the names of the tests of skills that are not in Skills, such as one that is switched off.
+	OtherTests []string
 }
 
 // Skills says what to do with each skill of the user and of these projects. It compares the files of the

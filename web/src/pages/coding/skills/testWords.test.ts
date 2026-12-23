@@ -44,6 +44,26 @@ describe('the results of a skill', () => {
     expect(chipOfAll(results)?.text).toBe('Differs');
   });
 
+  it('tells them apart also when their folders have the same last name', () => {
+    const results = resultsOf([
+      testOf([{}], { skill_in_project: true, project: '~/old/shop' }),
+      testOf([hurts.results[0]], { skill_in_project: true, project: '~/work/shop' }),
+    ]);
+    expect(results.map(({ label }) => label).sort()).toEqual([
+      'Opus 5.6, ~/old/shop',
+      'Opus 5.6, ~/work/shop',
+    ]);
+  });
+
+  it('puts no old check of the opening under a verdict of today', () => {
+    const [result] = resultsOf([
+      testOf([{ opening: undefined }]),
+      testOf([{ verdict: undefined, skill_changed: true }]),
+    ]);
+    expect(result.verdict?.word).toBe('helps');
+    expect(result.opening).toBeUndefined();
+  });
+
   it('does not count an old result as one of today', () => {
     const old = resultsOf([testOf([{ skill_changed: true }])]);
     expect(chipOfNow(old)).toBeUndefined();

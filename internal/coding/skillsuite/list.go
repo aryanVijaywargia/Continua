@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -64,8 +65,11 @@ type Result struct {
 // HasVerdict is false for a test that only looked if the agent opens the skill, and for one without an answer.
 func (r *Result) HasVerdict() bool { return r.Verdict != nil && r.Verdict.Word != verdict.NotTested }
 
-// Command starts the test, or goes on with the runs that State is about.
+// Command starts the test, goes on with the runs that State is about, or checks a test that can't start.
 func (k *Known) Command() string {
+	if k.State == Invalid { // It says what is wrong now, and starts no run.
+		return "continua skills check " + k.Name
+	}
 	command := "continua skills test " + k.Name
 	if k.Model != "" && k.Model != Model {
 		command += " --model " + k.Model
@@ -112,10 +116,7 @@ func List(data, config string) ([]Known, error) {
 
 // read looks at one test. The error says why nobody can start it.
 func (k *Known) read(folder, config string, mark func(string) (string, error)) error {
-	reports, models, err := reportsIn(folder)
-	if err != nil {
-		return err
-	}
+	reports, models, unread := reportsIn(folder)
 	var wrong error
 	if k.Suite, wrong = readSuite(folder); wrong == nil {
 		k.SkillName, k.Project = k.Suite.Skill, k.Suite.Project
@@ -123,9 +124,12 @@ func (k *Known) read(folder, config string, mark func(string) (string, error)) e
 	} else if k.SkillName, k.Project = aboutOf(folder); k.SkillName == "" && len(reports) > 0 {
 		k.SkillName, k.Project = reports[0].Skill, reports[0].Project
 	}
+	if k.Project != "" {
+		k.Project = realPath(k.Project)
+	}
 	k.keep(reports)
-	if wrong != nil {
-		return wrong
+	if err := cmp.Or(wrong, unread); err != nil {
+		return err
 	}
 	k.State = Ready
 	if len(k.Results) > 0 {
@@ -137,10 +141,7 @@ func (k *Known) read(folder, config string, mark func(string) (string, error)) e
 			return err
 		}
 	}
-	if k.State == Ready || k.State == Changed {
-		return lastCheck(folder, k.Suite, k.Skill)
-	}
-	return nil
+	return lastCheck(folder, k.Suite, k.Skill)
 }
 
 // look takes the state of the runs of one model, when they are about the test and the skill as they are now. Runs that can
@@ -221,12 +222,12 @@ func reportsIn(folder string) (reports []Report, models []string, err error) {
 	for _, mark := range marks {
 		model, err := os.ReadFile(mark) //nolint:gosec // G304: in the folder of Continua.
 		if err != nil {
-			return nil, nil, fmt.Errorf("read the results: %w", err)
+			return reports, nil, fmt.Errorf("read the results: %w", err)
 		}
 		models = append(models, string(model))
 		report, _, err := (&Test{Folder: filepath.Dir(mark)}).end()
 		if err != nil {
-			return nil, nil, err
+			return reports, nil, err
 		}
 		if report != nil {
 			reports = append(reports, *report)
@@ -239,12 +240,32 @@ func reportsIn(folder string) (reports []Report, models []string, err error) {
 
 // aboutOf is the skill and the project in a file that has a fault, as far as anybody can read it.
 func aboutOf(folder string) (skill, project string) {
-	var is struct{ Skill, Project string }
-	text, err := os.ReadFile(filepath.Join(folder, FileName)) //nolint:gosec // G304: in the folder of Continua.
-	if err != nil || json.Unmarshal(text, &is) != nil {
+	file, err := os.Open(filepath.Join(folder, FileName)) //nolint:gosec // G304: in the folder of Continua.
+	if err != nil {
 		return "", ""
 	}
-	return is.Skill, is.Project
+	defer func() { _ = file.Close() }()
+	text := json.NewDecoder(io.LimitReader(file, mostSuite))
+	if start, err := text.Token(); err != nil || start != json.Delim('{') {
+		return "", ""
+	}
+	for text.More() {
+		name, err := text.Token()
+		if err != nil {
+			break
+		}
+		var value json.RawMessage
+		if text.Decode(&value) != nil {
+			break
+		}
+		switch name { // A value of another kind leaves it empty.
+		case "skill":
+			_ = json.Unmarshal(value, &skill)
+		case "project":
+			_ = json.Unmarshal(value, &project)
+		}
+	}
+	return skill, project
 }
 
 // checkedName is the file with what the last check of a test found. It is not there after a check without a fault.
@@ -257,7 +278,7 @@ func noteCheck(ctx context.Context, folder string, s *Suite, skill *Skill, fault
 	case ctx.Err() != nil: // The check did not come to its end.
 		return fault
 	case fault != nil:
-		return errors.Join(fault, os.WriteFile(name, []byte(hash(s.mark(), skill.Mark)+"\n"+fault.Error()), 0o600))
+		return errors.Join(fault, replaceFile(folder, checkedName, []byte(hash(s.mark(), skill.Mark)+"\n"+fault.Error())))
 	}
 	if err := os.Remove(name); !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -265,9 +286,11 @@ func noteCheck(ctx context.Context, folder string, s *Suite, skill *Skill, fault
 	return nil
 }
 
-// lastCheck is the fault that the last check found in the test and the skill as they are now.
+// lastCheck is the fault that the last check found with the test and the skill as they are now. It has the day, because
+// the project can be another one since then.
 func lastCheck(folder string, s *Suite, skill *Skill) error {
-	text, err := os.ReadFile(filepath.Join(folder, checkedName)) //nolint:gosec // G304: in the folder of Continua.
+	name := filepath.Join(folder, checkedName)
+	text, err := os.ReadFile(name) //nolint:gosec // G304: in the folder of Continua.
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -275,7 +298,11 @@ func lastCheck(folder string, s *Suite, skill *Skill) error {
 		return err
 	}
 	if mark, fault, _ := strings.Cut(string(text), "\n"); mark == hash(s.mark(), skill.Mark) {
-		return errors.New(fault)
+		info, err := os.Stat(name)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("the check on %s found: %s", info.ModTime().Format("2 January 2006"), fault)
 	}
 	return nil
 }

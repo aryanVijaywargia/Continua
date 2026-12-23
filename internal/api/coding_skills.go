@@ -26,6 +26,7 @@ func (s *Server) ListCodingSkills(w http.ResponseWriter, r *http.Request, params
 		}
 		return CodingSkillList{
 			Reading: scope.Reading, BuiltIn: len(list.BuiltIn), Notes: mapAll(list.Notes, codingSkillFact), Skills: mapAll(list.Skills, codingSkillAdvice),
+			OtherTests: slices.Concat([]string{}, list.OtherTests),
 		}, nil
 	})
 }

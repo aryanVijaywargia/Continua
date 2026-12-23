@@ -148,6 +148,40 @@ func TestList_Checked(t *testing.T) {
 	assert.Equal(t, Ready, know().State, "that was another test")
 	require.NoError(t, test.Check(t.Context()))
 	assert.NoFileExists(t, filepath.Join(test.Folder, checkedName))
+
+	// The project can change after a result too. The command only checks, so it is right also when the fault is gone.
+	test.Do = writer
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	_, err = test.Play(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, test.Close())
+	assert.Equal(t, Finished, know().State)
+	root := filepath.Dir(test.Folder)
+	require.ErrorIs(t, noteCheck(t.Context(), root, test.Suite, test.Skill, ErrSuite), ErrSuite)
+	k := know()
+	assert.Equal(t, []any{Invalid, "continua skills check notes", 1}, []any{k.State, k.Command(), len(k.Results)})
+	assert.Regexp(t, `^the check on \d+ \w+ \d{4} found: `, k.Why)
+	require.NoError(t, noteCheck(t.Context(), root, test.Suite, test.Skill, nil))
+	assert.Equal(t, Finished, know().State)
+	result := filepath.Join(test.Folder, resultName)
+	require.NoError(t, os.WriteFile(result, []byte("null"), 0o600))
+	assert.Equal(t, Over, know().State)
+	require.NoError(t, os.Remove(result))
+	require.NoError(t, os.Mkdir(result, 0o700))
+	k = know()
+	assert.Equal(t, []any{Invalid, "release-notes"}, []any{k.State, k.SkillName})
+}
+
+func TestAboutOf(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	write(t, folder, FileName, `{"tasks": [{"skill": "no"}], "skill": "notes", "project": "/home/dev/shop",}`)
+	skill, project := aboutOf(folder)
+	assert.Equal(t, []string{"notes", "/home/dev/shop"}, []string{skill, project})
+	write(t, folder, FileName, `["skill"]`)
+	skill, _ = aboutOf(folder)
+	assert.Empty(t, skill)
 }
 
 // TestList_Kinds has an opening check after a verdict of the same model.
@@ -194,4 +228,18 @@ func TestSave(t *testing.T) {
 	s.Skill = "other"
 	require.ErrorContains(t, Save(data, "notes", s), "another test has the name")
 	require.ErrorContains(t, Save(data, "../notes", s), "not the name of a test")
+
+	other := t.TempDir()
+	require.NoError(t, os.Symlink(other, filepath.Join(data, FolderName, "link")))
+	require.ErrorContains(t, Save(data, "link", s), "is a link")
+	write(t, other, "mine", "mine")
+	file := filepath.Join(data, FolderName, "notes", checkedName)
+	require.NoError(t, os.Symlink(filepath.Join(other, "mine"), file))
+	require.NoError(t, replaceFile(filepath.Dir(file), checkedName, []byte("new")))
+	text, err = os.ReadFile(filepath.Join(other, "mine"))
+	require.NoError(t, err)
+	assert.Equal(t, "mine", string(text))
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(file), "*.half"))
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }

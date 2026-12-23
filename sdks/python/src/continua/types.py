@@ -5588,6 +5588,10 @@ class CodingLatestSessions(BaseModel):
 
 
 class CodingSkillList(BaseModel):
+    other_tests: list[str] = Field(
+        ...,
+        description="The names of the tests in `GET /api/coding/skill-tests` whose skill is not in `skills`, such as one that is\nswitched off\n",
+    )
     reading: bool = Field(
         ...,
         description="True while Continua has not read all sessions. It does not say what is unused then.\n",
@@ -5610,15 +5614,15 @@ class CodingSkillTest(BaseModel):
     why: str | None = None
     command: str = Field(
         ...,
-        description="What the user runs in a terminal to start the test, or to go on",
+        description="What the user runs in a terminal to start the test, to go on, or to check an `invalid` one",
     )
     skill: str | None = Field(
         None,
         description="The name of the folder of the skill. A test that is `invalid` can have none.",
     )
-    skill_in_project: bool = Field(
-        ...,
-        description="True when the skill belongs to the project, so that another project can have one of this name",
+    skill_in_project: bool | None = Field(
+        None,
+        description="True when the skill belongs to the project, so that another project can have one of this name. Absent\nwhile nobody can find the skill.\n",
     )
     project: str | None = Field(
         None, description="The folder of the project in which the tasks are done"

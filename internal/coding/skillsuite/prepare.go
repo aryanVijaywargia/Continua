@@ -265,7 +265,7 @@ func (t *Test) end() (report *Report, why string, err error) {
 			return nil, string(data), nil
 		}
 		report = &Report{}
-		if json.Unmarshal(data, report) != nil {
+		if json.Unmarshal(data, report) != nil || report.Model == "" {
 			return nil, "the file with its result is damaged", nil
 		}
 		return report, "", nil

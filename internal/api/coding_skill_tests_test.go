@@ -61,7 +61,8 @@ func TestCodingSkillTests(t *testing.T) {
 	require.Len(t, sea.Results, 1)
 	result := sea.Results[0]
 	assert.Equal(t, "continua skills test sea --model claude-opus-5-6 --again", result.Again)
-	assert.False(t, sea.SkillInProject)
+	require.NotNil(t, sea.SkillInProject)
+	assert.False(t, *sea.SkillInProject)
 	assert.Equal(t, CodingSkillVerdictWord("helps"), result.Verdict.Word)
 	assert.Equal(t, "The skill helps with these tasks.", result.Verdict.Says[0])
 	assert.Equal(t, []CodingSkillTaskCount{{Name: "a", Runs: 2, PassedWith: 2, Opened: 2}}, result.Verdict.Tasks)

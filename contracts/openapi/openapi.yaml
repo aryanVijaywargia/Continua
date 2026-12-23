@@ -12406,8 +12406,15 @@ components:
 
     CodingSkillList:
       type: object
-      required: [reading, notes, skills, built_in]
+      required: [reading, notes, skills, built_in, other_tests]
       properties:
+        other_tests:
+          type: array
+          description: |
+            The names of the tests in `GET /api/coding/skill-tests` whose skill is not in `skills`, such as one that is
+            switched off
+          items:
+            type: string
         reading:
           type: boolean
           description: |
@@ -12551,7 +12558,7 @@ components:
 
     CodingSkillTest:
       type: object
-      required: [name, state, command, skill_in_project, results]
+      required: [name, state, command, results]
       properties:
         name:
           type: string
@@ -12571,13 +12578,15 @@ components:
           type: string
         command:
           type: string
-          description: What the user runs in a terminal to start the test, or to go on
+          description: What the user runs in a terminal to start the test, to go on, or to check an `invalid` one
         skill:
           type: string
           description: The name of the folder of the skill. A test that is `invalid` can have none.
         skill_in_project:
           type: boolean
-          description: True when the skill belongs to the project, so that another project can have one of this name
+          description: |
+            True when the skill belongs to the project, so that another project can have one of this name. Absent
+            while nobody can find the skill.
         project:
           type: string
           description: The folder of the project in which the tasks are done

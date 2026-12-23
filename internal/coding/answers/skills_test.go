@@ -336,4 +336,16 @@ func TestSkills_Tested(t *testing.T) {
 	assert.False(t, skillsNamed(list)["plan:good"].CanTest, "it is a command file")
 	require.NoError(t, os.WriteFile(filepath.Join(folder, skillsuite.FileName), []byte("{"), 0o600))
 	assert.Equal(t, []string{"one"}, look().Tests, "its result says which skill it is about")
+
+	// Without its skill there is no advice, but the result stays.
+	put(skillsuite.FileName, suite)
+	require.NoError(t, os.RemoveAll(skill.Folder))
+	list, err = Skills(t.Context(), db, scope, &coding.Filter{}, time.Now())
+	require.NoError(t, err)
+	if advice := skillsNamed(list)[name]; advice != nil {
+		assert.Equal(t, []string{"one"}, advice.Tests)
+		assert.Empty(t, kinds(advice))
+	} else {
+		assert.Equal(t, []string{"one"}, list.OtherTests)
+	}
 }

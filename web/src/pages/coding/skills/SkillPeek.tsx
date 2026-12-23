@@ -105,7 +105,7 @@ export function SkillPeek({
       {advice && advice.seen.length > 0 ? (
         <MissedRequests heading={heading} name={skill.name} />
       ) : null}
-      {isReady && results.length === 0 ? (
+      {isReady && results.length === 0 && (advice || tests.length > 0) ? (
         <SkillNotTested
           heading={heading}
           canTest={advice?.can_test ?? false}

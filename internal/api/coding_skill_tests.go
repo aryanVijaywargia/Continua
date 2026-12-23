@@ -21,12 +21,16 @@ func (s *Server) ListCodingSkillTests(w http.ResponseWriter, r *http.Request) {
 func codingSkillTest(test *skillsuite.Known) CodingSkillTest {
 	mapped := CodingSkillTest{
 		Name: test.Name, State: CodingSkillTestState(test.State), Why: present(homePaths(test.Why)), Command: test.Command(),
-		Skill: present(test.SkillName), Project: present(homePaths(test.Project)), SkillInProject: test.Skill != nil && !test.Skill.IsPersonal,
+		Skill: present(test.SkillName), Project: present(homePaths(test.Project)),
 		RunsDone: present(test.Done), Results: make([]CodingSkillTestResult, len(test.Results)),
 	}
 	for i := range test.Results {
 		mapped.Results[i] = codingSkillTestResult(&test.Results[i])
 		mapped.Results[i].Again = test.Again(&test.Results[i])
+	}
+	if test.Skill != nil {
+		inProject := !test.Skill.IsPersonal
+		mapped.SkillInProject = &inProject
 	}
 	if s := test.Suite; s != nil {
 		tasks := len(s.Tasks)
