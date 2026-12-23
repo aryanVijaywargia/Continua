@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -40,19 +42,19 @@ func TestCompareSides(t *testing.T) {
 		{15, 30, 8, 30, TrendUnknown},
 		{400, 1000, 340, 1000, TrendSame}, // Certain, but small.
 	} {
-		assert.Equal(t, tt.want, compareShares([]counts{{tt.with, tt.all, tt.withAfter, tt.allAfter}}, chanceOfOwn).Trend, "%v", tt)
+		assert.Equal(t, tt.want, compareShares([]counts{{tt.with, tt.all, tt.withAfter, tt.allAfter}}, ofOwn.chance).Trend, "%v", tt)
 	}
 }
 
 // Nothing changed in either project, but the work moved to the one with fewer problems.
 func TestCompareSides_Projects(t *testing.T) {
-	moved := compareShares([]counts{{63, 90, 7, 10}, {0, 10, 0, 90}}, chanceOfOwn)
+	moved := compareShares([]counts{{63, 90, 7, 10}, {0, 10, 0, 90}}, ofOwn.chance)
 	assert.InDelta(t, 0.63, moved.Before, 1e-9)
 	assert.InDelta(t, 0.07, moved.After, 1e-9)
 	assert.Equal(t, TrendUnknown, moved.Trend)
-	assert.Equal(t, TrendLower, compareShares([]counts{{20, 30, 5, 30}, {20, 30, 6, 30}}, chanceOfOther).Trend)
-	assert.Equal(t, TrendSame, compareShares([]counts{{10, 60, 11, 60}, {20, 60, 19, 60}}, chanceOfOther).Trend)
-	assert.Equal(t, TrendUnknown, compareShares([]counts{{40, 40, 0, 0}, {0, 0, 0, 40}}, chanceOfOwn).Trend)
+	assert.Equal(t, TrendLower, compareShares([]counts{{20, 30, 5, 30}, {20, 30, 6, 30}}, ofOther.chance).Trend)
+	assert.Equal(t, TrendSame, compareShares([]counts{{10, 60, 11, 60}, {20, 60, 19, 60}}, ofOther.chance).Trend)
+	assert.Equal(t, TrendUnknown, compareShares([]counts{{40, 40, 0, 0}, {0, 0, 0, 40}}, ofOwn.chance).Trend)
 
 	// By hand: the difference is 2, and the variance 2 * 10*10*10*10 / (20*20*19).
 	_, chance := withinProjects([]counts{{6, 10, 4, 10}, {6, 10, 4, 10}})
@@ -61,6 +63,88 @@ func TestCompareSides_Projects(t *testing.T) {
 	dear, cheap := []float64{9, 10, 11, 9, 10, 11, 9, 10, 11, 12}, []float64{1, 2, 3, 1, 2, 3, 1, 2, 3, 2}
 	assert.Equal(t, TrendUnknown, compareValues([]values{{dear, dear[:1]}, {cheap[:1], cheap}}).Trend)
 	assert.Equal(t, TrendLower, compareValues([]values{{dear, cheap}, {dear, cheap}}).Trend)
+}
+
+// samplesOf makes one session of each number, with so many a day.
+func samplesOf(values []float64, before, perDay int) []sample {
+	samples := make([]sample, len(values))
+	for i, value := range values {
+		samples[i] = sample{at: time.Date(2026, 5, 1+i/perDay, 12, i%perDay, 0, 0, time.Local), value: value, after: i >= before}
+	}
+	return samples
+}
+
+// The numbers are those of statsmodels 0.15, with errors by day, and of SciPy 1.18.
+func TestJumpIn(t *testing.T) {
+	samples := samplesOf([]float64{1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, 10, 2)
+	for i, project := range []int{0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1} {
+		samples[i].project = project
+	}
+	jump, chance := jumpIn(samples)
+	assert.InDelta(t, -0.2295049, jump, 1e-6)
+	assert.InDelta(t, 0.4600071, chance, 1e-6)
+	for _, tt := range []struct {
+		t       float64
+		degrees int
+		want    float64
+	}{{2, 1, 0.2951672}, {2, 2, 0.1835034}, {-2.5, 9, 0.0338618}, {1.3, 30, 0.2035010}, {0, 5, 1}} {
+		assert.InDelta(t, tt.want, student(tt.t, tt.degrees), 1e-6)
+	}
+
+	jump, chance = jumpIn(samplesOf([]float64{1, 2, 3, 4, 5, 6, 7, 8}, 4, 2))
+	assert.InDelta(t, 0, jump, 1e-9, "it only grows")
+	assert.InDelta(t, 1, chance, 1e-9)
+	jump, chance = jumpIn(samplesOf([]float64{1, 2, 3, 4, 15, 16, 17, 18}, 4, 2))
+	assert.InDelta(t, 10, jump, 1e-9)
+	assert.Zero(t, chance)
+	_, chance = jumpIn(samplesOf([]float64{1, 1, 1, 9, 9, 9}, 3, 6))
+	assert.InDelta(t, 1, chance, 1e-9, "all of one day")
+}
+
+// Nothing happened in these histories, but the numbers go up all the time. The rule must not say so of a day
+// in the middle, and still find a real jump.
+func TestCompared_GrowthIsNoChange(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: the same numbers each time are the point.
+	const runs = 400
+	perDay := 4
+	trends := func(share func(i int) float64) (higher, lower, gradual int) {
+		for range runs {
+			had := make([]float64, 120)
+			for i := range had {
+				had[i] = float64(flag(random.Float64() < share(i)))
+			}
+			project := &inProject{}
+			values := map[*Session]float64{}
+			for _, s := range samplesOf(had, 60, perDay) {
+				session := &Session{StartedAt: s.at}
+				values[session] = s.value
+				if s.after {
+					project.after = append(project.after, session)
+				} else {
+					project.before = append(project.before, session)
+				}
+			}
+			all := func(*Session) bool { return true }
+			c := sharesIn([]*inProject{project}, all, func(s *Session) bool { return values[s] > 0 }, ofOther)
+			higher, lower, gradual = higher+int(flag(c.Trend == TrendHigher)), lower+int(flag(c.Trend == TrendLower)), gradual+int(flag(c.Gradual))
+		}
+		return higher, lower, gradual
+	}
+	higher, lower, _ := trends(func(int) float64 { return 0.35 })
+	assert.LessOrEqual(t, higher+lower, runs/50)
+	grows := func(i int) float64 { return 0.1 + 0.6*float64(i)/120 }
+	higher, lower, gradual := trends(grows)
+	assert.LessOrEqual(t, higher+lower, runs/25)
+	assert.Greater(t, gradual, runs/2, "the plain comparison finds it nearly each time")
+	higher, lower, _ = trends(func(i int) float64 { return map[bool]float64{true: 0.05, false: 0.7}[i < 60] })
+	assert.Greater(t, higher, runs*9/10)
+	assert.Zero(t, lower)
+	higher, lower, _ = trends(func(i int) float64 { return map[bool]float64{true: 0.6, false: 0.2}[i < 60] })
+	assert.Greater(t, lower, runs*4/10)
+	assert.Zero(t, higher)
+	perDay = 30 // Four days are few, however much happened on each.
+	higher, lower, _ = trends(grows)
+	assert.LessOrEqual(t, higher+lower, runs/20)
 }
 
 func changesOf(t *testing.T, db *DB, filter *Filter) []*Change {
@@ -219,12 +303,13 @@ func TestChanges_Extensions(t *testing.T) {
 	removed, added := changes[0], changes[1]
 	assert.Equal(t, ChangeRemoved, removed.Kind)
 	assert.Equal(t, []Changed{{"skill", "old"}}, removed.Names)
-	assert.Equal(t, []int{30, 10}, []int{removed.Before, removed.After})
+	assert.Equal(t, []int{18, 10}, []int{removed.Before, removed.After}, "from the other change on")
 	assert.Equal(t, ChangeAdded, added.Kind)
 	assert.Equal(t, []Changed{{"skill", "forms"}, {"skill", "maps"}}, added.Names)
-	assert.Equal(t, []int{12, 28}, []int{added.Before, added.After})
+	assert.Equal(t, []int{12, 18}, []int{added.Before, added.After})
 	assert.Equal(t, "shop", added.Repository.Name)
-	assert.Equal(t, []*Change{removed}, added.Near)
+	assert.Empty(t, added.Near, "each has sessions of its own")
+	assert.False(t, added.Crowded)
 }
 
 func TestChanges_SwitchedOff(t *testing.T) {
@@ -321,10 +406,98 @@ func TestChanges_Instructions(t *testing.T) {
 	assert.Equal(t, []Changed{{"file", "CLAUDE.md"}}, changesOf(t, db, &Filter{Projects: []string{changes[0].Repository.ID}})[1].Names)
 }
 
+// A skill that came while the setup grew by itself, one that came with a jump, and one next to another change.
+func TestChanges_WhatElseChanged(t *testing.T) {
+	for name, tt := range map[string]struct {
+		setup       func(i int) int
+		other       int
+		want        Trend
+		gradual     bool
+		crowded     bool
+		temporarily bool
+	}{
+		"a jump":                     {setup: func(i int) int { return 20_000 + 10_000*int(flag(i >= 25)) }, want: TrendHigher},
+		"it grew all the time":       {setup: func(i int) int { return 20_000 + 400*i }, want: TrendUnknown, gradual: true},
+		"a change four sessions on":  {setup: func(i int) int { return 20_000 + 10_000*int(flag(i >= 25)) }, other: 29, want: TrendUnknown, crowded: true},
+		"a change twenty on":         {setup: func(i int) int { return 20_000 + 10_000*int(flag(i >= 25)) }, other: 45, want: TrendHigher},
+		"test runs in other folders": {setup: func(int) int { return 20_000 }, want: TrendUnknown, temporarily: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openTestDB(t)
+			histories := daily(56, 50, func(i int, h *history) {
+				h.lists(agentlog.Skill, "tides").answerOf("claude-opus-5-6", agentlog.Tokens{CacheWrite: int64(tt.setup(i) + i%3), Output: 10})
+				if i >= 25 {
+					h.lists(agentlog.Skill, "forms")
+				}
+				if tt.other > 0 && i >= tt.other {
+					h.lists(agentlog.Skill, "maps")
+				}
+			})
+			if tt.temporarily {
+				for i := range 40 {
+					h := day(50-i, "x").lists(agentlog.Skill, "forms").answerOf("claude-opus-5-6", agentlog.Tokens{CacheWrite: 90_000, Output: 10})
+					h.Folder = "/tmp/run"
+					histories = append(histories, h)
+				}
+			}
+			storeAll(t, db, histories...)
+			changes := changesOf(t, db, &Filter{})
+			c := changes[len(changes)-1]
+			assert.Equal(t, []Changed{{"skill", "forms"}}, c.Names)
+			assert.Equal(t, tt.want, c.Setup.Trend)
+			assert.Equal(t, []bool{tt.gradual, tt.crowded}, []bool{c.Setup.Gradual, c.Crowded})
+			if tt.temporarily {
+				assert.Equal(t, []int{25, 25}, []int{c.Before, c.After})
+				assert.InDelta(t, 20_001, c.Setup.After, 1)
+				assert.Equal(t, ScopeProject, c.Scope)
+			}
+		})
+	}
+}
+
+// The same change has the same answer for one project and for all, also when what lies beside it is in another
+// project, or was only taken back at that time.
+func TestChanges_SameInEachView(t *testing.T) {
+	db := openTestDB(t)
+	storeAll(t, db, daily(56, 50, func(i int, h *history) {
+		if i%2 == 0 {
+			h.Folder = "/home/dev/other"
+		}
+		if i == 28 {
+			h.edits("/home/dev/other/CLAUDE.md")
+		}
+		model := "claude-sonnet-5-6"
+		if i >= 25 {
+			model = "claude-opus-5-6"
+		}
+		h.answerOf(model, agentlog.Tokens{Output: 10})
+	})...)
+	shop := &Filter{Projects: []string{RepositoryIn("/home/dev/shop").ID}}
+	of := func(filter *Filter) *Change {
+		changes := changesOf(t, db, filter)
+		i := slices.IndexFunc(changes, func(c *Change) bool { return c.Kind == ChangeModel })
+		require.GreaterOrEqual(t, i, 0)
+		return changes[i]
+	}
+	all, one := of(&Filter{}), of(shop)
+	assert.False(t, all.Crowded)
+	assert.Empty(t, all.Near)
+	assert.Less(t, all.After, 20, "what the other project did after its own change does not count")
+	assert.Equal(t, []int{all.Before, all.After}, []int{one.Before, one.After})
+	assert.False(t, one.Crowded)
+
+	execute(t, db, `INSERT INTO setup_changes (item, agent, kind, name, project, subject, state, at, undone_at)
+		VALUES ('a', 'claude_code', 'mcp_server', 'files', '', '', 'back', ?, ?)`, day(200, "").at.UnixMicro(), day(33, "").at.UnixMicro())
+	all, one = of(&Filter{}), of(shop)
+	assert.Len(t, all.Near, 2)
+	assert.Empty(t, one.Near, "it does not name what this project never had")
+	assert.Equal(t, []bool{true, true}, []bool{all.Crowded, one.Crowded})
+}
+
 // A project that is only on one side is other work.
 func TestChanges_OtherProjects(t *testing.T) {
 	db := openTestDB(t)
-	storeAll(t, db, daily(50, 40, func(i int, h *history) {
+	work := daily(50, 40, func(i int, h *history) {
 		model := "a"
 		if i >= 20 {
 			model = "b"
@@ -333,7 +506,12 @@ func TestChanges_OtherProjects(t *testing.T) {
 			}
 		}
 		h.answerOf(model, agentlog.Tokens{Output: 1}).answerOf(model, agentlog.Tokens{Output: 1})
-	})...)
+	})
+	tests := daily(50, 40, func(i int, h *history) {
+		h.Folder = "/tmp/run"
+		h.answerOf(map[bool]string{true: "a", false: "b"}[i < 20], agentlog.Tokens{Output: 1})
+	})
+	storeAll(t, db, append(work, tests...)...)
 	changes := changesOf(t, db, &Filter{})
 	require.Len(t, changes, 1)
 	assert.Equal(t, []int{20, 10}, []int{changes[0].Before, changes[0].After})
