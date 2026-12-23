@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Label, MAIN_ACTION } from '../kit';
 import { PATHS } from '../words';
+import { typeOf, TYPES, type SuggestionType } from './types';
 import { placeOf, type Suggestion } from './useSuggestions';
 
 /** Beside a title, where it moves nothing. It stays for as long as an agent works. */
@@ -36,26 +37,35 @@ export function Block({ children, className = '' }: { children: ReactNode; class
 /** A line to add to a file. */
 export function Change({ file, text }: { file: string; text: string }) {
   return (
-    <Block className="mt-3">
-      <div className="text-fg-3">{file}</div>+ {text}
-    </Block>
+    <div className="mt-2.5 overflow-hidden rounded-[8px] border border-line font-mono text-xs leading-[1.7] [overflow-wrap:anywhere]">
+      <div className="border-b border-line bg-soft px-3 py-1.5 text-fg-2">{file}</div>
+      <div className="flex gap-3 bg-good px-3 py-2.5 text-fg">
+        <span className="select-none text-ok">+</span>
+        <span className="min-w-0">{text}</span>
+      </div>
+    </div>
   );
 }
 
-const TYPES: Partial<Record<Suggestion['claim']['kind'], string>> = {
-  unmarked_failures: 'Problem',
-  worked_instead: 'Problem',
-  said_passed: 'Problem',
-  long_sessions: 'Cost',
-  repeated: 'Repeated work',
-  unused_extension: 'Clean up',
-};
+/** The sign of what a suggestion is. */
+export function TypeIcon({ type }: { type: SuggestionType }) {
+  const { color, Icon } = TYPES[type];
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px]"
+      style={{ background: `color-mix(in oklab, ${color} 16%, transparent)`, color }}
+    >
+      <Icon className="h-3.5 w-3.5" />
+    </span>
+  );
+}
 
 /** What a suggestion is, and whether it is about one project or all that the agents share. */
-export function TypeAndPlace({ suggestion: { claim } }: { suggestion: Suggestion }) {
+export function TypeAndPlace({ suggestion }: { suggestion: Suggestion }) {
   return (
     <span className="block text-xs text-fg-3">
-      {TYPES[claim.kind] ?? 'Worth a look'} · <span>{placeOf(claim)}</span>
+      {TYPES[typeOf(suggestion)].name} · <span>{placeOf(suggestion.claim)}</span>
     </span>
   );
 }

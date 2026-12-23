@@ -1,6 +1,7 @@
 import type { CodingEffect, CodingEffectNumber } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
+import { NumberCard, NumberCards, PartsBar } from '../charts/NumberCard';
 import {
   Bar,
   Card,
@@ -79,11 +80,50 @@ export function ChangesPage() {
         </Card>
       ) : (
         <>
+          <Numbers changes={data.changes} />
           <Changes changes={known} title="What your sessions show" />
           <Changes changes={open} title="Too early or not clear" />
         </>
       )}
     </div>
+  );
+}
+
+function Numbers({ changes }: { changes: readonly CodingEffect[] }) {
+  const count = (...wanted: Array<CodingEffect['verdict']>) =>
+    changes.filter(({ verdict }) => wanted.includes(verdict)).length;
+  const better = count('better');
+  const worse = count('worse', 'mixed');
+  const same = count('same');
+  const open = count('unknown');
+  return (
+    <NumberCards label="Your changes in numbers">
+      <NumberCard
+        name="Changes that Continua saw"
+        value={`${changes.length}`}
+        note="over all the time that it knows"
+      >
+        <PartsBar
+          colors={['var(--ok)', 'var(--alarm)', 'var(--fg-3)', 'var(--bar)']}
+          parts={[better, worse, same, open]}
+        />
+      </NumberCard>
+      <NumberCard
+        name="Better since then"
+        value={`${better}`}
+        note="less went wrong, or less cost"
+      />
+      <NumberCard
+        name="Worse, or worse in part"
+        value={`${worse}`}
+        note="have a look at these first"
+      />
+      <NumberCard
+        name="No difference that shows"
+        value={`${same + open}`}
+        note={`${same} the same, ${open} too early or not clear`}
+      />
+    </NumberCards>
   );
 }
 
@@ -103,38 +143,40 @@ function Changes({ changes, title }: { changes: readonly CodingEffect[]; title: 
 function Change({ change }: { change: CodingEffect }) {
   const { agent, at, beside, numbers, repository, says, scope, title, until, verdict } = change;
   return (
-    <li className="border-t border-line py-3 first:border-t-0 first:pt-1">
-      <h3 className="m-0 text-[length:inherit] font-medium leading-[1.4] [overflow-wrap:anywhere]">
-        <Sentence>{title}</Sentence>
-      </h3>
-      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
-        {verdict === 'unknown' ? null : (
-          <Chip tone={VERDICTS[verdict].tone}>{VERDICTS[verdict].word}</Chip>
-        )}
-        <span>
-          <span>{repository ? fullName(repository) : SCOPES[scope]}</span> · {AGENT_NAMES[agent]} ·{' '}
-          <DateTime relative value={at} />
-          {until ? (
-            <>
-              , taken back <DateTime relative value={until} />
-            </>
-          ) : null}
-        </span>
+    <li className="grid gap-x-8 gap-y-3 border-t border-line py-3.5 first:border-t-0 first:pt-1 min-[1181px]:grid-cols-2">
+      <div className="min-w-0">
+        <h3 className="m-0 text-[length:inherit] font-medium leading-[1.4] [overflow-wrap:anywhere]">
+          <Sentence>{title}</Sentence>
+        </h3>
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-3">
+          {verdict === 'unknown' ? null : (
+            <Chip tone={VERDICTS[verdict].tone}>{VERDICTS[verdict].word}</Chip>
+          )}
+          <span>
+            <span>{repository ? fullName(repository) : SCOPES[scope]}</span> · {AGENT_NAMES[agent]}{' '}
+            · <DateTime relative value={at} />
+            {until ? (
+              <>
+                , taken back <DateTime relative value={until} />
+              </>
+            ) : null}
+          </span>
+        </div>
+        {verdict !== 'same' ? (
+          <p className="m-0 mt-2 max-w-[90ch] leading-[1.5] text-fg-2">{says}</p>
+        ) : null}
+        {beside ? (
+          <p className="m-0 mt-2 max-w-[90ch] break-words text-xs leading-[1.5] text-fg-3">
+            <Sentence>{beside}</Sentence>
+          </p>
+        ) : null}
       </div>
-      {verdict !== 'same' ? (
-        <p className="m-0 mt-2 max-w-[90ch] leading-[1.5] text-fg-2">{says}</p>
-      ) : null}
       {numbers.length > 0 ? (
-        <ul className="m-0 mt-2 list-none space-y-2 p-0">
+        <ul className="m-0 list-none space-y-2 rounded-[8px] border border-line bg-raised px-3.5 py-3 min-[1181px]:self-start">
           {numbers.map((number) => (
             <NumberRow key={number.says} number={number} />
           ))}
         </ul>
-      ) : null}
-      {beside ? (
-        <p className="m-0 mt-2 max-w-[90ch] break-words text-xs leading-[1.5] text-fg-3">
-          <Sentence>{beside}</Sentence>
-        </p>
       ) : null}
     </li>
   );
@@ -146,7 +188,7 @@ function NumberRow({ number: { after, before, says, trend } }: { number: CodingE
   const most = Math.max(before, after) || 1;
   return (
     <li className="flex items-start gap-3">
-      <span className="mt-1 w-[72px] shrink-0 space-y-[3px]" title={word}>
+      <span className="mt-1 w-[72px] shrink-0 space-y-[3px] md:w-[120px]" title={word}>
         <Bar share={before / most} color="var(--bar)" />
         <Bar share={after / most} color={bar} />
       </span>

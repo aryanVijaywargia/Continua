@@ -20,71 +20,70 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
   const percent = Math.floor(share * 1000) / 10;
   const unchecked = health.versions.filter((version) => !version.checked);
   return (
-    <Fold
-      open={!good || unchecked.length > 0 || health.files_failed > 0}
-      summary={
-        <>
-          <span className={good ? '' : 'font-medium text-warn'}>
-            Continua understands {percent}% of {plural(health.records, 'record')}
-          </span>
-          <span
-            aria-hidden="true"
-            className="ml-auto h-1 w-[120px] shrink-0 overflow-hidden rounded-[2px] bg-bar max-md:w-16"
-          >
-            <span
-              className={`block h-full ${good ? 'bg-ok' : 'bg-warn'}`}
-              style={{ width: `${share * 100}%` }}
-            />
-          </span>
-        </>
-      }
-    >
-      <dl className="m-0 grid grid-cols-[76px_minmax(0,1fr)] gap-y-1">
-        <dt className="text-fg-3">Files</dt>
-        <dd className="m-0 text-fg-2">
-          {health.files_read} read
-          {health.files_failed > 0 ? (
-            <span className="text-warn">, {health.files_failed} could not be read</span>
-          ) : null}
-          {health.skipped_lines > 0
-            ? `, ${plural(health.skipped_lines, 'broken line')} left out`
-            : ''}
-        </dd>
-        <dt className="text-fg-3">Versions</dt>
-        <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1">
-          {health.versions.map((version) => (
-            <span key={version.version}>
-              <span className="font-mono text-fg">{version.version}</span>{' '}
-              <span className={version.checked ? 'text-fg-2' : 'text-warn'}>
-                {version.checked ? 'checked' : 'not checked yet'}
-              </span>
-            </span>
-          ))}
-        </dd>
-        {health.unknown.length > 0 ? (
+    <>
+      <span aria-hidden="true" className="my-1.5 block h-1.5 overflow-hidden rounded-[2px] bg-bar">
+        <span
+          className={`block h-full ${good ? 'bg-ok' : 'bg-warn'}`}
+          style={{ width: `${share * 100}%` }}
+        />
+      </span>
+      <Fold
+        open={!good || unchecked.length > 0 || health.files_failed > 0}
+        summary={
           <>
-            <dt className="text-fg-3">Not known</dt>
-            <dd className="m-0">
-              <ul className="m-0 list-none space-y-0.5 p-0">
-                {health.unknown.map((entry) => (
-                  <li key={`${entry.level}-${entry.name}`} className="text-fg-2">
-                    <span className="break-words font-mono text-fg">{entry.name}</span> ×
-                    {entry.count}, {UNKNOWN_LEVELS[entry.level]}
-                    {entry.first_version ? ` since ${entry.first_version}` : ''}
-                  </li>
-                ))}
-              </ul>
-            </dd>
+            <span className={good ? '' : 'font-medium text-warn'}>
+              Continua understands {percent}% of {plural(health.records, 'record')}
+            </span>
           </>
+        }
+      >
+        <dl className="m-0 grid grid-cols-[76px_minmax(0,1fr)] gap-y-1">
+          <dt className="text-fg-3">Files</dt>
+          <dd className="m-0 text-fg-2">
+            {health.files_read} read
+            {health.files_failed > 0 ? (
+              <span className="text-warn">, {health.files_failed} could not be read</span>
+            ) : null}
+            {health.skipped_lines > 0
+              ? `, ${plural(health.skipped_lines, 'broken line')} left out`
+              : ''}
+          </dd>
+          <dt className="text-fg-3">Versions</dt>
+          <dd className="m-0 flex flex-wrap gap-x-4 gap-y-1">
+            {health.versions.map((version) => (
+              <span key={version.version}>
+                <span className="font-mono text-fg">{version.version}</span>{' '}
+                <span className={version.checked ? 'text-fg-2' : 'text-warn'}>
+                  {version.checked ? 'checked' : 'not checked yet'}
+                </span>
+              </span>
+            ))}
+          </dd>
+          {health.unknown.length > 0 ? (
+            <>
+              <dt className="text-fg-3">Not known</dt>
+              <dd className="m-0">
+                <ul className="m-0 list-none space-y-0.5 p-0">
+                  {health.unknown.map((entry) => (
+                    <li key={`${entry.level}-${entry.name}`} className="text-fg-2">
+                      <span className="break-words font-mono text-fg">{entry.name}</span> ×
+                      {entry.count}, {UNKNOWN_LEVELS[entry.level]}
+                      {entry.first_version ? ` since ${entry.first_version}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </>
+          ) : null}
+        </dl>
+        {unchecked.length > 0 ? (
+          <p className="m-0 mt-2 text-warn">
+            Sessions of version {unchecked.map((version) => version.version).join(', ')} are marked
+            “numbers not checked” in the list. Their numbers can be wrong until Continua knows the
+            new format.
+          </p>
         ) : null}
-      </dl>
-      {unchecked.length > 0 ? (
-        <p className="m-0 mt-2 text-warn">
-          Sessions of version {unchecked.map((version) => version.version).join(', ')} are marked
-          “numbers not checked” in the list. Their numbers can be wrong until Continua knows the new
-          format.
-        </p>
-      ) : null}
-    </Fold>
+      </Fold>
+    </>
   );
 }

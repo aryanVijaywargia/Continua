@@ -7,6 +7,8 @@ export const AGENTS: Record<
     add: string;
     /** What starts the first check-up. */
     ask: string;
+    /** Its instructions in a project. */
+    file: string;
     /** Whether the agent shows the prompts of an MCP server as commands. */
     prompts: boolean;
   }
@@ -15,12 +17,14 @@ export const AGENTS: Record<
     name: 'Claude Code',
     add: 'claude mcp add --scope user --transport stdio continua',
     ask: '/mcp__continua__check_up',
+    file: 'CLAUDE.md',
     prompts: true,
   },
   codex: {
     name: 'Codex',
     add: 'codex mcp add continua',
     ask: 'Do a Continua check-up of this project.',
+    file: 'AGENTS.md',
     prompts: false,
   },
 };

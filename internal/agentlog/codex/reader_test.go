@@ -429,6 +429,51 @@ func TestSkillsOf(t *testing.T) {
 	assert.Equal(t, "b", batch.Invoked[0].Skill)
 }
 
+// keptSteps has the steps of earlier batches.
+type keptSteps map[string]keptStep
+
+type keptStep struct {
+	agentlog.Step
+	command string
+}
+
+func (k keptSteps) add(batch *agentlog.Batch) {
+	for i := range batch.Steps {
+		s := batch.Steps[i]
+		k[s.SourceID] = keptStep{s, k[s.SourceID].command}
+	}
+	for id, s := range k {
+		for _, text := range batch.Texts {
+			if text.N == s.Seq && text.Role == agentlog.StepTitle && s.Command {
+				k[id] = keptStep{s.Step, text.Text}
+			}
+		}
+	}
+}
+
+func (k keptSteps) all() (steps []agentlog.Step) {
+	for _, s := range k {
+		steps = append(steps, s.Step)
+	}
+	slices.SortFunc(steps, func(a, b agentlog.Step) int { return int(a.Seq - b.Seq) })
+	return steps
+}
+
+func (k keptSteps) Step(id string) (step *agentlog.Step, command string, err error) {
+	s, ok := k[id]
+	if !ok {
+		return nil, "", nil
+	}
+	return &s.Step, s.command, nil
+}
+
+func (keptSteps) Output(string) (text string, size int64, err error) { return "", 0, nil }
+func (keptSteps) HasRequest(string) (bool, error)                    { return false, nil }
+func (keptSteps) HasListed(agentlog.Extension) (bool, error)         { return false, nil }
+
+const readsTwo = "const files = ['/p/shop/1/skills/notes/SKILL.md', '/s/skills/pdf/SKILL.md'];\n" +
+	"const all = await Promise.all(files.map(path => tools.exec_command({cmd: `cat '${path}'`})));\nfor (const r of all) text(r.output)"
+
 // A step says which file was read, and the list which skill that is.
 func TestReader_SkillsByTheirFolder(t *testing.T) {
 	t.Parallel()
@@ -498,6 +543,56 @@ func TestReader_SkillsByTheirFolder(t *testing.T) {
 			[]string{user(0, "go"), calls(1, "exec_command", `{"cmd":"cat SKILL.md","workdir":"/s/skills/pdf"}`), calls(2, "exec_command", `{"cmd":"cat SKILL.md","workdir":"/s/docs"}`)},
 			nil, []string{"pdf"},
 		},
+		"read by a program": {
+			[]string{listed("- shop:notes: Notes. (file: /p/shop/1/skills/notes/SKILL.md)"), user(0, "go"), runs(1, readsTwo), returns(2, 1, scriptOutput("completed", "x"))},
+			[]string{"shop:notes"}, []string{"shop:notes", "also pdf"},
+		},
+		"read by a program with items": {
+			[]string{user(0, "go"), runs(1, readsTwo), commandItem(1, "e1", "cat '/p/shop/1/skills/notes/SKILL.md'", 0), commandItem(2, "e2", "cat '/s/skills/pdf/SKILL.md'", 0), returns(2, 1, scriptOutput("completed", "x"))},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read by two programs with items": {
+			[]string{
+				user(0, "go"), runs(1, readsTwo), commandItem(1, "e1", "cat '/p/shop/1/skills/notes/SKILL.md'", 0), returns(2, 1, scriptOutput("completed", "x")),
+				runs(3, "for (const f of await list()) text(await tools.exec_command({cmd: `cat ${f}`}))"), commandItem(4, "e2", "cat /s/skills/pdf/SKILL.md", 0), returns(5, 3, scriptOutput("completed", "x")),
+			},
+			nil, []string{"notes", "pdf", "also pdf"},
+		},
+		"read by a program without an end": {
+			[]string{
+				user(0, "go"), runs(1, readsTwo), returns(1, 1, scriptOutput("running with cell ID 7")),
+				runs(3, "for (const f of await list()) text(await tools.exec_command({cmd: `cat ${f}`}))"), commandItem(4, "e1", "cat /s/skills/pdf/SKILL.md", 0), returns(5, 3, scriptOutput("completed", "x")),
+			},
+			nil, []string{"notes", "pdf", "also pdf"},
+		},
+		"read by a program with an item after its end": {
+			[]string{user(0, "go"), runs(1, readsTwo), returns(2, 1, scriptOutput("completed", "x")), commandItem(3, "e1", "cat /s/skills/pdf/SKILL.md", 0)},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read by one of two programs at once": {
+			[]string{user(0, "go"), runs(1, readsTwo), runs(2, "for (const f of ['README.md']) text(await tools.exec_command({cmd: `cat ${f}`}))"), commandItem(3, "e1", "cat /s/skills/pdf/SKILL.md", 0)},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read just before the program's own line": {
+			[]string{user(0, "go"), runs(2, readsTwo), startedItem(2, 2, "e1", "cat /s/skills/pdf/SKILL.md", 0, -5*time.Millisecond)},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read by a command that is known in part": {
+			[]string{user(0, "go"), runs(1, "const p = '/s/skills/notes/SKILL.md'; const q = await pick(); text(await tools.exec_command({cmd: `cat ${p} ${q}`}))"), commandItem(1, "e1", "cat /s/skills/notes/SKILL.md /s/skills/pdf/SKILL.md", 0)},
+			nil, []string{"notes", "also pdf"},
+		},
+		"read by a program with one call": {
+			[]string{user(0, "go"), runs(1, "const p = '/s/skills/pdf/SKILL.md'; text(await tools.exec_command({cmd: `cat ${p}`}))"), commandItem(1, "e1", "cat /s/skills/pdf/SKILL.md", 0), returns(2, 1, scriptOutput("completed", "x"))},
+			nil, []string{"pdf"},
+		},
+		"read by a program in the folder of the skill": {
+			[]string{user(0, "go"), runs(1, "text(await tools.exec_command({cmd: 'cat SKILL.md', workdir: '/s/skills/pdf'}))")},
+			nil, []string{"pdf"},
+		},
+		"named by a program": {
+			[]string{user(0, "go"), runs(1, "const files = ['/s/skills/pdf/SKILL.md']; text(files); for (const f of files) text(await tools.exec_command({cmd: `test -f ${f}`}))")},
+			nil, nil,
+		},
 		"two in one prompt": {
 			[]string{
 				user(0, "use $pdf and $notes"),
@@ -516,16 +611,19 @@ func TestReader_SkillsByTheirFolder(t *testing.T) {
 		assert.Equal(t, test.listed, names, name)
 		assert.Equal(t, test.used, used(batch), name)
 
-		saved, inParts := "", &agentlog.Batch{}
+		saved, kept := "", keptSteps{}
+		inParts := &agentlog.Batch{}
 		for _, l := range append([]string{meta("")}, test.lines...) {
-			r, err := newReader(mainFile, saved, nil)
+			r, err := newReader(mainFile, saved, kept)
 			require.NoError(t, err)
 			r.Line([]byte(l))
 			var part *agentlog.Batch
 			part, saved, err = r.Batch()
 			require.NoError(t, err)
-			inParts.Steps, inParts.Invoked = append(inParts.Steps, part.Steps...), append(inParts.Invoked, part.Invoked...)
+			kept.add(part)
+			inParts.Invoked = append(inParts.Invoked, part.Invoked...)
 		}
+		inParts.Steps = kept.all()
 		assert.Equal(t, test.used, used(inParts), "%s, line by line", name)
 	}
 }
@@ -561,9 +659,13 @@ func commandItem(n int, id, command string, code int) string {
 	return itemOf(n, fmt.Sprintf(`"type":"CommandExecution","id":%q,"command":["bash","-lc",%q],"exit_code":%d,"aggregated_output":"x"`, id, command, code))
 }
 
-// startedItem is a commandItem with the minute in which the command started.
-func startedItem(from, to int, id, command string, code int) string {
-	started := time.Date(2026, 3, 14, 9, from, 0, 0, time.UTC).UnixMilli()
+// startedItem is a commandItem with the minute in which the command started, and what is added.
+func startedItem(from, to int, id, command string, code int, added ...time.Duration) string {
+	start := time.Date(2026, 3, 14, 9, from, 0, 0, time.UTC)
+	for _, more := range added {
+		start = start.Add(more)
+	}
+	started := start.UnixMilli()
 	return strings.Replace(commandItem(to, id, command, code), `{"type":"item_completed"`, fmt.Sprintf(`{"type":"item_completed","started_at_ms":%d`, started), 1)
 }
 

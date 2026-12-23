@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Card, PageTitle, SECOND_ACTION } from './kit';
-import { NARROW_PAGE } from './Row';
+import { Card, PageTitle, SECOND_ACTION, PAGE } from './kit';
 
 /** A page whose content does not exist, with a way out. */
 export function NotHere({
@@ -19,7 +18,7 @@ export function NotHere({
   title: string;
 }) {
   return (
-    <div className={NARROW_PAGE}>
+    <div className={`${PAGE} max-w-[760px]`}>
       <PageTitle>{title}</PageTitle>
       <Card>
         <p className="m-0 mt-1 text-fg-2">{children}</p>

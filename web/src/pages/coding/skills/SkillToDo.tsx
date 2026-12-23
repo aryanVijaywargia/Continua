@@ -14,7 +14,9 @@ import {
 import { useCodingSkills } from '../queries';
 import { useAllTime } from '../view';
 import { PATHS, plural, skillPath } from '../words';
-import { PICK } from './ExtensionsTable';
+
+const PICK =
+  'block max-w-full text-left font-mono text-xs font-medium text-fg underline-offset-[3px] [overflow-wrap:anywhere] hover:underline max-md:-mb-5 max-md:pb-5 max-md:pt-1';
 
 type Group = CodingSkillAdvice['group'];
 

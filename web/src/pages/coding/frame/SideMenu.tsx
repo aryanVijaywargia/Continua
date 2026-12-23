@@ -29,8 +29,9 @@ export function SideMenu() {
   const { open } = useSuggestions();
 
   return (
-    <div className="flex flex-1 flex-col gap-[18px] max-[919px]:pt-3">
-      <nav aria-label="Sections" className="flex flex-col gap-px">
+    <div className="flex flex-1 flex-col gap-3 max-[919px]:pt-3">
+      <ProjectPicker />
+      <nav aria-label="Sections" className="flex flex-col gap-px border-t border-line pt-3">
         <Section to={PATHS.home} icon={Home} end>
           Home
         </Section>
@@ -59,9 +60,8 @@ export function SideMenu() {
           Connect an agent
         </Section>
       </nav>
-      <ProjectPicker />
-      {/* Stays in view below a long list of projects. */}
-      <div className="sticky bottom-0 mt-auto flex flex-col gap-px border-t border-line bg-rail pt-3 -mb-3 pb-3 min-[920px]:-bottom-3">
+      {/* Stays in view in a low window. */}
+      <div className="mt-auto flex flex-col gap-px border-t border-line bg-rail pt-3 -mb-3 pb-3 min-[920px]:sticky min-[920px]:-bottom-3">
         <div className={ROW} title="Every step of a session, and its raw log">
           <span className="flex-1">Advanced view</span>
           <Switch label="Advanced view" on={advanced} onChange={setAdvanced} />
