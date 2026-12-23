@@ -101,10 +101,11 @@ WHERE run_id = sqlc.arg(run_id) AND status = 'pending' AND expires_at > sqlc.arg
 ORDER BY requested_at, id;
 
 -- name: ListExpiredGates :many
--- The gates whose time passed and that no write recorded as expired.
+-- The first gates whose time passed and that no write recorded as expired.
 SELECT id FROM engine_gates
 WHERE status = 'pending' AND expires_at <= sqlc.arg(now)
-ORDER BY expires_at, id;
+ORDER BY expires_at, id
+LIMIT sqlc.arg(max_gates);
 
 -- name: ListNextGateExpiry :many
 -- When the next pending gate expires, in the past for one that no write recorded. No row

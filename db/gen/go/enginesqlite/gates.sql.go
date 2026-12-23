@@ -335,11 +335,17 @@ const listExpiredGates = `-- name: ListExpiredGates :many
 SELECT id FROM engine_gates
 WHERE status = 'pending' AND expires_at <= ?1
 ORDER BY expires_at, id
+LIMIT ?2
 `
 
-// The gates whose time passed and that no write recorded as expired.
-func (q *Queries) ListExpiredGates(ctx context.Context, now int64) ([]uuid.UUID, error) {
-	rows, err := q.query(ctx, q.listExpiredGatesStmt, listExpiredGates, now)
+type ListExpiredGatesParams struct {
+	Now      int64
+	MaxGates int64
+}
+
+// The first gates whose time passed and that no write recorded as expired.
+func (q *Queries) ListExpiredGates(ctx context.Context, arg ListExpiredGatesParams) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listExpiredGatesStmt, listExpiredGates, arg.Now, arg.MaxGates)
 	if err != nil {
 		return nil, err
 	}

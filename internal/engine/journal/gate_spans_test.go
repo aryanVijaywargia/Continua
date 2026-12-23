@@ -3,6 +3,7 @@ package journal_test
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -273,6 +274,55 @@ func TestExpireGates(t *testing.T) {
 	next, err = f.j.NextGateExpiry(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, live.ExpiresAt, *next)
+}
+
+// Thousands of gates can be due after days without an engine. One transaction ends only some of them,
+// because every other write waits for it, and NextGateExpiry says that more are due.
+func TestExpireGatesInShortTransactions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	const gates = 150
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		for i := range gates {
+			step, err := tx.InsertStep(ctx, newStep(run.ID, strconv.Itoa(i)))
+			require.NoError(t, err)
+			g := newGate(f.project, &step)
+			g.ExpiresAt = time.UnixMicro(int64(i + 1)).UTC()
+			_, err = tx.InsertGate(ctx, g)
+			require.NoError(t, err)
+		}
+	})
+	f.write(t, func(ctx context.Context, tx *journal.Tx) { require.NoError(t, tx.ExpireGates(ctx)) })
+	next, err := f.j.NextGateExpiry(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, time.UnixMicro(101).UTC(), *next, "the first 100 are recorded")
+
+	f.write(t, func(ctx context.Context, tx *journal.Tx) { require.NoError(t, tx.ExpireGates(ctx)) })
+	next, err = f.j.NextGateExpiry(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, next)
+	for _, span := range f.gateSpans(t, &run) {
+		assert.Equal(t, "completed", span.Status)
+	}
+}
+
+// A gate that an older continua opened has no span. The end of its wait writes one, from the request on.
+func TestAGateWithoutASpanGetsOneAtItsEnd(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	gate := f.openGate(t, &run, "a", nil)
+	_, err := f.db.WriteDB().ExecContext(context.Background(), "DELETE FROM spans")
+	require.NoError(t, err)
+	require.Empty(t, f.gateSpans(t, &run))
+
+	f.updateGate(t, gate.ID, journal.GateStatusPending, func(g *journal.Gate) { g.Status = journal.GateStatusCancelled })
+	span := f.onlySpan(t, &run)
+	assert.Equal(t, gate.RequestedAt, span.StartTime)
+	assert.Equal(t, "completed", span.Status)
 }
 
 // A gate that a step of another run adopts has a span in both traces. The trace of the first call
