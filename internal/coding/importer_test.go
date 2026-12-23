@@ -495,6 +495,21 @@ func TestImporter_HowLongASessionRests(t *testing.T) {
 	assert.Equal(t, longestRest, rest())
 }
 
+// The texts of a command wait for its result only while the file can still get one. The first import
+// reads the files of years, and all these texts together would take much memory.
+func TestImporter_KeepsNoTextsOfOldFiles(t *testing.T) {
+	t.Parallel()
+	for age, want := range map[time.Duration]int{time.Hour: 1, 48 * time.Hour: 0} {
+		folder := t.TempDir()
+		path := historyFile(t, folder, promptLine("p1", 0), bashCall("go test ./..."), "")
+		require.NoError(t, os.Chtimes(path, time.Now(), time.Now().Add(-age)))
+		im := newImporter(openTestDB(t), []agentlog.History{claudecode.NewHistory(folder)})
+		_, err := im.once(context.Background(), true, time.Now().Add(time.Hour))
+		require.NoError(t, err)
+		assert.Len(t, im.running, want, age)
+	}
+}
+
 // A look that takes longer than its round still reads a file. A title without a time gets
 // that of its file.
 func TestImporter_SlowLook(t *testing.T) {

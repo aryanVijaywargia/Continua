@@ -271,7 +271,7 @@ func (im *importer) once(ctx context.Context, full bool, deadline time.Time) (mo
 	if full && listErrs == nil {
 		maps.DeleteFunc(im.done, func(key string, _ fileState) bool { return !listed[key] })
 		maps.DeleteFunc(im.rests, func(_ string, until time.Time) bool { return time.Now().After(until) })
-		maps.DeleteFunc(im.running, func(id [2]string, _ runningCommand) bool { return time.Since(im.done[id[0]].modTime) > waitForResult })
+		maps.DeleteFunc(im.running, func(id [2]string, _ runningCommand) bool { return !awaitsResults(im.done[id[0]].modTime) })
 	}
 	slices.SortStableFunc(todo, func(a, b work) int {
 		return cmp.Or(cmp.Compare(flag(a.Source.Subagent != nil), flag(b.Source.Subagent != nil)), b.ModTime.Compare(a.ModTime))
@@ -639,6 +639,11 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 		return err
 	}
 	defer func() { f.Close() }()
+	if !awaitsResults(file.ModTime) {
+		// Not at the next full look: the first import reads all files before it, and these texts can be
+		// a large part of an old file.
+		defer maps.DeleteFunc(im.running, func(id [2]string, _ runningCommand) bool { return id[0] == key })
+	}
 	in, err := newInput(f, history.ReaderVersion())
 	if err != nil {
 		return err
@@ -700,6 +705,10 @@ func (im *importer) importFile(ctx context.Context, history agentlog.History, fi
 		return nil
 	})
 }
+
+// awaitsResults reports whether a command in a file that changed last at this time can still get its
+// result.
+func awaitsResults(modTime time.Time) bool { return time.Since(modTime) <= waitForResult }
 
 // runningCommand has the texts of a command. output is what it printed so far, or nil.
 type runningCommand struct {
