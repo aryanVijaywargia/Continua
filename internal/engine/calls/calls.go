@@ -193,6 +193,8 @@ type newCall struct {
 	span     journal.SpanPayload
 	// unsettled is true when resolveRun found the run by an unsettled equal call.
 	unsettled bool
+	// traced is true when resolveRun found the run by the trace of the call.
+	traced bool
 	// named is true when the caller named the run of the call: it is no other one.
 	named bool
 	// unbound is true when nothing named the run of the call: resolveRun found it by the
@@ -365,6 +367,9 @@ func begin(
 				return err
 			}
 			if ended(&run) {
+				if prepared.traced {
+					return tracedRunEnded(&run)
+				}
 				return runEnded(&run)
 			}
 			if c.OccurrenceRunID == nil && prepared.unsettled || c.OccurrenceRunID != nil && *c.OccurrenceRunID != run.ID {

@@ -355,7 +355,18 @@ Continua finds the run of each call. The first of these rules that applies decid
 A trace that has no run gets one only when it is the first trace of a connection. An agent that
 starts a trace for each call does not get a run for each call. A run that keeps a call with a
 new trace takes that trace in, so rule 3 finds the run for that trace later, also after 10
-minutes. Runs of one agent process have the same `capture_group`. A call cannot join a run of
+minutes.
+
+A trace has one run, and a run owns a trace that it took in like its own trace:
+
+- A call of another agent process with that trace joins the run. An equal write gets the recorded
+  result and does not run.
+- Under `continua run`, a call with a trace that another run owns goes to that run, because rule 3
+  comes before rule 4. The calls of the agent without a trace go to the run of `continua run`.
+- After the run that owns the trace ended, each call with that trace gets `409 run_ended`, and the
+  agent is told that the call did not run. Give the agent another trace, or none.
+
+Runs of one agent process have the same `capture_group`. A call cannot join a run of
 another project, and not one that ended.
 
 ## Contracts and generation

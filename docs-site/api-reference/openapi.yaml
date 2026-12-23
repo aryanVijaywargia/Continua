@@ -1873,6 +1873,15 @@ paths:
 
         A run that rules 1 to 5 give and that has ended gets `409` with code `run_ended`.
 
+        A trace has one run, and a run owns a trace that it took in (rule 6) like its own:
+
+        - A call of another agent process with that trace joins the run. Its equal write gets
+          the recorded result and does not run.
+        - A call with that trace under `continua run` goes to the run that owns the trace, not
+          to the fixed run of the agent. The calls without a `traceparent` go to the fixed run.
+        - After the run ended, each call with that trace gets `run_ended`, also under
+          `continua run`. Send another trace, or none, to reach another run.
+
         The caller counts `occurrence` for one run, and it does not know the rules. So it
         sends that run as `occurrence_run_id`. When the call belongs to another run, the
         server makes no step and answers `409` with code `run_changed` and the `run_id` of

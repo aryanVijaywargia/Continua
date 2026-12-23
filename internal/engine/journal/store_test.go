@@ -474,8 +474,13 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		_, err = tx.ExecContext(ctx, "ANALYZE")
 		return err
 	}))
-	source, err := os.ReadFile("../../../db/platform/queries/engine/steps.sql")
-	require.NoError(t, err)
+	// The statistics are of a file with one run and no executor. A file keeps them while it grows.
+	var source strings.Builder
+	for _, name := range []string{"steps", "executors", "runs"} {
+		queries, err := os.ReadFile("../../../db/platform/queries/engine/" + name + ".sql")
+		require.NoError(t, err)
+		source.Write(queries)
+	}
 	const (
 		steps    = "SEARCH engine_steps USING INDEX "
 		bySeq    = steps + "sqlite_autoindex_engine_steps_1 (run_id=? AND seq=?)"
@@ -511,9 +516,18 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		{"CountReplayedWrites :one", []string{steps + "idx_engine_steps_match (run_id=? AND"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
 		{"ListStepsOfCall :many", []string{steps + "idx_engine_steps_call (client_call_id=? AND executor_id=?)"}},
+		// A project can have many runs, and each call without a run id looks for its own.
+		{"GetPassExecutor :one", []string{
+			"SEARCH engine_executors USING INDEX idx_engine_executors_pass (pass_id=?)",
+			"SEARCH engine_runs USING INDEX sqlite_autoindex_engine_runs_1 (id=?)",
+		}},
+		{"GetRunByTakenTrace :one", []string{
+			"SEARCH engine_run_traces USING INDEX sqlite_autoindex_engine_run_traces_1 (project_id=? AND external_trace_id=?)",
+			"SEARCH engine_runs USING INDEX sqlite_autoindex_engine_runs_1 (id=?)",
+		}},
 	} {
 		t.Run(tt.query, func(t *testing.T) {
-			_, query, found := strings.Cut(string(source), "-- name: "+tt.query+"\n")
+			_, query, found := strings.Cut(source.String(), "-- name: "+tt.query+"\n")
 			require.True(t, found)
 			query, _, _ = strings.Cut(query, ";\n")
 			arg := regexp.MustCompile(`sqlc\.n?arg\(\w+\)`)
