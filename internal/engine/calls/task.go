@@ -110,14 +110,16 @@ func (b *beginning) ofTask(ctx context.Context, st *journal.Step, holds bool) (a
 }
 
 // ofServer fails for an executor that is not in front of the MCP server of the step: it would send
-// the call to another one, or show the result of one server to the agent of another.
+// the call to another one, or show the result of one server to the agent of another. A call that waits on
+// the write in doubt of another executor (holds is false) is not compared with that one for its own pass,
+// which waits there whatever its server is (inDoubt).
 func (b *beginning) ofServer(ctx context.Context, st *journal.Step, holds bool) error {
 	executor, err := b.tx.Executor(ctx, b.call.ExecutorID)
 	if err != nil {
 		return err
 	}
 	same := st.Kind == journal.StepKindMCP && equal(executor.Server, st.Server)
-	if same && holds {
+	if same && (holds || b.lookup.PassID != b.call.PassID) {
 		if same, err = b.sameUpstream(ctx, *st.ExecutorID); err != nil {
 			return err
 		}

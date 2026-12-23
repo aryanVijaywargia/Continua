@@ -281,6 +281,21 @@ func TestATaskThatWaitsForAWriteInDoubt(t *testing.T) {
 	}
 }
 
+// The step that such a task waits on can be of another executor than the one of the task. Still no shim in
+// front of another MCP server with the same name gets the call.
+func TestATaskThatWaitsForAWriteInDoubtIsForItsServer(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, shortGrace)
+	_, call, waiting := f.inDoubt(t, merge)
+	approve(t, f, &waiting)
+	github, hash := "github", "another command"
+	stranger := f.connect(t, &journal.Executor{ID: "stranger", Server: &github, UpstreamSHA256: &hash})
+	stranger.pass = "stranger"
+	_, err := stranger.poll(call, &waiting)
+	require.ErrorIs(t, err, calls.ErrNotHeld)
+	f.shimOf(t, "next").requirePoll(call, &waiting, calls.ActionExecute)
+}
+
 // A rejection and an expiry end the task with the text of a call that is held.
 func TestATaskThatIsNotApproved(t *testing.T) {
 	t.Parallel()
@@ -349,6 +364,29 @@ func TestATaskOfAReadWhoseShimDied(t *testing.T) {
 	require.Eventually(t, func() bool { return f.engine.Liveness(c.id) == supervisor.LivenessGone }, time.Minute, time.Millisecond)
 	polled := next.requirePoll(call, &held, calls.ActionDeny)
 	assert.Contains(t, polled.Reason, calls.MakeAgain)
+}
+
+// The agent waits for the decision on a write in doubt, and another shim polls one of its tasks and runs
+// the write. While that runs, an armed replay holds the next equal call of the agent as it holds each
+// other write: the run of an unfinished call does not let it through.
+func TestAnArmedReplayHoldsACallBesideATaskThatRuns(t *testing.T) {
+	t.Parallel()
+	f, _ := heldFixture(t)
+	c, dies, next := f.shimOf(t, "agent"), f.shimOf(t, "dies"), f.shimOf(t, "next")
+	call, held := c.held(`{"pr": 1}`)
+	approve(t, f, &held)
+	dies.requirePoll(call, &held, calls.ActionExecute)
+	dies.die()
+	f.awaitStatus(t, &held, journal.StepStatusInDoubt)
+	again, waiting := c.call(`{"pr": 1}`, nil)
+	require.Equal(t, journal.GateKindInDoubt, waiting.Gate.Kind)
+	_, repeated := c.call(`{"pr": 1}`, nil)
+	require.Equal(t, waiting.Gate.ID, repeated.Gate.ID)
+	approve(t, f, &waiting)
+	next.requirePoll(again, &waiting, calls.ActionExecute)
+
+	_, beside := c.held(`{"pr": 1}`)
+	assert.NotEqual(t, waiting.Gate.ID, beside.Gate.ID)
 }
 
 // openTask is a task that an agent of the random test has the handle of.
