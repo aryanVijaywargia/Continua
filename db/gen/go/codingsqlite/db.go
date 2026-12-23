@@ -333,6 +333,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listCommandRunsStmt, err = db.PrepareContext(ctx, listCommandRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandRuns: %w", err)
 	}
+	if q.listCommandsAfterSkillsStmt, err = db.PrepareContext(ctx, listCommandsAfterSkills); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCommandsAfterSkills: %w", err)
+	}
 	if q.listConsentsStmt, err = db.PrepareContext(ctx, listConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListConsents: %w", err)
 	}
@@ -377,6 +380,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listListedStmt, err = db.PrepareContext(ctx, listListed); err != nil {
 		return nil, fmt.Errorf("error preparing query ListListed: %w", err)
+	}
+	if q.listModelOutputStmt, err = db.PrepareContext(ctx, listModelOutput); err != nil {
+		return nil, fmt.Errorf("error preparing query ListModelOutput: %w", err)
 	}
 	if q.listModelsStmt, err = db.PrepareContext(ctx, listModels); err != nil {
 		return nil, fmt.Errorf("error preparing query ListModels: %w", err)
@@ -440,6 +446,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSetupChangesStmt, err = db.PrepareContext(ctx, listSetupChanges); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSetupChanges: %w", err)
+	}
+	if q.listSkillOpeningsStmt, err = db.PrepareContext(ctx, listSkillOpenings); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSkillOpenings: %w", err)
 	}
 	if q.listSkillUsesStmt, err = db.PrepareContext(ctx, listSkillUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSkillUses: %w", err)
@@ -596,6 +605,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.setSharedMessageRangeStmt, err = db.PrepareContext(ctx, setSharedMessageRange); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSharedMessageRange: %w", err)
+	}
+	if q.setShownStmt, err = db.PrepareContext(ctx, setShown); err != nil {
+		return nil, fmt.Errorf("error preparing query SetShown: %w", err)
 	}
 	if q.setSpentOnStmt, err = db.PrepareContext(ctx, setSpentOn); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSpentOn: %w", err)
@@ -1171,6 +1183,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listCommandRunsStmt: %w", cerr)
 		}
 	}
+	if q.listCommandsAfterSkillsStmt != nil {
+		if cerr := q.listCommandsAfterSkillsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCommandsAfterSkillsStmt: %w", cerr)
+		}
+	}
 	if q.listConsentsStmt != nil {
 		if cerr := q.listConsentsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listConsentsStmt: %w", cerr)
@@ -1244,6 +1261,11 @@ func (q *Queries) Close() error {
 	if q.listListedStmt != nil {
 		if cerr := q.listListedStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listListedStmt: %w", cerr)
+		}
+	}
+	if q.listModelOutputStmt != nil {
+		if cerr := q.listModelOutputStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listModelOutputStmt: %w", cerr)
 		}
 	}
 	if q.listModelsStmt != nil {
@@ -1349,6 +1371,11 @@ func (q *Queries) Close() error {
 	if q.listSetupChangesStmt != nil {
 		if cerr := q.listSetupChangesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSetupChangesStmt: %w", cerr)
+		}
+	}
+	if q.listSkillOpeningsStmt != nil {
+		if cerr := q.listSkillOpeningsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSkillOpeningsStmt: %w", cerr)
 		}
 	}
 	if q.listSkillUsesStmt != nil {
@@ -1611,6 +1638,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setSharedMessageRangeStmt: %w", cerr)
 		}
 	}
+	if q.setShownStmt != nil {
+		if cerr := q.setShownStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setShownStmt: %w", cerr)
+		}
+	}
 	if q.setSpentOnStmt != nil {
 		if cerr := q.setSpentOnStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing setSpentOnStmt: %w", cerr)
@@ -1843,6 +1875,7 @@ type Queries struct {
 	listCallsForTestsStmt         *sql.Stmt
 	listChangesStmt               *sql.Stmt
 	listCommandRunsStmt           *sql.Stmt
+	listCommandsAfterSkillsStmt   *sql.Stmt
 	listConsentsStmt              *sql.Stmt
 	listDeletedStmt               *sql.Stmt
 	listExtensionUsesStmt         *sql.Stmt
@@ -1858,6 +1891,7 @@ type Queries struct {
 	listLastCheckupsStmt          *sql.Stmt
 	listLastCompactionsStmt       *sql.Stmt
 	listListedStmt                *sql.Stmt
+	listModelOutputStmt           *sql.Stmt
 	listModelsStmt                *sql.Stmt
 	listNotableStepsStmt          *sql.Stmt
 	listProjectConsentsStmt       *sql.Stmt
@@ -1879,6 +1913,7 @@ type Queries struct {
 	listSessionTotalsStmt         *sql.Stmt
 	listSessionsOfModelStmt       *sql.Stmt
 	listSetupChangesStmt          *sql.Stmt
+	listSkillOpeningsStmt         *sql.Stmt
 	listSkillUsesStmt             *sql.Stmt
 	listSkippedLinesStmt          *sql.Stmt
 	listSourcesStmt               *sql.Stmt
@@ -1931,6 +1966,7 @@ type Queries struct {
 	setReviewStmt                 *sql.Stmt
 	setSetupEditStmt              *sql.Stmt
 	setSharedMessageRangeStmt     *sql.Stmt
+	setShownStmt                  *sql.Stmt
 	setSpentOnStmt                *sql.Stmt
 	setSubagentStmt               *sql.Stmt
 	setSummaryStmt                *sql.Stmt
@@ -2058,6 +2094,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCallsForTestsStmt:         q.listCallsForTestsStmt,
 		listChangesStmt:               q.listChangesStmt,
 		listCommandRunsStmt:           q.listCommandRunsStmt,
+		listCommandsAfterSkillsStmt:   q.listCommandsAfterSkillsStmt,
 		listConsentsStmt:              q.listConsentsStmt,
 		listDeletedStmt:               q.listDeletedStmt,
 		listExtensionUsesStmt:         q.listExtensionUsesStmt,
@@ -2073,6 +2110,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listLastCheckupsStmt:          q.listLastCheckupsStmt,
 		listLastCompactionsStmt:       q.listLastCompactionsStmt,
 		listListedStmt:                q.listListedStmt,
+		listModelOutputStmt:           q.listModelOutputStmt,
 		listModelsStmt:                q.listModelsStmt,
 		listNotableStepsStmt:          q.listNotableStepsStmt,
 		listProjectConsentsStmt:       q.listProjectConsentsStmt,
@@ -2094,6 +2132,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionTotalsStmt:         q.listSessionTotalsStmt,
 		listSessionsOfModelStmt:       q.listSessionsOfModelStmt,
 		listSetupChangesStmt:          q.listSetupChangesStmt,
+		listSkillOpeningsStmt:         q.listSkillOpeningsStmt,
 		listSkillUsesStmt:             q.listSkillUsesStmt,
 		listSkippedLinesStmt:          q.listSkippedLinesStmt,
 		listSourcesStmt:               q.listSourcesStmt,
@@ -2146,6 +2185,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		setReviewStmt:                 q.setReviewStmt,
 		setSetupEditStmt:              q.setSetupEditStmt,
 		setSharedMessageRangeStmt:     q.setSharedMessageRangeStmt,
+		setShownStmt:                  q.setShownStmt,
 		setSpentOnStmt:                q.setSpentOnStmt,
 		setSubagentStmt:               q.setSubagentStmt,
 		setSummaryStmt:                q.setSummaryStmt,

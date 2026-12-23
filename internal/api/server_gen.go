@@ -351,10 +351,10 @@ const (
 
 // Defines values for CodingSetupItemReason.
 const (
-	Double  CodingSetupItemReason = "double"
-	Missing CodingSetupItemReason = "missing"
-	OldRule CodingSetupItemReason = "old_rule"
-	Unused  CodingSetupItemReason = "unused"
+	CodingSetupItemReasonDouble  CodingSetupItemReason = "double"
+	CodingSetupItemReasonMissing CodingSetupItemReason = "missing"
+	CodingSetupItemReasonOldRule CodingSetupItemReason = "old_rule"
+	CodingSetupItemReasonUnused  CodingSetupItemReason = "unused"
 )
 
 // Defines values for CodingSetupItemState.
@@ -368,6 +368,29 @@ const (
 	BringBack CodingSetupRequestAction = "bring_back"
 	Keep      CodingSetupRequestAction = "keep"
 	SwitchOff CodingSetupRequestAction = "switch_off"
+)
+
+// Defines values for CodingSkillAdviceGroup.
+const (
+	Fine       CodingSkillAdviceGroup = "fine"
+	Fix        CodingSkillAdviceGroup = "fix"
+	TryWithout CodingSkillAdviceGroup = "try_without"
+	WorthATest CodingSkillAdviceGroup = "worth_a_test"
+)
+
+// Defines values for CodingSkillFactKind.
+const (
+	CodingSkillFactKindCommandFails  CodingSkillFactKind = "command_fails"
+	CodingSkillFactKindGone          CodingSkillFactKind = "gone"
+	CodingSkillFactKindInUse         CodingSkillFactKind = "in_use"
+	CodingSkillFactKindKept          CodingSkillFactKind = "kept"
+	CodingSkillFactKindNoDescription CodingSkillFactKind = "no_description"
+	CodingSkillFactKindNotOpened     CodingSkillFactKind = "not_opened"
+	CodingSkillFactKindNotTested     CodingSkillFactKind = "not_tested"
+	CodingSkillFactKindOnlyName      CodingSkillFactKind = "only_name"
+	CodingSkillFactKindTooEarly      CodingSkillFactKind = "too_early"
+	CodingSkillFactKindUnused        CodingSkillFactKind = "unused"
+	CodingSkillFactKindUserStarts    CodingSkillFactKind = "user_starts"
 )
 
 // Defines values for CodingStatusState.
@@ -2556,6 +2579,25 @@ type CodingMatchList struct {
 	Total int `json:"total"`
 }
 
+// CodingMissedList defines model for CodingMissedList.
+type CodingMissedList struct {
+	// Looked How many requests Continua compared with the skill
+	Looked   int                   `json:"looked"`
+	Requests []CodingMissedRequest `json:"requests"`
+}
+
+// CodingMissedRequest defines model for CodingMissedRequest.
+type CodingMissedRequest struct {
+	At time.Time `json:"at"`
+
+	// Prompt The start of the request
+	Prompt    string `json:"prompt"`
+	SessionId string `json:"session_id"`
+
+	// Words The words that it shares with the skill
+	Words []string `json:"words"`
+}
+
 // CodingModelPart defines model for CodingModelPart.
 type CodingModelPart struct {
 	// FirstSeenAt When the model first answered in the sessions of the filters, also before the period
@@ -3136,6 +3178,112 @@ type CodingSinceChange struct {
 
 	// SessionsWithSkill How many of them used the skill of the decision, when it names one
 	SessionsWithSkill *int `json:"sessions_with_skill,omitempty"`
+}
+
+// CodingSkillAdvice A skill. The same name in several agents is one.
+type CodingSkillAdvice struct {
+	// CleanUp True when `PUT /api/coding/clean-up` can switch it off
+	CleanUp bool `json:"clean_up"`
+
+	// Facts What Continua knows about it. The first one is the reason for the group.
+	Facts []CodingSkillFact `json:"facts"`
+
+	// Files Where it is. A skill of a plugin has none.
+	Files []string `json:"files"`
+
+	// Group - `fix`: something in it does not work, or the agent does not see when to use it
+	// - `try_without`: no session used it
+	// - `worth_a_test`: agents open it often, and nothing says whether it helps
+	// - `fine`: nothing to do
+	Group CodingSkillAdviceGroup `json:"group"`
+	Name  string                 `json:"name"`
+
+	// Seen What the sessions of each agent show. Empty when no session had it.
+	Seen []CodingSkillSeen `json:"seen"`
+}
+
+// CodingSkillAdviceGroup - `fix`: something in it does not work, or the agent does not see when to use it
+// - `try_without`: no session used it
+// - `worth_a_test`: agents open it often, and nothing says whether it helps
+// - `fine`: nothing to do
+type CodingSkillAdviceGroup string
+
+// CodingSkillFact defines model for CodingSkillFact.
+type CodingSkillFact struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// Do What the user can do. Absent when there is nothing to do.
+	Do *string `json:"do,omitempty"`
+
+	// Kind - `gone`: it names a file, a target or a script that is not there
+	// - `command_fails`: a command that it says to run does not work
+	// - `only_name`: the agent sees its name without its description
+	// - `no_description`: it has no description
+	// - `unused`: no session used it
+	// - `not_tested`: agents open it often, and nothing says whether it helps
+	// - `user_starts`: the user starts it
+	// - `kept`: no session used it, and the user keeps it
+	// - `too_early`: too few sessions had it
+	// - `not_opened`: nobody opened it so far
+	// - `in_use`: it was opened now and then
+	Kind  CodingSkillFactKind `json:"kind"`
+	Proof *[]CodingProof      `json:"proof,omitempty"`
+	Says  string              `json:"says"`
+}
+
+// CodingSkillFactKind - `gone`: it names a file, a target or a script that is not there
+// - `command_fails`: a command that it says to run does not work
+// - `only_name`: the agent sees its name without its description
+// - `no_description`: it has no description
+// - `unused`: no session used it
+// - `not_tested`: agents open it often, and nothing says whether it helps
+// - `user_starts`: the user starts it
+// - `kept`: no session used it, and the user keeps it
+// - `too_early`: too few sessions had it
+// - `not_opened`: nobody opened it so far
+// - `in_use`: it was opened now and then
+type CodingSkillFactKind string
+
+// CodingSkillList defines model for CodingSkillList.
+type CodingSkillList struct {
+	// BuiltIn How many skills of the agents themselves are left out
+	BuiltIn int `json:"built_in"`
+
+	// Notes What is so for the whole list of an agent
+	Notes []CodingSkillFact `json:"notes"`
+
+	// Reading True while Continua has not read all sessions. It does not say what is unused then.
+	Reading bool                `json:"reading"`
+	Skills  []CodingSkillAdvice `json:"skills"`
+}
+
+// CodingSkillOnModel defines model for CodingSkillOnModel.
+type CodingSkillOnModel struct {
+	Model          string `json:"model"`
+	OpenedSessions int    `json:"opened_sessions"`
+	Sessions       int    `json:"sessions"`
+}
+
+// CodingSkillSeen defines model for CodingSkillSeen.
+type CodingSkillSeen struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// ByAgent In how many sessions the agent opened it itself
+	ByAgent int `json:"by_agent"`
+
+	// ByUser In how many sessions the user started it
+	ByUser        int        `json:"by_user"`
+	FirstListedAt time.Time  `json:"first_listed_at"`
+	LastOpenedAt  *time.Time `json:"last_opened_at,omitempty"`
+
+	// Models The same per model that did most of the work of a session
+	Models         []CodingSkillOnModel `json:"models"`
+	OpenedSessions int                  `json:"opened_sessions"`
+
+	// Sessions How many sessions had it
+	Sessions int `json:"sessions"`
 }
 
 // CodingSpentOn A part of what was spent. For `long_conversations` it is all of the answers of main agents
@@ -6584,6 +6732,32 @@ type ListCodingStepsParams struct {
 	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListCodingSkillsParams defines parameters for ListCodingSkills.
+type ListCodingSkillsParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+}
+
+// ListCodingMissedSkillParams defines parameters for ListCodingMissedSkill.
+type ListCodingMissedSkillParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+}
+
 // ListSessionsParams defines parameters for ListSessions.
 type ListSessionsParams struct {
 	// ProjectId Selects the project to read by id. It takes precedence over the X-Continua-Project header. An unknown id is rejected with 404 project_not_found.
@@ -7313,6 +7487,12 @@ type ServerInterface interface {
 	// Change the privacy settings of the section
 	// (PUT /api/coding/settings)
 	UpdateCodingSettings(w http.ResponseWriter, r *http.Request)
+	// Say what the user can do with each skill
+	// (GET /api/coding/skills)
+	ListCodingSkills(w http.ResponseWriter, r *http.Request, params ListCodingSkillsParams)
+	// List requests that a skill was maybe made for
+	// (GET /api/coding/skills/{name}/missed)
+	ListCodingMissedSkill(w http.ResponseWriter, r *http.Request, name string, params ListCodingMissedSkillParams)
 	// Read the state of the coding agents section
 	// (GET /api/coding/status)
 	GetCodingStatus(w http.ResponseWriter, r *http.Request)
@@ -7814,6 +7994,18 @@ func (_ Unimplemented) ListCodingSteps(w http.ResponseWriter, r *http.Request, i
 // Change the privacy settings of the section
 // (PUT /api/coding/settings)
 func (_ Unimplemented) UpdateCodingSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Say what the user can do with each skill
+// (GET /api/coding/skills)
+func (_ Unimplemented) ListCodingSkills(w http.ResponseWriter, r *http.Request, params ListCodingSkillsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List requests that a skill was maybe made for
+// (GET /api/coding/skills/{name}/missed)
+func (_ Unimplemented) ListCodingMissedSkill(w http.ResponseWriter, r *http.Request, name string, params ListCodingMissedSkillParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10242,6 +10434,113 @@ func (siw *ServerInterfaceWrapper) UpdateCodingSettings(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateCodingSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingSkills operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingSkills(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingSkillsParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingSkills(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingMissedSkill operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingMissedSkill(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", chi.URLParam(r, "name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingMissedSkillParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingMissedSkill(w, r, name, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13335,6 +13634,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/coding/settings", wrapper.UpdateCodingSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/skills", wrapper.ListCodingSkills)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/skills/{name}/missed", wrapper.ListCodingMissedSkill)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/status", wrapper.GetCodingStatus)

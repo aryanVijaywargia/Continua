@@ -365,6 +365,14 @@ func TestReader_Skills(t *testing.T) {
 	assert.Equal(t, []string{"notes", "pdf", ""}, used)
 }
 
+// Older versions show the description of a skill, and newer ones only its name.
+func TestReader_SkillsWithoutADescription(t *testing.T) {
+	t.Parallel()
+	text := "<skills_instructions>\n## Skills\n- pdf: Fill in: forms (file: /s/pdf/SKILL.md)\n- a: (new) one (file: /s/a/SKILL.md)\n- b: (file: r0/b/SKILL.md)\n- c (file: /s/c/SKILL.md)\n</skills_instructions>"
+	batch := readLines(t, mainFile, meta(""), line(0, "response_item", fmt.Sprintf(`{"type":"message","role":"developer","content":[{"type":"input_text","text":%q}]}`, text)))
+	assert.Equal(t, []agentlog.Shown{{Skill: "pdf", Description: true}, {Skill: "a", Description: true}, {Skill: "b"}, {Skill: "c"}}, batch.Shown)
+}
+
 func TestSkillsOf(t *testing.T) {
 	t.Parallel()
 	for line, want := range map[string][]string{

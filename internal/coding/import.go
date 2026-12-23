@@ -328,6 +328,13 @@ func (u *Update) apply(batch *agentlog.Batch, to *Position) error {
 			return err
 		}
 	}
+	for _, shown := range batch.Shown {
+		if err := u.q.SetShown(u.ctx, codingsqlite.SetShownParams{
+			Described: flag(shown.Description), Source: u.source.ID, Name: maskName(shown.Skill),
+		}); err != nil {
+			return err
+		}
+	}
 	for _, invoked := range batch.Invoked {
 		at := invoked.At.UnixMicro()
 		if err := u.q.AddListed(u.ctx, codingsqlite.AddListedParams{

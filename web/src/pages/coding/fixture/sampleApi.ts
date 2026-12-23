@@ -19,6 +19,7 @@ import type {
   CodingFinding,
   CodingFindingDetail,
   CodingMatch,
+  CodingMissedList,
   CodingProjectList,
   CodingReview,
   CodingReviewRequest,
@@ -28,6 +29,7 @@ import type {
   CodingSessionSort,
   CodingSetupItem,
   CodingSetupRequest,
+  CodingSkillList,
   CodingStatus,
   CodingStep,
   CodingText,
@@ -48,6 +50,7 @@ import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
+import { sampleMissed, sampleSkills } from './skills';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
 
 const HOUR = 3_600_000;
@@ -660,6 +663,19 @@ class SampleApi implements CodingApi {
       .map((key) => extensionRow(key, sessions))
       .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     return { extensions, session_count: sessions.length };
+  }
+
+  async listSkills({ agent, project }: CodingFilter): Promise<CodingSkillList> {
+    const { extensions } = await this.listExtensions({ agent, project });
+    const setup = await this.getCleanUp({ agent, project });
+    const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
+    return sampleSkills(extensions, setup, sessions);
+  }
+
+  async listMissed(skill: string, { agent, project }: CodingFilter): Promise<CodingMissedList> {
+    this.requireConsent();
+    const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
+    return sampleMissed(skill, sessions);
   }
 
   async getHealth() {

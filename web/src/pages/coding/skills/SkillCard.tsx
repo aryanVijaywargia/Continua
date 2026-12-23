@@ -5,6 +5,7 @@ import { periodTitle, useCodingView, type Period } from '../view';
 import { PATHS } from '../words';
 import { PICKED_CARD } from './ExtensionsTable';
 import { NotTested } from './NotTested';
+import { SkillFacts } from './SkillFacts';
 import { UsedBy } from './UsedBy';
 import { lastUseText, usedInText, verdictOf } from './verdict';
 
@@ -46,6 +47,7 @@ export function SkillCard({
           ))}
         </dl>
 
+        <SkillFacts heading={heading} name={skill.name} />
         <UsedBy heading={heading} usedBy={skill.used_by} />
         {advanced && skill.used_by.length > 0 ? (
           <Link

@@ -1,0 +1,346 @@
+package answers
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
+	"github.com/continua-ai/continua/internal/coding"
+)
+
+// SkillGroup is what the user can do with a skill, as in the contract.
+type SkillGroup string
+
+// The groups, in the order in which a list has them.
+const (
+	SkillFix        SkillGroup = "fix"
+	SkillTryWithout SkillGroup = "try_without"
+	SkillWorthATest SkillGroup = "worth_a_test"
+	SkillFine       SkillGroup = "fine"
+)
+
+var skillGroups = []SkillGroup{SkillFix, SkillTryWithout, SkillWorthATest, SkillFine}
+
+// The kinds of a SkillFact, as in the contract.
+const (
+	SkillGone          = "gone"
+	SkillCommandFails  = "command_fails"
+	SkillOnlyName      = "only_name"
+	SkillNoDescription = "no_description"
+	SkillUnused        = "unused"
+	SkillNoResult      = "not_tested"
+	SkillUserStarts    = "user_starts"
+	SkillKept          = "kept"
+	SkillTooEarly      = "too_early"
+	SkillNotOpened     = "not_opened"
+	SkillInUse         = "in_use"
+)
+
+const (
+	// testSessions is in how many sessions an agent opened a skill itself until it is worth a test, and
+	// testLately is how long ago the last one can be.
+	testSessions = 5
+	testLately   = 30 * 24 * time.Hour
+	// enoughSessions is how many sessions have to list a skill before its count says something.
+	enoughSessions = 20
+	// roomSkills is how many skills without a description show that the list of an agent is too long.
+	roomSkills = 3
+)
+
+// SkillFact is one sentence about a skill, with what to do about it.
+type SkillFact struct {
+	Kind  string
+	Agent agentlog.Agent
+	Says  string
+	// Do is "" when there is nothing to do.
+	Do    string
+	Proof []coding.Proof
+}
+
+// SkillAdvice is a skill with what the user can do with it. A skill that several agents have is one.
+type SkillAdvice struct {
+	Name  string
+	Group SkillGroup
+	// Facts has the one that decides about the group first.
+	Facts []SkillFact
+	// Seen has what the sessions of each agent say. It is empty for a skill that no session had.
+	Seen []coding.SkillSeen
+	// Files says where it is. A skill of a plugin has none.
+	Files []string
+	// CleanUp is true when the clean-up can switch it off.
+	CleanUp bool
+
+	// wantsOnlyName is true when the user took the description out of the list.
+	wantsOnlyName bool
+}
+
+// SkillList is the answer to what to do with all skills.
+type SkillList struct {
+	// Notes are about the list of an agent as a whole.
+	Notes  []SkillFact
+	Skills []SkillAdvice
+	// BuiltIn counts the skills that come with the agents. The user did not add them, so there is nothing
+	// to do with them.
+	BuiltIn int
+}
+
+// Skills says what to do with each skill of the user and of these projects. It compares the files of the
+// skills with what the sessions show, over all the time that is stored, and stores nothing. It says
+// nothing about how good a skill is, because no session can show that.
+func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *coding.Filter, now time.Time) (*SkillList, error) {
+	setup, err := cleanUp(ctx, db, scope, agentsetup.ReadSkills)
+	if err != nil {
+		return nil, err
+	}
+	seen, err := db.SkillsSeen(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	a := adviser{now: now, byName: map[string]*SkillAdvice{}}
+	files := map[skillOf][]*agentsetup.Item{}
+	for i := range setup.setup.Items {
+		item := &setup.setup.Items[i]
+		if item.Kind != agentlog.Skill || len(filter.Agents) > 0 && !slices.Contains(filter.Agents, item.Agent) {
+			continue
+		}
+		files[skillOf{item.Agent, item.Name}] = append(files[skillOf{item.Agent, item.Name}], item)
+	}
+	known := map[skillOf]bool{}
+	for i := range seen {
+		s := &seen[i]
+		of := files[skillOf{s.Agent, s.Name}]
+		known[skillOf{s.Agent, s.Name}] = true
+		isOff := len(of) > 0 && !slices.ContainsFunc(of, func(item *agentsetup.Item) bool { return !item.IsOff })
+		switch {
+		case isOff || len(of) == 0 && !s.Lately: // It is gone, or the user switched it off.
+		case s.BuiltIn && len(of) == 0:
+			a.BuiltIn++
+		default:
+			a.skill(s, of)
+		}
+	}
+	for i := range setup.setup.Items {
+		item := &setup.setup.Items[i]
+		if key := (skillOf{item.Agent, item.Name}); !known[key] && !item.IsOff && len(files[key]) > 0 {
+			known[key] = true
+			a.skill(&coding.SkillSeen{Agent: item.Agent, Name: item.Name}, files[key])
+		}
+	}
+	a.settle(&setup.Cleaning)
+	a.notes()
+	return a.list(), nil
+}
+
+type skillOf struct {
+	agent agentlog.Agent
+	name  string
+}
+
+type adviser struct {
+	SkillList
+	now    time.Time
+	byName map[string]*SkillAdvice
+}
+
+func (a *adviser) of(name string) *SkillAdvice {
+	if a.byName[name] == nil {
+		a.byName[name] = &SkillAdvice{Name: name}
+	}
+	return a.byName[name]
+}
+
+// skill adds what the sessions and the files of one agent say about a skill.
+func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
+	advice := a.of(seen.Name)
+	if seen.Listed > 0 {
+		advice.Seen = append(advice.Seen, *seen)
+	}
+	add := func(kind, says, do string, proof ...coding.Proof) {
+		advice.Facts = append(advice.Facts, SkillFact{Kind: kind, Agent: seen.Agent, Says: says, Do: do, Proof: proof})
+	}
+	var commands []string
+	onlyUser, onlyNameWanted, described := len(files) > 0, false, len(files) == 0
+	for _, item := range files {
+		if !item.IsOff {
+			commands = append(commands, item.Skill.Commands...)
+		}
+	}
+	failures := seen.Fails(commands)
+	for _, failure := range failures {
+		add(SkillCommandFails, fmt.Sprintf("It says to run %s. That failed in %s, the last time on %s: %s.",
+			command(failure.Line), sessions(failure.Sessions), day(failure.Last), classWords[failure.Class]),
+			"Correct the command in the skill, or ask your agent to do it.", failure.Proof...)
+	}
+	for _, item := range files {
+		if item.IsOff {
+			continue
+		}
+		skill, where := item.Skill, shownFile(item.Project, item.File)
+		onlyUser, onlyNameWanted = onlyUser && skill.OnlyUser, onlyNameWanted || skill.OnlyName
+		described = described || skill.Description != ""
+		if !slices.Contains(advice.Files, where) {
+			advice.Files = append(advice.Files, where)
+		}
+		for _, gone := range skill.Gone {
+			if slices.ContainsFunc(failures, func(f coding.SkillFailure) bool { return strings.HasPrefix(f.Line, gone.What) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+				continue // That says more.
+			}
+			says := fmt.Sprintf("It names %s in line %d, which this project does not have any more.", command(gone.What), gone.Line)
+			if gone.InSkill {
+				says = fmt.Sprintf("It sends the agent to the file %s in line %d, and that file is not there.", command(gone.What), gone.Line)
+			}
+			add(SkillGone, says, fmt.Sprintf("Correct line %d of %s, or ask your agent to do it.", gone.Line, command(where)))
+		}
+	}
+	advice.wantsOnlyName = advice.wantsOnlyName || onlyNameWanted
+	if !onlyNameWanted && !onlyUser && seen.Agent == agentlog.ClaudeCode {
+		a.onlyName(seen, described, add)
+	}
+	switch {
+	case onlyUser:
+		add(SkillUserStarts, "Only you can start it, because its settings keep the agent from it.", "")
+	case seen.Listed == 0:
+		add(SkillTooEarly, "No session that Continua knows had it.", "")
+	case seen.ByAgent >= testSessions && a.now.Sub(seen.LastOpened) < testLately:
+		add(SkillNoResult, fmt.Sprintf("The agent opened it itself in %d of %s. That does not show whether it helps.", seen.ByAgent, sessions(seen.Listed)), "")
+	case seen.ByUser > 0 && seen.ByUser >= seen.ByAgent:
+		add(SkillUserStarts, fmt.Sprintf("You started it yourself in %s.", sessions(seen.ByUser)), "")
+	case seen.Opened > 0:
+		add(SkillInUse, fmt.Sprintf("It was opened in %d of %s. That can be right for a skill that few tasks need.", seen.Opened, sessions(seen.Listed)), "")
+	case seen.Listed < enoughSessions:
+		add(SkillTooEarly, fmt.Sprintf("Nobody opened it yet, but only %s had it. That is too few to say something.", sessions(seen.Listed)), "")
+	default:
+		add(SkillNotOpened, fmt.Sprintf("Nobody opened it in %s since %s. Agents can overlook a skill, so that does not make it a bad one.", sessions(seen.Listed), day(seen.FirstListed)), "")
+	}
+}
+
+// onlyName says since when Claude Code leaves the description of a skill out. Codex does that with all of
+// them, so there it is nothing to repair.
+func (a *adviser) onlyName(seen *coding.SkillSeen, described bool, add func(kind, says, do string, proof ...coding.Proof)) {
+	for _, only := range seen.OnlyName {
+		on := ""
+		if only.Model != "" {
+			on = " with " + command(only.Model)
+		}
+		switch {
+		case !described:
+			add(SkillNoDescription, fmt.Sprintf("It has no description, so the agent saw only its name in the last %s%s and cannot know when to open it.", sessions(only.Sessions), on),
+				"Write in its `description` in one sentence when to use it.")
+		case only.OpenedBefore > 0:
+			add(SkillOnlyName, fmt.Sprintf("Since %s the agent sees only its name%s, in %s so far. Before that it saw the description, and opened the skill in %s.",
+				day(only.Since), on, sessions(only.Sessions), sessions(only.OpenedBefore)), makeRoom)
+		}
+	}
+}
+
+const makeRoom = "Claude Code leaves out the descriptions of the skills that you use least when the list gets too long. Switch off skills that you do not need, or make long descriptions shorter."
+
+// settle takes the answer to what no session used from the clean-up, so that both say the same.
+func (a *adviser) settle(cleaning *Cleaning) {
+	for i := range cleaning.Items {
+		item := &cleaning.Items[i]
+		advice := a.byName[item.Name]
+		if item.Kind != string(agentlog.Skill) || item.Reason != SetupUnused || advice == nil {
+			continue
+		}
+		has := func(f SkillFact) bool { return f.Agent == item.Agent && f.Kind == SkillUnused }
+		if slices.ContainsFunc(advice.Facts, has) {
+			continue // The same skill can go from several projects.
+		}
+		advice.CleanUp = advice.CleanUp || item.Change != ""
+		advice.replace(&SkillFact{Kind: SkillUnused, Agent: item.Agent, Says: item.Says, Do: cmp.Or(item.ByHand, "Switch it off and see if you miss it. One click brings it back. Agents can also overlook a skill that would help, so keep it when you know what it is for.")})
+	}
+	for i := range cleaning.Done {
+		if item := &cleaning.Done[i]; item.Kind == string(agentlog.Skill) && item.State == coding.SetupKept && a.byName[item.Name] != nil {
+			a.byName[item.Name].replace(&SkillFact{Kind: SkillKept, Agent: item.Agent, Says: "No session used it, and you said that you keep it."})
+		}
+	}
+}
+
+// replace puts a fact in the place of what the counts alone say about the same agent.
+func (s *SkillAdvice) replace(fact *SkillFact) {
+	s.Facts = append(slices.DeleteFunc(s.Facts, func(f SkillFact) bool {
+		return f.Agent == fact.Agent && (f.Kind == SkillNotOpened || f.Kind == SkillTooEarly)
+	}), *fact)
+}
+
+// notes says what is so for the list of an agent as a whole.
+func (a *adviser) notes() {
+	listed, onlyName := map[agentlog.Agent]int{}, map[agentlog.Agent]int{}
+	for _, advice := range a.byName {
+		for i := range advice.Seen {
+			seen := &advice.Seen[i]
+			listed[seen.Agent]++
+			if len(seen.OnlyName) == 0 || seen.OnlyName[0].Model != "" || advice.wantsOnlyName {
+				continue
+			}
+			onlyName[seen.Agent]++
+		}
+	}
+	if n := onlyName[agentlog.ClaudeCode]; n >= roomSkills {
+		a.Notes = append(a.Notes, SkillFact{
+			Kind: SkillOnlyName, Agent: agentlog.ClaudeCode, Do: makeRoom,
+			Says: fmt.Sprintf("Claude Code shows the agent only the name of %d of your %s, without the description that says when to use them.", n, counted(listed[agentlog.ClaudeCode], "skill")),
+		})
+	}
+	if n := onlyName[agentlog.Codex]; n > 0 && n == listed[agentlog.Codex] {
+		a.Notes = append(a.Notes, SkillFact{
+			Kind: SkillOnlyName, Agent: agentlog.Codex, Do: "Give a skill for Codex a name that says when to use it, such as `write-release-notes`.",
+			Says: "Codex shows the agent only the names of your skills. It sees a description after it opened the skill.",
+		})
+	}
+}
+
+// groupOf returns the group for each kind of fact.
+var groupOf = map[string]SkillGroup{
+	SkillUnused: SkillTryWithout, SkillGone: SkillFix, SkillCommandFails: SkillFix, SkillOnlyName: SkillFix, SkillNoDescription: SkillFix,
+	SkillNoResult: SkillWorthATest,
+}
+
+// list gives each skill its group. A skill that nobody uses does not need a repair, unless another agent
+// uses it.
+func (a *adviser) list() *SkillList {
+	for _, advice := range a.byName {
+		isUsed := slices.ContainsFunc(advice.Seen, func(s coding.SkillSeen) bool { return s.Opened > 0 }) //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		order := []SkillGroup{SkillTryWithout, SkillFix, SkillWorthATest, SkillFine}
+		if isUsed {
+			order = skillGroups
+		}
+		rank := func(f SkillFact) int { return slices.Index(order, cmp.Or(groupOf[f.Kind], SkillFine)) }
+		slices.SortStableFunc(advice.Facts, func(x, y SkillFact) int { return cmp.Compare(rank(x), rank(y)) })
+		advice.Group = order[rank(advice.Facts[0])]
+		a.Skills = append(a.Skills, *advice)
+	}
+	slices.SortFunc(a.Skills, func(x, y SkillAdvice) int {
+		return cmp.Or(cmp.Compare(slices.Index(skillGroups, x.Group), slices.Index(skillGroups, y.Group)), cmp.Compare(y.opened(), x.opened()), cmp.Compare(x.Name, y.Name))
+	})
+	return &a.SkillList
+}
+
+func (s *SkillAdvice) opened() (n int) {
+	for i := range s.Seen {
+		n += s.Seen[i].Opened
+	}
+	return n
+}
+
+// MissedOpenings looks for prompts of the last weeks that a skill was maybe made for. looked is how many
+// prompts it compared.
+func MissedOpenings(ctx context.Context, db *coding.DB, scope *SetupScope, name string, filter *coding.Filter, limit int, now time.Time) (missed []coding.Missed, looked int, err error) {
+	folders := make([]string, len(scope.Projects))
+	for i := range scope.Projects {
+		folders[i] = scope.Projects[i].Path
+	}
+	description := ""
+	for _, item := range agentsetup.ReadItems(scope.Places, folders).Items { //nolint:gocritic // rangeValCopy: a few items.
+		if item.Kind == agentlog.Skill && item.Name == name {
+			description = cmp.Or(description, item.Skill.Description)
+		}
+	}
+	return db.MissedOpenings(ctx, name, description, filter, limit, now)
+}

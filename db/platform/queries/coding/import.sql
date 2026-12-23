@@ -195,6 +195,10 @@ SET evidence = excluded.evidence,
 INSERT INTO listed_extensions (source, kind, name, invoked_at) VALUES (?, ?, ?, ?)
 ON CONFLICT DO UPDATE SET invoked_at = coalesce(excluded.invoked_at, invoked_at);
 
+-- name: SetShown :exec
+UPDATE listed_extensions SET described = max(coalesce(described, 0), CAST(sqlc.arg(described) AS INTEGER))
+WHERE source = sqlc.arg(source) AND kind = 'skill' AND name = sqlc.arg(name);
+
 -- name: NameSkillOfPlugin :exec
 -- Gives the steps of a skill the name with that of its plugin. A step can have only the name of
 -- the folder of the skill, and that can be a skill of its own.

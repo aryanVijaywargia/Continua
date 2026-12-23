@@ -1023,6 +1023,22 @@ func (q *Queries) SetProject(ctx context.Context, arg SetProjectParams) error {
 	return err
 }
 
+const setShown = `-- name: SetShown :exec
+UPDATE listed_extensions SET described = max(coalesce(described, 0), CAST(?1 AS INTEGER))
+WHERE source = ?2 AND kind = 'skill' AND name = ?3
+`
+
+type SetShownParams struct {
+	Described int64
+	Source    int64
+	Name      string
+}
+
+func (q *Queries) SetShown(ctx context.Context, arg SetShownParams) error {
+	_, err := q.exec(ctx, q.setShownStmt, setShown, arg.Described, arg.Source, arg.Name)
+	return err
+}
+
 const setSubagent = `-- name: SetSubagent :exec
 UPDATE sources SET subagent_name = ?1, started_by = ?2 WHERE id = ?3
 `

@@ -354,7 +354,9 @@ var (
 	// skillLine lists a skill and its folder. A name can have that of a plugin before it. Newer
 	// versions leave out the description.
 	skillLine = regexp.MustCompile(`(?m)^- ([\w.-]+(?::[\w.-]+)*)(?:: .*\(file: (.*)[/\\]SKILL\.md\)|:? \(?(?:file: )?(\S+)[/\\]SKILL\.md\)?)$`)
-	skillName = regexp.MustCompile(`^<skill>\s*<name>([\w.:-]+)</name>`)
+	// descriptionIn is a line of that list with a description before the file.
+	descriptionIn = regexp.MustCompile(`^- \S+: .*\S \(file: `)
+	skillName     = regexp.MustCompile(`^<skill>\s*<name>([\w.:-]+)</name>`)
 )
 
 func (r *reader) message(p *payload, at time.Time) {
@@ -363,7 +365,7 @@ func (r *reader) message(p *payload, at time.Time) {
 		for _, text := range textsOf(p.Content) {
 			if strings.HasPrefix(text, "<skills_instructions>") || strings.Contains(text, "\n## Skills\n") {
 				for _, skill := range skillLine.FindAllStringSubmatch(text, -1) {
-					r.listed(skill[1], cmp.Or(skill[2], skill[3]))
+					r.listed(skill[1], cmp.Or(skill[2], skill[3]), descriptionIn.MatchString(skill[0]))
 				}
 			}
 		}
@@ -389,8 +391,8 @@ func (r *reader) message(p *payload, at time.Time) {
 }
 
 // listed notes a skill that the session can use, and the last part of its folder.
-func (r *reader) listed(name, folder string) {
-	r.Listed(agentlog.Skill, name)
+func (r *reader) listed(name, folder string, description bool) {
+	r.Shown(name, description)
 	folder = folder[strings.LastIndexAny(folder, `/\\`)+1:]
 	if r.state.Named == nil {
 		r.state.Named = map[string][]string{}

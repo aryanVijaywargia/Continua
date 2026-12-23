@@ -2141,6 +2141,8 @@ describe('a draft', () => {
 });
 
 describe('the other pages', () => {
+  const table = () => screen.getByRole('table', { name: 'Skills' });
+
   it('lists which skills were used, and does not judge the others', async () => {
     const { router, user } = open(PATHS.skills);
     const row = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
@@ -2152,7 +2154,7 @@ describe('the other pages', () => {
     const later = (await screen.findByRole('rowheader', { name: /pdf-forms/ })).closest('tr')!;
     // As the suggestion to switch it off says, whatever the period is.
     expect(later).toHaveTextContent('Loaded, never used');
-    const link = screen.getByRole('link', { name: 'release-notes' });
+    const link = within(table()).getByRole('link', { name: 'release-notes' });
     await user.click(link);
     expect(router.state.location.pathname).toBe('/agents/skills/release-notes');
     expect(screen.getByRole('region', { name: 'The skill release-notes' })).toBeInTheDocument();
@@ -2173,7 +2175,7 @@ describe('the other pages', () => {
     // The first one shows beside the list until the person picks one.
     expect(await screen.findByRole('region', { name: /^The skill / })).toBeInTheDocument();
     const asked = listExtensions.mock.calls.length;
-    await user.click(screen.getByRole('link', { name: 'pdf-forms' }));
+    await user.click(within(table()).getByRole('link', { name: 'pdf-forms' }));
     expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent(
       'Loaded, never used'
     );
@@ -2183,13 +2185,86 @@ describe('the other pages', () => {
   it('gives a skill a page of its own where there is no room beside the list', async () => {
     setMatchMediaMatches(false);
     const { router, user } = open(PATHS.skills);
-    await user.click(await screen.findByRole('link', { name: 'release-notes' }));
+    await screen.findByRole('table', { name: 'Skills' });
+    await user.click(within(table()).getByRole('link', { name: 'release-notes' }));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
     expect(screen.queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'All skills' }));
     expect(router.state.location.pathname).toBe(PATHS.skills);
-    expect(await screen.findByRole('link', { name: 'pdf-forms' })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Skills' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
+  });
+
+  it('says what to do with the skills, and why, with a way to the proof', async () => {
+    const api = createSampleApi();
+    const { router, user } = open(PATHS.skills, api);
+    const fix = await screen.findByRole('region', { name: 'Fix' });
+    expect(fix).toHaveTextContent('It says to run npm run changelog. That failed in 3 sessions');
+    const without = screen.getByRole('region', { name: 'Try without' });
+    expect(within(without).getAllByRole('listitem')).toHaveLength(4);
+    await user.click(within(without).getByRole('button', { name: 'Show 1 more' }));
+    expect(within(without).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(without).getByRole('link', { name: /Clean up/ })).toHaveAttribute(
+      'href',
+      PATHS.cleanUp
+    );
+    expect(screen.queryByRole('region', { name: 'Worth a test' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 other skill needs nothing.')).toBeInTheDocument();
+
+    await user.click(within(fix).getByRole('link', { name: 'release-notes' }));
+    const card = screen.getByRole('region', { name: 'The skill release-notes' });
+    expect(card).toHaveTextContent('Correct the command in the skill');
+    expect(within(card).getByRole('table', { name: 'Opened on each model' })).toHaveTextContent(
+      /\d of \d+ sessions/
+    );
+    await user.click(within(card).getByRole('link', { name: 'Show the proof' }));
+    expect(router.state.location.pathname).toMatch(/^\/agents\/sessions\//);
+  });
+
+  it('says what is so for the whole list, and which skill is worth a test', async () => {
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const [skill] = list.skills;
+    api.listSkills = async () => ({
+      ...list,
+      reading: true,
+      notes: [
+        { kind: 'only_name', agent: 'claude_code', says: 'Only the name of 3 skills.', do: 'Go.' },
+      ],
+      skills: [{ ...skill, group: 'worth_a_test' }],
+    });
+    open(PATHS.skills, api);
+    expect(await screen.findByRole('region', { name: 'Worth a test' })).toBeInTheDocument();
+    expect(screen.getByText('Only the name of 3 skills.')).toBeInTheDocument();
+    expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
+  });
+
+  it('asks if a skill would have helped with a request, and only then', async () => {
+    const api = createSampleApi();
+    api.listMissed = async (name) => ({
+      looked: 9,
+      requests:
+        name === 'pdf-forms'
+          ? [
+              {
+                session_id: 'one',
+                at: '2026-12-01T10:00:00Z',
+                prompt: 'Fill the form',
+                words: ['form'],
+              },
+            ]
+          : [],
+    });
+    const { user } = open(PATHS.skills, api);
+    await screen.findByRole('table', { name: 'Skills' });
+    expect(screen.queryByRole('list', { name: 'Requests that it may fit' })).toBeNull();
+    await user.click(within(table()).getByRole('link', { name: 'pdf-forms' }));
+    const requests = await screen.findByRole('list', { name: 'Requests that it may fit' });
+    expect(within(requests).getByRole('link', { name: 'Fill the form' })).toHaveAttribute(
+      'href',
+      '/agents/sessions/one'
+    );
+    expect(requests).toHaveTextContent('same words: form');
   });
 
   it('shows a skill that only older sessions name, with the numbers of all time', async () => {

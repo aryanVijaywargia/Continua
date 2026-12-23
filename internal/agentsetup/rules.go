@@ -391,42 +391,48 @@ func (r *reader) gone(agent agentlog.Agent, project string, points []point) {
 			continue
 		}
 		for _, code := range inCode.FindAllStringSubmatch(p.own, -1) {
-			text := code[1]
-			call, run := makeCall.FindStringSubmatch(text), runCall.FindStringSubmatch(text)
-			isPath := pathInDoc.MatchString(text) && !strings.Contains(text, "..")
-			if call == nil && run == nil && !isPath {
-				continue
-			}
 			if tree == nil {
 				tree = r.filesOf(project)
 			}
-			if slices.Contains(tree.names, ".gitmodules") {
-				return // Git does not list the files of the other repositories.
-			}
-			missing := false
-			switch {
-			case call != nil:
-				text = "make " + call[1]
-				targets := tree.targets()
-				missing = len(targets) > 0 && !targets[call[1]] && !tree.has(call[1])
-			case run != nil:
-				text = run[1] + " run " + run[2]
-				scripts := tree.scripts()
-				missing = len(scripts) > 0 && !scripts[run[2]] && run[2] != "env"
-			case !tree.has(text) && asked < mostGone:
-				asked++
-				path := strings.TrimSuffix(strings.TrimPrefix(text, "./"), "/")
-				// A build makes an ignored one again.
-				missing = r.wasInGit(project, path) && r.git(project, "check-ignore", "--no-index", "--", path) == ""
-			}
-			if missing {
+			if what := r.goneIn(tree, code[1], "", &asked); what != "" {
 				rule := p.rule(agent)
-				rule.Gone = text
+				rule.Gone = what
 				r.add(rule)
 				break
 			}
 		}
 	}
+}
+
+// goneIn returns what a piece of code names and what the project does not have any more, or "". A
+// path can also be one from the folder of a skill. asked counts the questions to Git.
+func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
+	call, run := makeCall.FindStringSubmatch(text), runCall.FindStringSubmatch(text)
+	isPath := pathInDoc.MatchString(text) && !strings.Contains(text, "..")
+	// Git does not list the files of the other repositories.
+	if call == nil && run == nil && !isPath || slices.Contains(tree.names, ".gitmodules") {
+		return ""
+	}
+	missing := false
+	switch {
+	case call != nil:
+		text = "make " + call[1]
+		targets := tree.targets()
+		missing = len(targets) > 0 && !targets[call[1]] && !tree.has(call[1])
+	case run != nil:
+		text = run[1] + " run " + run[2]
+		scripts := tree.scripts()
+		missing = len(scripts) > 0 && !scripts[run[2]] && run[2] != "env"
+	case !tree.has(text) && *asked < mostGone && (folder == "" || isGone(filepath.Join(folder, filepath.FromSlash(text)))):
+		*asked++
+		path := strings.TrimSuffix(strings.TrimPrefix(text, "./"), "/")
+		// A build makes an ignored one again.
+		missing = r.wasInGit(tree.project, path) && r.git(tree.project, "check-ignore", "--no-index", "--", path) == ""
+	}
+	if !missing {
+		return ""
+	}
+	return text
 }
 
 // files are those that Git knows in a project, and the new ones that it does not ignore.

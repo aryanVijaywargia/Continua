@@ -154,6 +154,65 @@ func (q *Queries) ListActiveSessions(ctx context.Context, arg ListActiveSessions
 	return items, nil
 }
 
+const listCommandsAfterSkills = `-- name: ListCommandsAfterSkills :many
+SELECT sources.session, sources.subagent_id, opened.skill, ran.source, ran.seq, ran.request, ran.started_at, ran.mark,
+       commands.error_class, CAST(commands.command AS TEXT) AS command
+FROM steps AS opened
+JOIN sources ON sources.id = opened.source
+JOIN messages ON messages.id = opened.message
+JOIN steps AS ran ON ran.source = opened.source AND ran.seq > opened.seq AND ran.seq <= opened.seq + 40 AND ran.request = opened.request
+JOIN commands ON commands.source = ran.source AND commands.seq = ran.seq
+WHERE messages.counted_in IS NULL AND opened.skill IS NOT NULL AND ran.mark IN ('ok', 'error') AND commands.command IS NOT NULL
+`
+
+type ListCommandsAfterSkillsRow struct {
+	Session    int64
+	SubagentID string
+	Skill      *string
+	Source     int64
+	Seq        int64
+	Request    int64
+	StartedAt  int64
+	Mark       *string
+	ErrorClass *string
+	Command    string
+}
+
+// The shell commands of the same request, soon after a skill was opened.
+func (q *Queries) ListCommandsAfterSkills(ctx context.Context) ([]ListCommandsAfterSkillsRow, error) {
+	rows, err := q.query(ctx, q.listCommandsAfterSkillsStmt, listCommandsAfterSkills)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommandsAfterSkillsRow{}
+	for rows.Next() {
+		var i ListCommandsAfterSkillsRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.SubagentID,
+			&i.Skill,
+			&i.Source,
+			&i.Seq,
+			&i.Request,
+			&i.StartedAt,
+			&i.Mark,
+			&i.ErrorClass,
+			&i.Command,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExtensionUses = `-- name: ListExtensionUses :many
 SELECT sources.session, steps.name, steps.skill, count(*) AS uses,
        count(CASE WHEN steps.mark = 'error' THEN 1 END) AS failed,
@@ -268,17 +327,21 @@ func (q *Queries) ListInvokedSkills(ctx context.Context) ([]ListInvokedSkillsRow
 }
 
 const listListed = `-- name: ListListed :many
-SELECT DISTINCT sources.session, listed_extensions.kind, listed_extensions.name
+SELECT sources.session, listed_extensions.kind, listed_extensions.name,
+       CAST(coalesce(max(listed_extensions.described), -1) AS INTEGER) AS described
 FROM listed_extensions
 JOIN sources ON sources.id = listed_extensions.source
+GROUP BY sources.session, listed_extensions.kind, listed_extensions.name
 `
 
 type ListListedRow struct {
-	Session int64
-	Kind    string
-	Name    string
+	Session   int64
+	Kind      string
+	Name      string
+	Described int64
 }
 
+// described is -1 when no history of the session says how the agent saw it.
 func (q *Queries) ListListed(ctx context.Context) ([]ListListedRow, error) {
 	rows, err := q.query(ctx, q.listListedStmt, listListed)
 	if err != nil {
@@ -288,7 +351,47 @@ func (q *Queries) ListListed(ctx context.Context) ([]ListListedRow, error) {
 	items := []ListListedRow{}
 	for rows.Next() {
 		var i ListListedRow
-		if err := rows.Scan(&i.Session, &i.Kind, &i.Name); err != nil {
+		if err := rows.Scan(
+			&i.Session,
+			&i.Kind,
+			&i.Name,
+			&i.Described,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelOutput = `-- name: ListModelOutput :many
+SELECT session, model, CAST(sum(output_tokens) AS INTEGER) AS output_tokens FROM activity
+WHERE model <> '' GROUP BY session, model
+`
+
+type ListModelOutputRow struct {
+	Session      int64
+	Model        string
+	OutputTokens int64
+}
+
+// What each model wrote in each session, to say which one did most of the work.
+func (q *Queries) ListModelOutput(ctx context.Context) ([]ListModelOutputRow, error) {
+	rows, err := q.query(ctx, q.listModelOutputStmt, listModelOutput)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelOutputRow{}
+	for rows.Next() {
+		var i ListModelOutputRow
+		if err := rows.Scan(&i.Session, &i.Model, &i.OutputTokens); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -591,6 +694,49 @@ func (q *Queries) ListSessionRows(ctx context.Context) ([]ListSessionRowsRow, er
 			&i.MachineName,
 			&i.Title,
 			&i.Branch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSkillOpenings = `-- name: ListSkillOpenings :many
+SELECT sources.session, steps.skill, steps.kind, steps.started_at FROM steps
+JOIN sources ON sources.id = steps.source
+JOIN messages ON messages.id = steps.message
+WHERE messages.counted_in IS NULL AND steps.skill IS NOT NULL
+`
+
+type ListSkillOpeningsRow struct {
+	Session   int64
+	Skill     *string
+	Kind      string
+	StartedAt int64
+}
+
+// An answer has a skill when the user started it, and a call when the model opened it.
+func (q *Queries) ListSkillOpenings(ctx context.Context) ([]ListSkillOpeningsRow, error) {
+	rows, err := q.query(ctx, q.listSkillOpeningsStmt, listSkillOpenings)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSkillOpeningsRow{}
+	for rows.Next() {
+		var i ListSkillOpeningsRow
+		if err := rows.Scan(
+			&i.Session,
+			&i.Skill,
+			&i.Kind,
+			&i.StartedAt,
 		); err != nil {
 			return nil, err
 		}

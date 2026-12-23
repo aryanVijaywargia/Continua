@@ -2767,6 +2767,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Say what the user can do with each skill
+         * @description Compares the files of the skills of the user and of their projects with what the stored
+         *     sessions show, over all time: what is broken in a skill, which one no session uses, and
+         *     which one is worth a test. It does not say how good a skill is, because no session shows
+         *     that. The files are read at each request and are not stored. Skills that come with an
+         *     agent are not here.
+         *
+         */
+        get: operations["listCodingSkills"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/skills/{name}/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List requests that a skill was maybe made for
+         * @description Looks in the last 60 days for requests that share rare words with the name and the
+         *     description of the skill, in sessions that had the skill and did not open it. Words are a
+         *     weak sign, so these are questions to the user and no findings.
+         *
+         */
+        get: operations["listCodingMissedSkill"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/extensions": {
         parameters: {
             query?: never;
@@ -6541,6 +6589,95 @@ export interface components {
              * @description The time of the newest step that Continua has read. Absent without one.
              */
             read_up_to?: string;
+        };
+        CodingSkillList: {
+            /** @description True while Continua has not read all sessions. It does not say what is unused then.
+             *      */
+            reading: boolean;
+            /** @description What is so for the whole list of an agent */
+            notes: components["schemas"]["CodingSkillFact"][];
+            skills: components["schemas"]["CodingSkillAdvice"][];
+            /** @description How many skills of the agents themselves are left out */
+            built_in: number;
+        };
+        /** @description A skill. The same name in several agents is one. */
+        CodingSkillAdvice: {
+            name: string;
+            /**
+             * @description - `fix`: something in it does not work, or the agent does not see when to use it
+             *     - `try_without`: no session used it
+             *     - `worth_a_test`: agents open it often, and nothing says whether it helps
+             *     - `fine`: nothing to do
+             *
+             * @enum {string}
+             */
+            group: "fix" | "try_without" | "worth_a_test" | "fine";
+            /** @description What Continua knows about it. The first one is the reason for the group. */
+            facts: components["schemas"]["CodingSkillFact"][];
+            /** @description Where it is. A skill of a plugin has none. */
+            files: string[];
+            /** @description What the sessions of each agent show. Empty when no session had it. */
+            seen: components["schemas"]["CodingSkillSeen"][];
+            /** @description True when `PUT /api/coding/clean-up` can switch it off */
+            clean_up: boolean;
+        };
+        CodingSkillFact: {
+            /**
+             * @description - `gone`: it names a file, a target or a script that is not there
+             *     - `command_fails`: a command that it says to run does not work
+             *     - `only_name`: the agent sees its name without its description
+             *     - `no_description`: it has no description
+             *     - `unused`: no session used it
+             *     - `not_tested`: agents open it often, and nothing says whether it helps
+             *     - `user_starts`: the user starts it
+             *     - `kept`: no session used it, and the user keeps it
+             *     - `too_early`: too few sessions had it
+             *     - `not_opened`: nobody opened it so far
+             *     - `in_use`: it was opened now and then
+             *
+             * @enum {string}
+             */
+            kind: "gone" | "command_fails" | "only_name" | "no_description" | "unused" | "not_tested" | "user_starts" | "kept" | "too_early" | "not_opened" | "in_use";
+            agent: components["schemas"]["CodingAgentId"];
+            says: string;
+            /** @description What the user can do. Absent when there is nothing to do. */
+            do?: string;
+            proof?: components["schemas"]["CodingProof"][];
+        };
+        CodingSkillSeen: {
+            agent: components["schemas"]["CodingAgentId"];
+            /** @description How many sessions had it */
+            sessions: number;
+            opened_sessions: number;
+            /** @description In how many sessions the user started it */
+            by_user: number;
+            /** @description In how many sessions the agent opened it itself */
+            by_agent: number;
+            /** Format: date-time */
+            first_listed_at: string;
+            /** Format: date-time */
+            last_opened_at?: string;
+            /** @description The same per model that did most of the work of a session */
+            models: components["schemas"]["CodingSkillOnModel"][];
+        };
+        CodingSkillOnModel: {
+            model: string;
+            sessions: number;
+            opened_sessions: number;
+        };
+        CodingMissedList: {
+            /** @description How many requests Continua compared with the skill */
+            looked: number;
+            requests: components["schemas"]["CodingMissedRequest"][];
+        };
+        CodingMissedRequest: {
+            session_id: string;
+            /** Format: date-time */
+            at: string;
+            /** @description The start of the request */
+            prompt: string;
+            /** @description The words that it shares with the skill */
+            words: string[];
         };
         CodingCleanUp: {
             /** @description True while Continua has not read all sessions. It does not say what is unused then.
@@ -12111,6 +12248,75 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingSkills: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skills, those with something to do first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSkillList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingMissedSkill: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+            };
+            header?: never;
+            path: {
+                /** @description The name of the skill, with that of its plugin before it when it has one */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The requests, the one with the most words first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingMissedList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];
         };
     };

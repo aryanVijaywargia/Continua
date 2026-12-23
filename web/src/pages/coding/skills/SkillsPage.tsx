@@ -22,6 +22,8 @@ import { PATHS, skillPath } from '../words';
 import { ExtensionsTable, PICK } from './ExtensionsTable';
 import { NotTested } from './NotTested';
 import { SkillCard } from './SkillCard';
+import { SkillFacts } from './SkillFacts';
+import { SkillToDo } from './SkillToDo';
 import { useEver } from './useEver';
 
 /** From this width `DUO` has two columns. */
@@ -71,6 +73,7 @@ export function SkillsPage() {
           Skills
         </PageTitle>
       )}
+      {isPage ? null : <SkillToDo picked={isWide ? pickedName : undefined} replace={isWide} />}
       {skills === undefined ? (
         skillsQuery.isError ? (
           <LoadError
@@ -127,11 +130,7 @@ export function SkillsPage() {
                   <NotTested /> Tests with a skill and without it, on each model: <Planned />
                 </span>
               ) : null}
-              <span>
-                From the session logs. Continua does not read the config files of your agents,
-                because those can hold keys. So it does not know skills that no session listed, and
-                not how long a skill is.
-              </span>
+              <span>From the session logs. A skill that no session had is not in this table.</span>
             </div>
           </Card>
           {!isWide ? null : card ? (
@@ -142,6 +141,7 @@ export function SkillsPage() {
             <Card label={`The skill ${name}`}>
               <h2 className={`${HERO} font-mono !text-base`}>{name}</h2>
               <p className="m-0 mt-1.5 text-fg-2">{NOT_HERE}</p>
+              <SkillFacts heading="h3" name={name} />
             </Card>
           ) : null}
         </div>

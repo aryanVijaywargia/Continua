@@ -28,7 +28,7 @@ func TestCodingCleanUp(t *testing.T) {
 	require.Len(t, found.Items, 1)
 	assert.Empty(t, found.Done)
 	item := found.Items[0]
-	assert.Equal(t, []any{"db", CodingSetupItemKindMcpServer, Missing, ClaudeCode}, []any{item.Name, item.Kind, *item.Reason, item.Agent})
+	assert.Equal(t, []any{"db", CodingSetupItemKindMcpServer, CodingSetupItemReasonMissing, ClaudeCode}, []any{item.Name, item.Kind, *item.Reason, item.Agent})
 	assert.Nil(t, item.Repository)
 	assert.Contains(t, *item.Change, "~/.claude/settings.json")
 	assert.Empty(t, getCoding[CodingCleanUp](t, router, target+"?agent=codex").Items)
