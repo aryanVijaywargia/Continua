@@ -180,7 +180,7 @@ func TestStepRoundTrip(t *testing.T) {
 		want.StartedAt = ptr(tx.Now())
 		got, err := tx.InsertStep(ctx, want)
 		require.NoError(t, err)
-		want.Seq = 1
+		want.Seq, want.RanExecutorID = 1, want.ExecutorID
 		assert.Equal(t, *want, got)
 		assert.Equal(t, inputJSON, string(got.Input.Value))
 		assert.Equal(t, int64(len(inputJSON)), got.Input.Size)

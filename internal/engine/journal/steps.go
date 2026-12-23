@@ -121,7 +121,11 @@ type Step struct {
 	Attempt        int64
 	ClientCallID   *string
 	JSONRPCID      *string
-	ExecutorID     *string
+	// ExecutorID is the executor that has the step: the one that runs it, or that got its result
+	// last. RanExecutorID is the one that last ran it. The journal keeps it: InsertStep and
+	// UpdateStep set it for a running step.
+	ExecutorID    *string
+	RanExecutorID *string
 	// SourceRunID and SourceSeq name the recorded step whose result a replayed step
 	// served, or that a use_recorded decision on the step's gate chose. The step consumes it.
 	SourceRunID *uuid.UUID
@@ -197,6 +201,7 @@ func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
 		SpanID:            st.SpanID,
 		StartedAt:         microsPtr(st.StartedAt),
 		EndedAt:           microsPtr(st.EndedAt),
+		RanExecutorID:     st.ranExecutor(),
 	}
 	if c.err != nil {
 		return Step{}, fmt.Errorf("encode step %q of run %s: %w", st.StepKey, st.RunID, c.err)
@@ -249,6 +254,7 @@ func (t *Tx) UpdateStep(ctx context.Context, st *Step) (Step, error) {
 		PolicyRule:        st.PolicyRule,
 		StartedAt:         microsPtr(st.StartedAt),
 		EndedAt:           microsPtr(st.EndedAt),
+		RanExecutorID:     st.ranExecutor(),
 	}
 	if c.err != nil {
 		return Step{}, fmt.Errorf("encode step %d of run %s: %w", st.Seq, st.RunID, c.err)
@@ -852,6 +858,14 @@ func stepsFromRows(rows []enginesqlite.EngineStep) ([]Step, error) {
 	return steps, nil
 }
 
+// ranExecutor returns the executor that ran the step, once st is stored.
+func (st *Step) ranExecutor() *string {
+	if st.Status == StepStatusRunning {
+		return st.ExecutorID
+	}
+	return st.RanExecutorID
+}
+
 func stepFromRow(row *enginesqlite.EngineStep) (Step, error) {
 	st := Step{
 		RunID:           row.RunID,
@@ -885,6 +899,7 @@ func stepFromRow(row *enginesqlite.EngineStep) (Step, error) {
 		SpanID:          row.SpanID,
 		StartedAt:       fromMicrosPtr(row.StartedAt),
 		EndedAt:         fromMicrosPtr(row.EndedAt),
+		RanExecutorID:   row.RanExecutorID,
 	}
 	var c codec
 	c.decode(row.InputRef, &st.Input)

@@ -295,6 +295,9 @@ describe('journal runs on the runs page', () => {
         }),
         write(4, { undo_state: 'irreversible', undo_spec: spec }),
         write(5, {}),
+        write(6, { undo_state: 'done', undo_spec: { ...call, args: { value: {}, size_bytes: 2 } } }),
+        write(7, { undo_state: 'done', undo_spec: { ...spec, instruction: 'Ask Ann.' } }),
+        write(8, { undo_state: 'done', undo_spec: spec }),
       ],
     });
 
@@ -309,6 +312,10 @@ describe('journal runs on the runs page', () => {
     expect(rows[2]).toHaveTextContent('Undo by hand: Ask Ann. The tool reported an error.');
     expect(rows[3]).toHaveTextContent('Cannot be undone');
     expect(rows[4]).not.toHaveTextContent(/undo/i);
+    expect(rows[5]).toHaveTextContent('Undone');
+    expect(rows[5]).not.toHaveTextContent('github/revert');
+    expect(rows[6]).toHaveTextContent('Undone by hand: Ask Ann.');
+    expect(rows[7]).toHaveTextContent('Undone by hand');
   });
 
   it.each([true, false])('opens the span of a step from its row (wide screen: %s)', async (wide) => {

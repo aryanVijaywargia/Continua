@@ -134,6 +134,7 @@ type EngineStep struct {
 	SpanID            string
 	StartedAt         *int64
 	EndedAt           *int64
+	RanExecutorID     *string
 }
 
 type EngineTakenCall struct {
@@ -141,4 +142,14 @@ type EngineTakenCall struct {
 	ClientCallID string
 	PassID       string
 	Seq          int64
+}
+
+type EngineUndoItem struct {
+	RunID       uuid.UUID
+	Seq         int64
+	Plan        int64
+	Outcome     *string
+	Note        *string
+	RequestedAt int64
+	EndedAt     *int64
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
+	plans "github.com/continua-ai/continua/internal/engine/undo"
 )
 
 // Completion is how a call that went upstream ended, or that its agent does not get the end.
@@ -144,6 +145,9 @@ func Complete(
 			}
 		}
 		if st, err = tx.UpdateStep(ctx, &st); err != nil {
+			return err
+		}
+		if err := plans.Completed(ctx, tx, &st); err != nil {
 			return err
 		}
 		if err := settleGate(ctx, tx, &st); err != nil {
