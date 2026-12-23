@@ -203,8 +203,12 @@ func (c *Change) meets(other *Change) bool {
 	if c.projects == nil || other.projects == nil {
 		return true
 	}
-	for project := range c.projects {
-		if other.projects[project] {
+	return sharesKey(c.projects, other.projects)
+}
+
+func sharesKey[V any](a, b map[string]V) bool {
+	for key := range a {
+		if _, ok := b[key]; ok {
 			return true
 		}
 	}
@@ -830,16 +834,17 @@ func (f *changeFinder) repositoryIn(folder string) Repository {
 	return repository
 }
 
+// move is one extension that is new in the lists, or gone: after the session at from, and not later than at.
+type move struct {
+	kind     ChangeKind
+	key      extensionOf
+	from, at time.Time
+	where    map[string]Repository
+}
+
 // extensions adds the skills and the MCP servers that are new in the sessions, or gone.
 func (f *changeFinder) extensions() {
-	type moment struct {
-		kind  ChangeKind
-		agent agentlog.Agent
-		first *Session
-		where string
-	}
-	changes := map[moment]*Change{}
-	projects := map[moment][]Repository{}
+	var moves []move
 	// Of these sessions the list is known.
 	lists := map[extensionOf][]*Session{}
 	seen := map[extensionOf]map[*Session]bool{}
@@ -892,28 +897,44 @@ func (f *changeFinder) extensions() {
 		isLong := func(gap int) bool {
 			return gap >= listedSessions && math.Pow(float64(between-had+1)/float64(between+2), float64(gap)) < byGap
 		}
-		add := func(kind ChangeKind, at int) {
-			s := could[at]
-			ids := slices.Sorted(maps.Keys(where))
-			m := moment{kind, key.agent, s, strings.Join(ids, " ")}
-			if changes[m] == nil {
-				changes[m] = &Change{Kind: kind, Agent: key.agent, From: s.StartedAt, At: s.StartedAt}
-				for _, id := range ids {
-					projects[m] = append(projects[m], where[id])
-				}
-			}
-			changes[m].Names = append(changes[m].Names, Changed{string(key.kind), key.name})
-		}
 		if isLong(first) && !f.switchedHere(&key, could[first-1].StartedAt, could[first].StartedAt, true) {
-			add(ChangeAdded, first)
+			moves = append(moves, move{ChangeAdded, key, could[first-1].StartedAt, could[first].StartedAt, where})
 		}
 		if after := last + 1; isLong(len(could)-after) && !f.switchedHere(&key, could[last].StartedAt, could[after].StartedAt, false) {
-			add(ChangeRemoved, after)
+			moves = append(moves, move{ChangeRemoved, key, could[last].StartedAt, could[after].StartedAt, where})
 		}
 	}
-	for m, c := range changes {
+	f.addMoves(moves)
+}
+
+// addMoves makes one change of the moves that can have been at the same moment, when a project had them both.
+// Each can have been in other projects too, so the next session that shows it can be another one, but no session
+// can tell them apart.
+func (f *changeFinder) addMoves(moves []move) {
+	slices.SortFunc(moves, func(a, b move) int { //nolint:gocritic // hugeParam: slices.SortFunc takes them by value.
+		return cmp.Or(cmp.Compare(a.kind, b.kind), cmp.Compare(a.key.agent, b.key.agent), a.at.Compare(b.at), cmp.Compare(a.key.kind, b.key.kind), cmp.Compare(a.key.name, b.key.name))
+	})
+	for len(moves) > 0 {
+		first := moves[0] // Of its kind, a session showed it first.
+		c, where := &Change{Kind: first.kind, Agent: first.key.agent, From: first.at, At: first.at}, maps.Clone(first.where)
+		for last := -1; last != len(c.Names); { // Each can bring another project.
+			last = len(c.Names)
+			moves = slices.DeleteFunc(moves, func(m move) bool { //nolint:gocritic // hugeParam: slices.DeleteFunc takes it by value.
+				isIt := m.kind == first.kind && m.key.agent == first.key.agent && m.from.Before(first.at) && sharesKey(m.where, where)
+				if isIt {
+					c.Names = append(c.Names, Changed{string(m.key.kind), m.key.name})
+					maps.Copy(where, m.where)
+				}
+				return isIt
+			})
+		}
 		slices.SortFunc(c.Names, func(a, b Changed) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name)) })
-		f.add(c, projects[m])
+		projects := make([]Repository, 0, len(where))
+		for _, id := range slices.Sorted(maps.Keys(where)) {
+			projects = append(projects, where[id])
+		}
+		c.outside = !f.hadHere(c)
+		f.add(c, projects)
 	}
 }
 
