@@ -55,6 +55,8 @@ export function ProjectPicker() {
   const close = (backToButton: boolean) => {
     setIsOpen(false);
     const { before, now } = choice.current;
+    // The focus that leaves the list below closes it once more.
+    choice.current.before = now;
     if (now !== before && pathname.startsWith(`${PATHS.sessions}/`)) {
       // The page of one session is about that session, so there the choice would change nothing.
       navigate(PATHS.sessions);
