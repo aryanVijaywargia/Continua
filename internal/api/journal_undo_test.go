@@ -92,3 +92,73 @@ func TestTheUndoOfARun(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusNotFound, call(f.router, http.MethodGet, otherRun+"/undo", "").Code)
 }
+
+// An attached shim asks for the compensation of a call that it ran, and completes it (#603).
+func TestPollForACompensation(t *testing.T) {
+	t.Parallel()
+	f := newCallsFixture(t)
+	require.Equal(t, http.StatusOK, call(f.router, http.MethodPut, "/v1/policy", `{"base_version": 0, "doc": {"servers": {"github": {"tools": [
+		{"match": "merge", "undo": {"tool": "revert", "args": {"pr": "{{args.pr}}"}}}]}}}}`).Code)
+	hash := strings.Repeat("ab", 32)
+	postOK[Executor](t, f, "/v1/executors", `{"executor_id":"shim-1","kind":"shim","cwd":"/work","pid_chain":[],"server":"github","upstream_sha256":"`+hash+`"}`)
+	const poll = `{"executor_id":"shim-1","servers":["github"],"wait_ms":0}`
+	assert.Equal(t, http.StatusNoContent, call(f.router, http.MethodPost, "/v1/executors/poll", poll).Code)
+
+	run := postOK[Run](t, f, "/v1/runs?project_id="+f.namedProject(t, "it's mine"), `{"origin":"gateway","name":"agent"}`)
+	in := "?project_id=" + run.ProjectId.String()
+	runPath := "/v1/runs/" + run.Id.String()
+	postOK[CallBeginResponse](t, f, runPath+"/calls:begin"+in, beginBody("c1", `{"pr":9007199254740993}`))
+	postOK[RunStep](t, f, runPath+"/calls/1:complete"+in, `{"client_call_id":"c1","result":{"content":[]}}`)
+	postOK[Executor](t, f, "/v1/executors", `{"executor_id":"shim-2","kind":"shim","cwd":"/other","pid_chain":[],"server":"github","upstream_sha256":"`+hash+`"}`)
+	plan := postOK[UndoPlan](t, f, runPath+"/undo"+in, `{"from_seq":1}`)
+	assert.True(t, *plan.Items[0].ExecutorLive)
+	assert.Equal(t, "shim-1", *plan.Items[0].UpstreamExecutorId)
+	assert.Nil(t, plan.CliCommand)
+
+	rec := call(f.router, http.MethodPost, "/v1/executors/poll", poll)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"args":{"pr":9007199254740993}`)
+	work := decodeJSONBody[ExecutorWork](t, rec)
+	assert.Equal(t, ExecutorWork{
+		RunId: run.Id, ProjectId: run.ProjectId, Seq: 2, ClientCallId: work.ClientCallId, Server: "github", Tool: "revert",
+		Args: work.Args, IdempotencyKey: "undo:" + run.Id.String() + ":1", Attempt: 1,
+	}, work)
+	step := postOK[RunStep](t, f, runPath+"/calls/2:complete?project_id="+work.ProjectId.String(),
+		`{"client_call_id":"`+work.ClientCallId+`","result":{"content":[]}}`)
+	assert.Equal(t, StepStatusCompleted, step.Status)
+	assert.Equal(t, UndoItemStateDone, getOK[UndoPlan](t, f, runPath+"/undo"+in).Items[0].State)
+
+	for _, tt := range []struct {
+		body   string
+		status int
+		code   string
+	}{
+		{`{"executor_id":"shim-1","servers":[]}`, http.StatusBadRequest, "invalid_request"},
+		{`{"servers":["github"]}`, http.StatusBadRequest, "invalid_request"},
+		{`{"executor_id":"shim-1","servers":["github"],"wait_ms":55001}`, http.StatusBadRequest, "invalid_request"},
+		{`{"executor_id":"shim-1","servers":["github"],"wait_ms":-1}`, http.StatusBadRequest, "invalid_request"},
+		{`{"executor_id":"shim-2","servers":["github"],"wait_ms":0}`, http.StatusConflict, "executor_not_attached"},
+		{`{"executor_id":"shim-9","servers":["github"],"wait_ms":0}`, http.StatusNotFound, "not_found"},
+	} {
+		rec := call(f.router, http.MethodPost, "/v1/executors/poll", tt.body)
+		assert.Equal(t, tt.status, rec.Code, tt.body)
+		assert.Equal(t, tt.code, decodeJSONBody[Error](t, rec).Code, tt.body)
+	}
+}
+
+func (f *callsFixture) namedProject(t *testing.T, name string) string {
+	t.Helper()
+	project, err := f.server.store.GetOrCreateProjectByName(t.Context(), name)
+	require.NoError(t, err)
+	return project.ID.String()
+}
+
+func TestTheCommandOfAnUndo(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	want := "continua engine undo --run " + id.String()
+	assert.Equal(t, want, undoCommand("default", id))
+	assert.Equal(t, want+" --project=my-app_1.0", undoCommand("my-app_1.0", id))
+	assert.Equal(t, want+` --project='it'\''s $mine'`, undoCommand("it's $mine", id))
+	assert.Equal(t, want+" --project=-x", undoCommand("-x", id))
+}

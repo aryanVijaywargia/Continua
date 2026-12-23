@@ -152,9 +152,10 @@ func queue(ctx context.Context, tx *journal.Tx, st, compensation *journal.Step) 
 			return err
 		}
 	} else {
+		// It keeps the call id and the start of the last attempt, whose result can still come (Finish).
 		c := *compensation
-		c.Status, c.Attempt, c.ClientCallID, c.ExecutorID, c.GateID = journal.StepStatusPending, 0, nil, nil, nil
-		c.Output, c.IsError, c.Error, c.CompletionOrder, c.StartedAt, c.EndedAt = nil, false, nil, nil, nil, nil
+		c.Status, c.Attempt, c.ExecutorID, c.GateID = journal.StepStatusPending, 0, nil, nil
+		c.Output, c.IsError, c.Error, c.CompletionOrder, c.EndedAt = nil, false, nil, nil, nil
 		if _, err := tx.UpdateStep(ctx, &c); err != nil {
 			return err
 		}
@@ -162,12 +163,12 @@ func queue(ctx context.Context, tx *journal.Tx, st, compensation *journal.Step) 
 	return setUndoState(ctx, tx, st, journal.UndoStateQueued)
 }
 
-// Completed keeps the plan of the run up to date with the write st, which completes in this
-// transaction after its undo was planned: it was in doubt then. It queues the compensation, or
-// keeps that the user undid the step by hand already. A call that ran again after that is not
-// undone, and waits for a new request. The caller stored st with its undo.
-func Completed(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
-	if st.UndoSpec == nil {
+// Ended keeps the plan of the run up to date with the write st, which ends in this transaction. When
+// its undo was planned before, it was in doubt then. Ended queues the compensation of a call that
+// completed, or keeps that the user undid the step by hand already. A call that ran again after
+// that is not undone, and waits for a new request. The caller stored st with its undo.
+func Ended(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
+	if st.Effect != journal.StepEffectWrite {
 		return nil
 	}
 	item, err := tx.UndoItem(ctx, st.RunID, st.Seq)
@@ -176,8 +177,13 @@ func Completed(ctx context.Context, tx *journal.Tx, st *journal.Step) error {
 		return nil
 	case err != nil:
 		return err
+	}
+	tx.UndoChanged() // the items after this one can have waited for it
+	switch {
 	case item.Outcome == nil:
 		return queue(ctx, tx, st, nil)
+	case st.UndoSpec == nil:
+		return nil
 	case *item.Outcome == journal.UndoOutcomeDone && !ranAgain(st, &item):
 		return setUndoState(ctx, tx, st, journal.UndoStateDone)
 	}

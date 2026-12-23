@@ -109,8 +109,11 @@ Open `http://localhost:8080/traces`: you should see a `connectivity_check` trace
 
 ## Examples
 
-The SDK ships with two runnable examples under `sdks/python/examples/`:
+The repository has runnable examples under `sdks/python/examples/`:
 
+- `support_agent.py`: an agent that goes on where it stopped. Claude chooses its tools, and
+  [`continua.run`](/sdk/python/durable-runs) records each step. It needs an API key.
+- `durable_run.py`: the same without a model.
 - `e2e_demo.py`: end-to-end: traces with nested spans, LLM / tool / agent simulation,
   API verification.
 - `agentic_flow_stress.py`: stress test with complex agent flows and OpenAI integration.

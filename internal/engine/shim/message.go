@@ -183,10 +183,12 @@ func (m *requestMeta) traceContext() *contract.TraceContext {
 	return &contract.TraceContext{Traceparent: m.Traceparent, Tracestate: m.Tracestate, Baggage: m.Baggage}
 }
 
-// response is a message that the shim makes itself.
+// response is a message that the shim makes itself: a response, or a message of a Compensator.
 type response struct {
 	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
 	Result  any             `json:"result,omitempty"`
 	Error   *rpcError       `json:"error,omitempty"`
 }

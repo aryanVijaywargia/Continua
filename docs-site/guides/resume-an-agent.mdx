@@ -1,0 +1,158 @@
+---
+title: "Resume an agent"
+description: "Stop a Python agent in the middle, start it again, and see that nothing it did runs twice."
+---
+
+An agent that dies in the middle of its work leaves a question: what did it do already? When you
+start it again from the top, it can pay a refund twice. With Continua, it goes on where it
+stopped.
+
+This page takes about five minutes. You need Python 3.10 or later, and no API key.
+
+<Warning>
+  This is a preview, and it needs the SQLite store (the default). `continua.run` is on `main` and
+  is not in release 0.2.0. Until the next release, take both parts from a checkout, as the first
+  two steps show.
+</Warning>
+
+## 1. Start Continua
+
+You need Git, Go 1.25+, Node.js 20+ and pnpm 9+:
+
+```bash
+git clone https://github.com/aryanVijaywargia/Continua.git
+cd Continua
+pnpm install --frozen-lockfile
+make build
+./bin/continua
+```
+
+Leave it running. It prints its URL, which is `http://127.0.0.1:8080`. When it prints another
+port, set that URL in the second terminal before you go on:
+`export CONTINUA_ENDPOINT=http://127.0.0.1:PORT`.
+
+## 2. Write an agent
+
+In a second terminal, in the same `Continua` directory, install the SDK:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install ./sdks/python
+```
+
+Save this as `agent.py`:
+
+```python agent.py
+import time
+
+import continua
+
+
+@continua.tool(effect="read")
+def find_orders(ticket):
+    print(f"  reading {ticket}")
+    return ["order-1", "order-2", "order-3", "order-4"]
+
+
+@continua.tool(step="refund-{order}")
+def refund(order, amount):
+    print(f"  paying {amount} for {order}")
+    return f"receipt for {order}"
+
+
+with continua.run("refund-agent", key="ticket-17"):
+    for order in find_orders("ticket-17"):
+        print(refund(order, amount=20))
+        time.sleep(3)
+print("All refunds are paid.")
+```
+
+Three things make this program one that can resume:
+
+- `continua.run` gives the work a name and a key. The same key is the same work.
+- `@continua.tool` records each call and its result. `find_orders` only reads, so it says
+  `effect="read"`. `refund` changes something, so it must not run twice.
+- `step="refund-{order}"` gives each refund a name of its own.
+
+## 3. Stop it in the middle
+
+Start it, and press Ctrl+C when you see the second receipt:
+
+```bash
+python agent.py
+```
+
+```text
+  reading ticket-17
+  paying 20 for order-1
+receipt for order-1
+  paying 20 for order-2
+receipt for order-2
+^C
+```
+
+Python prints a traceback that ends with `KeyboardInterrupt`. A crash, `kill -9` or a power cut
+does the same to the run: it stays open.
+
+## 4. Start it again
+
+```bash
+python agent.py
+```
+
+```text
+receipt for order-1
+receipt for order-2
+  paying 20 for order-3
+receipt for order-3
+  paying 20 for order-4
+receipt for order-4
+All refunds are paid.
+```
+
+The first two receipts are there, but there is no `paying 20 for order-1`: these calls did not
+run again. They got their recorded results.
+
+Open [http://127.0.0.1:8080/engine/runs](http://127.0.0.1:8080/engine/runs), or the same page on
+the port that Continua printed, to see the run and its steps.
+
+The run is completed now, so a third start raises `RunEndedError`. New work gets a new key, such
+as `ticket-18`.
+
+## When it stops inside a refund
+
+You pressed Ctrl+C between two refunds. If a program dies while `refund` runs, nobody knows
+whether the money left. Continua does not guess: the next start stops at this call, and prints a
+link to the console. There you say what happened. See
+[Reads and writes](/sdk/python/durable-runs#reads-and-writes).
+
+## Let a model decide
+
+In the agent above, the code decides what to do. A model says something else each time, so its
+answers are recorded too. Wrap the client once:
+
+```python
+client = continua.wrap(anthropic.Anthropic())
+```
+
+[`support_agent.py`](https://github.com/aryanVijaywargia/Continua/blob/main/sdks/python/examples/support_agent.py)
+is a complete agent: Claude reads a ticket, pays a refund and writes a mail. Its requests cost
+money, and it needs an API key of Anthropic:
+
+```bash
+pip install anthropic
+export ANTHROPIC_API_KEY=...
+python sdks/python/examples/support_agent.py ticket-17
+```
+
+Stop it when it says `paying 20 for the order 4411`, and start it again. Claude is asked only for
+what is left, and the customer gets one refund.
+
+## Next steps
+
+- [Durable runs](/sdk/python/durable-runs): errors, async code, forks, and what to do with the
+  time or a random number.
+- [MCP tools](/sdk/python/durable-runs#mcp-tools): record the tool calls of an MCP client.
+- [What Continua records](/guides/agents/coverage): agents that you did not write, such as Claude
+  Code.

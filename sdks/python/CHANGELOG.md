@@ -27,6 +27,9 @@
   [Durable runs](https://www.continua.in/docs/sdk/python/durable-runs).
 - New `continua.mcp.wrap(session)`: the tool calls of an MCP client are steps of the
   `continua.run` around them, with the same step names as in `continua mcp wrap` (#607).
+- New `continua.wrap(client)` for the clients of Anthropic and OpenAI: the answers of the model
+  are steps of the run too. A program that runs again gets the same answers, so it makes the
+  same tool calls (#608).
 - Fixed: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)`
   block. Before, only an input set before the block was sent. A string with a lone surrogate, for
   example from JSON that was cut inside an emoji, no longer drops its record: the surrogate

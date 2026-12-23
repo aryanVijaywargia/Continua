@@ -39,7 +39,7 @@ from .exceptions import (
 )
 
 Effect = Literal["read", "write"]
-Kind = Literal["tool", "mcp"]
+Kind = Literal["tool", "mcp", "model"]
 
 DEFAULT_TIMEOUT = 30.0
 # How long to wait until the server sees the end of an attachment. It sees it in milliseconds,
@@ -242,6 +242,8 @@ class Pass:
         self._steps: dict[str, tuple[Callable[..., Any], object]] = {}
         self._counts: dict[str, int] = {}
         self._running: set[str] = set()
+        # The calls of models that have not ended.
+        self._models: set[Call] = set()
         # The steps that the calls of this pass got.
         self._seqs: set[int] = set()
         # For each step that a call of this pass met: the hash of the arguments of the first one.
@@ -396,6 +398,9 @@ class Pass:
             self.journal.timeout = min(self.journal.timeout, _FAILED_TIMEOUT)
         with self._lock:
             running = sorted(self._running)
+            models = list(self._models)
+        for call in models:  # an answer that the program does not read to its end
+            call.close(ContinuaError("The block of the run ended"))
         try:
             yield from self.send_ends()
             if not failed:
@@ -605,6 +610,20 @@ class Pass:
             self._number(call)
             return call
 
+    def start_model(self, provider: str, tool: str, arguments: dict[str, Any]) -> Call:
+        """Count a call of a model, whose key the server makes as in ``start_mcp``.
+
+        It is a read, so equal calls can run at the same time: each answer fits each of them.
+        """
+        name = f"{provider}/{tool}:{hash_of(_canonical(arguments))[:16]}"
+        outer, step = self._level(name, "read")
+        self._check_open(step)
+        with self._lock:
+            call = Call(self, outer, "model", provider, tool, step, "read", arguments)
+            self._number(call)
+            self._models.add(call)
+            return call
+
     def _level(self, step: str, effect: Effect) -> tuple[Call | None, str]:
         """Return the call whose tool makes this one, or None, and the step name of this one."""
         outer = _current_call.get()
@@ -671,6 +690,7 @@ class Pass:
         """
         with self._lock:
             self._running.discard(call.step)
+            self._models.discard(call)
             if end != "counts" and call.is_new:
                 self._seqs.discard(call.seq)  # a later call that gets the step counts
             if end == "gone" and call.occurrence == self._counts[call.step]:
@@ -782,6 +802,10 @@ class Call:
         self._executes = False
         # True from the moment when the function can have run.
         self.started = False
+        # Whether the call ended without a result and without an exception.
+        self._refused = False
+        # True when the program has the outcome, or gave the call up.
+        self.over = False
         # What to send when the call ended, and what the caller gets then.
         self._end: End | None = None
         self._value: Any = None
@@ -807,6 +831,16 @@ class Call:
         traceback: TracebackType | None,
     ) -> None:
         _current_call.set(self._before)
+        self.close(error)
+
+    def close(self, error: BaseException | None = None, later: bool = False) -> None:
+        """Account for the end of the call. ``error`` is what broke it off, if anything.
+
+        With ``later``, the next request to the server brings the outcome, which nobody sent yet.
+        """
+        if self.over:
+            return
+        self.over = True
         if self._executes and self._end is None:
             # An interrupt or a cancellation broke the call off.
             if self.started:
@@ -818,9 +852,15 @@ class Call:
         # back. Then the next equal call gets it, and does not run.
         delivered = error is None or error is self._error
         unsent = [] if delivered else self._undelivered()
+        if later and self._end is not None:
+            unsent = [self._end]
         abandoned = self._end is not None and self._end[1].endswith(":abandon")
         unknown = self._end is not None and "outcome_unknown" in self._end[2]
-        broken_read = self.effect == "read" and self._executes and (abandoned or bool(self._error))
+        broken_read = (
+            self.effect == "read"
+            and self._executes
+            and (abandoned or self._refused or bool(self._error))
+        )
         has_outcome = self._answered and not (abandoned or unknown or broken_read)
         if delivered and has_outcome and not isinstance(self._error, CallDeniedError):
             give_back = (self._key, *_not_received(self._path, self.client_call_id))
@@ -1030,9 +1070,10 @@ class Call:
         self._error = error
         return error
 
-    def refused(self, text: str, error: Exception) -> None:
+    def refused(self, text: str, error: Exception | None = None) -> None:
         """Record that the call ended without a result. The program gets the error as it is."""
         self._error = error
+        self._refused = True
         self._completed(error=text)
 
     def lost_answer(self, text: str, error: Exception) -> None:

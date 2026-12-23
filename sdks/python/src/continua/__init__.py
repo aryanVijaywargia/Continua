@@ -34,6 +34,7 @@ __version__ = "0.2.0"
 
 from . import mcp
 from ._connection import resolve_connection
+from ._model import wrap
 from ._run import RunContext, run
 from ._tool import tool
 from .batch import DeliveryStats, FlushResult
@@ -69,6 +70,7 @@ __all__ = [
     "session",
     "run",
     "tool",
+    "wrap",
     "mcp",
     # Context classes
     "RunContext",

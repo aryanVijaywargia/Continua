@@ -20,7 +20,8 @@ INSERT INTO spans (
 ) VALUES (
     ?1, ?2, ?3, ?4,
     (SELECT CAST(?5 AS TEXT) FROM traces
-     WHERE traces.id = ?3 AND traces.trace_id = CAST(?6 AS TEXT)),
+     WHERE traces.id = ?3
+       AND traces.trace_id = coalesce(CAST(?6 AS TEXT), traces.trace_id)),
     ?7, ?8, ?9, ?10,
     'default', ?11, ?12, ?13,
     ?14, ?15,
@@ -62,7 +63,7 @@ type OpenStepSpanParams struct {
 // Opens the span of a step in the platform's spans table, also again when a read runs
 // again. engine_owned keeps it from ingest (../sqlite/spans.sql, UpsertSpan). The parent
 // is the caller's own span, which the run's trace has only when the caller works in that
-// trace.
+// trace. Without a parent_trace_id it is a span of the run's trace.
 func (q *Queries) OpenStepSpan(ctx context.Context, arg OpenStepSpanParams) error {
 	_, err := q.exec(ctx, q.openStepSpanStmt, openStepSpan,
 		arg.ID,

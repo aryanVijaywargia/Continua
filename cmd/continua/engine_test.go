@@ -70,6 +70,15 @@ var testPrograms = map[string]func(){
 		os.Args = append([]string{"continua", "mcp", "wrap"}, os.Args[1:]...)
 		main()
 	},
+	// The real `continua engine undo` with the arguments of the process. The MCP server that it
+	// starts is the toy.
+	"undo": func() {
+		if err := os.Setenv(testProgramEnv, "toy"); err != nil {
+			panic(err)
+		}
+		os.Args = append([]string{"continua", "engine", "undo"}, os.Args[1:]...)
+		main()
+	},
 	"toy": toyMCPServer,
 	// The real `continua run`. The first argument of the process is the program that its
 	// command runs, when the command is this program again.

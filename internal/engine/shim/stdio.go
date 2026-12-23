@@ -36,14 +36,15 @@ type child struct {
 // groupPoll is the time between two looks at whether the processes of the child are gone.
 const groupPoll = 10 * time.Millisecond
 
-// startChild starts the upstream with the environment of the shim. It calls handle for
+// startChild starts the upstream with the environment of the shim, in the directory dir, or in the
+// one of the shim for "". It calls handle for
 // each line of the output, and end after the last one.
 //
 // The standard error of the upstream goes to stderr through a pipe of the shim. With stderr itself,
 // an upstream that outlives a killed shim would keep the pipe of the agent open: Claude Code waits
 // for its end before it sees that the connection is gone (#750). A process that the upstream leaves
 // behind has no standard error after the end of the shim.
-func startChild(argv []string, stderr *os.File, handle func([]byte), end func()) (*child, error) {
+func startChild(argv []string, dir string, stderr *os.File, handle func([]byte), end func()) (*child, error) {
 	// Not exec's own pipes: cmd.Wait would close the output before it was read to the end.
 	inRead, inWrite, err := os.Pipe()
 	if err != nil {
@@ -63,6 +64,7 @@ func startChild(argv []string, stderr *os.File, handle func([]byte), end func())
 		cmd: exec.Command(argv[0], argv[1:]...), stdin: inWrite,
 		exited: make(chan struct{}), outputEnded: make(chan struct{}), logEnded: make(chan struct{}),
 	}
+	c.cmd.Dir = dir
 	c.cmd.Stdin, c.cmd.Stdout, c.cmd.Stderr = inRead, outWrite, errWrite
 	prepareProcess(c.cmd)
 	started := make(chan error)

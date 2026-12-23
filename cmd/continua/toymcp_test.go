@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 const toyTools = `{ "tools": [` +
 	`{"name":"read_file","description":"Read a text file — all of it.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]},"annotations":{"readOnlyHint":true}}, ` +
 	`{"name":"append_line","description":"Append one line to a text file.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"string"}},"required":["path","line"]}}, ` +
+	`{"name":"undo_line","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"string"}},"required":["path","line"]}}, ` +
 	`{"name":"ask","inputSchema":{"type":"object"}}] }`
 
 // toyMCPServer is a stdio MCP server with an external effect that a test can count: the
@@ -70,6 +72,9 @@ func (s *toyServer) handle(line []byte) {
 			ProtocolVersion string          `json:"protocolVersion"`
 			Name            string          `json:"name"`
 			Arguments       json.RawMessage `json:"arguments"`
+			Meta            struct {
+				Key string `json:"continua/idempotencyKey"`
+			} `json:"_meta"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(line, &m) != nil {
@@ -92,7 +97,7 @@ func (s *toyServer) handle(line []byte) {
 	case "resources/read": // a large message, and values that a decoder changes
 		s.reply(m.ID, `{"contents":[{"uri":"toy:\/\/big","text":"`+strings.Repeat("caf\\u00e9 <&> ü ", 300_000)+`"}], "n":12345678901234567890, "n":1e400}`)
 	case "tools/call":
-		s.calls.Go(func() { s.call(m.ID, m.Params.Name, m.Params.Arguments) })
+		s.calls.Go(func() { s.call(m.ID, m.Params.Name, m.Params.Arguments, m.Params.Meta.Key) })
 	default:
 		if m.ID != nil {
 			s.write(`{"error":{"message":"Method not found","code":-32601},"id":` + string(m.ID) + `,"jsonrpc":"2.0"}`)
@@ -102,8 +107,9 @@ func (s *toyServer) handle(line []byte) {
 
 // call runs a tool. Its arguments also say how it ends: after sleep_ms, when the file until
 // exists, or with the death of the server, which can come in the middle of the answer. With
-// nan, the answer is not valid JSON. The toy writes the text of say before its answer.
-func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMessage) {
+// nan, the answer is not valid JSON. The toy writes the text of say before its answer. undo_line
+// is append_line for a compensation: a second call with the same idempotency key does nothing.
+func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMessage, key string) {
 	var args struct {
 		Path    string `json:"path"`
 		Line    string `json:"line"`
@@ -115,6 +121,15 @@ func (s *toyServer) call(id json.RawMessage, tool string, arguments json.RawMess
 		Say     string `json:"say"`
 	}
 	_ = json.Unmarshal(arguments, &args)
+	if tool == "undo_line" {
+		keys := args.Path + ".keys"
+		if key == "" || slices.Contains(linesOf(keys), key) {
+			s.reply(id, `{"content":[{"type":"text","text":"done before: `+key+`"}]}`)
+			return
+		}
+		appendText(keys, key+"\n")
+		tool = "append_line"
+	}
 	switch tool {
 	case "append_line":
 		appendText(args.Path, args.Line+"\n")

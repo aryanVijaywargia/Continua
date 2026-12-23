@@ -104,7 +104,9 @@ class FakeJournal:
                     # The step belongs to the later call from now on.
                     step.update({name: call[name] for name in ("client_call_id", "pass_id")})
                     return self.action(step)
-                if step["status"] in ("in_doubt", "failed"):
+                if step["status"] == "in_doubt" or (
+                    step["status"] == "failed" and step["effect_hint"] == "write"
+                ):
                     return self.action(step)
         step = {**call, "step_key": key, "status": "running"}
         step["seq"] = len(self.steps) + 1

@@ -21,12 +21,10 @@ import (
 )
 
 // The engine v2 endpoints (#578): runs, the call protocol, gates, executors, policy,
-// undo and payloads. The contract has them all; each answers 501 not_implemented
-// until its story builds it. Runs, calls and payloads are in journal_calls.go, gates in
+// undo and payloads. Runs, calls and payloads are in journal_calls.go, gates in
 // journal_gates.go, the policy in journal_policy.go, the undo in journal_undo.go.
 
-// errNotImplemented is the code of the 501 that an engine v2 endpoint answers before
-// it is built.
+// errNotImplemented is the code of the 501 that a request answers whose option is not built yet.
 const errNotImplemented = "not_implemented"
 
 // errEngineUnavailable is the code of the 501 that the engine v2 endpoints answer on a
@@ -38,13 +36,6 @@ const maxPIDChain = 64
 
 // sha256Pattern is a SHA-256 as the contract writes it.
 var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// writeNotImplemented answers for the operation, so a client and a test can see which
-// handler the route reached.
-func writeNotImplemented(w http.ResponseWriter, operationID string) {
-	writeError(w, http.StatusNotImplemented, errNotImplemented,
-		"Engine v2 does not implement "+operationID+" yet.")
-}
 
 // RegisterExecutor implements ServerInterface.
 func (s *Server) RegisterExecutor(w http.ResponseWriter, r *http.Request) {
@@ -166,10 +157,6 @@ func (s *Server) AttachExecutor(w http.ResponseWriter, r *http.Request, id Execu
 	}
 }
 
-func (*Server) PollExecutor(w http.ResponseWriter, _ *http.Request) {
-	writeNotImplemented(w, "pollExecutor")
-}
-
 // engineV2 returns the engine. On a server that stores its data in Postgres, it answers
 // 501 engine_unavailable and returns false.
 func (s *Server) engineV2(w http.ResponseWriter) (*supervisor.Supervisor, bool) {
@@ -232,7 +219,7 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		})
 	case errors.Is(err, calls.ErrOtherProject):
 		writeError(w, http.StatusConflict, "run_in_other_project", err.Error())
-	case errors.Is(err, calls.ErrNotAttached):
+	case errors.Is(err, calls.ErrNotAttached), errors.Is(err, undo.ErrNotAttached):
 		writeError(w, http.StatusConflict, "executor_not_attached", err.Error())
 	case errors.Is(err, calls.ErrRunBusy):
 		writeError(w, http.StatusConflict, "run_busy", err.Error())

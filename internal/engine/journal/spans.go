@@ -37,7 +37,8 @@ type StepSpan struct {
 	TraceID uuid.UUID
 	SpanID  string
 	// ParentTraceID and ParentSpanID are the external ids of the caller's own span. The
-	// step's span becomes its child when the run has that trace.
+	// step's span becomes its child when the run has that trace. Without a ParentTraceID, the
+	// parent is a span of the run's trace.
 	ParentTraceID, ParentSpanID *string
 	Name                        string
 	Type                        string

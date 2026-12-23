@@ -2,6 +2,7 @@ package undo_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -27,11 +28,13 @@ const policyDoc = `{"servers": {"github": {"tools": [
 	{"match": "tag", "undo": {"server": "git", "tool": "untag", "args": {"pr": "{{args.pr}}"}}},
 	{"match": "label", "idempotent": true, "undo": {"tool": "unlabel", "args": {"pr": "{{args.pr}}"}}},
 	{"match": "invite", "undo": {"manual": "Remove the person from the team."}},
+	{"match": "deploy", "undo": {"tool": "rollback", "args": {"pr": "{{args.pr}}"}, "idempotent": true}},
 	{"match": "delete", "undo": "irreversible"}
 ]}}}`
 
 // fixture is a run with a policy and one live shim of the server github.
 type fixture struct {
+	db      *sql.DB
 	engine  *supervisor.Supervisor
 	project uuid.UUID
 	run     journal.Run
@@ -46,7 +49,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	project, err := db.GetOrCreateProjectByName(ctx, "undo")
 	require.NoError(t, err)
-	f := &fixture{engine: supervisor.New(db, time.Millisecond), project: project.ID}
+	f := &fixture{db: db.ReadDB(), engine: supervisor.New(db, time.Millisecond), project: project.ID}
 	t.Cleanup(f.engine.Close)
 	f.tx(t, func(ctx context.Context, tx *journal.Tx) error {
 		_, err := tx.PutPolicy(ctx, json.RawMessage(policyDoc))
@@ -77,6 +80,7 @@ func (f *fixture) attach(t *testing.T, e *journal.Executor) (die func()) {
 	})
 	die, err := f.engine.Attach(context.Background(), e.ID)
 	require.NoError(t, err)
+	require.True(t, f.engine.Polls(e.ID))
 	t.Cleanup(die)
 	return die
 }
@@ -250,7 +254,7 @@ func TestTheStepsOfASelection(t *testing.T) {
 	_, err := calls.Complete(ctx, f.engine, f.project, f.run.ID, st.Seq, &calls.Completion{ClientCallID: failed.ClientCallID, Error: &message})
 	require.NoError(t, err)
 	abandoned, st := f.begin(t, "merge")
-	_, err = calls.Abandon(ctx, f.engine, f.project, f.run.ID, st.Seq, abandoned.ClientCallID)
+	_, err = calls.Abandon(ctx, f.engine, f.project, f.run.ID, st.Seq, abandoned.ClientCallID, nil)
 	require.NoError(t, err)
 	f.write(t, "merge") // 4
 	f.write(t, "merge") // 5
@@ -706,7 +710,8 @@ func bound(e *journal.Executor, run uuid.UUID) *journal.Executor {
 	return e
 }
 
-// A compensation that may have run waits for the user.
+// A compensation that may have run waits for the user, who can also settle it in the plan. That ends
+// its gate and its span.
 func TestACompensationInDoubt(t *testing.T) {
 	t.Parallel()
 	for outcome, want := range map[undo.Outcome]struct {
@@ -722,11 +727,16 @@ func TestACompensationInDoubt(t *testing.T) {
 			f := newFixture(t)
 			f.write(t, "merge")
 			f.start(t, from(1), false)
-			f.end(t, 1, journal.StepStatusInDoubt)
+			work := f.poll(t, "shim")
+			f.finish(t, work, lost)
 			assertStates(t, f.current(t), "1:in_doubt")
+			gate := *f.current(t).Items[0].Gate
 			plan := f.settled(t, 1, outcome)
 			assertStates(t, plan, want.state)
 			assert.Equal(t, want.ended, plan.Items[0].Compensation.Status)
+			assert.Equal(t, journal.GateStatusCancelled, f.gate(t, gate).Status)
+			_, ended, _ := f.span(t, &work.Step)
+			assert.Equal(t, outcome != undo.OutcomeRetry, ended)
 		})
 	}
 }
