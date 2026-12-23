@@ -52,6 +52,7 @@ type Repository struct {
 	Name    *string
 	Path    *string
 	Project *string
+	Remote  *string
 }
 
 type SaidPassed struct {

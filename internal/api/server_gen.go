@@ -155,6 +155,12 @@ const (
 	GeminiCli  CodingAgentId = "gemini_cli"
 )
 
+// Defines values for CodingAlikeProjectsBecause.
+const (
+	Moved       CodingAlikeProjectsBecause = "moved"
+	SameAddress CodingAlikeProjectsBecause = "same_address"
+)
+
 // Defines values for CodingCheckVerdict.
 const (
 	CodingCheckVerdictFailed  CodingCheckVerdict = "failed"
@@ -1871,6 +1877,26 @@ type CodingAgentVersion struct {
 	Version      string `json:"version"`
 }
 
+// CodingAlikeProjects A question to the user: are these two one project? With a yes, `project` joins `other`, which was
+// used last.
+type CodingAlikeProjects struct {
+	// Because `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
+	// the same name, and the folder of `project` is gone and was last used before `other` was.
+	// Nobody asks this about a folder whose path is not known any more.
+	Because CodingAlikeProjectsBecause `json:"because"`
+
+	// Other The id of a project in the list
+	Other string `json:"other"`
+
+	// Project The id of a project in the list
+	Project string `json:"project"`
+}
+
+// CodingAlikeProjectsBecause `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
+// the same name, and the folder of `project` is gone and was last used before `other` was.
+// Nobody asks this about a folder whose path is not known any more.
+type CodingAlikeProjectsBecause string
+
 // CodingChange defines model for CodingChange.
 type CodingChange struct {
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
@@ -2672,6 +2698,24 @@ type CodingProblemCount struct {
 // CodingProblemKind defines model for CodingProblemKind.
 type CodingProblemKind string
 
+// CodingProject defines model for CodingProject.
+type CodingProject struct {
+	// Joined The folders that the user said are this project too
+	Joined         []CodingRepository `json:"joined"`
+	LastActivityAt time.Time          `json:"last_activity_at"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository `json:"repository"`
+	Sessions   int              `json:"sessions"`
+}
+
+// CodingProjectList defines model for CodingProjectList.
+type CodingProjectList struct {
+	Alike    []CodingAlikeProjects `json:"alike"`
+	Projects []CodingProject       `json:"projects"`
+}
+
 // CodingProjectPart defines model for CodingProjectPart.
 type CodingProjectPart struct {
 	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
@@ -2749,10 +2793,18 @@ type CodingRepository struct {
 	// Id Stable for one folder on this machine, and `none` without a project
 	Id string `json:"id"`
 
+	// LastUsedAt Only when another project has the same name and the `path` of this one is not known any
+	// more: the time of its last session
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+
 	// Name The last part of the folder's path. It stays when old text goes away, so the list of
 	// projects is still of use. When `hide_text` is on, it is `repository-` and the start
 	// of `id`, so the filter still works.
 	Name string `json:"name"`
+
+	// Parent Only when another project has the same name: the end of the path above the folder, as long
+	// as it takes to tell them apart
+	Parent *string `json:"parent,omitempty"`
 
 	// Path The folder, with `~` for the home folder. Private text, which goes away with the old
 	// text of its sessions.
@@ -2828,6 +2880,13 @@ type CodingSameChange struct {
 
 	// Id The id of the claim
 	Id string `json:"id"`
+}
+
+// CodingSameProject defines model for CodingSameProject.
+type CodingSameProject struct {
+	// Other The id of the other project
+	Other string `json:"other"`
+	Same  bool   `json:"same"`
 }
 
 // CodingSession One session. Its numbers and facts have the work of its subagents in them, unless a
@@ -6854,6 +6913,9 @@ type DecideCodingJSONRequestBody = CodingDecisionRequest
 // ReviewCodingFindingJSONRequestBody defines body for ReviewCodingFinding for application/json ContentType.
 type ReviewCodingFindingJSONRequestBody = CodingReviewRequest
 
+// AnswerCodingProjectJSONRequestBody defines body for AnswerCodingProject for application/json ContentType.
+type AnswerCodingProjectJSONRequestBody = CodingSameProject
+
 // UpdateCodingSettingsJSONRequestBody defines body for UpdateCodingSettings for application/json ContentType.
 type UpdateCodingSettingsJSONRequestBody = CodingSettingsUpdate
 
@@ -7218,6 +7280,15 @@ type ServerInterface interface {
 	// Stop reading one project
 	// (DELETE /api/coding/permissions/{project})
 	TakeBackCodingPermission(w http.ResponseWriter, r *http.Request, project string)
+	// List the projects
+	// (GET /api/coding/projects)
+	ListCodingProjects(w http.ResponseWriter, r *http.Request)
+	// Undo the joining of two projects
+	// (DELETE /api/coding/projects/{project}/same)
+	SeparateCodingProject(w http.ResponseWriter, r *http.Request, project string)
+	// Say whether two projects are one
+	// (PUT /api/coding/projects/{project}/same)
+	AnswerCodingProject(w http.ResponseWriter, r *http.Request, project string)
 	// Read the whole stored prompt of one request
 	// (GET /api/coding/requests/{id}/text)
 	GetCodingRequestText(w http.ResponseWriter, r *http.Request, id string)
@@ -7677,6 +7748,24 @@ func (_ Unimplemented) GetCodingOverview(w http.ResponseWriter, r *http.Request,
 // Stop reading one project
 // (DELETE /api/coding/permissions/{project})
 func (_ Unimplemented) TakeBackCodingPermission(w http.ResponseWriter, r *http.Request, project string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the projects
+// (GET /api/coding/projects)
+func (_ Unimplemented) ListCodingProjects(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Undo the joining of two projects
+// (DELETE /api/coding/projects/{project}/same)
+func (_ Unimplemented) SeparateCodingProject(w http.ResponseWriter, r *http.Request, project string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Say whether two projects are one
+// (PUT /api/coding/projects/{project}/same)
+func (_ Unimplemented) AnswerCodingProject(w http.ResponseWriter, r *http.Request, project string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -9633,6 +9722,88 @@ func (siw *ServerInterfaceWrapper) TakeBackCodingPermission(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.TakeBackCodingPermission(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingProjects operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingProjects(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingProjects(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SeparateCodingProject operation middleware
+func (siw *ServerInterfaceWrapper) SeparateCodingProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", chi.URLParam(r, "project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SeparateCodingProject(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AnswerCodingProject operation middleware
+func (siw *ServerInterfaceWrapper) AnswerCodingProject(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", chi.URLParam(r, "project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AnswerCodingProject(w, r, project)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13131,6 +13302,15 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Delete(options.BaseURL+"/api/coding/permissions/{project}", wrapper.TakeBackCodingPermission)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/projects", wrapper.ListCodingProjects)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/coding/projects/{project}/same", wrapper.SeparateCodingProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/projects/{project}/same", wrapper.AnswerCodingProject)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/requests/{id}/text", wrapper.GetCodingRequestText)

@@ -81,6 +81,10 @@ type StepRef struct {
 // is "" and Name has a part of the ID, so a filter still works.
 type Repository struct {
 	ID, Name, Path string
+	// Parent is set when another project has the same name: the end of the path above the folder, as
+	// long as it takes to tell them apart. LastUsed is there instead when the path is not known.
+	Parent   string
+	LastUsed time.Time
 }
 
 // Machine is one that sessions ran on.
@@ -127,6 +131,8 @@ type Session struct {
 	Found *Found
 
 	row *codingsqlite.Session
+	// own is the project that its folder is in. Repository is another one when the user joined them.
+	own Repository
 }
 
 // HasProblem reports whether something went wrong in the session. Every count of sessions with
@@ -345,7 +351,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 		return nil, fmt.Errorf("read the sessions: %w", err)
 	}
 	sessions := make([]Session, len(rows))
-	byID := make(map[int64]*Session, len(rows))
+	pointers, byID := make([]*Session, len(rows)), make(map[int64]*Session, len(rows))
 	now := time.Now()
 	for i := range rows {
 		row := &rows[i].Session
@@ -370,7 +376,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 			longest := microseconds(*row.LongestCommandUs)
 			session.LongestCommand = &longest
 		}
-		byID[row.ID] = session
+		pointers[i], byID[row.ID] = session, session
 	}
 	for i := range sessions {
 		row := sessions[i].row
@@ -381,7 +387,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 			sessions[i].ContinuedFrom = &Link{SessionID: from.ID, Title: from.Title, InheritedSteps: row.InheritedSteps}
 		}
 	}
-	return sessions, nil
+	return sessions, db.nameProjects(ctx, pointers)
 }
 
 // addDetails reads the models, the versions and the facts of these sessions.

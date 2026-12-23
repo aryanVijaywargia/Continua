@@ -111,6 +111,21 @@ describe('the made-up coding sessions', () => {
     );
   });
 
+  it('joins two projects until the person takes it back', async () => {
+    const api = createSampleApi({ now: NOW });
+    const { projects: before } = await api.listProjects();
+    const [other, project] = before.map(({ repository }) => repository);
+    const { projects } = await api.answerProject(project.id, { other: other.id, same: true });
+    expect(projects).toHaveLength(before.length - 1);
+    expect(projects.find(({ repository }) => repository.id === other.id)).toMatchObject({
+      sessions: before[0].sessions + before[1].sessions,
+      joined: [project],
+    });
+    expect((await api.listSessions({ project: [project.id] })).total).toBe(0);
+    expect((await api.separateProject(project.id)).projects).toEqual(before);
+    await expect(api.separateProject(project.id)).rejects.toMatchObject({ status: 404 });
+  });
+
   it('refuses the sessions before the first consent', async () => {
     await expect(createSampleApi({ firstVisit: true }).listSessions({})).rejects.toMatchObject({
       status: 409,

@@ -100,9 +100,8 @@ type Habit struct {
 	Decision Decision
 
 	// cases has the newest first.
-	cases []*run
-	// answeredAs is the id that finding_answers has for it.
-	answeredAs string
+	cases      []*run
+	answeredAs storedAs
 }
 
 // Decided reports whether the user is done with it: it is of no use to them, or they changed

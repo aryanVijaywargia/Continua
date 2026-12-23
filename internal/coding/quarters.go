@@ -102,16 +102,22 @@ func (db *DB) pickAnyTime(ctx context.Context, filter *Filter) (map[int64]*Sessi
 	if err != nil {
 		return nil, fmt.Errorf("read the totals of the sessions: %w", err)
 	}
-	picked, now := make(map[int64]*Session, len(rows)), time.Now()
+	all, now := make([]*Session, len(rows)), time.Now()
 	for i := range rows {
 		row := &rows[i].Session
-		s := &Session{
+		all[i] = &Session{
 			ID: row.PublicID, Agent: agentlog.Agent(row.Agent), Machine: Machine{ID: deref(row.Machine)},
 			Repository: repositoryOf(rows[i].ProjectID, rows[i].ProjectName, rows[i].ProjectPath, rows[i].FolderName, rows[i].FolderPath),
 			Live:       isLive(row.LastActivityAt, now), row: row,
 		}
+	}
+	if err := db.nameProjects(ctx, all); err != nil {
+		return nil, err
+	}
+	picked := make(map[int64]*Session, len(rows))
+	for _, s := range all {
 		if filter.hasProject(s) && filter.hasAgent(s) && filter.hasMachine(s) {
-			picked[row.ID] = s
+			picked[s.row.ID] = s
 		}
 	}
 	return picked, nil

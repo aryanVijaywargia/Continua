@@ -183,7 +183,7 @@ func (s *Server) codingStatus(ctx context.Context) (*CodingStatus, error) {
 	default:
 		status.Settings, status.StoredBytes = codingSettings(stored.Settings), &stored.Bytes
 		if len(stored.Projects) > 0 {
-			projects := mapAll(stored.Projects, func(project *coding.Repository) CodingRepository { return codingRepository(*project) })
+			projects := mapAll(stored.Projects, codingRepository)
 			status.Projects = &projects
 		}
 		progress, runs := s.coding.Progress()

@@ -81,7 +81,7 @@ func codingSetupItem(item *answers.SetupItem) CodingSetupItem {
 		State: present(CodingSetupItemState(item.State)), At: present(item.At),
 	}
 	if item.Project.ID != "" {
-		repository := codingRepository(item.Project)
+		repository := codingRepository(&item.Project)
 		mapped.Repository = &repository
 	}
 	return mapped

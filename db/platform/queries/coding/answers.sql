@@ -99,9 +99,10 @@ SELECT sessions.public_id, sources.subagent_id FROM sources JOIN sessions ON ses
 
 -- name: HasSharedSessions :one
 -- Whether sessions of two projects have the same messages, or can have them.
-SELECT CAST(count(DISTINCT coalesce(repositories.project, repositories.id, '')) > 1 AS INTEGER)
+SELECT CAST(count(DISTINCT coalesce(joined_projects.other, repositories.project, repositories.id, '')) > 1 AS INTEGER)
 FROM sessions
 LEFT JOIN repositories ON repositories.id = sessions.repository
+LEFT JOIN joined_projects ON joined_projects.project = coalesce(repositories.project, repositories.id)
 WHERE sessions.shares_messages = 1;
 
 -- name: SearchWords :many

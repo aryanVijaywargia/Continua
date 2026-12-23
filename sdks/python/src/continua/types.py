@@ -2826,6 +2826,60 @@ class CodingRepository(BaseModel):
         None,
         description="The folder, with `~` for the home folder. Private text, which goes away with the old\ntext of its sessions.\n",
     )
+    parent: str | None = Field(
+        None,
+        description="Only when another project has the same name: the end of the path above the folder, as long\nas it takes to tell them apart\n",
+    )
+    last_used_at: AwareDatetime | None = Field(
+        None,
+        description="Only when another project has the same name and the `path` of this one is not known any\nmore: the time of its last session\n",
+    )
+
+
+class CodingProject(BaseModel):
+    repository: CodingRepository
+    sessions: int
+    last_activity_at: AwareDatetime
+    joined: list[CodingRepository] = Field(
+        ..., description="The folders that the user said are this project too"
+    )
+
+
+class Because(Enum):
+    """
+    `same_address`: both have the same address on a server, such as GitHub. `moved`: they have
+    the same name, and the folder of `project` is gone and was last used before `other` was.
+    Nobody asks this about a folder whose path is not known any more.
+
+    """
+
+    same_address = "same_address"
+    moved = "moved"
+
+
+class CodingAlikeProjects(BaseModel):
+    """
+    A question to the user: are these two one project? With a yes, `project` joins `other`, which was
+    used last.
+
+    """
+
+    project: str = Field(..., description="The id of a project in the list")
+    other: str = Field(..., description="The id of a project in the list")
+    because: Because = Field(
+        ...,
+        description="`same_address`: both have the same address on a server, such as GitHub. `moved`: they have\nthe same name, and the folder of `project` is gone and was last used before `other` was.\nNobody asks this about a folder whose path is not known any more.\n",
+    )
+
+
+class CodingProjectList(BaseModel):
+    projects: list[CodingProject]
+    alike: list[CodingAlikeProjects]
+
+
+class CodingSameProject(BaseModel):
+    other: str = Field(..., description="The id of the other project")
+    same: bool
 
 
 class CodingTokens(BaseModel):

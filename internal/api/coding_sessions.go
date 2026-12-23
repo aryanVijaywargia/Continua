@@ -113,7 +113,7 @@ func (s *Server) ListLatestCodingSessions(w http.ResponseWriter, r *http.Request
 		}
 		return CodingLatestSessions{Projects: mapAll(projects, func(project *coding.ProjectSessions) CodingProjectSessions {
 			return CodingProjectSessions{
-				Repository: codingRepository(project.Repository), Total: project.Total, Sessions: mapAll(project.Sessions, s.codingSession),
+				Repository: codingRepository(&project.Repository), Total: project.Total, Sessions: mapAll(project.Sessions, s.codingSession),
 			}
 		})}, nil
 	})

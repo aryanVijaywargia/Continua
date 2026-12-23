@@ -10,6 +10,22 @@ import (
 	"strings"
 )
 
+const copyAnswer = `-- name: CopyAnswer :exec
+INSERT INTO finding_answers (finding, kind, state, reason, skill, decided_at, verdict, review_reason)
+SELECT CAST(?1 AS TEXT), kind, state, reason, skill, decided_at, verdict, review_reason
+FROM finding_answers AS said WHERE said.finding = ?2
+`
+
+type CopyAnswerParams struct {
+	Finding string
+	Before  string
+}
+
+func (q *Queries) CopyAnswer(ctx context.Context, arg CopyAnswerParams) error {
+	_, err := q.exec(ctx, q.copyAnswerStmt, copyAnswer, arg.Finding, arg.Before)
+	return err
+}
+
 const listAnswers = `-- name: ListAnswers :many
 SELECT finding, kind, state, reason, skill, decided_at, verdict, review_reason FROM finding_answers
 `

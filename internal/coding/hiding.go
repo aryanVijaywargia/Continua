@@ -40,7 +40,7 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 	}
 	var setup []string
 	if shared != 0 {
-		setup = append(setup, sharedMessages, sharedSources, sharedPrompts, ownExtensions)
+		setup = append(setup, projectOfEach, sharedMessages, sharedSources, sharedPrompts, ownExtensions)
 		isShared = func(message string) string { return message + " IN (SELECT id FROM temp.shared_messages)" }
 		inShared = "source IN (SELECT id FROM temp.shared_sources)"
 	}
@@ -101,22 +101,27 @@ func (db *DB) hiding(ctx context.Context, now time.Time) ([]string, error) {
 }
 
 const (
+	projectOfEach = `CREATE TEMP TABLE project_of_each (id TEXT NOT NULL PRIMARY KEY, project TEXT NOT NULL) WITHOUT ROWID;
+		INSERT INTO temp.project_of_each
+		SELECT r.id, coalesce(j.other, r.project, r.id)
+		FROM main.repositories AS r
+		LEFT JOIN main.joined_projects AS j ON j.project = coalesce(r.project, r.id)`
 	sharedMessages = `CREATE TEMP TABLE shared_messages (id INTEGER NOT NULL PRIMARY KEY);
 		INSERT INTO temp.shared_messages
 		SELECT DISTINCT mine.id
 		FROM main.sessions AS s
-		LEFT JOIN main.repositories AS r ON r.id = s.repository
+		LEFT JOIN temp.project_of_each AS r ON r.id = s.repository
 		JOIN main.messages AS mine ON mine.session = s.id
 		JOIN main.messages AS other ON other.key = mine.key AND other.session <> mine.session
 		JOIN main.sessions AS o ON o.id = other.session
-		LEFT JOIN main.repositories AS q ON q.id = o.repository
-		WHERE s.shares_messages = 1 AND coalesce(r.project, r.id) IS NOT coalesce(q.project, q.id)`
+		LEFT JOIN temp.project_of_each AS q ON q.id = o.repository
+		WHERE s.shares_messages = 1 AND r.project IS NOT q.project`
 	sharedSources = `CREATE TEMP TABLE shared_sources (id INTEGER NOT NULL PRIMARY KEY, project TEXT);
 		INSERT INTO temp.shared_sources
-		SELECT sources.id, coalesce(r.project, r.id)
+		SELECT sources.id, r.project
 		FROM main.sources
 		JOIN main.sessions AS s ON s.id = sources.session
-		LEFT JOIN main.repositories AS r ON r.id = s.repository
+		LEFT JOIN temp.project_of_each AS r ON r.id = s.repository
 		WHERE s.id IN (SELECT m.session FROM temp.shared_messages AS f JOIN main.messages AS m ON m.id = f.id)`
 	// The message of a request is its first answer, which can be a new one to an old prompt.
 	sharedPrompts = `CREATE TEMP TABLE shared_prompts (source INTEGER NOT NULL, number INTEGER NOT NULL, PRIMARY KEY (source, number)) WITHOUT ROWID;
@@ -127,11 +132,11 @@ const (
 	// What the sessions of a project had that share nothing with another one.
 	ownExtensions = `CREATE TEMP TABLE own_extensions (project TEXT, kind TEXT NOT NULL, name TEXT NOT NULL);
 		INSERT INTO temp.own_extensions
-		SELECT DISTINCT coalesce(r.project, r.id), l.kind, l.name
+		SELECT DISTINCT r.project, l.kind, l.name
 		FROM main.listed_extensions AS l
 		JOIN main.sources ON sources.id = l.source
 		JOIN main.sessions AS s ON s.id = sources.session
-		LEFT JOIN main.repositories AS r ON r.id = s.repository
+		LEFT JOIN temp.project_of_each AS r ON r.id = s.repository
 		WHERE l.source NOT IN (SELECT id FROM temp.shared_sources)`
 )
 

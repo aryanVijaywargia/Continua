@@ -40,10 +40,15 @@ WHERE command IS NOT NULL
               AND steps.started_at < sqlc.arg(before));
 
 -- name: ClearSummariesOfSession :exec
--- A summary can be about the session.
+-- A summary can be about the session, also that of a project which the user joined with its own.
 UPDATE checkups SET summary = NULL WHERE checkups.project IN (
     SELECT coalesce(repositories.project, repositories.id) FROM sessions
-    JOIN repositories ON repositories.id = sessions.repository WHERE sessions.id = ?);
+    JOIN repositories ON repositories.id = sessions.repository WHERE sessions.id = sqlc.arg(session)
+    UNION
+    SELECT joined_projects.other FROM sessions
+    JOIN repositories ON repositories.id = sessions.repository
+    JOIN joined_projects ON joined_projects.project = coalesce(repositories.project, repositories.id)
+    WHERE sessions.id = sqlc.arg(session));
 
 -- name: DeleteUnusedCheckups :exec
 DELETE FROM checkups WHERE checkups.project NOT IN (

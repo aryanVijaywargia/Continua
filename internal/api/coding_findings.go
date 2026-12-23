@@ -142,7 +142,7 @@ func codingDecision(d *coding.Decision) CodingDecision {
 
 func codingFinding(f *coding.Finding) CodingFinding {
 	mapped := CodingFinding{
-		Id: f.ID, Kind: CodingFindingKind(f.Kind), Trial: f.Trial, Agent: CodingAgentId(f.Agent), Repository: codingRepository(f.Repository),
+		Id: f.ID, Kind: CodingFindingKind(f.Kind), Trial: f.Trial, Agent: CodingAgentId(f.Agent), Repository: codingRepository(&f.Repository),
 		SessionCount: f.Sessions, FirstSeenAt: f.FirstSeen, LastSeenAt: f.LastSeen,
 		DraftsOff: present(CodingFindingDraftsOff(f.DraftsOff)),
 		Decision:  codingDecision(&f.Decision),

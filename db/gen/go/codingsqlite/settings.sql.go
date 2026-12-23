@@ -179,7 +179,7 @@ func (q *Queries) HideCommands(ctx context.Context) error {
 }
 
 const hideRepositories = `-- name: HideRepositories :exec
-UPDATE repositories SET name = NULL, path = NULL
+UPDATE repositories SET name = NULL, path = NULL, remote = NULL
 `
 
 func (q *Queries) HideRepositories(ctx context.Context) error {

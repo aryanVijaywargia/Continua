@@ -19,8 +19,10 @@ import type {
   CodingFinding,
   CodingFindingDetail,
   CodingMatch,
+  CodingProjectList,
   CodingReview,
   CodingReviewRequest,
+  CodingSameProject,
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
@@ -93,6 +95,8 @@ class SampleApi implements CodingApi {
   private importStartedAt = 0;
   /** The projects whose sessions stay stored after the person took the permission back. */
   private allowedBefore: string[] = [];
+  /** The projects that the person said are another one, and that one. */
+  private readonly joined = new Map<string, string>();
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
   private readonly setup = new SampleSetup();
@@ -220,6 +224,68 @@ class SampleApi implements CodingApi {
     return structuredClone(this.status);
   }
 
+  /** The made-up projects have different names, so no two of them look like one. */
+  async listProjects(): Promise<CodingProjectList> {
+    this.requireConsent();
+    const projects = new Map<string, CodingProjectList['projects'][number]>();
+    for (const built of this.readable()) {
+      const own = this.shown(built.session).repository;
+      const session = this.shown(this.inProject(built).session);
+      const { repository } = session;
+      const known = projects.get(repository.id);
+      const project = known ?? {
+        repository,
+        sessions: 0,
+        last_activity_at: session.last_activity_at,
+        joined: [],
+      };
+      project.sessions += 1;
+      if (session.last_activity_at > project.last_activity_at) {
+        project.last_activity_at = session.last_activity_at;
+      }
+      if (own.id !== repository.id && !project.joined.some(({ id }) => id === own.id)) {
+        project.joined.push(own);
+      }
+      projects.set(repository.id, project);
+    }
+    return {
+      projects: [...projects.values()].sort((a, b) =>
+        b.last_activity_at.localeCompare(a.last_activity_at)
+      ),
+      alike: [],
+    };
+  }
+
+  async answerProject(
+    project: string,
+    { other, same }: CodingSameProject
+  ): Promise<CodingProjectList> {
+    const { projects } = await this.listProjects();
+    if (project === other) throw new ApiError(400, 'invalid_request', 'other is another project.');
+    for (const id of [project, other]) {
+      if (!projects.some(({ repository }) => repository.id === id)) throw notFound();
+    }
+    if (same) {
+      for (const [folder, into] of this.joined) {
+        if (into === project) this.joined.set(folder, other);
+      }
+      for (const { finding } of this.found()) {
+        const { decision, repository } = finding;
+        if (repository.id !== project || decision.state === 'open') continue;
+        // The server keeps what the person said about it, under the id that it has from now on.
+        this.decisions.set(finding.id.replace(project, other), decision);
+      }
+      this.joined.set(project, other);
+    }
+    return this.listProjects();
+  }
+
+  async separateProject(project: string): Promise<CodingProjectList> {
+    this.requireConsent();
+    if (!this.joined.delete(project)) throw notFound();
+    return this.listProjects();
+  }
+
   async updateSettings(body: Parameters<CodingApi['updateSettings']>[0]): Promise<CodingStatus> {
     this.status = {
       ...this.status,
@@ -232,6 +298,7 @@ class SampleApi implements CodingApi {
     const { agents } = this.status;
     this.decisions.clear();
     this.reviews.clear();
+    this.joined.clear();
     this.sessions = undefined;
     this.status = {
       state: 'consent_needed',
@@ -632,6 +699,20 @@ class SampleApi implements CodingApi {
   }
 
   private visible(): BuiltSession[] {
+    return this.readable().map((built) => this.inProject(built));
+  }
+
+  /** The session in the project that the person said it is of. */
+  private inProject(built: BuiltSession): BuiltSession {
+    const other = this.joined.get(built.session.repository.id);
+    if (!other) return built;
+    const { repository } = this.built.find(
+      ({ session }) => session.repository.id === other
+    )!.session;
+    return { ...built, session: { ...built.session, repository } };
+  }
+
+  private readable(): BuiltSession[] {
     const agents = this.consented();
     const projects = [...(this.status.projects ?? []).map(({ id }) => id), ...this.allowedBefore];
     return this.built.filter(

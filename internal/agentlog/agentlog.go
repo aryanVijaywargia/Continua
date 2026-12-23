@@ -93,6 +93,9 @@ type Batch struct {
 	// that has one. Both are "" when the part does not say.
 	Folder  string
 	Version string
+	// Remote is the address of the repository of Folder on a server, or "". It can have a password, so
+	// only a hash of it is stored.
+	Remote string
 	// Moved is true when Folder takes the place of the one in an earlier part of the file.
 	Moved bool
 	// Versions has every version in the part.

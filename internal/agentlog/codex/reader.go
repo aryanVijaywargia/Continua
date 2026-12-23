@@ -251,7 +251,7 @@ func (r *reader) session(rec *record, p *payload, at time.Time) {
 		r.state.Typed = r.subagent == nil
 	}
 	r.Version(p.CLIVersion)
-	r.Part.Folder = p.Cwd
+	r.Part.Folder, r.Part.Remote = p.Cwd, p.Git.Remote
 	r.Text(agentlog.Branch, 0, at, p.Git.Branch)
 	r.state.ForkedAt = at
 	if forkedAt, err := time.Parse(time.RFC3339, p.Timestamp); err == nil {

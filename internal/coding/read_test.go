@@ -507,6 +507,18 @@ func TestExtensions_SkillsInUse(t *testing.T) {
 	assert.Equal(t, []any{2, int64(2)}, []any{extensions[0].UsedSessions, extensions[0].Uses})
 }
 
+// The use of a skill that the user typed is at the answer itself, and has its model too.
+func TestExtensions_ATypedSkillHasItsModel(t *testing.T) {
+	db := openTestDB(t)
+	one := newHistory("/home/dev/shop", start).prompt("/deploy").answer(1)
+	one.Steps[0].Skill = "deploy"
+	store(t, db, mainFile("one"), &one.Batch)
+	extensions, _, err := db.Extensions(context.Background(), &Filter{})
+	require.NoError(t, err)
+	require.Len(t, extensions, 1)
+	assert.Equal(t, []ExtensionUse{{Agent: agentlog.ClaudeCode, Model: "model", Uses: 1}}, extensions[0].UsedBy)
+}
+
 func TestHealth(t *testing.T) {
 	db := openTestDB(t)
 	batch := newHistory("/home/dev/shop", start).prompt("a").answer(1)

@@ -54,6 +54,10 @@ type look struct {
 	// project and there are set when done is closed.
 	project string
 	there   bool
+	// remote is the remoteID of the project.
+	remote string
+	// gone is set when the file system says that there is no such folder.
+	gone bool
 }
 
 // projectOf is projectFolder that does not wait for long: without an answer the folder counts
@@ -81,7 +85,11 @@ func (f *folders) look(folder string) (project string, there bool) {
 		f.looks[folder] = l
 		go func() {
 			defer close(l.done)
-			l.project, l.there = projectFolder(folder)
+			if l.project, l.there = projectFolder(folder); l.there && l.project != "" {
+				l.remote = remoteOf(l.project)
+			}
+			_, err := os.Lstat(folder)
+			l.gone = os.IsNotExist(err)
 		}()
 	}
 	f.mu.Unlock()
@@ -96,6 +104,31 @@ func (f *folders) look(folder string) (project string, there bool) {
 		return l.project, l.there
 	}
 	return folder, false
+}
+
+// remoteOf returns the remoteID of the project that a folder is in, or "".
+func (f *folders) remoteOf(folder string) string {
+	if l := f.lookedAt(folder); l != nil {
+		return l.remote
+	}
+	return ""
+}
+
+// isGone reports whether there is no such folder any more. It is false when nothing says so.
+func (f *folders) isGone(folder string) bool {
+	l := f.lookedAt(folder)
+	return l != nil && l.gone
+}
+
+// lookedAt returns nil when the file system does not answer.
+func (f *folders) lookedAt(folder string) *look {
+	f.look(folder)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if l := f.looks[folder]; l.finished() {
+		return l
+	}
+	return nil
 }
 
 func (l *look) finished() bool {

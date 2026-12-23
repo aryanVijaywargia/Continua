@@ -25,11 +25,16 @@ func TestSlowQueriesUseAnIndex(t *testing.T) {
 		require.NoError(t, err)
 		source = append(source, queries...)
 	}
-	for name, want := range map[string]string{
-		"HasTextBefore :one":             "SEARCH texts USING COVERING INDEX idx_texts_stored_at",
-		"ListLargeOutputs :many":         "SEARCH texts USING COVERING INDEX idx_texts_output_bytes",
-		"ListExtensionUses :many":        "SEARCH steps USING INDEX idx_steps_extensions",
-		"ListFailedExtensionCalls :many": "SCAN steps USING INDEX idx_steps_extensions",
+	for name, wants := range map[string][]string{
+		"HasTextBefore :one":     {"SEARCH texts USING COVERING INDEX idx_texts_stored_at"},
+		"ListLargeOutputs :many": {"SEARCH texts USING COVERING INDEX idx_texts_output_bytes"},
+		// Not every step of the session for each call.
+		"ListExtensionUses :many": {
+			"SEARCH steps USING INDEX idx_steps_extensions", "SEARCH answer USING PRIMARY KEY (source=? AND seq<?)",
+		},
+		"ListFailedExtensionCalls :many": {"SCAN steps USING INDEX idx_steps_extensions"},
+		// Once, and not again for each skill.
+		"ListInvokedSkills :many": {"LIST SUBQUERY 1\nSCAN steps USING INDEX idx_steps_extensions"},
 	} {
 		_, query, found := strings.Cut(string(source), "-- name: "+name+"\n")
 		require.True(t, found, name)
@@ -47,6 +52,8 @@ func TestSlowQueriesUseAnIndex(t *testing.T) {
 		}
 		require.NoError(t, rows.Err())
 		require.NoError(t, rows.Close())
-		assert.Contains(t, strings.Join(plan, "\n"), want, name)
+		for _, want := range wants {
+			assert.Contains(t, strings.Join(plan, "\n"), want, name)
+		}
 	}
 }

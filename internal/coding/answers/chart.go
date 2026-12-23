@@ -257,7 +257,8 @@ func (c *Chart) add(split Split, quarters []coding.Quarter) {
 			} else if split == ByModel {
 				about = nil
 			}
-			for _, of := range about {
+			for i := range about {
+				of := about[i]
 				l := series[of]
 				if l == nil {
 					l = &seriesLine{newLine(len(c.Slots)), newLine(1), make([]coding.Count, len(c.Slots))}

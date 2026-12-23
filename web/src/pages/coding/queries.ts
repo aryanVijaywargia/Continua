@@ -18,6 +18,7 @@ import type {
   CodingFinding,
   CodingFindingList,
   CodingReviewRequest,
+  CodingSameProject,
   CodingFilter,
   CodingLatestSessions,
   CodingSessionList,
@@ -90,6 +91,17 @@ export function useCodingFacets() {
   });
 }
 
+/** Every project with a session, and which of them look like one. */
+export function useCodingProjects() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'projects'],
+    queryFn: ({ signal }) => api.listProjects(signal),
+    staleTime: FRESH_MS,
+    refetchInterval: LIST_POLL_MS,
+  });
+}
+
 export function useCodingOverview(query: CodingFilter) {
   const api = useCodingApi();
   return useQuery({
@@ -111,9 +123,18 @@ export function useSomeCodingSessions(query: CodingSessionsQuery, enabled = true
   });
 }
 
-/** An outdated list is from before the last things that the agents did, and the new one comes soon. */
-const searchPoll = ({ state }: { state: { data?: { outdated: boolean } } }) =>
-  state.data?.outdated ? SEARCH_POLL_MS : LIST_POLL_MS;
+/** How often a page asks again soon. While an agent works its list is always outdated. */
+const SOON = 5;
+
+/**
+ * An outdated list is from before the last things that the agents did. When the page opens, the new
+ * one comes soon.
+ */
+const searchPoll = ({
+  state,
+}: {
+  state: { data?: { outdated: boolean }; dataUpdateCount: number };
+}) => (state.data?.outdated && state.dataUpdateCount <= SOON ? SEARCH_POLL_MS : LIST_POLL_MS);
 
 /** The most that the server gives. */
 const CLAIMS = 200;
@@ -301,6 +322,14 @@ export const useGiveConsent = () =>
 
 export const useTakeBackPermission = () =>
   useCodingMutation((api, project: string) => api.takeBackPermission(project));
+
+export const useAnswerProject = () =>
+  useCodingMutation((api, { project, ...body }: CodingSameProject & { project: string }) =>
+    api.answerProject(project, body)
+  );
+
+export const useSeparateProject = () =>
+  useCodingMutation((api, project: string) => api.separateProject(project));
 
 /** Whether text goes away when it is kept for `next` days instead of `now`. 0 is for ever. */
 export const isShorter = (next: number, now = 0) => next !== 0 && (now === 0 || next < now);

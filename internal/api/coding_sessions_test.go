@@ -332,7 +332,7 @@ func TestCodingFilters(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, rec.Code, path)
 	}
 	// The home folder is no project.
-	assert.Equal(t, CodingRepository{Id: "none", Name: "No project"}, codingRepository(coding.Repository{}))
+	assert.Equal(t, CodingRepository{Id: "none", Name: "No project"}, codingRepository(&coding.Repository{}))
 }
 
 // A check-up in an agent can allow one project, which the status names.
