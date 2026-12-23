@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -103,7 +102,7 @@ func Advice(effects []Effect) string {
 			return ""
 		}
 		isUnseen = isUnseen || e.Unseen
-		isTogether = isTogether || e.Crowded && !e.Unseen || len(e.Together) > 0
+		isTogether = isTogether || !e.Unseen && (e.Crowded || len(e.Together) > 0)
 	}
 	const only = " Even then only a big difference shows."
 	switch {
@@ -112,7 +111,7 @@ func Advice(effects []Effect) string {
 	case effects[0].isEarly() && effects[0].Before >= fewSessions:
 		return fmt.Sprintf("No change has a clear answer yet, and the last one is too new for one. Change nothing else until %d sessions or more came after it.", quietSessions) + only
 	case isTogether:
-		return fmt.Sprintf("No change has a clear answer. Many came with fewer than %d sessions between them, so nobody can say what each one did. "+
+		return fmt.Sprintf("No change has a clear answer. Some came with fewer than %d sessions between them, so nobody can say what each one did. "+
 			"To find out, change one thing and then nothing else for %d sessions or more.", fewSessions, quietSessions) + only + " For a skill, a test can say more."
 	case isUnseen:
 		return "No change has a clear answer. The text of some sessions is hidden or deleted, so Continua can't see if the instructions changed too. It can say more about a change when it has the text of the sessions around it."
@@ -126,20 +125,26 @@ func (e *Effect) isEarly() bool { return e.Open && !e.TooLong && e.After < fewSe
 
 func effectOf(c *coding.Change) Effect {
 	e := Effect{Change: c, Title: titleOf(c)}
+	type changedIn struct{ says, project string }
+	seen := map[changedIn]bool{}
 	for _, part := range c.Together {
 		says := titleOf(part)
+		if part.Scope == coding.ScopeProject && c.Scope != coding.ScopeProject {
+			says += " in " + part.Repository.Name
+		}
 		if !part.Until.IsZero() {
 			says += ", and you took that back on " + day(part.Until)
 		}
 		if part.StandsAlone() {
 			says += " (also judged alone)"
 		}
-		if !slices.Contains(e.Parts, says) { // An agent can change the same file on two days.
+		if in := (changedIn{says, part.Repository.ID}); !seen[in] { // An agent can change the same file on two days.
+			seen[in] = true
 			e.Parts = append(e.Parts, says)
 		}
 	}
-	if c.Elsewhere > 0 {
-		e.Parts = append(e.Parts, counted(c.Elsewhere, "change")+" in other projects")
+	if c.Kind == coding.ChangeSeveral && c.Elsewhere > 0 {
+		e.Parts = append(e.Parts, counted(c.Elsewhere, "change")+" elsewhere")
 	}
 	for i := range c.Answered {
 		a := &c.Answered[i]
@@ -262,7 +267,7 @@ func (e *Effect) judge() {
 	default:
 		e.Says = fmt.Sprintf("There is no clear difference in the %s since then. A small one takes more sessions to see.", sessions(after))
 	}
-	if (e.Kind == coding.ChangeSeveral || e.Elsewhere > 0) && e.Verdict != VerdictUnknown && e.Verdict != VerdictSame {
+	if e.Kind == coding.ChangeSeveral && e.Verdict != VerdictUnknown && e.Verdict != VerdictSame {
 		e.Says += " Nobody can say which of these changes did it."
 	}
 }
@@ -324,7 +329,7 @@ func titleOf(c *coding.Change) string {
 		case things == 1 && c.Elsewhere == 0:
 			return "1 thing changed more than once " + within
 		case things == 1:
-			return "1 thing changed here, and " + counted(c.Elsewhere, "change") + " came in other projects " + within
+			return "1 thing changed here, and " + counted(c.Elsewhere, "change") + " came elsewhere " + within
 		default:
 			return fmt.Sprintf("%d things changed %s", things, within)
 		}
@@ -352,14 +357,22 @@ func daysOf(c *coding.Change) int { return int(math.Round(c.At.Sub(c.From).Hours
 
 // thingsIn is how many things the changes were about. One that came and then changed is one.
 func thingsIn(changes []*coding.Change) int {
-	of, others := map[coding.Changed]bool{}, 0
+	type thing struct {
+		coding.Changed
+		project string
+	}
+	of, others := map[thing]bool{}, 0
 	for _, c := range changes {
 		if c.Kind == coding.ChangeSuggestion || c.Kind == coding.ChangeModel {
 			others++
 			continue
 		}
 		for _, name := range c.Names {
-			of[name] = true
+			it := thing{Changed: name}
+			if name.Kind == "file" { // Each project has its own.
+				it.project = c.Repository.ID
+			}
+			of[it] = true
 		}
 	}
 	return len(of) + others
@@ -377,7 +390,7 @@ func namesOf(c *coding.Change) string {
 	if c.Elsewhere == 0 {
 		return named(c.Names)
 	}
-	return listed([]string{named(c.Names), fmt.Sprintf("%d more in other projects", c.Elsewhere)})
+	return listed([]string{named(c.Names), fmt.Sprintf("%d more from elsewhere", c.Elsewhere)})
 }
 
 // named lists what changed: the skills, the servers and the files with their names, and the rules as

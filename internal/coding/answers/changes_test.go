@@ -253,13 +253,22 @@ func TestEffect_Several(t *testing.T) {
 	c = several()
 	c.Kind, c.Names, c.Elsewhere = coding.ChangeRemoved, gone.Names, 1
 	e = effectOf(c)
-	assert.Equal(t, "The skill `old` and 1 more in other projects are gone", e.Title)
-	assert.Contains(t, e.Says, "Nobody can say which of these changes did it.")
+	assert.Equal(t, "The skill `old` and 1 more from elsewhere are gone", e.Title)
+	assert.Empty(t, e.Parts)
+
+	// Each project has its own file with the same name, and so has the home folder.
+	in := func(name string) *coding.Change {
+		return &coding.Change{Kind: again.Kind, Names: again.Names, Scope: coding.ScopeProject, Repository: coding.Repository{ID: name, Name: name}}
+	}
+	everywhere := &coding.Change{Kind: again.Kind, Names: again.Names, Scope: coding.ScopeAllProjects}
+	e = effectOf(several(in("shop"), in("other"), everywhere, in("shop")))
+	assert.Equal(t, "3 things changed at about the same time", e.Title)
+	assert.Equal(t, []string{"An agent changed CLAUDE.md in shop", "An agent changed CLAUDE.md in other", "An agent changed CLAUDE.md for all projects"}, e.Parts)
 
 	c = several(gone)
 	c.At, c.Elsewhere, c.TooLong, c.Problems.Trend, c.Setup.Trend = at(20), 2, true, coding.TrendUnknown, coding.TrendUnknown
 	e = effectOf(c)
-	assert.Equal(t, "1 thing changed here, and 2 changes came in other projects within 16 days", e.Title)
+	assert.Equal(t, "1 thing changed here, and 2 changes came elsewhere within 16 days", e.Title)
 	assert.Equal(t, "Nobody can say, because one change came after another for 16 days. In so long a time the work changes too.", e.Says)
 }
 
@@ -274,4 +283,6 @@ func TestAdvice(t *testing.T) {
 	assert.Contains(t, Advice([]Effect{crowded, isNew}), "To find out, change one thing", "another one came after it")
 	unseen := Effect{Change: &coding.Change{Crowded: true, Unseen: true}, Verdict: VerdictUnknown}
 	assert.Contains(t, Advice([]Effect{early, unseen}), "hidden or deleted")
+	unseen.Together = isNew.Together
+	assert.Contains(t, Advice([]Effect{unseen}), "hidden or deleted")
 }

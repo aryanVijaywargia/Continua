@@ -158,6 +158,18 @@ func TestTogether_GrowthDuringChange(t *testing.T) {
 	assert.LessOrEqual(t, wrong, runs/25)
 }
 
+// A session that began long before a change and ran on is not one of those during it.
+func TestSides_LongSession(t *testing.T) {
+	c := changeOn(10, 12, "shop")
+	c.since, c.until = spring(0), spring(20)
+	long, inside := &Session{StartedAt: spring(5), LastActivity: spring(15)}, &Session{StartedAt: spring(11), LastActivity: spring(11)}
+	long.Repository.ID, inside.Repository.ID = "shop", "shop"
+	before, during, after := c.sides([]*Session{long, inside}, c.whole)
+	assert.Empty(t, before)
+	assert.Equal(t, []*Session{inside}, during)
+	assert.Empty(t, after)
+}
+
 // In these histories nothing helped or harmed: the problems come by chance, grow, or go up and down by
 // themselves. A group of changes must not be a new way to a wrong answer.
 func TestTogether_NoFalseAnswers(t *testing.T) {

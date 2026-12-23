@@ -103,8 +103,8 @@ type Change struct {
 	Answered []Answered
 	// Together is only there for ChangeSeveral, in the order of time.
 	Together []*Change
-	// Elsewhere is how many more came at the same time that no project of the filter had: of Together, or else
-	// of Names.
+	// Elsewhere is how many more came with them that no project of the filter had: changes for ChangeSeveral,
+	// and names for the others.
 	Elsewhere int
 	// Before and After are how many sessions are compared. Open is true while more can come.
 	Before, After int
@@ -213,8 +213,12 @@ func (db *DB) Changes(ctx context.Context, filter *Filter) ([]*Change, error) {
 		c.setNear(near)
 	}
 	slices.SortFunc(shown, lastFirst)
-	return slices.DeleteFunc(shown, func(c *Change) bool {
-		return !filter.covers(c.At) && !slices.ContainsFunc(c.Together, func(part *Change) bool { return filter.covers(part.At) })
+	isCovered := func(c *Change) bool {
+		return filter.covers(c.At) || slices.ContainsFunc(c.Together, func(part *Change) bool { return filter.covers(part.At) })
+	}
+	return slices.DeleteFunc(slices.Clone(shown), func(c *Change) bool {
+		// One that also has an entry of its own stays with its group.
+		return !isCovered(c) && !slices.ContainsFunc(shown, func(group *Change) bool { return slices.Contains(group.Together, c) && isCovered(group) })
 	}), nil
 }
 
@@ -255,8 +259,9 @@ func sharesKey[V any](a, b map[string]V) bool {
 	return false
 }
 
-// sides returns the sessions before the change, during it and after it. One that ran beyond the end is not
-// among them: more goes wrong in a long session, so both sides leave out the same ones.
+// sides returns the sessions before the change and after it, and those that began during it. One that ran on
+// into the change or beyond the end is not among them: more goes wrong in a long session, so both sides leave
+// out the same ones.
 func (c *Change) sides(sessions []*Session, in func(project string) window) (before, during, after []*Session) {
 	for _, s := range sessions {
 		if s.Live || s.StartedAt.Before(c.since) || !s.StartedAt.Before(c.until) || c.projects != nil && !c.projects[s.Repository.ID] {
@@ -268,7 +273,7 @@ func (c *Change) sides(sessions []*Session, in func(project string) window) (bef
 			after = append(after, s)
 		case !s.StartedAt.Before(w.since) && s.LastActivity.Before(c.From):
 			before = append(before, s)
-		case s.StartedAt.Before(c.At) && !s.LastActivity.Before(c.From):
+		case !s.StartedAt.Before(c.From) && s.StartedAt.Before(c.At):
 			during = append(during, s)
 		}
 	}
