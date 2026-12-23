@@ -8,6 +8,8 @@
 //
 // Private text is masked and cut before it is stored (text.go), and is in four tables only,
 // texts, commands, command_uses (names of programs) and repositories. With the setting hide_text on, none is stored.
+// setup_changes and repair_files have text of the user's own files instead: what Continua changed in them, or offers
+// to change, as it was before and after, so that the user can compare and undo it.
 //
 // A session that continues another one starts with a copy of its messages. Each message
 // counts in one session (owner.go), and the totals of a session are computed from its steps

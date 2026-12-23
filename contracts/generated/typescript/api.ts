@@ -7130,12 +7130,13 @@ export interface components {
             done: components["schemas"]["CodingSetupItem"][];
         };
         /** @description A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
-         *     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+         *     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
+         *     `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
          *      */
         CodingSetupItem: {
             id: string;
             /** @enum {string} */
-            kind: "skill" | "mcp_server" | "plugin" | "rule";
+            kind: "skill" | "mcp_server" | "plugin" | "rule" | "advice";
             /**
              * @description - `unused`: no session used it
              *     - `double`: the same server or the same rule is there two times

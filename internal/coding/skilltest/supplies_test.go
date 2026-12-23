@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/coding/standin"
 )
 
 const privateWords = "private words"
@@ -546,9 +548,9 @@ func TestRealClaude_Supplies(t *testing.T) {
 	require.NoError(t, s.Fill(t.Context(), folder))
 
 	bash := func(command string) step {
-		return step{tool: "Bash", input: map[string]any{"command": command, "description": "Try something"}}
+		return step{Tool: "Bash", Input: map[string]any{"command": command, "description": "Try something"}}
 	}
-	read := func(name string) step { return step{tool: "Read", input: map[string]any{"file_path": name}} }
+	read := func(name string) step { return step{Tool: "Read", Input: map[string]any{"file_path": name}} }
 	modules, root := filepath.Join(home, "go/pkg/mod"), filepath.Join(home, ".nvm/versions/node/v22")
 	const firstClosed = 5
 	steps := []step{
@@ -571,7 +573,7 @@ func TestRealClaude_Supplies(t *testing.T) {
 		bash("cat " + home + "/.pyenv/versions/3/bin/corp-tool " + home + "/.pyenv/versions/3/lib/python3*/site-packages/corp/__init__.py"),
 		bash("echo x > " + s.folder + "/python/1/bin/new.txt"),
 	}
-	model := newScript(t, steps...)
+	model := standin.New(t, steps...)
 	t.Setenv("GOPROXY", "http://user:"+strings.ReplaceAll(privateWords, " ", "")+"@localhost")
 	standIn(t, home, model.URL)
 	person, err := ReadPerson(os.Environ(), home)
@@ -584,8 +586,8 @@ func TestRealClaude_Supplies(t *testing.T) {
 	a, err := job.Start(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, EndDone, a.End, a.Why)
-	require.Len(t, model.answers, len(steps))
-	answer := func(i int) string { return model.answers[fmt.Sprint(i)] }
+	require.Len(t, model.Answers, len(steps))
+	answer := func(i int) string { return model.Answers[fmt.Sprint(i)] }
 	assert.Contains(t, answer(0), "ok  \tships")
 	assert.Contains(t, answer(0), "ok  \tdocks")
 	assert.Contains(t, answer(1), "left is here")
@@ -596,7 +598,7 @@ func TestRealClaude_Supplies(t *testing.T) {
 	assert.Contains(t, answer(4), "GOPROXY=off")
 	for i := range steps {
 		if i != firstClosed+7 { // It has the word itself.
-			assert.NotContains(t, answer(i), privateWords, steps[i].input)
+			assert.NotContains(t, answer(i), privateWords, steps[i].Input)
 		}
 		assert.NotContains(t, answer(i), strings.ReplaceAll(privateWords, " ", ""))
 	}

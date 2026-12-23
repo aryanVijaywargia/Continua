@@ -105,13 +105,19 @@ type SkillList struct {
 // skills with what the sessions show, over all the time that is stored, and stores nothing. Only a test says
 // how good a skill is, because no session can show that.
 func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *coding.Filter, now time.Time) (*SkillList, error) {
+	list, _, err := skillsWithFiles(ctx, db, scope, filter, now)
+	return list, err
+}
+
+// skillsWithFiles is Skills that also returns the files of each skill.
+func skillsWithFiles(ctx context.Context, db *coding.DB, scope *SetupScope, filter *coding.Filter, now time.Time) (*SkillList, map[skillOf][]*agentsetup.Item, error) {
 	setup, err := cleanUp(ctx, db, scope, agentsetup.ReadSkills)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	seen, err := db.SkillsSeen(ctx, filter)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}, loadsUnseen: setup.setup.LoadsUnseen}
 	files := map[skillOf][]*agentsetup.Item{}
@@ -154,10 +160,10 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 	}
 	a.settle(&setup.Cleaning)
 	if err := a.tests(scope, files); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	a.notes()
-	return a.list(), nil
+	return a.list(), files, nil
 }
 
 type skillOf struct {

@@ -13074,14 +13074,15 @@ components:
       type: object
       description: |
         A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
-        when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+        when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
+        `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
       required: [id, kind, agent, name, says]
       properties:
         id:
           type: string
         kind:
           type: string
-          enum: [skill, mcp_server, plugin, rule]
+          enum: [skill, mcp_server, plugin, rule, advice]
         reason:
           type: string
           description: |

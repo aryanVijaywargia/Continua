@@ -3622,6 +3622,7 @@ class Kind9(Enum):
     mcp_server = "mcp_server"
     plugin = "plugin"
     rule = "rule"
+    advice = "advice"
 
 
 class Reason3(Enum):
@@ -3648,7 +3649,8 @@ class State5(Enum):
 class CodingSetupItem(BaseModel):
     """
     A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
-    when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+    when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
+    `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
 
     """
 

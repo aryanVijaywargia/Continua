@@ -48,7 +48,7 @@ func TestCodingCleanUp(t *testing.T) {
 	found = getCoding[CodingCleanUp](t, router, target)
 	assert.Empty(t, found.Items)
 	require.Len(t, found.Done, 1)
-	assert.Equal(t, Off, *found.Done[0].State)
+	assert.Equal(t, CodingSetupItemStateOff, *found.Done[0].State)
 	assert.Equal(t, *done.Change, found.Done[0].Id)
 	assert.NotNil(t, found.Done[0].At)
 
@@ -58,7 +58,18 @@ func TestCodingCleanUp(t *testing.T) {
 	assert.True(t, put(`{"action":"bring_back","ids":["`+*done.Change+`"]}`).Done)
 	assert.NoFileExists(t, settings)
 	assert.True(t, put(`{"action":"keep",`+ids).Done)
-	assert.Equal(t, Kept, *getCoding[CodingCleanUp](t, router, target).Done[0].State)
+	assert.Equal(t, CodingSetupItemStateKept, *getCoding[CodingCleanUp](t, router, target).Done[0].State)
+
+	skill := filepath.Join(home, ".claude", "skills", "tides", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(skill), 0o700))
+	require.NoError(t, os.WriteFile(skill, []byte("---\ndescription: Reads the tides\n---\n"), 0o600))
+	done = put(`{"action":"switch_off_skills","ids":["tides"]}`)
+	assert.True(t, done.Done)
+	written, err := os.ReadFile(settings)
+	require.NoError(t, err)
+	assert.Contains(t, string(written), "tides")
+	assert.True(t, put(`{"action":"bring_back","ids":["`+*done.Change+`"]}`).Done)
+	assert.False(t, put(`{"action":"add_advice","ids":["claim_none"]}`).Done)
 
 	for _, body := range []string{`{"action":"delete",` + ids, `{"action":"keep","ids":[]}`, `{}`} {
 		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodPut, target, body).Code, body)

@@ -42,8 +42,8 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := answers.SetupAction(body.Action)
-	if !slices.Contains([]answers.SetupAction{answers.SwitchOff, answers.Keep, answers.BringBack}, action) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "action is switch_off, keep or bring_back.")
+	if !slices.Contains([]answers.SetupAction{answers.SwitchOff, answers.Keep, answers.BringBack, answers.SwitchOffSkills, answers.AddAdvice}, action) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "action is switch_off, keep, bring_back, switch_off_skills or add_advice.")
 		return
 	}
 	if len(body.Ids) == 0 || len(body.Ids) > maxCodingSetupIDs {

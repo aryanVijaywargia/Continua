@@ -91,11 +91,11 @@ func (j *Job) Start(ctx context.Context) (*Attempt, error) {
 		"--permission-mode", "dontAsk", "--strict-mcp-config", "--tools", strings.Join(tools, ","), "--settings", settingsName, "--no-session-persistence",
 		"--max-turns", strconv.Itoa(j.MaxTurns), "--", j.Prompt)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = j.Lock.Run, variables, safeOut, safeSaid
-	stopWithChildren(cmd)
+	StopWithChildren(cmd)
 	began := time.Now()
 	runErr := cmd.Run()
 	took := time.Since(began)
-	stopRest(cmd)
+	StopRest(cmd)
 	if err := errors.Join(safeOut.flush(), safeSaid.flush()); err != nil {
 		return nil, fmt.Errorf("write the output of the run: %w", err)
 	}

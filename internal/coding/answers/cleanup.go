@@ -37,6 +37,7 @@ var setupReasons = []string{SetupMissing, SetupDouble, SetupUnused, SetupOldRule
 const (
 	KindRule   = coding.KindRule
 	KindPlugin = coding.KindPlugin
+	KindAdvice = coding.KindAdvice
 )
 
 // SetupItem is something in the setup of the user's agents that they can switch off, or did.
@@ -520,8 +521,11 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 
 func wasOff(change *coding.SetupChange) string {
 	file := shownFile(change.Project, change.Edit.File)
-	if change.Kind == KindRule {
+	switch change.Kind {
+	case KindRule:
 		return fmt.Sprintf("Continua took it out of %s on %s.", file, day(change.At))
+	case KindAdvice:
+		return fmt.Sprintf("Continua added it to %s on %s.", file, day(change.At))
 	}
 	return fmt.Sprintf("Continua switched it off in %s on %s.", file, day(change.At))
 }
@@ -592,6 +596,9 @@ const (
 	SwitchOff SetupAction = "switch_off"
 	Keep      SetupAction = "keep"
 	BringBack SetupAction = "bring_back"
+	// SwitchOffSkills has the names of skills, and AddAdvice the ids of claims or findings.
+	SwitchOffSkills SetupAction = "switch_off_skills"
+	AddAdvice       SetupAction = "add_advice"
 )
 
 // SetupResult is what became of one item. Problem is "" when it is done, and Change is then the id to
@@ -606,8 +613,13 @@ func ChangeSetup(ctx context.Context, db *coding.DB, scope *SetupScope, action S
 			once = append(once, id)
 		}
 	}
-	if action == BringBack {
+	switch action {
+	case BringBack:
 		return bringBack(ctx, db, once)
+	case SwitchOffSkills:
+		return switchOffSkills(ctx, db, scope, once)
+	case AddAdvice:
+		return addAdvice(ctx, db, scope, once)
 	}
 	found, err := CleanUp(ctx, db, scope)
 	if err != nil {
