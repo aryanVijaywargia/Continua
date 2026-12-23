@@ -43,6 +43,8 @@ export type CodingFindingDetail = Schemas['CodingFindingDetail'];
 export type CodingFindingKind = Schemas['CodingFindingKind'];
 export type CodingFindingList = Schemas['CodingFindingList'];
 export type CodingHealth = Schemas['CodingHealth'];
+export type CodingHelper = Schemas['CodingHelper'];
+export type CodingHelperList = Schemas['CodingHelperList'];
 export type CodingHours = Schemas['CodingHours'];
 export type CodingLatestSessions = Schemas['CodingLatestSessions'];
 export type CodingMatch = Schemas['CodingMatch'];
@@ -61,6 +63,11 @@ export type CodingProblemCount = Schemas['CodingProblemCount'];
 export type CodingProblemKind = Schemas['CodingProblemKind'];
 export type CodingProjectList = Schemas['CodingProjectList'];
 export type CodingProof = Schemas['CodingProof'];
+export type CodingRepair = Schemas['CodingRepair'];
+export type CodingRepairChange = Schemas['CodingRepairChange'];
+export type CodingRepairFile = Schemas['CodingRepairFile'];
+export type CodingRepairList = Schemas['CodingRepairList'];
+export type CodingRepairRequest = Schemas['CodingRepairRequest'];
 export type CodingRequest = Schemas['CodingRequest'];
 export type CodingReview = Schemas['CodingReview'];
 export type CodingReviewRequest = Schemas['CodingReviewRequest'];
@@ -216,8 +223,18 @@ export interface CodingApi {
   listEffects(query: CodingFilter, signal?: AbortSignal): Promise<CodingEffects>;
   /** Reads the setup of the agents, for some projects and agents. */
   getCleanUp(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingCleanUp>;
-  /** The only call that changes files of the person. */
+  /** Changes one entry or adds one line in files of the person. */
   changeSetup(body: CodingSetupRequest): Promise<CodingSetupResults>;
+  /** The agents on this computer that can do work, and what a run of them uses. */
+  listHelpers(signal?: AbortSignal): Promise<CodingHelperList>;
+  /** An empty key deletes the stored one. */
+  setHelperKey(agent: CodingAgentId, key: string): Promise<CodingHelperList>;
+  listRepairs(signal?: AbortSignal): Promise<CodingRepairList>;
+  getRepair(id: string, signal?: AbortSignal): Promise<CodingRepair>;
+  /** Starts an agent, which works in copies. */
+  startRepair(body: CodingRepairRequest): Promise<CodingRepair>;
+  /** Changes the skills of the person with `save` and `undo`. */
+  changeRepair(id: string, body: CodingRepairChange): Promise<CodingRepair>;
 }
 
 const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
@@ -280,4 +297,10 @@ export const codingServerApi: CodingApi = {
   listEffects: (query, signal) => get('changes', query, signal),
   getCleanUp: (query, signal) => get('clean-up', query, signal),
   changeSetup: (body) => send('PUT', 'clean-up', body),
+  listHelpers: (signal) => get('helpers', {}, signal),
+  setHelperKey: (agent, key) => send('PUT', `helpers/${id(agent)}/key`, { api_key: key }),
+  listRepairs: (signal) => get('repairs', {}, signal),
+  getRepair: (repair, signal) => get(`repairs/${id(repair)}`, {}, signal),
+  startRepair: (body) => send('POST', 'repairs', body),
+  changeRepair: (repair, body) => send('PUT', `repairs/${id(repair)}`, body),
 };

@@ -6,7 +6,14 @@ import { useAllTime } from '../view';
 import { AGENT_NAMES, serverName } from '../words';
 import { WHOLE_SETUP } from './useSuggestions';
 
+/** The other actions have their own buttons, see `work/SetupButton`. */
+export type SetupAction = Extract<
+  CodingSetupRequest['action'],
+  'switch_off' | 'keep' | 'bring_back'
+>;
+
 export const SETUP_KINDS: Record<CodingSetupItem['kind'], string> = {
+  advice: 'Advice',
   mcp_server: 'MCP server',
   plugin: 'Plugin',
   rule: 'Rule',
@@ -25,10 +32,10 @@ export function useSetupChange() {
   const cleanUp = useCodingCleanUp(useAllTime());
   const change = useChangeCodingSetup();
   const [done, setDone] = useState<{
-    action: CodingSetupRequest['action'];
+    action: SetupAction;
     results: CodingSetupResult[];
   }>();
-  const save = (action: CodingSetupRequest['action'], ids: string[]) => {
+  const save = (action: SetupAction, ids: string[]) => {
     if (change.isPending) return;
     setDone(undefined);
     change.mutate(

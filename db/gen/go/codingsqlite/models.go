@@ -59,6 +59,32 @@ type ProjectConsent struct {
 	GivenAt int64
 }
 
+type Repair struct {
+	ID        int64
+	Kind      string
+	Skills    string
+	Agent     string
+	State     string
+	Says      *string
+	Problem   *string
+	Quote     *string
+	StartedAt int64
+	AliveAt   int64
+	EndedAt   *int64
+	DecidedAt *int64
+}
+
+type RepairFile struct {
+	Repair  int64
+	Place   int64
+	Skill   string
+	File    string
+	Project string
+	Before  *string
+	After   string
+	Saved   int64
+}
+
 type Repository struct {
 	ID        string
 	Name      *string

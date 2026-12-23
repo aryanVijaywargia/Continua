@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// stopWithChildren makes a stop reach what the agent started too: a server or a test would go on without
+// StopWithChildren makes a stop reach what the agent started too: a server or a test would go on without
 // its parent.
-func stopWithChildren(cmd *exec.Cmd) {
+func StopWithChildren(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
@@ -25,8 +25,8 @@ func stopWithChildren(cmd *exec.Cmd) {
 	cmd.WaitDelay = 10 * time.Second
 }
 
-// stopRest stops what a run left behind when it came to its end.
-func stopRest(cmd *exec.Cmd) {
+// StopRest stops what a run left behind when it came to its end.
+func StopRest(cmd *exec.Cmd) {
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	}

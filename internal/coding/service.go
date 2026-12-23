@@ -319,7 +319,7 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 		return fmt.Errorf("delete %s: %w", s.path, err)
 	}
 	s.openErr = nil
-	return tests.Forget()
+	return errors.Join(tests.Forget(), os.RemoveAll(filepath.Join(s.Folder(), RepairsFolder)))
 }
 
 // DeleteSession deletes one session, as DB.DeleteSession does.

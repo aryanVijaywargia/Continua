@@ -8,6 +8,9 @@
 //
 // Private text is masked and cut before it is stored (text.go), and is in four tables only,
 // texts, commands, command_uses (names of programs) and repositories. With the setting hide_text on, none is stored.
+// setup_changes and repair_files have text of the user's own files instead: what Continua changed in them, or offers
+// to change, as it was before and after, so that the user can compare and undo it. hide_text leaves these, and takes
+// the words of the agent about it (repairs.says), which are masked like other text.
 //
 // A session that continues another one starts with a copy of its messages. Each message
 // counts in one session (owner.go), and the totals of a session are computed from its steps
@@ -429,7 +432,7 @@ func changeSettings(ctx context.Context, q *codingsqlite.Queries, change Setting
 		return q.ReadAllAgain(ctx)
 	}
 	// The rebuild cannot be part of this transaction. The flag makes Open do it after a crash.
-	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.NoteRemoval(ctx))
+	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.HideRepairs(ctx), q.NoteRemoval(ctx))
 }
 
 // finishRemoval rebuilds the file when text was removed from its tables, whose bytes are

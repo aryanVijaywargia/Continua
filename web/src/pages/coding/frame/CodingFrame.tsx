@@ -33,6 +33,7 @@ import {
 import { ONE_CARD_PAGE } from '../Row';
 import { CameFromContext, CodingViewContext, useCodingViewState, type CodingView } from '../view';
 import { PATHS, plural, whenInSentence } from '../words';
+import { NoticeProvider } from '../work/notice';
 import { SideMenu } from './SideMenu';
 import { TopBar } from './TopBar';
 
@@ -254,11 +255,13 @@ function Section({ goneSince, status }: { goneSince?: Date; status: CodingStatus
               <ImportStrip progress={status.import} />
             ) : null}
             <main ref={content} tabIndex={-1} className="outline-none">
-              <PageErrorBoundary key={pageKey(location.pathname)} resetKey={location.pathname}>
-                <BarPlaceContext.Provider value={barPlace}>
-                  <Outlet context={status} />
-                </BarPlaceContext.Provider>
-              </PageErrorBoundary>
+              <NoticeProvider>
+                <PageErrorBoundary key={pageKey(location.pathname)} resetKey={location.pathname}>
+                  <BarPlaceContext.Provider value={barPlace}>
+                    <Outlet context={status} />
+                  </BarPlaceContext.Provider>
+                </PageErrorBoundary>
+              </NoticeProvider>
             </main>
           </div>
         </div>

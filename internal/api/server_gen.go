@@ -331,6 +331,26 @@ const (
 	WorkedInstead    CodingFindingKind = "worked_instead"
 )
 
+// Defines values for CodingHelperKeySource.
+const (
+	CodingHelperKeySourceAgent    CodingHelperKeySource = "agent"
+	CodingHelperKeySourceContinua CodingHelperKeySource = "continua"
+)
+
+// Defines values for CodingHelperPays.
+const (
+	CodingHelperPaysApiKey CodingHelperPays = "api_key"
+	CodingHelperPaysOther  CodingHelperPays = "other"
+	CodingHelperPaysPlan   CodingHelperPays = "plan"
+)
+
+// Defines values for CodingHelperState.
+const (
+	CodingHelperStateMissing   CodingHelperState = "missing"
+	CodingHelperStateReady     CodingHelperState = "ready"
+	CodingHelperStateSignedOut CodingHelperState = "signed_out"
+)
+
 // Defines values for CodingMark.
 const (
 	CodingMarkDenied      CodingMark = "denied"
@@ -367,6 +387,39 @@ const (
 	CodingPurposePartPurposeSubagents CodingPurposePartPurpose = "subagents"
 )
 
+// Defines values for CodingRepairKind.
+const (
+	CodingRepairKindCommandFails  CodingRepairKind = "command_fails"
+	CodingRepairKindGone          CodingRepairKind = "gone"
+	CodingRepairKindNoDescription CodingRepairKind = "no_description"
+)
+
+// Defines values for CodingRepairState.
+const (
+	CodingRepairStateDiscarded CodingRepairState = "discarded"
+	CodingRepairStateFailed    CodingRepairState = "failed"
+	CodingRepairStateReady     CodingRepairState = "ready"
+	CodingRepairStateSaved     CodingRepairState = "saved"
+	CodingRepairStateStopped   CodingRepairState = "stopped"
+	CodingRepairStateUndone    CodingRepairState = "undone"
+	CodingRepairStateWorking   CodingRepairState = "working"
+)
+
+// Defines values for CodingRepairChangeAction.
+const (
+	Discard CodingRepairChangeAction = "discard"
+	Save    CodingRepairChangeAction = "save"
+	Stop    CodingRepairChangeAction = "stop"
+	Undo    CodingRepairChangeAction = "undo"
+)
+
+// Defines values for CodingRepairRequestKind.
+const (
+	CodingRepairRequestKindCommandFails  CodingRepairRequestKind = "command_fails"
+	CodingRepairRequestKindGone          CodingRepairRequestKind = "gone"
+	CodingRepairRequestKindNoDescription CodingRepairRequestKind = "no_description"
+)
+
 // Defines values for CodingReviewVerdict.
 const (
 	CodingReviewVerdictRight CodingReviewVerdict = "right"
@@ -396,6 +449,7 @@ const (
 
 // Defines values for CodingSetupItemKind.
 const (
+	CodingSetupItemKindAdvice    CodingSetupItemKind = "advice"
 	CodingSetupItemKindMcpServer CodingSetupItemKind = "mcp_server"
 	CodingSetupItemKindPlugin    CodingSetupItemKind = "plugin"
 	CodingSetupItemKindRule      CodingSetupItemKind = "rule"
@@ -412,15 +466,17 @@ const (
 
 // Defines values for CodingSetupItemState.
 const (
-	Kept CodingSetupItemState = "kept"
-	Off  CodingSetupItemState = "off"
+	CodingSetupItemStateKept CodingSetupItemState = "kept"
+	CodingSetupItemStateOff  CodingSetupItemState = "off"
 )
 
 // Defines values for CodingSetupRequestAction.
 const (
-	CodingSetupRequestActionBringBack CodingSetupRequestAction = "bring_back"
-	CodingSetupRequestActionKeep      CodingSetupRequestAction = "keep"
-	CodingSetupRequestActionSwitchOff CodingSetupRequestAction = "switch_off"
+	CodingSetupRequestActionAddAdvice       CodingSetupRequestAction = "add_advice"
+	CodingSetupRequestActionBringBack       CodingSetupRequestAction = "bring_back"
+	CodingSetupRequestActionKeep            CodingSetupRequestAction = "keep"
+	CodingSetupRequestActionSwitchOff       CodingSetupRequestAction = "switch_off"
+	CodingSetupRequestActionSwitchOffSkills CodingSetupRequestAction = "switch_off_skills"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -510,10 +566,10 @@ const (
 
 // Defines values for CompareDiffStatus.
 const (
-	CompareDiffStatusBaselineOnly  CompareDiffStatus = "baseline_only"
-	CompareDiffStatusCandidateOnly CompareDiffStatus = "candidate_only"
-	CompareDiffStatusChanged       CompareDiffStatus = "changed"
-	CompareDiffStatusUnchanged     CompareDiffStatus = "unchanged"
+	BaselineOnly  CompareDiffStatus = "baseline_only"
+	CandidateOnly CompareDiffStatus = "candidate_only"
+	Changed       CompareDiffStatus = "changed"
+	Unchanged     CompareDiffStatus = "unchanged"
 )
 
 // Defines values for CompareMatchSource.
@@ -2718,6 +2774,50 @@ type CodingHealth struct {
 	LastReadAt *time.Time          `json:"last_read_at,omitempty"`
 }
 
+// CodingHelper A coding agent on this machine that can do work for the user
+type CodingHelper struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// KeyLast4 The end of the key that Continua has stored, also when the agent does not use it
+	KeyLast4 *string `json:"key_last4,omitempty"`
+
+	// KeySource Who has the API key. Only with `api_key`.
+	KeySource *CodingHelperKeySource `json:"key_source,omitempty"`
+
+	// Pays What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or
+	// `other` when the agent does not say it
+	Pays *CodingHelperPays `json:"pays,omitempty"`
+
+	// State - `ready`: it is signed in, or has an API key
+	// - `signed_out`: it is installed and has neither
+	// - `missing`: Continua does not find its program
+	State CodingHelperState `json:"state"`
+}
+
+// CodingHelperKeySource Who has the API key. Only with `api_key`.
+type CodingHelperKeySource string
+
+// CodingHelperPays What a run uses, for a `ready` one: the limit of a plan, the money of an API key, or
+// `other` when the agent does not say it
+type CodingHelperPays string
+
+// CodingHelperState - `ready`: it is signed in, or has an API key
+// - `signed_out`: it is installed and has neither
+// - `missing`: Continua does not find its program
+type CodingHelperState string
+
+// CodingHelperKey defines model for CodingHelperKey.
+type CodingHelperKey struct {
+	// ApiKey The key, or an empty text to delete the stored one
+	ApiKey string `json:"api_key"`
+}
+
+// CodingHelperList defines model for CodingHelperList.
+type CodingHelperList struct {
+	Helpers []CodingHelper `json:"helpers"`
+}
+
 // CodingHours defines model for CodingHours.
 type CodingHours struct {
 	Days []struct {
@@ -3041,6 +3141,89 @@ type CodingPurposePart struct {
 //   - `subagents`: everything that subagents read and wrote
 type CodingPurposePartPurpose string
 
+// CodingRepair defines model for CodingRepair.
+type CodingRepair struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// DecidedAt When the user saved, discarded, stopped or undid it
+	DecidedAt *time.Time `json:"decided_at,omitempty"`
+
+	// EndedAt When the agent was done
+	EndedAt *time.Time         `json:"ended_at,omitempty"`
+	Files   []CodingRepairFile `json:"files"`
+	Id      string             `json:"id"`
+	Kind    CodingRepairKind   `json:"kind"`
+
+	// Problem Why it failed
+	Problem *string `json:"problem,omitempty"`
+
+	// Says What the agent says about its work
+	Says      *string   `json:"says,omitempty"`
+	Skills    []string  `json:"skills"`
+	StartedAt time.Time `json:"started_at"`
+
+	// State - `working`: the agent works on it
+	// - `ready`: it waits for the user, and nothing is changed so far
+	// - `saved`: the files are changed
+	// - `undone`: the files are as they were before
+	// - `discarded`, `stopped`: the user did not want it
+	// - `failed`: there is no change to save, and `says` or `problem` has the reason
+	State CodingRepairState `json:"state"`
+}
+
+// CodingRepairKind defines model for CodingRepair.Kind.
+type CodingRepairKind string
+
+// CodingRepairState - `working`: the agent works on it
+// - `ready`: it waits for the user, and nothing is changed so far
+// - `saved`: the files are changed
+// - `undone`: the files are as they were before
+// - `discarded`, `stopped`: the user did not want it
+// - `failed`: there is no change to save, and `says` or `problem` has the reason
+type CodingRepairState string
+
+// CodingRepairChange defines model for CodingRepairChange.
+type CodingRepairChange struct {
+	Action CodingRepairChangeAction `json:"action"`
+
+	// Skills With `save`, only the files of these skills. Absent for all of them.
+	Skills *[]string `json:"skills,omitempty"`
+}
+
+// CodingRepairChangeAction defines model for CodingRepairChange.Action.
+type CodingRepairChangeAction string
+
+// CodingRepairFile defines model for CodingRepairFile.
+type CodingRepairFile struct {
+	After string `json:"after"`
+
+	// Before Absent for a new file
+	Before *string `json:"before,omitempty"`
+
+	// Path Where the file is, from the home folder with `~`
+	Path string `json:"path"`
+
+	// Saved False also for a file that the user left out
+	Saved bool   `json:"saved"`
+	Skill string `json:"skill"`
+}
+
+// CodingRepairList defines model for CodingRepairList.
+type CodingRepairList struct {
+	Repairs []CodingRepair `json:"repairs"`
+}
+
+// CodingRepairRequest defines model for CodingRepairRequest.
+type CodingRepairRequest struct {
+	// Kind The fault that the user saw. The agent repairs the other faults of the skills too.
+	Kind   CodingRepairRequestKind `json:"kind"`
+	Skills []string                `json:"skills"`
+}
+
+// CodingRepairRequestKind The fault that the user saw. The agent repairs the other faults of the skills too.
+type CodingRepairRequestKind string
+
 // CodingRepeated Has either `commands` or `request`
 type CodingRepeated struct {
 	// Commands The commands in their order, or one long command. Private text.
@@ -3327,10 +3510,15 @@ type CodingSettingsUpdate struct {
 type CodingSettingsUpdateKeepTextDays int
 
 // CodingSetupItem A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
-// when Continua can switch it off, or else `by_hand`. One of `done` has a `state`.
+// when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
+// `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
 type CodingSetupItem struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
+
+	// Answers The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the
+	// change they are open again
+	Answers *[]string `json:"answers,omitempty"`
 
 	// At When the user decided
 	At *time.Time `json:"at,omitempty"`
@@ -3379,7 +3567,9 @@ type CodingSetupItemState string
 type CodingSetupRequest struct {
 	Action CodingSetupRequestAction `json:"action"`
 
-	// Ids Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`
+	// Ids Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The
+	// names of skills for `switch_off_skills`, and the ids of claims or findings for
+	// `add_advice`.
 	Ids []string `json:"ids"`
 }
 
@@ -6827,6 +7017,9 @@ type CodingNotFound = Error
 // CodingNotImplemented defines model for CodingNotImplemented.
 type CodingNotImplemented = Error
 
+// CodingRemoteChange defines model for CodingRemoteChange.
+type CodingRemoteChange = Error
+
 // EngineBusy defines model for EngineBusy.
 type EngineBusy = Error
 
@@ -7632,8 +7825,17 @@ type DecideCodingJSONRequestBody = CodingDecisionRequest
 // ReviewCodingFindingJSONRequestBody defines body for ReviewCodingFinding for application/json ContentType.
 type ReviewCodingFindingJSONRequestBody = CodingReviewRequest
 
+// SetCodingHelperKeyJSONRequestBody defines body for SetCodingHelperKey for application/json ContentType.
+type SetCodingHelperKeyJSONRequestBody = CodingHelperKey
+
 // AnswerCodingProjectJSONRequestBody defines body for AnswerCodingProject for application/json ContentType.
 type AnswerCodingProjectJSONRequestBody = CodingSameProject
+
+// StartCodingRepairJSONRequestBody defines body for StartCodingRepair for application/json ContentType.
+type StartCodingRepairJSONRequestBody = CodingRepairRequest
+
+// ChangeCodingRepairJSONRequestBody defines body for ChangeCodingRepair for application/json ContentType.
+type ChangeCodingRepairJSONRequestBody = CodingRepairChange
 
 // UpdateCodingSettingsJSONRequestBody defines body for UpdateCodingSettings for application/json ContentType.
 type UpdateCodingSettingsJSONRequestBody = CodingSettingsUpdate
@@ -7996,6 +8198,12 @@ type ServerInterface interface {
 	// Read how well the reader understands the histories
 	// (GET /api/coding/health)
 	GetCodingHealth(w http.ResponseWriter, r *http.Request)
+	// List the coding agents that can do work for the user
+	// (GET /api/coding/helpers)
+	ListCodingHelpers(w http.ResponseWriter, r *http.Request)
+	// Store or delete the API key for an agent
+	// (PUT /api/coding/helpers/{agent}/key)
+	SetCodingHelperKey(w http.ResponseWriter, r *http.Request, agent CodingAgentId)
 	// Read what the coding agents did, what went wrong and what it used
 	// (GET /api/coding/overview)
 	GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams)
@@ -8011,6 +8219,18 @@ type ServerInterface interface {
 	// Say whether two projects are one
 	// (PUT /api/coding/projects/{project}/same)
 	AnswerCodingProject(w http.ResponseWriter, r *http.Request, project string)
+	// List the repairs of skills
+	// (GET /api/coding/repairs)
+	ListCodingRepairs(w http.ResponseWriter, r *http.Request)
+	// Let an agent repair skills
+	// (POST /api/coding/repairs)
+	StartCodingRepair(w http.ResponseWriter, r *http.Request)
+	// Show a repair with the changed files
+	// (GET /api/coding/repairs/{id})
+	GetCodingRepair(w http.ResponseWriter, r *http.Request, id string)
+	// Save, discard, stop or undo a repair
+	// (PUT /api/coding/repairs/{id})
+	ChangeCodingRepair(w http.ResponseWriter, r *http.Request, id string)
 	// Read the whole stored prompt of one request
 	// (GET /api/coding/requests/{id}/text)
 	GetCodingRequestText(w http.ResponseWriter, r *http.Request, id string)
@@ -8479,6 +8699,18 @@ func (_ Unimplemented) GetCodingHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// List the coding agents that can do work for the user
+// (GET /api/coding/helpers)
+func (_ Unimplemented) ListCodingHelpers(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Store or delete the API key for an agent
+// (PUT /api/coding/helpers/{agent}/key)
+func (_ Unimplemented) SetCodingHelperKey(w http.ResponseWriter, r *http.Request, agent CodingAgentId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // Read what the coding agents did, what went wrong and what it used
 // (GET /api/coding/overview)
 func (_ Unimplemented) GetCodingOverview(w http.ResponseWriter, r *http.Request, params GetCodingOverviewParams) {
@@ -8506,6 +8738,30 @@ func (_ Unimplemented) SeparateCodingProject(w http.ResponseWriter, r *http.Requ
 // Say whether two projects are one
 // (PUT /api/coding/projects/{project}/same)
 func (_ Unimplemented) AnswerCodingProject(w http.ResponseWriter, r *http.Request, project string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// List the repairs of skills
+// (GET /api/coding/repairs)
+func (_ Unimplemented) ListCodingRepairs(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Let an agent repair skills
+// (POST /api/coding/repairs)
+func (_ Unimplemented) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show a repair with the changed files
+// (GET /api/coding/repairs/{id})
+func (_ Unimplemented) GetCodingRepair(w http.ResponseWriter, r *http.Request, id string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Save, discard, stop or undo a repair
+// (PUT /api/coding/repairs/{id})
+func (_ Unimplemented) ChangeCodingRepair(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10456,6 +10712,57 @@ func (siw *ServerInterfaceWrapper) GetCodingHealth(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListCodingHelpers operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingHelpers(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingHelpers(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetCodingHelperKey operation middleware
+func (siw *ServerInterfaceWrapper) SetCodingHelperKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "agent" -------------
+	var agent CodingAgentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", chi.URLParam(r, "agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetCodingHelperKey(w, r, agent)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetCodingOverview operation middleware
 func (siw *ServerInterfaceWrapper) GetCodingOverview(w http.ResponseWriter, r *http.Request) {
 
@@ -10633,6 +10940,108 @@ func (siw *ServerInterfaceWrapper) AnswerCodingProject(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AnswerCodingProject(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingRepairs operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingRepairs(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingRepairs(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartCodingRepair operation middleware
+func (siw *ServerInterfaceWrapper) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartCodingRepair(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingRepair operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingRepair(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingRepair(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeCodingRepair operation middleware
+func (siw *ServerInterfaceWrapper) ChangeCodingRepair(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeCodingRepair(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14338,6 +14747,12 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/coding/health", wrapper.GetCodingHealth)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/helpers", wrapper.ListCodingHelpers)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/helpers/{agent}/key", wrapper.SetCodingHelperKey)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/overview", wrapper.GetCodingOverview)
 	})
 	r.Group(func(r chi.Router) {
@@ -14351,6 +14766,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/coding/projects/{project}/same", wrapper.AnswerCodingProject)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/repairs", wrapper.ListCodingRepairs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/coding/repairs", wrapper.StartCodingRepair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/repairs/{id}", wrapper.GetCodingRepair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/repairs/{id}", wrapper.ChangeCodingRepair)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/requests/{id}/text", wrapper.GetCodingRequestText)

@@ -11,6 +11,7 @@ import (
 	"github.com/continua-ai/continua/internal/ai/semantic"
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/helper"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
@@ -68,6 +69,8 @@ type Server struct {
 	// coding is the coding agents section. It is nil on a server that stores its data in
 	// Postgres, and in a process that only reads the store.
 	coding *coding.Service
+	// helpers let the user's own agent work for them. It is nil without coding, and with CONTINUA_AI_DISABLED.
+	helpers *codingHelpers
 	// aiPing is how often an AI event stream sends a comment line.
 	aiPing time.Duration
 }
@@ -106,6 +109,7 @@ func NewReadServer(s store.Store, j *journal.Store) *Server {
 type serverParams struct {
 	fx.In
 
+	Lifecycle     fx.Lifecycle
 	Store         store.Store
 	Ingest        *ingest.Service
 	Config        *config.Config
@@ -123,6 +127,10 @@ func newConfiguredServer(p serverParams) *Server { //nolint:gocritic // fx passe
 	server.version = p.Version
 	server.engine = p.Engine
 	server.coding = p.Coding
+	if p.Coding != nil && !p.Config.AI.Disabled && helper.IsSupported {
+		server.useHelpers(p.Config.AI.CredentialsFile)
+		p.Lifecycle.Append(fx.StopHook(server.helpers.repairs.Close))
+	}
 	server.mcpServersFile = p.Config.Database.MCPServersFile()
 	if p.Config.AI.Enabled {
 		server.aiService = sync.OnceValue(func() *ai.Service { return ai.NewService(p.Store, &p.Config.AI) })

@@ -2,6 +2,8 @@
 // the rules in the instruction files. It can switch one of them off, and on again. It is the only
 // code of Continua that writes in the files of an agent.
 //
+// ReplaceAll writes the text of skills that the user's agent repaired, after the user has seen it.
+//
 // An Edit is one small change of one file. It is made in the text, so that comments, order and the
 // form of the file stay, and then the old and the new file are read and compared: nothing but the
 // one entry may be different. It deletes no skill, no server and no file of the user, and it
@@ -48,6 +50,8 @@ const (
 	DropSkill  Form = "drop_skill"
 	// CutLines takes lines out of an instruction file.
 	CutLines Form = "cut_lines"
+	// AddLines writes an advice into an instruction file.
+	AddLines Form = "add_lines"
 )
 
 // Edit is one change of a file, with all that it takes to undo it.
@@ -60,7 +64,8 @@ type Edit struct {
 	Path []string `json:"path,omitempty"`
 	// Value is what the entry gets, or the name of the server or the path of the skill.
 	Value any `json:"value,omitempty"`
-	// Lines is what goes away, and Before and After are the lines around it.
+	// Lines is what goes away, and Before and After are the lines around it. For AddLines it is what
+	// comes in, and Before what Continua wrote above it.
 	Lines  string `json:"lines,omitempty"`
 	Before string `json:"before,omitempty"`
 	After  string `json:"after,omitempty"`
@@ -142,6 +147,9 @@ func (e *Edit) do(data []byte) (changed []byte, err error) {
 			return nil, ErrChanged
 		}
 		return []byte(e.cut(text, at)), nil
+	case AddLines:
+		text, err := e.addLines(string(data))
+		return []byte(text), err
 	}
 	return nil, fmt.Errorf("%w: %q", ErrUnknownForm, e.Form)
 }
@@ -209,7 +217,10 @@ func (e *Edit) Undo(later ...*Edit) error {
 	}
 	return e.rewrite(func(data []byte, _ bool) ([]byte, error) {
 		if e.Form == CutLines {
-			return e.putBack(string(data), later)
+			return e.putBack(string(data), slices.DeleteFunc(slices.Clone(later), func(other *Edit) bool { return other.Form != CutLines }))
+		}
+		if e.Form == AddLines {
+			return []byte(e.takeLines(string(data), later)), nil
 		}
 		if len(later) > 0 {
 			if changed := e.undoBelow(data, later); changed != nil {
@@ -445,7 +456,7 @@ func (e *Edit) placeBack(text string) (at int, lines string, err error) {
 func (e *Edit) read() (data []byte, isNew bool, target string, err error) {
 	target, err = filepath.EvalSymlinks(e.File)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) && (e.Form == SetMember || e.Form == AddElement || e.Form == DropSkill):
+	case errors.Is(err, fs.ErrNotExist) && (e.Form == SetMember || e.Form == AddElement || e.Form == DropSkill || e.Form == AddLines):
 		if _, err := os.Lstat(e.File); err == nil {
 			return nil, false, "", fmt.Errorf("%w: it is a link to nothing", ErrUnknownForm)
 		}
@@ -501,14 +512,14 @@ func (e *Edit) inside(file, target string) error {
 		return err
 	}
 	path, err := filepath.Rel(project, target)
-	if err != nil || !filepath.IsLocal(path) || e.Form != CutLines && path != named {
+	if err != nil || !filepath.IsLocal(path) || e.Form != CutLines && e.Form != AddLines && path != named {
 		return ErrOutside
 	}
 	return nil
 }
 
 // rewrite changes the file in one step: a reader sees the old text or the new one.
-func (e *Edit) rewrite(change func(data []byte, isNew bool) ([]byte, error)) (err error) {
+func (e *Edit) rewrite(change func(data []byte, isNew bool) ([]byte, error)) error {
 	data, isNew, target, err := e.read()
 	if err != nil {
 		return err
@@ -530,6 +541,16 @@ func (e *Edit) rewrite(change func(data []byte, isNew bool) ([]byte, error)) (er
 			return &fs.PathError{Op: "write", Path: target, Err: fs.ErrPermission}
 		}
 	}
+	return replaceFile(target, changed, mode, func() error {
+		if now, err := readAgain(target); err != nil || !bytes.Equal(now, data) {
+			return errors.Join(ErrChanged, err)
+		}
+		return nil
+	})
+}
+
+// replaceFile writes a new file and gives it the name of the old one, when that is still as it was.
+func replaceFile(target string, data []byte, mode fs.FileMode, isSame func() error) (err error) {
 	file, err := os.CreateTemp(filepath.Dir(target), ".continua-*")
 	if err != nil {
 		return err
@@ -539,12 +560,12 @@ func (e *Edit) rewrite(change func(data []byte, isNew bool) ([]byte, error)) (er
 			err = errors.Join(err, os.Remove(file.Name()))
 		}
 	}()
-	_, writeErr := file.Write(changed)
+	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Chmod(mode), file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	if now, err := readAgain(target); err != nil || !bytes.Equal(now, data) {
-		return errors.Join(ErrChanged, err)
+	if err := isSame(); err != nil {
+		return err
 	}
 	return os.Rename(file.Name(), target)
 }

@@ -6,6 +6,7 @@ import { SECOND_ACTION, Segmented } from '../kit';
 import {
   isShorter,
   useCodingCleanUp,
+  useCodingRepairs,
   useDeleteCodingData,
   useUpdateCodingSettings,
 } from '../queries';
@@ -26,7 +27,11 @@ export function StoredText({ status }: { status: CodingStatus }) {
   const deletion = useDeleteCodingData();
   const [asking, setAsking] = useState<'hide' | 'shorten' | 'delete' | null>(null);
   const cleanUp = useCodingCleanUp({}, asking === 'delete');
-  const switchedOff = cleanUp.data?.done.filter(({ state }) => state === 'off') ?? [];
+  const changed = cleanUp.data?.done.filter(({ state }) => state === 'off') ?? [];
+  const switchedOff = changed.filter(({ kind }) => kind !== 'advice');
+  const repairs = useCodingRepairs().data?.repairs ?? [];
+  const written =
+    changed.length > switchedOff.length || repairs.some(({ state }) => state === 'saved');
   const [nextDays, setNextDays] = useState<KeepDays>(keep_text_days);
   const close = () => setAsking(null);
   const keepFor = (days: KeepDays) => {
@@ -132,6 +137,9 @@ export function StoredText({ status }: { status: CodingStatus }) {
             : switchedOff.length > 0
               ? ` You switched off ${plural(switchedOff.length, 'thing')} in Suggestions. They stay off, and Continua cannot bring them back after this. Bring back first what you still want.`
               : ''}
+          {written
+            ? ' What Continua repaired or added in your files stays, and Continua cannot undo it after this.'
+            : ''}
         </ConfirmDialog>
       ) : null}
     </Group>

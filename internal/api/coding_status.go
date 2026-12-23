@@ -118,6 +118,9 @@ func (s *Server) DeleteCodingData(w http.ResponseWriter, r *http.Request) {
 		writeCodingUnavailable(w)
 		return
 	}
+	if s.helpers != nil {
+		s.helpers.repairs.StopAll()
+	}
 	if err := s.coding.DeleteAll(r.Context()); err != nil {
 		writeCodingError(w, err)
 		return

@@ -27,11 +27,16 @@ const GROUPS: readonly Group[] = [
 ];
 
 /** What the person decided about the suggestions. What they changed says what came after it. */
-export function useDecidedGroups(findings: readonly CodingFinding[]) {
-  const claims = useDecidedClaims();
+export function useDecidedGroups(
+  findings: readonly CodingFinding[],
+  /** The ids of what Continua did itself. It is in a list of its own, with a way to undo it. */
+  done: readonly string[]
+) {
+  const isDone = (id: string) => done.includes(id.replace(/^claim_/, ''));
+  const claims = useDecidedClaims().filter(({ reasons }) => !reasons.every(({ id }) => isDone(id)));
   return GROUPS.map(({ has, state, title }) => ({
     title,
-    findings: together(findings.filter(has)),
+    findings: together(findings.filter((finding) => has(finding) && !isDone(finding.id))),
     others: claims.filter(({ claim }) => state && claim.decision?.state === state),
   })).filter((group) => group.findings.length + group.others.length > 0);
 }
