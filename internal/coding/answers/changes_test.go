@@ -256,6 +256,28 @@ func TestEffect_Several(t *testing.T) {
 	assert.Equal(t, "`old` and the main model changed at about the same time", titleOf(several(gone, model)))
 	assert.Equal(t, "The main model changed more than once at about the same time", titleOf(several(model, model)))
 
+	// Nobody knows a server by its id.
+	servers := func(names ...string) *coding.Change {
+		c := &coding.Change{Kind: coding.ChangeAdded}
+		for _, name := range names {
+			c.Names = append(c.Names, coding.Changed{Kind: "mcp_server", Name: name})
+		}
+		return c
+	}
+	const one, two = "0f9d2c11-1b2c-4d5e-8f90-aabbccddeeff", "0f9d2c11-1b2c-4d5e-8f90-000000000000"
+	for want, parts := range map[string][]*coding.Change{
+		"The main model and an MCP server changed":          {servers(one), model},
+		"The main model and 2 MCP servers changed":          {servers(one, two), model},
+		"`board`, 2 MCP servers and 1 more thing changed":   {servers(one, two), rule, servers("board")},
+		"`board`, the main model and 2 more things changed": {servers(one, two, "board"), model},
+		"2 MCP servers changed":                             {servers(one), servers(two)},
+		"An MCP server and 1 more thing changed":            {servers(one), rule},
+		"An MCP server changed more than once":              {servers(one), servers(one)},
+	} {
+		assert.Equal(t, want+" at about the same time", titleOf(several(parts...)))
+	}
+	assert.Equal(t, "The MCP servers `board` and `0f9d2c11…` are new", titleOf(servers(one, "board")), "the parts tell them apart")
+
 	again := &coding.Change{Kind: coding.ChangeInstructions, Names: []coding.Changed{{Kind: "file", Name: "CLAUDE.md"}}}
 	e = effectOf(several(again, again))
 	assert.Equal(t, "CLAUDE.md changed more than once at about the same time", e.Title)
