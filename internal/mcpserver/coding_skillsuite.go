@@ -46,7 +46,7 @@ type skillTestResult struct {
 	Advice string `json:"advice,omitempty"`
 	// Says has the answer first, then the reasons.
 	Says []string `json:"says"`
-	// LongTest is there after a small test.
+	// LongTest is there after a small test when a long one can say more.
 	LongTest string `json:"long_test,omitempty"`
 	Older    string `json:"older,omitempty"`
 }
@@ -155,9 +155,7 @@ func mapSkillTest(test *skillsuite.Known) knownSkillTest {
 		if v := is.Verdict; v != nil {
 			result.Verdict, result.Advice = string(v.Word), string(v.Advice())
 			result.Says = append(append(result.Says, v.Says()...), v.Limits()...)
-			if is.IsSmall() {
-				result.LongTest = test.LongTest(&is.Report)
-			}
+			result.LongTest = test.LongTest(&is.Report)
 			if cost := v.CostText(); cost != "" {
 				result.Says = append(result.Says, cost)
 			}

@@ -90,14 +90,21 @@ func (k *Known) Command() string {
 
 // Again starts a new test like the one of a result.
 func (k *Known) Again(r *Result) string {
-	if r.HasVerdict() && !r.IsSmall() {
-		return k.LongTest(&r.Report) + " --again"
+	if r.Verdict != nil && !r.IsSmall() {
+		return k.long(&r.Report) + " --again"
 	}
 	return fmt.Sprintf("continua skills test %s --model %s --again", k.Name, r.Model)
 }
 
-// LongTest starts the thorough test after a small one, or goes on with it.
+// LongTest starts the thorough test after a small one, or goes on with it. It is "" when the long one would not say more.
 func (k *Known) LongTest(r *Report) string {
+	if r.Verdict == nil || !r.Verdict.wantsMore() {
+		return ""
+	}
+	return k.long(r)
+}
+
+func (k *Known) long(r *Report) string {
 	return fmt.Sprintf("continua skills test %s --model %s --thorough", k.Name, r.Model)
 }
 

@@ -5586,7 +5586,7 @@ class CodingSkillTestResult(BaseModel):
     )
     long_test: str | None = Field(
         None,
-        description="What starts the long test, which also finds a smaller difference. Only a small test has it.",
+        description="What starts the long test, which also finds a smaller difference. Only a small test has it, and only when a\nlong one can say more.\n",
     )
     model: str
     finished_at: AwareDatetime

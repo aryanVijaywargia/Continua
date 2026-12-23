@@ -68,6 +68,17 @@ func TestSmall(t *testing.T) {
 			append(fill(3, [2]string{never, never}), fill(5, [2]string{always, never})...),
 			opened, NotNeeded, nil, SmallCount{Right: 5}, 11,
 		},
+		"all go wrong on both sides": {
+			fill(8, [2]string{never, never}), opened, CantTell, []Reason{TooHard}, SmallCount{}, 16,
+		},
+		"most go wrong on both sides, one by chance not": {
+			append(append(fill(4, [2]string{never, never}), [2]string{"fppp", always}), fill(3, [2]string{always, always})...),
+			opened, CantTell, []Reason{TooHard}, SmallCount{Right: 3, Rescued: 1}, 14,
+		},
+		"some come right without an opening": {
+			append(append(fill(2, [2]string{never, never}), fill(2, [2]string{never, always})...), fill(4, [2]string{always, always})...),
+			func(n Next) bool { return n.Task < 2 }, NotNeeded, nil, SmallCount{Right: 4, Unopened: 2}, 12,
+		},
 		"one came right by chance": {
 			append(append(fill(2, [2]string{never, never}), [2]string{"fppp", always}), fill(5, [2]string{always, always})...),
 			opened, NotNeeded, nil, SmallCount{Right: 5, Rescued: 1}, 12,
@@ -87,7 +98,7 @@ func TestSmall(t *testing.T) {
 		},
 		"the agent never opens it": {
 			fill(8, [2]string{never, always}), func(Next) bool { return false },
-			NotTested, []Reason{NeverOpened}, SmallCount{}, 16,
+			NotTested, []Reason{NeverOpened}, SmallCount{Unopened: 8}, 16,
 		},
 		"the agent opens it in one task": {
 			fill(8, [2]string{never, never}), func(n Next) bool { return n.Task == 0 },
@@ -126,7 +137,7 @@ func TestSmall_Refuses(t *testing.T) {
 	v, next, err := Small(&Test{Tasks: make([]Task, 8), LostWithout: 1, LostWith: 2})
 	require.NoError(t, err)
 	assert.Empty(t, next)
-	assert.Equal(t, CantTell, v.Word)
+	assert.Equal(t, NotTested, v.Word)
 	assert.Equal(t, []Reason{Broken}, v.Reasons)
 }
 
@@ -207,9 +218,17 @@ func TestSmall_ErrorRates(t *testing.T) {
 			}
 			return 0.95, 0.95
 		}, [2]float64{85, 100}, [2]float64{0, 1}, 25},
+		{"a large gain in half of the tasks", 6, func(i int) (float64, float64) {
+			if i%2 == 0 {
+				return 0.05, 0.95
+			}
+			return 0.95, 0.95
+		}, [2]float64{80, 100}, [2]float64{0, 1}, 19},
 		{"a middle gain", 6, fixed(0.6, 0.9), [2]float64{0, 100}, [2]float64{0, 12}, 16},
 		{"a middle gain", 8, fixed(0.6, 0.9), [2]float64{0, 100}, [2]float64{0, 12}, 18},
 		{"a middle gain", 12, fixed(0.6, 0.9), [2]float64{0, 100}, [2]float64{0, 12}, 26},
+		{"a gain that is hard to see", 8, fixed(0.8, 0.98), [2]float64{0, 100}, [2]float64{0, 50}, 14},
+		{"a gain that is hard to see", 12, fixed(0.8, 0.98), [2]float64{0, 100}, [2]float64{0, 50}, 20},
 		{"harm", 8, fixed(0.9, 0.5), [2]float64{0, 0.5}, [2]float64{75, 100}, 12},
 	} {
 		words, all, above := map[Word]int{}, 0, 0
@@ -233,23 +252,29 @@ func TestSmall_ErrorRates(t *testing.T) {
 		assert.True(t, tt.helps[0] <= helps && helps <= tt.helps[1], "%s: helps %.1f", tt.name, helps)
 		assert.True(t, tt.notNeeded[0] <= notNeeded && notNeeded <= tt.notNeeded[1], "%s: not needed %.1f", tt.name, notNeeded)
 		assert.LessOrEqual(t, runs, tt.runs, tt.name)
-		assert.LessOrEqual(t, percent(above), 20.0, tt.name)
+		assert.LessOrEqual(t, percent(above), 30.0, tt.name)
 	}
 }
 
-// TestSmallRuns has the most runs that any test can take.
+// TestSmallRuns has the most runs that a test can take, and that it can take them.
 func TestSmallRuns(t *testing.T) {
 	t.Parallel()
 	fewest, usual, most := SmallRuns(8)
 	assert.Equal(t, []int{8, 24, 29}, []int{fewest, usual, most})
-	// One task less than enough is left after each step.
-	left := []int{8, 5, 4, 2, 2, 2}
-	_, runs := playSmall(t, 8, func(n Next) Run {
-		step := 2*n.Number - 1
-		if !n.With {
-			step--
+	for tasks, enough := range keepAt {
+		_, _, most := SmallRuns(tasks)
+		// One task less than enough is left after each step, as long as a later step can still be enough.
+		left := append(make([]int, 0, 1+len(enough)), tasks)
+		for _, at := range enough {
+			left = append(left, max(at-1, enough[len(enough)-1]))
 		}
-		return Run{Passed: (n.Task < left[step]) == n.With, Opened: true}
-	})
-	assert.Equal(t, most, runs)
+		_, runs := playSmall(t, tasks, func(n Next) Run {
+			step := 2*n.Number - 1
+			if !n.With {
+				step--
+			}
+			return Run{Passed: (n.Task < left[step]) == n.With, Opened: true}
+		})
+		assert.Equal(t, most, runs, "%d tasks", tasks)
+	}
 }

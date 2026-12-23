@@ -136,6 +136,9 @@ func (r *Report) Text() string {
 // Notes says how the runs of the test went.
 func (r *Report) Notes() []string {
 	notes := []string{fmt.Sprintf("%d runs with Claude Code %s, %d of them broken and not counted.", r.Runs, strings.Join(r.Versions, ", "), r.Broken)}
+	if len(r.Versions) > 1 {
+		notes = append(notes, "Claude Code changed its version during the test. That alone can make a difference, so do the test again if the answer matters.")
+	}
 	if r.Refused > 0 {
 		notes = append(notes, fmt.Sprintf("The lock refused %d calls of the agent. If the skill needs the internet or files outside of the project, this test is not fair to it.", r.Refused))
 	}

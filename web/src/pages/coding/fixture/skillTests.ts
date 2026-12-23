@@ -207,7 +207,7 @@ export const sampleSkillTests = (): CodingSkillTest[] => [
           '2 of 8 tasks went wrong without it, and with it all of them again.',
         ],
         limits: [
-          'How sure is this? A test with few runs sees only a large difference. Of 10 skills with a middle one, such as 90% right and not 60%, about 1 gets this answer too.',
+          'How sure is this? A test with few runs sees only a large difference. A skill that brings 60% right to 90% gets this answer in about 1 of 10 tests, and one that brings 80% to 98% in up to half of them.',
           'Before you delete a skill that you like: the long test, with --thorough, also finds a smaller difference.',
           'The test looks only for help. It would not see that the skill does harm in tasks that work without it.',
         ],

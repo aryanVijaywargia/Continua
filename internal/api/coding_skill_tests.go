@@ -27,9 +27,7 @@ func codingSkillTest(test *skillsuite.Known) CodingSkillTest {
 	for i := range test.Results {
 		mapped.Results[i] = codingSkillTestResult(&test.Results[i])
 		mapped.Results[i].Again = test.Again(&test.Results[i])
-		if test.Results[i].IsSmall() {
-			mapped.Results[i].LongTest = present(test.LongTest(&test.Results[i].Report))
-		}
+		mapped.Results[i].LongTest = present(test.LongTest(&test.Results[i].Report))
 	}
 	if test.Skill != nil {
 		inProject := !test.Skill.IsPersonal

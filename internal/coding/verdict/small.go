@@ -44,6 +44,8 @@ type SmallCount struct {
 	Right int `json:"right"`
 	// Rescued went wrong without the skill and came right with it, at the first try of each side.
 	Rescued int `json:"rescued"`
+	// Unopened came right with the skill at the first try too, but the agent had not opened it, so it says nothing for it.
+	Unopened int `json:"unopened,omitempty"`
 	// Held are those of Rescued in which the skill made the difference each time that it was tried.
 	Held int `json:"held"`
 	// Broke are those of Right that went wrong with the skill. Only a skill that is about to get Helps is tried there.
@@ -57,15 +59,18 @@ type Next struct {
 	Number int
 }
 
-// SmallRuns is how few and how many runs a small test takes, and how many it seldom goes above.
+// SmallRuns is how few and how many runs a small test takes, and how many at least 7 of 10 tests do not go above. Runs
+// that break and are done again are not in it.
 func SmallRuns(tasks int) (fewest, usual, most int) {
 	at := keepAt[tasks]
 	if at == nil {
 		return 0, 0, 0
 	}
 	most = 2 * tasks
-	for _, enough := range at[:len(at)-1] { // One task less than enough goes on.
-		most += enough - 1
+	for _, enough := range at[:len(at)-1] { // One task less than enough goes on, when a later step can still be enough.
+		if enough > at[len(at)-1] {
+			most += enough - 1
+		}
 	}
 	return tasks, 3 * tasks, most
 }
@@ -79,7 +84,7 @@ func Small(test *Test) (*Verdict, []Next, error) {
 	}
 	s := &small{test: test, v: &Verdict{Word: GoOn, Small: &SmallCount{}}}
 	if test.LostWithout+test.LostWith > lostOfSmall {
-		s.v.end(CantTell, Broken)
+		s.v.end(NotTested, Broken) // It has no count that is worth a look.
 		return s.v, nil, nil
 	}
 	next, err := s.walk(enough)
@@ -135,7 +140,11 @@ func (s *small) walk(enough []int) ([]Next, error) {
 		case len(left) >= enough[step-1]:
 			return s.others(right), nil
 		case len(left) == 0 && (step == 1 || step == 2 && count.Rescued == 1 && len(all) >= recheckFrom) && 2*s.opened >= s.tried:
-			s.v.Word = NotNeeded
+			if s.v.PassedWithout < hard { // The tasks can be wrong, and not the skill.
+				s.v.end(CantTell, TooHard)
+			} else {
+				s.v.Word = NotNeeded
+			}
 		case step == 1 && len(left) == 1 && len(all) >= recheckFrom: // One more run can show that it was chance.
 			continue
 		case len(left) < enough[len(enough)-1]:
@@ -152,7 +161,9 @@ func (s *small) walk(enough []int) ([]Next, error) {
 func (s *small) look(tried []int) {
 	s.tried = len(tried)
 	for _, i := range tried {
-		s.opened += one(s.test.Tasks[i].With[0].Opened)
+		run := s.test.Tasks[i].With[0]
+		s.opened += one(run.Opened)
+		s.v.Small.Unopened += one(run.Passed && !run.Opened)
 	}
 }
 

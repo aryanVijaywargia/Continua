@@ -119,6 +119,12 @@ func TestEnd_Older(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, TaskCount{Name: "a", RunsWithout: 4, Runs: 4, Without: 1, With: 4, Opened: 4}, r.Verdict.Tasks[0])
 	assert.False(t, r.IsSmall())
+	k := &Known{Name: "notes"}
+	assert.Empty(t, k.LongTest(r))
+	r.Verdict.Word = verdict.NotTested
+	assert.Equal(t, "continua skills test notes --model claude-opus-5-6 --thorough --again", k.Again(&Result{Report: *r}), "it stays a long test")
+	r.Versions = []string{"2.1.356", "2.1.357"}
+	assert.Contains(t, r.Notes()[1], "changed its version during the test")
 }
 
 func TestSmallSays(t *testing.T) {
@@ -139,13 +145,22 @@ func TestSmallSays(t *testing.T) {
 		"one stays wrong": {
 			verdict.NotNeeded, nil, verdict.SmallCount{Right: 7}, Drop,
 			[]string{"The agent does these tasks as well without the skill.", "1 of 8 tasks went wrong without it, and with it again."},
-			"about 1 gets this answer too",
+			"in about 1 of 10 tests",
 		},
 		"most stay wrong": {
-			verdict.NotNeeded, nil, verdict.SmallCount{Right: 2}, Drop,
+			verdict.CantTell, []verdict.Reason{verdict.TooHard}, verdict.SmallCount{Right: 2}, NotSure,
 			[]string{
-				"The agent does these tasks as well without the skill.", "6 of 8 tasks went wrong without it, and with it all of them again.",
-				"Look at why they go wrong. If they need something that the runs do not have, the tasks are at fault and not the skill.",
+				"This test can't tell if the skill helps.",
+				"Most tasks went wrong with it and without it. Look at why. If they need something that the runs do not have, or a check is wrong, the tasks are at fault and not the skill.",
+				"6 of 8 tasks went wrong without it, and with it all of them again.",
+			},
+			"Repair the tasks first",
+		},
+		"two without an opening": {
+			verdict.NotNeeded, nil, verdict.SmallCount{Right: 4, Unopened: 2}, Drop,
+			[]string{
+				"The agent does these tasks as well without the skill.", "4 of 8 tasks went wrong without it.",
+				"2 came right in a run with it in which the agent did not open it, so that says nothing for it.",
 			},
 			"would not see that the skill does harm",
 		},
@@ -156,7 +171,8 @@ func TestSmallSays(t *testing.T) {
 		},
 		"never opened": {
 			verdict.NotTested, []verdict.Reason{verdict.NeverOpened}, verdict.SmallCount{Right: 3}, NotSure,
-			[]string{"The skill was not tested.", "The agent never opened it. Its description may not say when to use it."}, "",
+			[]string{"The skill was not tested.", "The agent never opened it. Its description may not say when to use it."},
+			"Repair the description of the skill first",
 		},
 		"breaks": {
 			verdict.CantTell, []verdict.Reason{verdict.Breaks}, verdict.SmallCount{Right: 5, Rescued: 3, Held: 3, Broke: 2}, NotSure,
@@ -166,14 +182,16 @@ func TestSmallSays(t *testing.T) {
 			}, "",
 		},
 		"broken": {
-			verdict.CantTell, []verdict.Reason{verdict.Broken}, verdict.SmallCount{}, NotSure,
-			[]string{"This test can't tell if the skill helps.", "Too many runs broke, or many more on one side."}, "",
+			verdict.NotTested, []verdict.Reason{verdict.Broken}, verdict.SmallCount{}, NotSure,
+			[]string{"The skill was not tested.", "Too many runs broke, or many more on one side."}, "",
 		},
 	} {
 		v := &Verdict{Word: tt.word, Reasons: tt.reasons, Small: &tt.count, Tasks: make([]TaskCount, 8)}
 		assert.Equal(t, tt.says, v.Says(), name)
 		assert.Equal(t, tt.advice, v.Advice(), name)
 		assert.Contains(t, strings.Join(v.Limits(), "\n"), tt.limit, name)
+		wantsMore := strings.Contains(strings.Join(v.Limits(), ""), "--thorough")
+		assert.Equal(t, wantsMore || v.Advice() == Keep, v.wantsMore(), name)
 		text, err := json.Marshal(v)
 		require.NoError(t, err)
 		again := &Verdict{}

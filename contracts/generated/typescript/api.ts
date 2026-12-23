@@ -6882,7 +6882,9 @@ export interface components {
         CodingSkillTestResult: {
             /** @description What the user runs in a terminal to test it again with this model */
             again: string;
-            /** @description What starts the long test, which also finds a smaller difference. Only a small test has it. */
+            /** @description What starts the long test, which also finds a smaller difference. Only a small test has it, and only when a
+             *     long one can say more.
+             *      */
             long_test?: string;
             model: string;
             /** Format: date-time */

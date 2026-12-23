@@ -84,9 +84,10 @@ export function useSkillTests() {
   };
 }
 
-/** What is about the skill as it is now goes first, then the long test, which sees more than a small one. */
+/** What is about the skill and the test as they are now goes first, then the long test, which sees more than a small one. */
 const byWorth = (a: SkillResult, b: SkillResult) =>
   Number(a.skill_changed) - Number(b.skill_changed) ||
+  Number(a.test_changed) - Number(b.test_changed) ||
   Number(isSmall(a)) - Number(isSmall(b)) ||
   byAge(a, b);
 const isSmall = ({ verdict }: SkillResult) => verdict?.small !== undefined;

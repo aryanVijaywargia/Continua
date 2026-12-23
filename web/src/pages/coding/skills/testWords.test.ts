@@ -50,6 +50,13 @@ describe('the results of a skill', () => {
       ]),
     ]);
     expect(changed.finished_at).toBe(at(2));
+    const [repaired] = resultsOf([
+      testOf([
+        { finished_at: at(1), test_changed: true },
+        { ...small, model, finished_at: at(2) },
+      ]),
+    ]);
+    expect(repaired.finished_at).toBe(at(2));
   });
 
   it('tells two skills of one name apart by their projects', () => {

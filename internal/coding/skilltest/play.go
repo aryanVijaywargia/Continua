@@ -282,7 +282,8 @@ func isOpenLock(r *Result) error {
 }
 
 // round does those of the runs with this number that are missing, in a random order. So a slow hour, or a change at
-// the maker of the model, comes to both sides and all tasks.
+// the maker of the model, comes to all tasks, and in a thorough test to both sides. In a small test the steps go to and
+// fro between the sides, so a change in the middle can look like a help: Report.Notes says it when Claude Code changed.
 func (g *game) round(ctx context.Context, number int, specs []Spec) error {
 	order := rand.New(rand.NewPCG(g.plan.Seed, uint64(number))) //nolint:gosec // G404: an order, not a secret.
 	order.Shuffle(len(specs), func(i, j int) { specs[i], specs[j] = specs[j], specs[i] })

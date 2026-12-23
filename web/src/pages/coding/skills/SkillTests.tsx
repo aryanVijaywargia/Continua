@@ -95,30 +95,32 @@ export function SkillAnswer({
         </div>
         {verdict && tasks.length > 0 ? (
           <div>
-            <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
-              <Share
-                name="Right without it"
-                share={verdict.passed_without}
-                color="var(--bar)"
-                text={small ? `${small.right} of ${tasks.length}` : undefined}
-              />
-              {small && small.right < tasks.length ? (
+            {verdict.word === 'not_tested' && small ? null : (
+              <dl className="m-0 mt-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-xs">
                 <Share
-                  name="Of the others, right each time with it"
-                  share={small.held / (tasks.length - small.right)}
-                  color="var(--series-1)"
-                  text={`${small.held} of ${tasks.length - small.right}`}
+                  name="Right without it"
+                  share={verdict.passed_without}
+                  color="var(--bar)"
+                  text={small ? `${small.right} of ${tasks.length}` : undefined}
                 />
-              ) : null}
-              {verdict.passed_with === undefined ? null : (
-                <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
-              )}
-              {verdict.word === 'not_tested' ||
-              verdict.low === undefined ||
-              verdict.high === undefined ? null : (
-                <Difference high={verdict.high} low={verdict.low} />
-              )}
-            </dl>
+                {small && small.right < tasks.length ? (
+                  <Share
+                    name="Of the others, right each time with it"
+                    share={small.held / (tasks.length - small.right)}
+                    color="var(--series-1)"
+                    text={`${small.held} of ${tasks.length - small.right}`}
+                  />
+                ) : null}
+                {verdict.passed_with === undefined ? null : (
+                  <Share name="Right with it" share={verdict.passed_with} color="var(--series-1)" />
+                )}
+                {verdict.word === 'not_tested' ||
+                verdict.low === undefined ||
+                verdict.high === undefined ? null : (
+                  <Difference high={verdict.high} low={verdict.low} />
+                )}
+              </dl>
+            )}
             <table
               aria-label="Tasks of the test"
               className="mt-2.5 w-full table-fixed border-separate border-spacing-0"

@@ -59,7 +59,7 @@ func TestPlaySmall(t *testing.T) {
 	})
 	t.Run("a run that breaks is done again", func(t *testing.T) {
 		t.Parallel()
-		for broken, want := range map[int]verdict.Word{2: verdict.Helps, 3: verdict.CantTell} {
+		for broken, want := range map[int]verdict.Word{2: verdict.Helps, 3: verdict.NotTested} {
 			p := plan()
 			got, err := p.PlaySmall(t.Context(), func(ctx context.Context, spec Spec) (*Result, error) {
 				if spec.Number == 1 && spec.Try == 1 && !spec.With && spec.Task <= string(rune('a'+broken-1)) {

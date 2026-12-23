@@ -267,6 +267,19 @@ func TestSkills_TwoProjects(t *testing.T) {
 }
 
 // TestSkills_Tested has a test for a skill that agents open often.
+// TestTested_Rank has the order in which results of one model count.
+func TestTested_Rank(t *testing.T) {
+	long, small := &skillsuite.Verdict{}, &skillsuite.Verdict{Small: &verdict.SmallCount{}}
+	ranks := make([]int, 0, 4)
+	for _, r := range []skillsuite.Result{
+		{Report: skillsuite.Report{Verdict: long}}, {Report: skillsuite.Report{Verdict: small}},
+		{Report: skillsuite.Report{Verdict: long}, TestChanged: true}, {Report: skillsuite.Report{Verdict: small}, TestChanged: true},
+	} {
+		ranks = append(ranks, (&tested{Result: &r}).rank())
+	}
+	assert.Equal(t, []int{0, 1, 2, 3}, ranks)
+}
+
 func TestSkills_Tested(t *testing.T) {
 	db, scope, s := openSkills(t)
 	scope.Data = t.TempDir()

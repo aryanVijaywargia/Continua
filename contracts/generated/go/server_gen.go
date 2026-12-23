@@ -3611,7 +3611,8 @@ type CodingSkillTestResult struct {
 	Broken     int       `json:"broken"`
 	FinishedAt time.Time `json:"finished_at"`
 
-	// LongTest What starts the long test, which also finds a smaller difference. Only a small test has it.
+	// LongTest What starts the long test, which also finds a smaller difference. Only a small test has it, and only when a
+	// long one can say more.
 	LongTest *string `json:"long_test,omitempty"`
 	Model    string  `json:"model"`
 
