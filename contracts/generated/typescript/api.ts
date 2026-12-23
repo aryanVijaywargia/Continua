@@ -3137,6 +3137,8 @@ export interface components {
             /** @description Count of failed spans in this trace */
             error_count?: number;
             metadata?: Record<string, never>;
+            /** @description The status of the engine v2 run of a trace that is still `RUNNING`, if it has one */
+            run_status?: components["schemas"]["RunStatus"];
             engine?: components["schemas"]["EngineTraceInfo"];
         };
         TraceDetail: components["schemas"]["Trace"] & {
@@ -4276,11 +4278,15 @@ export interface components {
         RunOrigin: "gateway" | "sdk";
         /**
          * @description `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-         *     join it. `waiting_gate`: an open run that has a gate without a decision.
+         *     join it. `waiting_gate`: an open run that has a gate without a decision. `inactive`: an
+         *     open run without a connected agent, for example because the agent ended. Nobody says that
+         *     such a run ended, and a call can still join it: then it is `open` again. While the server
+         *     does not know which agents are connected, just after its start, a run is `inactive`
+         *     only 10 minutes after its last call.
          *
          * @enum {string}
          */
-        RunStatus: "armed" | "open" | "waiting_gate" | "completed" | "failed" | "cancelled";
+        RunStatus: "armed" | "open" | "waiting_gate" | "inactive" | "completed" | "failed" | "cancelled";
         /** @enum {string} */
         RunMode: "live" | "replay";
         /** @description The command that started the agent, for people to read. `continua run` sends only the

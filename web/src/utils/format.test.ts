@@ -7,6 +7,7 @@ import {
   formatRelativeTime,
   getTraceTiming,
   shortId,
+  shownTraceStatus,
 } from './format';
 
 describe('formatDuration', () => {
@@ -97,6 +98,25 @@ describe('getTraceTiming', () => {
     const timing = getTraceTiming({ status: 'RUNNING', started_at: startedAt });
     expect(timing.running).toBe(true);
     expect(timing.durationMs).toBeGreaterThan(0);
+  });
+});
+
+describe('a running trace of an engine v2 run', () => {
+  const trace = { status: 'RUNNING', started_at: '2026-03-14T10:00:00.000Z' } as const;
+
+  it('shows that its run waits or is inactive, and not that it is open', () => {
+    expect(shownTraceStatus({ ...trace, run_status: 'waiting_gate' })).toBe('waiting_gate');
+    expect(shownTraceStatus({ ...trace, run_status: 'inactive' })).toBe('inactive');
+    expect(shownTraceStatus({ ...trace, run_status: 'open' })).toBe('RUNNING');
+    expect(shownTraceStatus(trace)).toBe('RUNNING');
+    expect(shownTraceStatus({ status: 'COMPLETED', run_status: 'inactive' })).toBe('COMPLETED');
+  });
+
+  it('has no growing duration while its run is inactive', () => {
+    const inactive = { ...trace, run_status: 'inactive' } as const;
+    expect(getTraceTiming(inactive)).toEqual({ running: true, durationMs: null });
+    const lastActivity = Date.parse('2026-03-14T10:00:03.000Z');
+    expect(getTraceTiming(inactive, lastActivity).durationMs).toBe(3000);
   });
 });
 

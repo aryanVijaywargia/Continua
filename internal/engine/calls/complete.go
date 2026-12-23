@@ -129,8 +129,10 @@ func Complete(
 			if c.AnswerFollows {
 				return nil // the caller sends it again, and the word about the agent comes after it
 			}
-			// The agent got the recorded outcome, or DenyCall gave it back.
-			return tx.DropUnreadAnswer(ctx, &st, c.ClientCallID)
+			if undelivered {
+				return nil // DenyCall gave it back
+			}
+			return tx.ReadAnswer(ctx, &st, c.ClientCallID)
 		}
 		if noEnd {
 			// The agent of a write in doubt has the error that says so.

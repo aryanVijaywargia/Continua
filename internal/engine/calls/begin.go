@@ -620,8 +620,9 @@ func (b *beginning) cancelled(ctx context.Context, st *journal.Step) (bool, erro
 	return err == nil && denied.Seq == st.Seq, err
 }
 
-// justEnded holds up a write when an equal one of another session of the pass ended less than
-// CrossingWait before it came, or a little more: the agent gets the result after the end. The agent
+// justEnded holds up a write when an equal one of another session of the pass ended, or got its
+// recorded outcome, less than CrossingWait before it came, or a little more: the agent gets the result
+// after the end. The agent
 // can have cancelled that one before it got the result: then its session says so within leaveWait,
 // and the call gets the result (owed). A write that began after this call is another one. After
 // unreadWait the call waits for no further one. The lookup is the call in its run, or in another
@@ -631,9 +632,21 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 	if !b.heldSince.IsZero() && now.Sub(b.heldSince) >= unreadWait {
 		return nil
 	}
-	last, err := b.tx.LastOutcomes(ctx, lookup, b.arrived.Add(-CrossingWait-leaveWait))
+	since := b.arrived.Add(-CrossingWait - leaveWait)
+	last, err := b.tx.LastOutcomes(ctx, lookup, since)
 	if err != nil {
 		return err
+	}
+	// Both the word and the call can be late on a busy machine, so the wait starts with the later
+	// of the end and the call.
+	wait := func(end time.Time) error {
+		if end.Before(b.arrived) {
+			end = b.arrived
+		}
+		if until := end.Add(leaveWait); now.Before(until) {
+			return endedError{until: until}
+		}
+		return nil
 	}
 	for i := range last {
 		st := &last[i]
@@ -641,14 +654,19 @@ func (b *beginning) justEnded(ctx context.Context, lookup *journal.PassCall) err
 			st.Effect != journal.StepEffectWrite || st.StartedAt.After(b.arrived) {
 			continue
 		}
-		// Both the word and the call can be late on a busy machine, so the wait starts with the later
-		// of the end and the call.
-		from := b.arrived
-		if st.EndedAt.After(from) {
-			from = *st.EndedAt
+		if err := wait(*st.EndedAt); err != nil {
+			return err
 		}
-		if until := from.Add(leaveWait); now.Before(until) {
-			return endedError{until: until}
+	}
+	read, err := b.tx.ReadSteps(ctx, lookup.RunID, lookup.PassID, since)
+	if err != nil {
+		return err
+	}
+	for i := range read {
+		if st := &read[i]; b.call.is(&st.Step, lookup.ArgsHash) && st.HeldBy != b.call.ExecutorID {
+			if err := wait(*st.ReadAt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

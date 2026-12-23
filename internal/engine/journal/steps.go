@@ -765,11 +765,34 @@ func (t *Tx) DropUnreadAnswer(ctx context.Context, st *Step, clientCallID string
 	return nil
 }
 
+// readAnswersFor is how long the journal knows at least when an agent got an answer.
+const readAnswersFor = 10 * time.Second
+
+// ReadAnswer records that the agent of the call has the outcome of the step (KeepUnreadAnswer). It
+// changes nothing for another call.
+func (t *Tx) ReadAnswer(ctx context.Context, st *Step, clientCallID string) error {
+	now := t.Now()
+	readAt := now.UnixMicro()
+	err := t.q.SetAnswerRead(ctx, enginesqlite.SetAnswerReadParams{
+		ReadAt: &readAt, RunID: st.RunID, Seq: st.Seq, ClientCallID: clientCallID,
+	})
+	if err != nil {
+		return fmt.Errorf("record that the agent has the answer of call %q for %s: %w", clientCallID, stepName(st.RunID, st.Seq), err)
+	}
+	until := now.Add(-readAnswersFor).UnixMicro()
+	if err := t.q.DeleteReadAnswers(ctx, &until); err != nil {
+		return fmt.Errorf("delete the answers that agents have: %w", err)
+	}
+	return nil
+}
+
 // UnreadStep is a step whose recorded outcome an executor has, and maybe its agent does not.
 type UnreadStep struct {
 	Step
 	// HeldBy is that executor. The one of the step can be another, when an MCP task was polled.
 	HeldBy string
+	// ReadAt is when that executor said that its agent has the outcome, or nil (ReadSteps).
+	ReadAt *time.Time
 }
 
 // UnreadSteps returns the steps of the run whose recorded outcome a call of the pass got
@@ -784,6 +807,24 @@ func (r reader) UnreadSteps(ctx context.Context, runID uuid.UUID, passID string)
 		if steps[i], err = unreadFromRow(&rows[i].EngineStep, rows[i].ExecutorID); err != nil {
 			return nil, err
 		}
+	}
+	return steps, nil
+}
+
+// ReadSteps returns the steps of the run whose outcome a call of the pass got and its agent has, since
+// a time after this one, in seq order. The journal forgets that after readAnswersFor.
+func (r reader) ReadSteps(ctx context.Context, runID uuid.UUID, passID string, after time.Time) ([]UnreadStep, error) {
+	rows, err := r.q.ListReadSteps(ctx, enginesqlite.ListReadStepsParams{RunID: runID, PassID: &passID, ReadAfter: microsPtr(&after)})
+	if err != nil {
+		return nil, fmt.Errorf("list the read answers of pass %q in run %s: %w", passID, runID, err)
+	}
+	steps := make([]UnreadStep, len(rows))
+	for i := range rows {
+		if steps[i], err = unreadFromRow(&rows[i].EngineStep, rows[i].ExecutorID); err != nil {
+			return nil, err
+		}
+		readAt := time.UnixMicro(*rows[i].ReadAt)
+		steps[i].ReadAt = &readAt
 	}
 	return steps, nil
 }

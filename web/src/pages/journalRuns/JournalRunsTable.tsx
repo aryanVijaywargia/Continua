@@ -4,7 +4,7 @@ import type { Run } from '../../api/client';
 import { DateTime } from '../../components/ui/DateTime';
 import { StatusPill } from '../../components/ui/StatusPill';
 import { calculateDuration, formatDuration } from '../../utils/format';
-import { RUN_ORIGIN_LABELS } from './journalRunsView';
+import { RUN_ORIGIN_LABELS, runEndMs } from './journalRunsView';
 
 const HEAD_CELL = 'border-b border-line px-2.5 py-[7px] font-medium';
 const CELL = 'overflow-hidden border-b border-line px-2.5 py-2 align-middle';
@@ -91,7 +91,7 @@ export function JournalRunsTable({
                 <DateTime className="font-mono text-xs text-fg-2" value={run.created_at} />
               </td>
               <td className={`${CELL} ${WIDE_ONLY} text-right font-mono text-xs text-fg-2`}>
-                {formatDuration(calculateDuration(run.created_at, run.ended_at, nowMs))}
+                {formatDuration(calculateDuration(run.created_at, run.ended_at, runEndMs(run, nowMs)))}
               </td>
             </tr>
           );

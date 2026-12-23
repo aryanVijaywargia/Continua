@@ -12,6 +12,7 @@ import {
   formatDerivedDuration,
   formatTokens,
   getTraceTiming,
+  shownTraceStatus,
   shortId,
 } from '../../utils/format';
 import { DEFAULT_PAGE_SIZE } from '../../utils/pagination';
@@ -189,7 +190,7 @@ function SessionTraceRow({
   return (
     <Tr className="hover:bg-hover">
       <Td className="pl-5 text-xs">
-        <StatusPill label={trace.status === 'COMPLETED' ? 'OK' : undefined} status={trace.status} />
+        <StatusPill label={trace.status === 'COMPLETED' ? 'OK' : undefined} status={shownTraceStatus(trace)} />
       </Td>
       <Td>
         <div className="flex min-w-0 flex-col gap-0.5">

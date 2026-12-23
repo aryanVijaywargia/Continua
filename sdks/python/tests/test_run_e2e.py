@@ -495,7 +495,7 @@ async def test_decisions_on_a_divergence(
             assert await refund(9) == result
     assert done == ran
     assert decider.gate["kind"] == "divergence"
-    assert get(server, f"/v1/runs/{fork['id']}")["status"] == "open", "its launcher ends it"
+    assert get(server, f"/v1/runs/{fork['id']}")["status"] == "inactive", "its launcher ends it"
 
 
 def test_values_come_back_as_they_were(server: str, key: str) -> None:

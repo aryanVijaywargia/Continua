@@ -209,15 +209,30 @@ export function sessionLabel(
 export const UNAVAILABLE_DURATION_TITLE = 'No end time recorded, so the duration is unavailable.';
 
 /**
+ * The status that a pill shows for a trace. A running trace of an engine v2 run shows that its run
+ * waits for a decision, or that no agent is connected to it.
+ */
+export function shownTraceStatus(trace: Pick<Trace, 'status' | 'run_status'>): string {
+  const { status, run_status: runStatus } = trace;
+  return status === 'RUNNING' && (runStatus === 'waiting_gate' || runStatus === 'inactive')
+    ? runStatus
+    : status;
+}
+
+/**
  * Status decides whether a missing end time means "still running". A RUNNING
  * trace without an end runs its duration to `nowMs` (default: now); a terminal
- * trace without an end has no known duration.
+ * trace without an end has no known duration, and neither has one whose run is
+ * inactive, unless `nowMs` says when it was last active.
  */
 export function getTraceTiming(
-  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at'>,
+  trace: Pick<Trace, 'status' | 'started_at' | 'ended_at' | 'run_status'>,
   nowMs?: number
 ): TraceTiming {
   const running = trace.status === 'RUNNING' && !trace.ended_at;
+  if (running && trace.run_status === 'inactive' && nowMs === undefined) {
+    return { running, durationMs: null };
+  }
   return {
     running,
     durationMs:

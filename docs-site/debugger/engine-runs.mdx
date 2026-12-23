@@ -30,6 +30,13 @@ tab (`status`), the page (`offset`, `limit`), and the selected run (`run`). Each
 status, the name, the origin (Gateway or SDK), the start time, the duration, and the number of
 steps. The step count also says how many steps failed and how many are in doubt.
 
+A run that has not ended is **Running** while its agent or program is connected, **Waiting**
+while a request waits for your decision, and **Inactive** when no agent is connected to it. An
+inactive run did not fail: nobody told Continua that it ended, and a later call can go on with
+it. Right after a start of the server the agents connect again, so a run becomes inactive only
+10 minutes after its last call until Continua knows its agents. The trace of the run shows the
+same status.
+
 Select a run to see its steps in order. A step shows its server and tool (or the name that the
 program gave it), its effect (`read` or `write`), its status, and its duration. `resumed` means
 that a later pass of the run got the recorded result, so the call did not run again.
@@ -124,8 +131,8 @@ something else than the source run:
 
 The fork point, an edited output and a changed order are not divergences.
 
-Only `continua run` finishes its run when the agent exits. Any other run stays open, also when
-its agent is gone, until a client calls `POST /v1/runs/{id}/finish`. While a fork is open and
+Only `continua run` finishes its run when the agent exits. Any other run stays open, and is
+**Inactive** when its agent is gone, until a client calls `POST /v1/runs/{id}/finish`. While a fork is open and
 has not made every call of its source run, the page says so and shows the time of its last call.
 
 A replayed step shows its **new cost**, which is the cost that its span recorded: $0, because

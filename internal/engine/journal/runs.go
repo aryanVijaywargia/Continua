@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,8 +34,11 @@ const (
 	// RunStatusArmed is a fork or replay run that no caller has bound yet.
 	RunStatusArmed RunStatus = "armed"
 	// RunStatusOpen is a run that calls can join.
-	RunStatusOpen        RunStatus = "open"
+	RunStatusOpen RunStatus = "open"
+	// RunStatusWaitingGate and RunStatusInactive are open runs: one has a gate without a decision, and the
+	// other has no connected agent (#910). No row has them: ListRuns, GetRun and RunStatuses find them.
 	RunStatusWaitingGate RunStatus = "waiting_gate"
+	RunStatusInactive    RunStatus = "inactive"
 	RunStatusCompleted   RunStatus = "completed"
 	RunStatusFailed      RunStatus = "failed"
 	RunStatusCancelled   RunStatus = "cancelled"
@@ -364,9 +366,15 @@ func (s *Store) GetRun(ctx context.Context, projectID, id uuid.UUID) (RunDetail,
 		if err != nil {
 			return RunDetail{}, err
 		}
-		if slices.ContainsFunc(gates, func(g Gate) bool { return g.RunID == id && g.Status == GateStatusPending }) {
-			run.waits()
+		active, err := s.activeRuns(ctx, r, now)
+		if err != nil {
+			return RunDetail{}, err
 		}
+		statuses, err := active.statuses(ctx, r, now, []uuid.UUID{id})
+		if err != nil {
+			return RunDetail{}, err
+		}
+		run.Status = statuses[id]
 		return RunDetail{Run: run, Steps: steps, Gates: gates}, nil
 	})
 }
@@ -409,6 +417,10 @@ func (s *Store) ToolCatalogs(ctx context.Context, projectID, id uuid.UUID) (map[
 func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 	now := time.Now()
 	return read(ctx, s, nil, func(r reader) (RunList, error) {
+		active, err := s.activeRuns(ctx, r, now)
+		if err != nil {
+			return RunList{}, err
+		}
 		status, origin, createdFrom := optionalText(f.Status), optionalText(f.Origin), microsPtr(f.CreatedFrom)
 		var ended *int64
 		if f.Ended != nil {
@@ -417,7 +429,7 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 		}
 		rows, err := r.q.ListRuns(ctx, enginesqlite.ListRunsParams{
 			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, SourceRunID: f.SourceRunID,
-			CreatedFrom: createdFrom, Ended: ended, Now: now.UnixMicro(),
+			CreatedFrom: createdFrom, Ended: ended, Now: now.UnixMicro(), QuietSince: active.quietSince, ActiveRuns: active.runs,
 			PageLimit: int64(f.Limit), PageOffset: int64(f.Offset),
 		})
 		if err != nil {
@@ -425,7 +437,7 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 		}
 		total, err := r.q.CountRuns(ctx, enginesqlite.CountRunsParams{
 			ProjectID: f.ProjectID, Status: status, Origin: origin, Name: f.Name, SourceRunID: f.SourceRunID,
-			CreatedFrom: createdFrom, Ended: ended, Now: now.UnixMicro(),
+			CreatedFrom: createdFrom, Ended: ended, Now: now.UnixMicro(), QuietSince: active.quietSince, ActiveRuns: active.runs,
 		})
 		if err != nil {
 			return RunList{}, fmt.Errorf("count runs: %w", err)
@@ -440,26 +452,16 @@ func (s *Store) ListRuns(ctx context.Context, f RunFilter) (RunList, error) {
 			list.Runs = append(list.Runs, run)
 			ids = append(ids, run.ID)
 		}
-		waiting, err := r.q.ListWaitingRuns(ctx, enginesqlite.ListWaitingRunsParams{RunIds: ids, Now: now.UnixMicro()})
+		statuses, err := active.statuses(ctx, r, now, ids)
 		if err != nil {
-			return RunList{}, fmt.Errorf("list the waiting runs: %w", err)
+			return RunList{}, err
 		}
 		for i := range list.Runs {
-			if run := &list.Runs[i]; slices.Contains(waiting, run.ID) {
-				run.waits()
-			}
+			list.Runs[i].Status = statuses[list.Runs[i].ID]
 		}
 		list.Steps, err = r.countSteps(ctx, ids)
 		return list, err
 	})
-}
-
-// waits gives an open run the status of one that has a gate without a decision. No row stores it: a
-// gate can end by its time alone.
-func (r *Run) waits() {
-	if r.Status == RunStatusOpen {
-		r.Status = RunStatusWaitingGate
-	}
 }
 
 func runFromRow(row *enginesqlite.EngineRun) (Run, error) {

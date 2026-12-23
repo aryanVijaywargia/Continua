@@ -28,7 +28,7 @@ import {
 } from './useTraceTimeline';
 import { useEnginePendingWork } from './useEnginePendingWork';
 import { InDoubtNotice } from './journalRuns/InDoubtNotice';
-import { isStepUnsettled } from './journalRuns/journalRunsView';
+import { isStepUnsettled, lastActivityMs } from './journalRuns/journalRunsView';
 import { useJournalRun } from './journalRuns/useJournalRun';
 import {
   DefinitionVersionMismatchBanner,
@@ -125,14 +125,20 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const trace = traceQuery.data ?? null;
+  const run = useJournalRun(traceQuery.data?.run_id).data;
+  // The run polls, so its status is newer than the one of the trace.
+  const trace = useMemo(
+    () =>
+      traceQuery.data && run ? { ...traceQuery.data, run_status: run.status } : (traceQuery.data ?? null),
+    [run, traceQuery.data]
+  );
   useDocumentTitle(trace ? `${traceLabel(trace.name)} · Trace` : 'Trace');
 
   // A finished trace does not poll, but a late result can still end a step of its run.
   // The run polls for that, and a change there loads the trace again.
   const queryClient = useQueryClient();
-  const unsettledSteps = useJournalRun(trace?.run_id)
-    .data?.steps.filter(isStepUnsettled)
+  const unsettledSteps = run?.steps
+    .filter(isStepUnsettled)
     .map((step) => step.seq)
     .join();
   const seenUnsettledSteps = useRef(unsettledSteps);
@@ -269,7 +275,9 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       pendingWork={pendingWork}
       projectId={currentProjectId}
       returnTo={returnTo}
-      nowMs={spansQuery.dataUpdatedAt || Date.now()}
+      nowMs={
+        run?.status === 'inactive' ? lastActivityMs(run) : spansQuery.dataUpdatedAt || Date.now()
+      }
     >
       <TraceDetailBody
         childTraces={childTraces}

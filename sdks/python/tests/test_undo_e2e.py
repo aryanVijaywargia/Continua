@@ -356,7 +356,7 @@ def test_an_undo_that_the_program_cannot_run(
         attempt()
     assert why in caplog.text
     run = run_of(server, "cannot", key)
-    assert run["status"] == "open"
+    assert run["status"] == "inactive"
     post(server, f"/v1/runs/{run['id']}/undo/1:done", {"outcome": "done"})
     with pytest.raises(continua.RunEndedError, match="undone: write"):
         attempt()

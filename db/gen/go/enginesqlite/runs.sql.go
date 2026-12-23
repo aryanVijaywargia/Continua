@@ -15,21 +15,26 @@ import (
 const countRuns = `-- name: CountRuns :one
 SELECT count(*) FROM engine_runs
 WHERE engine_runs.project_id = ?1
-  AND (?2 IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
-          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
-            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?3
-        ) THEN 'waiting_gate' ELSE engine_runs.status END = ?2)
-  AND (engine_runs.origin = ?4 OR ?4 IS NULL)
-  AND (engine_runs.name = ?5 OR ?5 IS NULL)
-  AND (engine_runs.source_run_id = ?6 OR ?6 IS NULL)
-  AND (engine_runs.created_at >= ?7 OR ?7 IS NULL)
-  AND ((engine_runs.ended_at IS NOT NULL) = CAST(?8 AS INTEGER) OR ?8 IS NULL)
+  AND (?2 IS NULL OR CASE
+          WHEN engine_runs.status <> 'open' THEN engine_runs.status
+          WHEN EXISTS (SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?3) THEN 'waiting_gate'
+          WHEN COALESCE(engine_runs.last_call_at, engine_runs.created_at) <= CAST(?4 AS INTEGER)
+            AND instr(CAST(?5 AS TEXT), engine_runs.id) = 0 THEN 'inactive'
+          ELSE 'open' END = ?2)
+  AND (engine_runs.origin = ?6 OR ?6 IS NULL)
+  AND (engine_runs.name = ?7 OR ?7 IS NULL)
+  AND (engine_runs.source_run_id = ?8 OR ?8 IS NULL)
+  AND (engine_runs.created_at >= ?9 OR ?9 IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(?10 AS INTEGER) OR ?10 IS NULL)
 `
 
 type CountRunsParams struct {
 	ProjectID   uuid.UUID
 	Status      interface{}
 	Now         int64
+	QuietSince  int64
+	ActiveRuns  string
 	Origin      *string
 	Name        *string
 	SourceRunID *uuid.UUID
@@ -42,6 +47,8 @@ func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, er
 		arg.ProjectID,
 		arg.Status,
 		arg.Now,
+		arg.QuietSince,
+		arg.ActiveRuns,
 		arg.Origin,
 		arg.Name,
 		arg.SourceRunID,
@@ -568,6 +575,41 @@ func (q *Queries) ListArmedReplaysOfServer(ctx context.Context, arg ListArmedRep
 	return items, nil
 }
 
+const listOpenProcessRuns = `-- name: ListOpenProcessRuns :many
+SELECT id, process_pid, process_start_time FROM engine_runs
+WHERE process_pid IS NOT NULL AND status = 'open'
+`
+
+type ListOpenProcessRunsRow struct {
+	ID               uuid.UUID
+	ProcessPid       *int64
+	ProcessStartTime *int64
+}
+
+// The open runs of a `continua run` process.
+func (q *Queries) ListOpenProcessRuns(ctx context.Context) ([]ListOpenProcessRunsRow, error) {
+	rows, err := q.query(ctx, q.listOpenProcessRunsStmt, listOpenProcessRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenProcessRunsRow{}
+	for rows.Next() {
+		var i ListOpenProcessRunsRow
+		if err := rows.Scan(&i.ID, &i.ProcessPid, &i.ProcessStartTime); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOtherKeyingsOfPass = `-- name: ListOtherKeyingsOfPass :many
 SELECT DISTINCT (SELECT engine_runs.policy_version FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS policy_version,
     (SELECT engine_runs.mcp_ignore_args FROM engine_runs WHERE engine_runs.id = engine_pass_calls.run_id) AS mcp_ignore_args
@@ -612,26 +654,95 @@ func (q *Queries) ListOtherKeyingsOfPass(ctx context.Context, arg ListOtherKeyin
 	return items, nil
 }
 
+const listRunStatuses = `-- name: ListRunStatuses :many
+SELECT engine_runs.id, CAST(CASE
+          WHEN engine_runs.status <> 'open' THEN engine_runs.status
+          WHEN EXISTS (SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?1) THEN 'waiting_gate'
+          WHEN COALESCE(engine_runs.last_call_at, engine_runs.created_at) <= CAST(?2 AS INTEGER)
+            AND instr(CAST(?3 AS TEXT), engine_runs.id) = 0 THEN 'inactive'
+          ELSE 'open' END AS TEXT) AS status
+FROM engine_runs
+WHERE engine_runs.id IN (/*SLICE:run_ids*/?)
+`
+
+type ListRunStatusesParams struct {
+	Now        int64
+	QuietSince int64
+	ActiveRuns string
+	RunIds     []uuid.UUID
+}
+
+type ListRunStatusesRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// The runs with the status that ListRuns selects by. No row stores the statuses waiting_gate and inactive
+// of an open run: a gate can end by its time alone, and only the server knows which agents are
+// connected. active_runs is a text with the ids of the runs that have one. The slice is last, because the
+// arguments after it would have wrong numbers.
+func (q *Queries) ListRunStatuses(ctx context.Context, arg ListRunStatusesParams) ([]ListRunStatusesRow, error) {
+	query := listRunStatuses
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Now)
+	queryParams = append(queryParams, arg.QuietSince)
+	queryParams = append(queryParams, arg.ActiveRuns)
+	if len(arg.RunIds) > 0 {
+		for _, v := range arg.RunIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(arg.RunIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunStatusesRow{}
+	for rows.Next() {
+		var i ListRunStatusesRow
+		if err := rows.Scan(&i.ID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuns = `-- name: ListRuns :many
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
 WHERE engine_runs.project_id = ?1
-  AND (?2 IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
-          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
-            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?3
-        ) THEN 'waiting_gate' ELSE engine_runs.status END = ?2)
-  AND (engine_runs.origin = ?4 OR ?4 IS NULL)
-  AND (engine_runs.name = ?5 OR ?5 IS NULL)
-  AND (engine_runs.source_run_id = ?6 OR ?6 IS NULL)
-  AND (engine_runs.created_at >= ?7 OR ?7 IS NULL)
-  AND ((engine_runs.ended_at IS NOT NULL) = CAST(?8 AS INTEGER) OR ?8 IS NULL)
+  AND (?2 IS NULL OR CASE
+          WHEN engine_runs.status <> 'open' THEN engine_runs.status
+          WHEN EXISTS (SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?3) THEN 'waiting_gate'
+          WHEN COALESCE(engine_runs.last_call_at, engine_runs.created_at) <= CAST(?4 AS INTEGER)
+            AND instr(CAST(?5 AS TEXT), engine_runs.id) = 0 THEN 'inactive'
+          ELSE 'open' END = ?2)
+  AND (engine_runs.origin = ?6 OR ?6 IS NULL)
+  AND (engine_runs.name = ?7 OR ?7 IS NULL)
+  AND (engine_runs.source_run_id = ?8 OR ?8 IS NULL)
+  AND (engine_runs.created_at >= ?9 OR ?9 IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(?10 AS INTEGER) OR ?10 IS NULL)
 ORDER BY engine_runs.created_at DESC, engine_runs.id DESC
-LIMIT ?10 OFFSET ?9
+LIMIT ?12 OFFSET ?11
 `
 
 type ListRunsParams struct {
 	ProjectID   uuid.UUID
 	Status      interface{}
 	Now         int64
+	QuietSince  int64
+	ActiveRuns  string
 	Origin      *string
 	Name        *string
 	SourceRunID *uuid.UUID
@@ -641,13 +752,14 @@ type ListRunsParams struct {
 	PageLimit   int64
 }
 
-// Newest first. A NULL filter matches every run. An open run with a gate that waits for a decision
-// has the status waiting_gate, which no row stores (ListWaitingRuns).
+// Newest first. A NULL filter matches every run. The status is the one of ListRunStatuses.
 func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun, error) {
 	rows, err := q.query(ctx, q.listRunsStmt, listRuns,
 		arg.ProjectID,
 		arg.Status,
 		arg.Now,
+		arg.QuietSince,
+		arg.ActiveRuns,
 		arg.Origin,
 		arg.Name,
 		arg.SourceRunID,
@@ -704,31 +816,51 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun
 	return items, nil
 }
 
-const listWaitingRuns = `-- name: ListWaitingRuns :many
-SELECT DISTINCT run_id FROM engine_gates
-WHERE expires_at > ?1 AND status = 'pending' AND run_id IN (/*SLICE:run_ids*/?)
+const listRunsOfExecutors = `-- name: ListRunsOfExecutors :many
+SELECT DISTINCT run_id FROM engine_executors
+WHERE run_id IS NOT NULL AND executor_id IN (/*SLICE:executor_ids*/?)
 `
 
-type ListWaitingRunsParams struct {
-	Now    int64
-	RunIds []uuid.UUID
-}
-
-// Those of the runs that have a gate without a decision. The slice is last, because the arguments after
-// it would have wrong numbers.
-func (q *Queries) ListWaitingRuns(ctx context.Context, arg ListWaitingRunsParams) ([]uuid.UUID, error) {
-	query := listWaitingRuns
+// The runs that the next call of one of the executors joins.
+func (q *Queries) ListRunsOfExecutors(ctx context.Context, executorIds []string) ([]*uuid.UUID, error) {
+	query := listRunsOfExecutors
 	var queryParams []interface{}
-	queryParams = append(queryParams, arg.Now)
-	if len(arg.RunIds) > 0 {
-		for _, v := range arg.RunIds {
+	if len(executorIds) > 0 {
+		for _, v := range executorIds {
 			queryParams = append(queryParams, v)
 		}
-		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(arg.RunIds))[1:], 1)
+		query = strings.Replace(query, "/*SLICE:executor_ids*/?", strings.Repeat(",?", len(executorIds))[1:], 1)
 	} else {
-		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+		query = strings.Replace(query, "/*SLICE:executor_ids*/?", "NULL", 1)
 	}
 	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []*uuid.UUID{}
+	for rows.Next() {
+		var run_id *uuid.UUID
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunsWithARunningStep = `-- name: ListRunsWithARunningStep :many
+SELECT DISTINCT run_id FROM engine_steps WHERE status = 'running'
+`
+
+func (q *Queries) ListRunsWithARunningStep(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.query(ctx, q.listRunsWithARunningStepStmt, listRunsWithARunningStep)
 	if err != nil {
 		return nil, err
 	}

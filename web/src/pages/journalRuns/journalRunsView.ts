@@ -10,6 +10,7 @@ export const RUN_TABS: ReadonlyArray<{ id: RunsTab; label: string }> = [
   { id: 'armed', label: 'Armed' },
   { id: 'open', label: 'Running' },
   { id: 'waiting_gate', label: 'Waiting' },
+  { id: 'inactive', label: 'Inactive' },
   { id: 'completed', label: 'Completed' },
   { id: 'failed', label: 'Failed' },
   { id: 'cancelled', label: 'Cancelled' },
@@ -20,8 +21,11 @@ export const RUN_ORIGIN_LABELS: Record<Run['origin'], string> = {
   sdk: 'SDK',
 };
 
-/** A step in doubt can stay so for days, so a finished run that has one polls less often. */
-const IN_DOUBT_POLL_MS = 15_000;
+/**
+ * A step in doubt can stay so for days, and a run whose agent is gone can stay open for ever, so these
+ * poll less often.
+ */
+const QUIET_POLL_MS = 15_000;
 
 /** True while the step can still get its result, also after its run ended. */
 export function isStepUnsettled(step: RunStep): boolean {
@@ -30,13 +34,29 @@ export function isStepUnsettled(step: RunStep): boolean {
 
 /** How often to read the run again, or false when it cannot change any more. */
 export function runPollMs(run: RunDetail): number | false {
+  if (run.status === 'inactive') {
+    return QUIET_POLL_MS;
+  }
   if (
     !run.ended_at ||
     run.steps.some((step) => step.status === 'running' || (step.kind === 'undo' && step.status === 'pending'))
   ) {
     return ENGINE_RUNS_POLL_MS;
   }
-  return run.steps.some(isStepUnsettled) ? IN_DOUBT_POLL_MS : false;
+  return run.steps.some(isStepUnsettled) ? QUIET_POLL_MS : false;
+}
+
+/** The time that the run is measured up to: an inactive one stopped at its last call. */
+export function runEndMs(run: Run, nowMs: number): number {
+  return run.status === 'inactive' ? Date.parse(run.last_call_at ?? run.created_at) : nowMs;
+}
+
+/** When a run with its steps was last active: the last of them can have ended after it was called. */
+export function lastActivityMs(run: RunDetail): number {
+  return Math.max(
+    Date.parse(run.last_call_at ?? run.created_at),
+    ...run.steps.map((step) => (step.ended_at ? Date.parse(step.ended_at) : 0))
+  );
 }
 
 /** "github/merge_pull_request" for a tool call, or the name that the program gave the step. */

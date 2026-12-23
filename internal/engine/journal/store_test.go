@@ -196,6 +196,7 @@ func TestOldRunsIgnoreNoArgumentsOfMCPCalls(t *testing.T) {
 	old := f.createRun(t, func(*journal.Run) {})
 	for _, statement := range []string{
 		`ALTER TABLE engine_unread_answers DROP COLUMN executor_id`,
+		`ALTER TABLE engine_unread_answers DROP COLUMN read_at`,
 		`ALTER TABLE engine_runs DROP COLUMN mcp_ignore_args`,
 		`UPDATE schema_versions SET version = 13 WHERE component = 'engine'`,
 	} {
@@ -547,6 +548,8 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 			"SEARCH engine_executors USING INDEX idx_engine_executors_pass (pass_id=?)",
 			"SEARCH engine_runs USING INDEX sqlite_autoindex_engine_runs_1 (id=?)",
 		}},
+		// Each read of a run looks for the runs that have an agent.
+		{"ListRunsWithARunningStep :many", []string{steps + "idx_engine_steps_status (status=?)"}},
 		{"GetRunByTakenTrace :one", []string{
 			"SEARCH engine_run_traces USING INDEX sqlite_autoindex_engine_run_traces_1 (project_id=? AND external_trace_id=?)",
 			"SEARCH engine_runs USING INDEX sqlite_autoindex_engine_runs_1 (id=?)",

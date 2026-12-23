@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/digest"
+	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/store"
 )
 
@@ -118,9 +120,11 @@ func (s *Server) ListTraces(w http.ResponseWriter, r *http.Request, params ListT
 		return
 	}
 
+	runStatuses := s.openRunStatuses(r.Context(), traces)
 	apiTraces := make([]Trace, len(traces))
 	for i := range traces {
 		apiTraces[i] = traceToAPI(&traces[i])
+		apiTraces[i].RunStatus = runStatuses[traces[i].ID]
 	}
 
 	resp := TraceList{
@@ -385,7 +389,46 @@ func (s *Server) GetTrace(w http.ResponseWriter, r *http.Request, id openapi_typ
 	}
 
 	resp := traceDetailToAPIWithEngine(&trace, engineSummary)
+	resp.RunStatus = s.openRunStatuses(r.Context(), []store.TraceRead{trace})[trace.ID]
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// openRunStatuses returns the status of the engine v2 run of each running trace that has one, by the id of
+// the trace. The trace stays running while its run is open, also when its agent is gone (#910). A server
+// without a journal, or one that cannot read it now, answers without the statuses.
+func (s *Server) openRunStatuses(ctx context.Context, traces []store.TraceRead) map[uuid.UUID]*RunStatus {
+	var ids []uuid.UUID
+	for i := range traces {
+		if t := &traces[i]; t.EngineRunID != nil && mapTraceStatus(t.Status) == string(TraceStatusRUNNING) {
+			ids = append(ids, *t.EngineRunID)
+		}
+	}
+	reads := s.journal
+	if len(ids) == 0 || reads == nil && s.engine == nil {
+		return nil
+	}
+	var err error
+	if reads == nil {
+		reads, err = s.engine.Journal(ctx)
+	}
+	var statuses map[uuid.UUID]journal.RunStatus
+	if err == nil {
+		statuses, err = reads.RunStatuses(ctx, ids)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "trace_run_statuses_failed", "err", err)
+		return nil
+	}
+	byTrace := make(map[uuid.UUID]*RunStatus, len(statuses))
+	for i := range traces {
+		if id := traces[i].EngineRunID; id != nil {
+			if status, ok := statuses[*id]; ok {
+				shown := RunStatus(status)
+				byTrace[traces[i].ID] = &shown
+			}
+		}
+	}
+	return byTrace
 }
 
 // liveEngineSummary reads the trace's engine run from the engine when the trace's
