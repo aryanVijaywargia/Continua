@@ -26,8 +26,9 @@ with continua.run("refund-agent", key="ticket-17"):
     refund(order["id"], order["amount"])
 ```
 
-Start a server with `continua` first. `examples/durable_run.py` in the SDK is a complete
-script to try it with. Both parts also work with async code: use `async with continua.run(...)`
+To try it, follow [Resume an agent](/guides/resume-an-agent), which takes about five minutes.
+
+`continua.run` and `@continua.tool` also work with async code: use `async with continua.run(...)`
 and `@continua.tool` on an `async def`.
 
 The code between the tool calls runs again in each pass. Put each side effect, and each value
@@ -124,6 +125,10 @@ recorded results.
 - A stream is complete at the event that says why the model stopped. Your code gets this event when
   the rest of the stream is there too, so it can stop to read at it. When the connection breaks after
   this event, the stream ends without an error.
+- An answer that is complete, but that your code cannot use, comes back in each later pass. To ask
+  the model again, fork the run before that step:
+  `continua run --fork RUN_ID --through SEQ -- python agent.py`, where `SEQ` is the number of the
+  step before it.
 - A call of a model is a read. It never waits for a decision, and a tool with `effect="read"` can
   make one.
 - The journal keeps the body of the request and the answer, but not the headers, so it does not get
