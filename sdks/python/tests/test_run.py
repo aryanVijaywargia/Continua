@@ -22,7 +22,7 @@ import httpx
 import pytest
 
 import continua
-from continua import _journal, _run
+from continua import _journal, _run, _undo
 
 RUN_ID = "0193f6c2-7d1e-7c4a-9f0e-3b5d1a2c4e6f"
 
@@ -61,6 +61,10 @@ class FakeJournal:
         if path.endswith("/finish"):
             self.status = body["status"]
             return run
+        if path.endswith("/undo"):
+            return {"run_id": RUN_ID, "items": []}
+        if path == "/v1/executors/poll":
+            return None
         if path.startswith("/v1/executors/"):
             return {"attached": path.rsplit("/", 1)[1] in self.attached}
         if path.endswith("calls:begin"):
@@ -825,10 +829,6 @@ def test_a_recorded_result_with_other_arguments_warns(
 
 
 def test_what_the_decorator_refuses() -> None:
-    with pytest.raises(NotImplementedError, match="5.4"):
-        continua.tool(undo="irreversible")
-    with pytest.raises(NotImplementedError, match="5.4"):
-        continua.tool(approval=True)
     with pytest.raises(ValueError, match="effect"):
         continua.tool(effect="maybe")  # type: ignore[call-overload]
     with pytest.raises(ValueError, match="{order}"):
@@ -841,3 +841,192 @@ def test_what_the_decorator_refuses() -> None:
 
     with pytest.raises(ValueError, match="key"):
         continua.run("agent", key="")
+
+
+def test_on_failure_takes_only_undo() -> None:
+    with pytest.raises(ValueError, match="on_failure"):
+        continua.run("agent", key="k", on_failure="retry")  # type: ignore[arg-type]
+
+
+def test_a_block_that_raised_stays_open_without_on_failure(journal: FakeJournal) -> None:
+    with pytest.raises(ValueError, match="stop"), continua.run("agent", key="k"):
+        raise ValueError("stop")
+    assert journal.status == "open"
+    assert not journal.paths("/undo")
+
+
+@pytest.mark.parametrize("path", ["/undo", "/poll"])
+def test_an_undo_that_breaks_off_keeps_the_error_of_the_block(
+    journal: FakeJournal, caplog: pytest.LogCaptureFixture, path: str
+) -> None:
+    run = continua.run("agent", key="k", timeout=0.2, on_failure="undo")
+    with pytest.raises(ValueError, match="stop"), run:
+        journal.before = times(100, path)
+        raise ValueError("stop")
+    assert "broke off" in caplog.text
+    assert "start the program again with the same key" in caplog.text
+    assert journal.status == "open", "the next pass goes on with the undo"
+
+
+class GroupError(Exception):
+    """Stands for an ExceptionGroup, which Python 3.10 does not have."""
+
+    def __init__(self, *exceptions: Exception) -> None:
+        self.exceptions = exceptions
+
+
+@pytest.mark.parametrize(
+    ("error", "failure"),
+    [
+        (ValueError(), True),
+        (GroupError("no exceptions"), True),  # type: ignore[arg-type]
+        (KeyboardInterrupt(), False),
+        (asyncio.CancelledError(), False),
+        (continua.NetworkError(), False),
+        (GroupError(continua.NetworkError(), continua.AuthenticationError()), False),
+        (GroupError(continua.NetworkError(), GroupError(ValueError())), True),
+        (continua.RunBusyError("busy", RUN_ID), False),
+        (continua.RunEndedError("ended", RUN_ID, "ended"), False),
+        (continua.RunEndedError("ended", "another run", "completed"), True),
+        (continua.JournalError("starts", "engine_owned_elsewhere", 409), False),
+        (continua.JournalError("too large", "invalid_request", 413), True),
+        (continua.ResultNotRecordedError("act#1", "away", server_away=True), False),
+        (continua.ResultNotRecordedError("act#1", "no JSON"), True),
+        (continua.GateRejectedError("act#1", "no", "g1", None), True),
+    ],
+)
+def test_which_errors_undo_a_run(error: BaseException, failure: bool) -> None:
+    assert _undo.is_failure(error, RUN_ID) is failure
+
+
+def test_a_pass_that_lost_the_run_undoes_nothing(
+    journal: FakeJournal, caplog: pytest.LogCaptureFixture
+) -> None:
+    def taken(path: str) -> httpx.Response | None:
+        if path != "/v1/executors":
+            return None
+        return httpx.Response(409, json={"code": "run_taken", "message": "taken"})
+
+    with (
+        pytest.raises(ValueError, match="stop"),
+        continua.run("agent", key="k", on_failure="undo"),
+    ):
+        journal.before = taken
+        raise ValueError("stop")
+    assert "Another process works on the run" in caplog.text
+    assert [body for body in journal.paths("/undo") if body] == [], "it plans no undo"
+    assert journal.status == "open"
+
+
+async def test_a_call_that_waits_does_not_run_after_its_block_raised(journal: FakeJournal) -> None:
+    ran = False
+    decided = asyncio.Event()
+
+    @continua.tool
+    async def act() -> None:
+        nonlocal ran
+        ran = True
+
+    begin = journal.begin
+    gate = {"id": "g1", "kind": "divergence", "status": "pending"}
+    journal.begin = lambda call: {**begin(call), "action": "wait", "gate": gate}  # type: ignore[method-assign]
+
+    def claim(path: str) -> httpx.Response | None:
+        if not path.endswith(":claim"):
+            return None
+        if not decided.is_set():
+            return httpx.Response(204)
+        return httpx.Response(200, json=journal.action(journal.steps[0]))
+
+    journal.before = claim
+    with pytest.raises(ValueError, match="stop"):
+        async with continua.run("agent", key="k", on_failure="undo"):
+            waiting = asyncio.create_task(act())
+            await asyncio.sleep(0.05)
+            raise ValueError("stop")
+    decided.set()
+    with pytest.raises(continua.ContinuaError, match="act#1 did not run"):
+        await waiting
+    assert not ran
+    assert journal.steps[0]["status"] == "abandoned"
+
+
+@pytest.mark.parametrize("planned", [False, True])
+def test_a_pass_sees_an_undo_that_began_before_it_took_the_run(
+    journal: FakeJournal, planned: bool
+) -> None:
+    item = {"seq": 1, "step_name": "act", "state": "done", "blocks_plan": False}
+
+    def before(path: str) -> httpx.Response | None:
+        taken = any(path == "/v1/executors" for path, _ in journal.requests)
+        if path.endswith("/undo") and taken and planned:
+            return httpx.Response(200, json={"run_id": RUN_ID, "items": [item]})
+        return None
+
+    journal.before = before
+    run = continua.run("agent", key="k", on_failure="undo")
+    if planned:
+        with pytest.raises(continua.RunEndedError, match="undone: act"), run:
+            raise AssertionError("the block ran")
+        assert journal.status == "failed"
+    else:
+        with run:
+            pass
+        assert journal.status == "completed"
+
+
+GATE = {"id": "g1", "status": "rejected", "decision": {"verdict": "reject", "comment": "no"}}
+
+
+def rejected_step(journal: FakeJournal, status: str) -> None:
+    """Give the run a step that a user rejected in an earlier pass."""
+    step = {"step_key": "act#1", "seq": 1, "client_call_id": "before", "pass_id": "before"}
+    journal.steps.append(
+        {**step, "status": status, "effect_hint": "write", "error": "it was rejected"}
+    )
+
+    def lookup(path: str) -> httpx.Response | None:
+        if path.endswith("/steps/1"):
+            return httpx.Response(200, json={"seq": 1, "gate_id": "g1"})
+        return httpx.Response(200, json=GATE) if path == "/v1/gates/g1" else None
+
+    journal.before = lookup
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        ("failed", continua.GateRejectedError),
+        # The denial is about the step of another call, so its gate says nothing about this one.
+        ("in_doubt", continua.CallDeniedError),
+    ],
+)
+def test_only_the_rejected_call_raises_the_rejection(
+    journal: FakeJournal, status: str, error: type[Exception]
+) -> None:
+    @continua.tool
+    def act() -> None:
+        raise AssertionError("it does not run")
+
+    rejected_step(journal, status)
+    with pytest.raises(continua.CallDeniedError) as denied, continua.run("a", key="k"):
+        act()
+    assert type(denied.value) is error
+
+
+def test_a_rejection_that_cannot_be_read_is_no_other_denial(journal: FakeJournal) -> None:
+    @continua.tool
+    def act() -> None:
+        raise AssertionError("it does not run")
+
+    rejected_step(journal, "failed")
+    lookup = journal.before
+
+    def away(path: str) -> httpx.Response | None:
+        if path.endswith("/steps/1"):
+            raise httpx.ConnectError("away")
+        return lookup(path)
+
+    journal.before = away
+    with pytest.raises(continua.NetworkError), continua.run("a", key="k", timeout=0.2):
+        act()

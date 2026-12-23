@@ -9,8 +9,9 @@ import string
 from collections.abc import Callable
 from typing import Any, TypeVar, overload
 
-from ._journal import encode
-from ._run import Call, Effect, Execute, Pass, Recorded, check_json, current_pass
+from ._journal import check_json, encode
+from ._run import Call, Effect, Execute, Pass, Recorded, current_pass
+from ._undo import register
 from .exceptions import ContinuaError
 
 F = TypeVar("F", bound=Callable[..., Any])
@@ -26,8 +27,6 @@ def tool(
     effect: Effect = "write",
     name: str | None = None,
     step: str | None = None,
-    undo: Any = None,
-    approval: Any = None,
 ) -> Callable[[F], F]: ...
 
 
@@ -38,8 +37,6 @@ def tool(
     effect: Effect = "write",
     name: str | None = None,
     step: str | None = None,
-    undo: Any = None,
-    approval: Any = None,
 ) -> F | Callable[[F], F]:
     """Record the calls of a function as steps of the ``continua.run`` around them.
 
@@ -62,14 +59,9 @@ def tool(
         name: The name of the tool. Defaults to the name of the function
         step: The step name, which can use arguments: "refund-{order_id}". Defaults to the
             tool name. Two calls that run at the same time need two step names
-        undo: Not built yet
-        approval: Not built yet
+
+    The policy in Continua says which calls need an approval, and how to undo a write.
     """
-    if undo is not None or approval is not None:
-        raise NotImplementedError(
-            "@continua.tool does not take undo= and approval= yet. Story 5.4 builds them: "
-            "https://github.com/aryanVijaywargia/Continua/issues/609"
-        )
     if effect not in ("read", "write"):
         raise ValueError(f'effect is "read" or "write", not {effect!r}')
 
@@ -133,6 +125,7 @@ def _wrap(function: F, effect: Effect, name: str, step: str | None) -> F:
                     call.raised(error)
                 return await run.journal.adrive(call.settle())
 
+        register(name, async_tool)
         return async_tool  # type: ignore[return-value]
 
     @functools.wraps(function)
@@ -154,6 +147,7 @@ def _wrap(function: F, effect: Effect, name: str, step: str | None) -> F:
                 call.raised(error)
             return run.journal.drive(call.settle())
 
+    register(name, sync_tool)
     return sync_tool  # type: ignore[return-value]
 
 

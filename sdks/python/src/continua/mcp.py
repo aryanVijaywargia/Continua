@@ -8,7 +8,8 @@ import json
 import re
 from typing import Any, TypeVar
 
-from ._run import Call, Execute, Failed, Recorded, check_json, current_pass, text_of
+from ._journal import check_json, text_of
+from ._run import Call, Execute, Failed, Recorded, current_pass
 from .exceptions import ResultNotRecordedError
 
 T = TypeVar("T")
