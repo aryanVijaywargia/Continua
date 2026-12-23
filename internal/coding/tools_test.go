@@ -147,7 +147,8 @@ func TestTools_OtherCommandsOfTheLine(t *testing.T) {
 func TestTools_CommandsOfOlderVersions(t *testing.T) {
 	db, ctx := openTestDB(t), context.Background()
 	h := day(3, "a").sh("git push", "no", agentlog.Failed).sh("git push && ls", "no", agentlog.Failed).sh("cat a\nls b", "no", agentlog.Failed).
-		sh("npm ci", "ok", agentlog.OK).sh("cat $(ls a)", "no", agentlog.Failed)
+		sh("npm ci", "ok", agentlog.OK).sh("cat $(ls a)", "no", agentlog.Failed).
+		sh("! deploy now", "ok", agentlog.Failed)
 	store(t, db, mainFile("a"), &h.Batch)
 	migration, err := fs.ReadFile(codingschema.Migrations, "0019_main_failed.sql")
 	require.NoError(t, err)

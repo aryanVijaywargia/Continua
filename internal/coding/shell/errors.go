@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -67,55 +68,71 @@ func (l *Line) ErrorClass(result Result) ErrorClass {
 	return ""
 }
 
+// exitPipe is that of a program whose reader, such as `head`, had enough.
+const exitPipe = 141
+
 var (
-	// harmless commands do not fail in a line that the shell understands.
-	harmless = []string{":", "echo", "export", "printf", "pwd", "set", "shopt", "sleep", "trap", "true", "umask", "unset"}
-	// loud commands only prepare, and say so when they fail.
-	loud = []string{".", "cd", "popd", "pushd", "source"}
-	// saysLoud is such a message, also for the file of `source`, before which there is no name.
-	saysLoud = regexp.MustCompile(`(?i)(^|[\s:])(cd|popd|pushd|source|\.):|^(/\S*/)?\w*sh: .*no such file`)
+	// harmless commands do not fail in a line that the shell understands, or say so with their name.
+	harmless = []string{
+		":", ".", "cd", "echo", "export", "popd", "printf", "pushd", "pwd", "set", "shopt", "sleep", "source", "true", "umask", "unset",
+	}
+	// activates is the script of a Python environment. Any other script can fail without a word.
+	activates = regexp.MustCompile(`(^|/)activate$`)
+	// notSet ends a line with `set -u`.
+	notSet = regexp.MustCompile(`: (unbound variable|parameter not set)$`)
+	// startsAnother finds a program that only starts the one of the line, and that the shell does not find.
+	startsAnother = func() *regexp.Regexp {
+		names := strings.Join(slices.Sorted(maps.Keys(wrappers)), "|") + "|" + strings.Join(slices.Sorted(maps.Keys(runners)), "|")
+		return regexp.MustCompile(`(^|[\s:])(` + names + `): (command )?not found$|command not found: (` + names + `)$`)
+	}()
 )
 
-// MainFailed reports whether the main command of the line is why the history marks it as failed: no
-// other command can be, or the error has its name.
+// MainFailed reports whether only the main command of the line can be why the history marks it as
+// failed.
 func (l *Line) MainFailed(result Result) bool {
 	main := l.Main()
-	if main == nil || !result.Marked {
+	if main == nil || !result.Marked || !main.decides || l.silent || result.ExitCode != nil && *result.ExitCode == exitPipe {
 		return false
 	}
-	_, says := errorLine(result.Output)
-	if main.isNamedBy(says) {
-		return true
-	}
-	if !main.decides || main.hasToFail {
+	class, says := result.class(), outputEnds(result.Output)
+	if slices.ContainsFunc(says, func(line string) bool {
+		line = strings.TrimSpace(line)
+		return notSet.MatchString(line) || class == NotFound && startsAnother.MatchString(line) && !strings.Contains(line, main.Program)
+	}) {
 		return false
-	}
-	// A condition such as `[[ ]]` is no command, and fails without a word.
-	for when := main.after; when != nil; when = when.before {
-		if when.first == when.last {
-			return false
-		}
 	}
 	for i := range l.Commands {
 		c := &l.Commands[i]
-		if c == main || !c.decides || c.shortens() || slices.Contains(harmless, c.Program) {
-			continue
-		}
-		if !slices.Contains(loud, c.Program) || saysLoud.MatchString(says) {
+		switch {
+		// A line can end with `exit` before its main command, and with a trap after it.
+		case c.hasToFail, c.Program == "exit", c.Program == "trap":
+			return false
+		case c != main && c.decides && (!c.isHarmless() || class == Timeout && c.Program == "sleep" || c.isNamedIn(says)):
 			return false
 		}
 	}
 	return true
 }
 
-// isNamedBy reports whether an error starts with the name of the program, or is that of a shell which
-// does not find it.
-func (c *Command) isNamedBy(says string) bool {
-	if says == "" || c.Program == "" {
+// isHarmless is true for a command that hardly fails, and says so when it does.
+func (c *Command) isHarmless() bool {
+	switch {
+	case c.hidesErrors, isFile(c.writesTo) && c.writesTo != "/dev/null":
 		return false
+	case c.Program == "." || c.Program == "source":
+		return len(c.Args) == 1 && activates.MatchString(c.Args[0])
 	}
-	name := regexp.QuoteMeta(c.Program)
-	return regexp.MustCompile(`^(\S*/)?` + name + `: |: (\S*/)?` + name + `: (command )?not found$|command not found: (\S*/)?` + name + `$`).MatchString(says)
+	return c.shortens() || slices.Contains(harmless, c.Program)
+}
+
+// isNamedIn reports whether an error of the shell or of the command itself names it, or its script.
+func (c *Command) isNamedIn(output []string) bool {
+	names := regexp.QuoteMeta(c.Program)
+	if len(c.Args) > 0 && activates.MatchString(c.Args[0]) {
+		names += "|" + regexp.QuoteMeta(c.Args[0])
+	}
+	named := regexp.MustCompile(`(^|[\s:/])(` + names + `):`)
+	return slices.ContainsFunc(output, named.MatchString)
 }
 
 func (r *Result) class() ErrorClass {

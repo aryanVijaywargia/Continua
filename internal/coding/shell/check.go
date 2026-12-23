@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// CheckVersion changes when Check or ErrorClass can give another answer for the same command. Counts of
+// CheckVersion changes when Check, ErrorClass or MainFailed can give another answer for the same command. Counts of
 // two versions cannot be compared.
 const CheckVersion = 11
 

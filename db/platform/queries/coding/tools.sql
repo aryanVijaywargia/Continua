@@ -16,8 +16,8 @@ GROUP BY 1, 2, 3;
 DELETE FROM command_uses WHERE session = ?;
 
 -- name: AddCommandUses :exec
--- A line counts as a run of its main command. A check failed when its output or its mark says so, and
--- another command when nothing else in the line can be why it failed. A program that is still a variable of
+-- A line counts as a run of its check, or else of its main command. A check failed when its output or its
+-- mark says so, and another command when nothing else in the line can be why it failed. A program that is still a variable of
 -- the shell is not known, and does not count. In a group with max(), SQLite takes the other columns from the
 -- row that has it.
 INSERT INTO command_uses

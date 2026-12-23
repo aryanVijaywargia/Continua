@@ -21,6 +21,8 @@ const (
 	maxLine = 100_000
 	// How often `bash -c` can be inside `bash -c`.
 	maxDepth = 4
+	// The longest value of a variable that is looked at. Each use has a copy of it.
+	maxValue = 1000
 	// How many commands of a line are read for what is inside them. An `eval` in another one is read
 	// again for each level.
 	maxInners = 200
@@ -80,6 +82,8 @@ type Line struct {
 	// inner has the programs that run inside another command of the line, as in `$(...)` or after
 	// `xargs`. They say nothing about the result of the line, so only SharesWork looks at them.
 	inner []Command
+	// silent is true when something that is no command decides the result too, such as `[[ ]]`.
+	silent bool
 	// works is what SharesWork compares, or nil before the first time.
 	works *works
 	text  string
@@ -91,13 +95,14 @@ func Parse(line string) *Line {
 	if len(line) <= maxLine {
 		p.script(line, place{decides: true}, false)
 	}
-	return &Line{Commands: p.commands, inner: p.inner, text: line}
+	return &Line{Commands: p.commands, inner: p.inner, silent: p.silent, text: line}
 }
 
 type parser struct {
 	printer   *syntax.Printer
 	commands  []Command
 	inner     []Command
+	silent    bool
 	pipelines int
 	depth     int
 	// last is the pipeline whose result $? has.
@@ -257,6 +262,7 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 	if at.decides && !stmt.Negated && !at.guards {
 		p.expectFailure(stmt.Cmd)
 	}
+	p.silent = p.silent || at.decides && isSilent(stmt.Cmd)
 	if stmt.Negated {
 		at.hasToFail, at.decides = at.decides, false
 	}
@@ -311,6 +317,9 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 		p.statements(cmd.Do, at, set)
 	case *syntax.ForClause:
 		at.repeats = true
+		if loop, ok := cmd.Loop.(*syntax.WordIter); ok {
+			p.forget(loop.Name.Value)
+		}
 		p.statements(cmd.Do, at, set)
 	case *syntax.CaseClause:
 		before, last := p.last, pipeline{}
@@ -324,6 +333,25 @@ func (p *parser) statement(stmt *syntax.Stmt, at place, set *options) {
 		p.last = last
 	}
 	// The body of a function runs somewhere else, and the other clauses run no program.
+}
+
+// isSilent is true for what fails without a word and is no command: a condition, and a variable that
+// gets the output of a command.
+func isSilent(cmd syntax.Command) (silent bool) {
+	switch cmd := cmd.(type) {
+	case *syntax.TestClause, *syntax.ArithmCmd, *syntax.LetClause:
+		return true
+	case *syntax.CallExpr:
+		if len(cmd.Args) > 0 {
+			return false
+		}
+		syntax.Walk(cmd, func(node syntax.Node) bool {
+			_, runs := node.(*syntax.CmdSubst)
+			silent = silent || runs
+			return !silent
+		})
+	}
+	return silent
 }
 
 func (p *parser) binary(cmd *syntax.BinaryCmd, at place, set *options) {
@@ -429,6 +457,9 @@ func (p *parser) resultOf(code string) []span {
 
 func (p *parser) assign(assigns []*syntax.Assign) {
 	for _, set := range assigns {
+		if set.Name != nil && set.Value == nil && !set.Naked {
+			p.forget(set.Name.Value) // An array, or nothing.
+		}
 		if set.Name != nil && set.Value != nil {
 			name := set.Name.Value
 			next := variable{result: p.resultOf(p.word(set.Value)), value: p.valueOf(set)}
@@ -452,7 +483,7 @@ var (
 // valueOf returns the value that a variable gets, or "" when the line does not say it.
 func (p *parser) valueOf(set *syntax.Assign) string {
 	text := p.word(set.Value)
-	if set.Append {
+	if set.Append || len(text) > maxValue {
 		return ""
 	}
 	if name := variableWord.FindStringSubmatch(text); name != nil {
@@ -463,7 +494,8 @@ func (p *parser) valueOf(set *syntax.Assign) string {
 	}
 	// In `$(git rev-parse --show-toplevel)/bin/lint` the program is known, and its folder is not.
 	text = substitution.ReplaceAllString(text, "$$()")
-	if words := strings.Fields(text); len(words) == 0 || onlyShell.MatchString(text) || strings.Contains(programName(words[0]), "$") {
+	words := strings.Fields(text)
+	if len(words) == 0 || isAssignment(words[0]) || onlyShell.MatchString(text) || strings.Contains(programName(words[0]), "$") {
 		return ""
 	}
 	return text
@@ -479,20 +511,31 @@ func (p *parser) filledIn(words []string, args []*syntax.Word) []string {
 	if name == nil {
 		return words
 	}
-	value := strings.Fields(p.variables[name[1]+name[2]].value)
-	if len(value) == 0 {
+	value := p.variables[name[1]+name[2]].value
+	if value == "" {
 		return words
 	}
 	// unwrap only removes words at the start.
-	switch args[len(args)-len(words)].Parts[0].(type) {
+	switch part := args[len(args)-len(words)].Parts[0].(type) {
 	case *syntax.ParamExp:
-	case *syntax.DblQuoted: // The shell does not split it.
-		value = []string{p.variables[name[1]+name[2]].value}
-	default:
-		return words
+		return append(strings.Fields(value), words[1:]...)
+	case *syntax.DblQuoted: // The shell does not split it, so a value with spaces is a path or no program.
+		if _, ok := part.Parts[0].(*syntax.ParamExp); ok && (value[0] == '/' || !strings.ContainsAny(value, " \t\n")) {
+			return append([]string{value}, words[1:]...)
+		}
 	}
-	return append(value, words[1:]...)
+	return words
 }
+
+// forget is for a variable that gets a value which the line does not say.
+func (p *parser) forget(names ...string) {
+	for _, name := range names {
+		p.variables[name] = variable{result: p.variables[name].result}
+	}
+}
+
+// sets has the programs of the shell that give their arguments another value.
+var sets = []string{"getopts", "mapfile", "printf", "read", "readarray", "unset"}
 
 // expectFailure notes the commands that have to fail for this last statement to go well, as in
 // a proof that a test finds a bug.
@@ -541,8 +584,13 @@ func (p *parser) run(words []string, at place, set *options) {
 		return
 	}
 	program := programName(words[0])
-	if program == "set" {
+	switch {
+	case program == "set":
 		set.apply(words[1:])
+	case slices.Contains(sets, program):
+		p.forget(words[1:]...)
+	case program == "eval" || program == "source" || program == ".":
+		p.forget(slices.Collect(maps.Keys(p.variables))...)
 	}
 	if script, pipefail, ok := shellScript(program, words[1:]); ok && p.depth < maxDepth {
 		p.depth++
@@ -576,7 +624,10 @@ func (p *parser) run(words []string, at place, set *options) {
 
 // nested reads the script of `bash -c`, whose commands stand where the shell stood.
 func (p *parser) nested(script string, pipefail bool, at place) {
-	first := len(p.commands)
+	// The other shell does not have the variables of this one, unless they are exported.
+	variables, first := p.variables, len(p.commands)
+	p.variables = map[string]variable{}
+	defer func() { p.variables = variables }()
 	p.script(script, place{decides: at.decides, after: at.after, repeats: at.repeats}, pipefail)
 	for i := first; i < len(p.commands); i++ {
 		command := &p.commands[i]

@@ -201,8 +201,7 @@ type Command struct {
 	ExitCode *int
 	// ErrorClass says why the command failed, or is "".
 	ErrorClass string
-	// MainFailed is true when the main command of the line is why it has an error mark, and not
-	// another one, or when nothing says which one it was.
+	// MainFailed is true when only the main command of the line can be why it has an error mark.
 	MainFailed bool
 	// CheckTool is the test runner, compiler, linter or type checker that ran, or "", and
 	// CheckVerdict is what the output shows, as in the contract. Evidence is the line that

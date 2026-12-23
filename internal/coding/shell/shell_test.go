@@ -55,6 +55,18 @@ func TestMain_FindsTheProgramThatDoesTheWork(t *testing.T) {
 		"H=$(cat tool || echo go); $H list":                    {"$H", ""},
 		"H=${1:-/a/x}; $H list":                                {"$H", ""},
 		"H=/a/x; H+=y; $H list":                                {"$H", ""},
+		`T="FOO=word go build"; $T`:                            {"$T", ""},
+		`S="all my words"; "$S"`:                               {"$S", ""},
+		`H=/a/x; "\$H" list`:                                   {"$H", ""},
+		"H=/a/x; unset H; $H list":                             {"$H", ""},
+		"H=/a/x; H=; $H list":                                  {"$H", ""},
+		"H=/a/x; H=(npm run); $H list":                         {"$H", ""},
+		"H=/a/x; read -r H; $H list":                           {"read", ""},
+		"H=/a/ls; for H in rm mv; do $H x; done":               {"$H", ""},
+		"H=/a/x; source env.sh; $H list":                       {"$H", ""},
+		"H=/a/x; bash -c '$H list'":                            {"$H", ""},
+		"bash -c 'H=/a/x'; $H list":                            {"$H", ""},
+		"H=/a/" + strings.Repeat("x", 2000) + "; $H list":      {"$H", ""},
 		"H=/a/x go; $H list":                                   {"go", ""},
 	} {
 		main := Parse(line).Main()
@@ -944,43 +956,68 @@ func TestEveryday(t *testing.T) {
 }
 
 func TestMainFailed(t *testing.T) {
-	one := 1
-	for name, c := range map[string]struct {
-		line, output string
-		want         bool
-	}{
-		"alone":                                {"cat a", "", true},
-		"alone, with a here-document":          {"python3 - <<'EOF'\nraise ValueError\nEOF", "ValueError", true},
-		"after a change of folder":             {"cd api && python3 load.py", "ValueError: no", true},
-		"a file that the program looks for":    {"cd api && python3 load.py", "FileNotFoundError: [Errno 2] No such file or directory: 'x'", true},
-		"no such folder":                       {"cd api && python3 load.py", "bash: line 1: cd: api: No such file or directory", false},
-		"no such folder, in zsh":               {"cd api && python3 load.py", "(eval):cd:1: no such file or directory: api", false},
-		"no such environment":                  {"source env/bin/activate && python3 load.py", "bash: env/bin/activate: No such file or directory", false},
-		"only the change of folder":            {"cd api", "bash: cd: api: No such file or directory", true},
-		"with a text at the end":               {"git push && echo done", "rejected", true},
-		"with a pipe that shows less":          {"set -o pipefail; git push | tail -5", "rejected", true},
-		"the last one, after others":           {"ls; python3 load.py", "ValueError", true},
-		"another one is last":                  {"python3 load.py; cat out.txt", "", false},
-		"another one is last, with its name":   {"python3 load.py; cat out.txt", "cat: out.txt: No such file or directory", false},
-		"a text is last":                       {"git push; echo done", "rejected", false},
-		"one of two":                           {"mkdir out && cp a out", "", false},
-		"one of two, and the error has a name": {"mkdir out && cp a out", "mkdir: out: No such file or directory", true},
-		"one of two, and it is the other name": {"mkdir out && cp a out", "cp: a: No such file or directory", false},
-		"in one that ends at the first error":  {"set -e\ncat a\nls b", "", false},
-		"the program is not there":             {"deploy now && git push", "bash: line 1: deploy: command not found", true},
-		"the program is not there, in zsh":     {"deploy now && git push", "zsh: command not found: deploy", true},
-		"another program is not there":         {"deploy now && lint", "bash: line 1: lint: command not found", false},
-		"a pipe hides it":                      {"python3 load.py | grep x", "", false},
-		"nothing waits for it":                 {"npm start & sleep 1", "", false},
-		"a file is not there":                  {"[ -f x ] && python3 load.py", "", false},
-		"a file is not there, in bash":         {"[[ -f x ]] && python3 load.py", "", false},
-		"it ends with an error itself":         {"python3 load.py && exit 1", "", false},
-		"it should fail":                       {"! python3 load.py", "", false},
-		"it should fail, says the end":         {"python3 load.py; [ $? -ne 0 ]", "", false},
-		"no program":                           {"X=1", "", false},
-		"no shell":                             {"if (", "syntax error", false},
+	for line, output := range map[string]string{
+		"cat a": "",
+		"python3 - <<'EOF'\nraise ValueError\nEOF":   "ValueError",
+		"cd api && python3 load.py":                  "FileNotFoundError: [Errno 2] No such file or directory: 'x'",
+		"source env/bin/activate && python3 load.py": "ValueError",
+		"cd api":                                 "bash: line 1: cd: api: No such file or directory",
+		"git push && echo done":                  "rejected",
+		"set -o pipefail; git push | tail -5":    "rejected",
+		"set -o pipefail; git push | tee /tmp/a": "rejected",
+		"ls; python3 load.py":                    "ValueError",
+		"if [[ -d web ]]; then npm ci; fi":       "",
+		"X=$(ls); npm ci":                        "",
+		"npm ci >/dev/null 2>&1":                 "",
+		"timeout 60 npm run dev":                 "zsh:1: command not found: vite",
+		"for f in a b; do deploy $f; done":       "",
 	} {
-		assert.Equal(t, c.want, Parse(c.line).MainFailed(Result{Output: c.output, Marked: true, ExitCode: &one}), name)
-		assert.False(t, Parse(c.line).MainFailed(Result{Output: c.output}), name)
+		assert.True(t, Parse(line).MainFailed(Result{Output: output, Marked: true}), "%s: %s", line, output)
+		assert.False(t, Parse(line).MainFailed(Result{Output: output}), line)
 	}
+	for _, c := range [][2]string{
+		// Another command can be why.
+		{"mkdir out && cp a out", ""},
+		{"python3 a.py && python3 b.py", "python3: can't open file 'b.py'"},
+		{"python3 load.py; cat out.txt", ""},
+		{"git push; echo done", "rejected"},
+		{"python3 load.py | grep x", ""},
+		{"npm start & sleep 1", ""},
+		{"set -e\ncat a\nls b", ""},
+		{"[ -f x ] && python3 load.py", ""},
+		{"python3 load.py && exit 1", ""},
+		{"source ./env.sh && npm run deploy", "TOKEN_X must be set"},
+		{"trap 'exit 3' EXIT; npm ci", ""},
+		{"[ -d web ] || exit 1; npm ci", ""},
+		{"set -u; echo $NOPE; npm ci", "bash: line 1: NOPE: unbound variable"},
+		{"gh workflow run x && sleep 600", "Command timed out after 2m"},
+		{"npm ci && echo done > logs/out.txt", "bash: line 1: logs/out.txt: No such file or directory"},
+		{"cd missing 2>/dev/null && npm ci", ""},
+		// It is no command.
+		{"[[ -f x ]] && python3 load.py", ""},
+		{"npm ci && [[ -f dist/x ]]", ""},
+		{"set -e; npm ci; (( 0 ))", ""},
+		{"npm ci && V=$(false)", ""},
+		{"set -e\nSHA=$(ls missing)\nnpm ci", ""},
+		// It had to fail.
+		{"! python3 load.py", ""},
+		{"npm ci && ! grep -rn print a.py", "a.py:1: print"},
+		{"python3 load.py; [ $? -ne 0 ]", ""},
+		// The error names the other one.
+		{"cd api && python3 load.py", "bash: line 1: cd: api: No such file or directory"},
+		{"cd api && python3 load.py", "(eval):cd:1: not a directory: api"},
+		{"cd a b && npm ci", "bash: line 1: cd: too many arguments"},
+		{"cd $NOPE && npm ci", "bash: line 1: NOPE: unbound variable"},
+		{"source env/bin/activate && python3 load.py", "bash: env/bin/activate: No such file or directory"},
+		{"set -o pipefail; git log | tee logs/x.txt", "tee: logs/x.txt: No such file or directory"},
+		{"timeout 60 node x.js", "zsh:1: command not found: timeout"},
+		{"uv run pytest", "bash: line 1: uv: command not found"},
+		// No program.
+		{"X=1", ""},
+		{"if (", "syntax error"},
+	} {
+		assert.False(t, Parse(c[0]).MainFailed(Result{Output: c[1], Marked: true}), "%s: %s", c[0], c[1])
+	}
+	code := exitPipe
+	assert.False(t, Parse("set -o pipefail; git log | head -1").MainFailed(Result{Marked: true, ExitCode: &code}))
 }

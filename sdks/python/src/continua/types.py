@@ -3894,7 +3894,7 @@ class CodingFailingCommand(BaseModel):
     )
     failed: int = Field(
         ...,
-        description="How many runs failed. A test, build, lint or type check failed when its output or its mark\nshows it, also when a pipe hid the failure, and not when another command of the line failed.\nEach line is a run of its main command. That one failed when the line has an error mark and\nno other command of the line can be the reason, or when the error starts with its name. A\nsearch that found nothing and a comparison that found a difference did not fail.\n",
+        description="How many runs failed. A test, build, lint or type check failed when its output or its mark\nshows it, also when a pipe hid the failure, and not when another command of the line failed.\nA line without such a check is a run of its main command. That one failed when the line has\nan error mark and no other command of the line can be the reason. A search that found\nnothing and a comparison that found a difference did not fail.\n",
     )
     last_failed_at: AwareDatetime
     proof: CodingProof = Field(..., description="The last failed run")
