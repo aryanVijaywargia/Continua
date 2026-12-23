@@ -186,9 +186,6 @@ func TestCleanUp(t *testing.T) {
 	assert.Len(t, now.Items, len(first.Items)-1)
 	require.Len(t, now.Done, 1)
 	assert.Equal(t, coding.SetupKept, now.Done[0].State)
-	claims, err = Claims(ctx, db, scope, &coding.Filter{}, string(coding.HabitUnused))
-	require.NoError(t, err)
-	assert.Equal(t, 2-len(first.Items[0].Habits), len(claims))
 	change(BringBack, now.Done[0].ID)
 	assert.Len(t, look().Items, len(first.Items))
 }
@@ -479,6 +476,14 @@ func TestClaims_UnusedIsWhatCanGo(t *testing.T) {
 	assert.Equal(t, []string{"calendar"}, about(&SetupScope{Places: &s.places}, here[0].ID))
 	assert.Empty(t, about(nil), "nothing says what the user can switch off")
 	assert.Empty(t, about(&SetupScope{Places: &s.places, Projects: here, Reading: true}), "a session that is not read yet can use it")
+
+	// What the user keeps, also when they said so in a project that is not in the question.
+	found, err := CleanUp(ctx, db, &SetupScope{Places: &s.places, Projects: here})
+	require.NoError(t, err)
+	at := slices.IndexFunc(found.Items, func(item SetupItem) bool { return item.Name == "calendar" })
+	_, err = db.KeepSetup(ctx, &coding.SetupChange{Item: found.Items[at].ID, Agent: agentlog.ClaudeCode, Kind: found.Items[at].Kind, Name: "calendar", Project: "/home/dev/other"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"pdf-forms"}, about(&SetupScope{Places: &s.places, Projects: here, Others: true}))
 
 	// A server that no file sets up, such as one of the Claude app, and one that is off already.
 	s.write(t, ".claude.json", "{}")

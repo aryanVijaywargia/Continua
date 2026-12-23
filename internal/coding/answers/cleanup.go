@@ -55,9 +55,8 @@ type SetupItem struct {
 	State coding.SetupState
 	At    time.Time
 
-	// Habits has the ids of the habits that say that no session uses it: several for a plugin.
-	Habits []string
-
+	// habit is the id of the one that says that no session uses it. A plugin has several, and none here.
+	habit  string
 	change coding.SetupChange
 	// same is what all rules with the same words share, and else the ID. The user keeps all of them.
 	// nth says which one of them it is.
@@ -98,7 +97,7 @@ func CleanUp(ctx context.Context, db *coding.DB, scope *SetupScope) (*Cleaning, 
 		if err != nil {
 			return nil, err
 		}
-		if err := c.unusedOf(ctx, db, habits, scope.Projects); err != nil {
+		if err := c.plugins(ctx, db, c.unusedOf(habits, scope.Projects)); err != nil {
 			return nil, err
 		}
 	}
@@ -148,9 +147,9 @@ func newCleaner(ctx context.Context, db *coding.DB, scope *SetupScope, read func
 	return c, nil
 }
 
-// unusedOf suggests what no session uses. habits has all of them, whatever the projects are.
-func (c *cleaner) unusedOf(ctx context.Context, db *coding.DB, habits []coding.Habit, projects []coding.Repository) error {
-	var ofPlugins []*coding.Habit
+// unusedOf suggests each skill and server that no session uses, and returns those that came with a
+// plugin.
+func (c *cleaner) unusedOf(habits []coding.Habit, projects []coding.Repository) (ofPlugins []*coding.Habit) {
 	for i := range habits {
 		switch habit := &habits[i]; {
 		case habit.Kind != coding.HabitUnused:
@@ -160,17 +159,16 @@ func (c *cleaner) unusedOf(ctx context.Context, db *coding.DB, habits []coding.H
 			before := len(c.Items)
 			c.unused(habit, projects)
 			for j := range c.Items[before:] {
-				c.Items[before+j].Habits = []string{habit.ID}
+				c.Items[before+j].habit = habit.ID
 			}
 		}
 	}
-	return c.plugins(ctx, db, ofPlugins)
+	return ofPlugins
 }
 
-// unusedItems returns the suggestions of CleanUp about what no session uses, by the id of each habit
-// behind them. A claim about an unused extension needs one: the histories do not say what the user
-// can switch off.
-func unusedItems(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter, habits []coding.Habit) (map[string]*SetupItem, error) {
+// unusedThatCanGo has the ids of the habits for which CleanUp suggests to switch something off. The
+// histories alone do not say what the user can switch off.
+func unusedThatCanGo(ctx context.Context, db *coding.DB, setup *SetupScope, filter *coding.Filter, habits []coding.Habit) (map[string]bool, error) {
 	unused := slices.DeleteFunc(slices.Clone(habits), func(h coding.Habit) bool { return h.Kind != coding.HabitUnused })
 	if setup == nil || setup.Places == nil || setup.Reading || len(unused) == 0 {
 		return nil, nil
@@ -194,17 +192,13 @@ func unusedItems(ctx context.Context, db *coding.DB, setup *SetupScope, filter *
 	if err != nil {
 		return nil, err
 	}
-	if err := c.unusedOf(ctx, db, unused, scope.Projects); err != nil {
-		return nil, err
-	}
-	c.settle(changes, false)
-	items := map[string]*SetupItem{}
+	c.unusedOf(unused, scope.Projects)
+	c.settle(changes, scope.Others)
+	canGo := map[string]bool{}
 	for i := range c.Items {
-		for _, id := range c.Items[i].Habits {
-			items[id] = &c.Items[i]
-		}
+		canGo[c.Items[i].habit] = true
 	}
-	return items, nil
+	return canGo, nil
 }
 
 func itemID(item *agentsetup.Item) string {
@@ -381,9 +375,6 @@ func (c *cleaner) plugin(plugin *agentsetup.Plugin, habits []*coding.Habit) {
 		Says: fmt.Sprintf("The plugin %s was there in %s over %d days with %s, and no session used anything of it.",
 			command(plugin.Name), sessions(most), int(last.Sub(first).Hours()/24), listed(partsOf(skills, len(habits)-skills))),
 		ByHand: "Type /plugin in Claude Code to switch it off.",
-	}
-	for _, habit := range habits {
-		item.Habits = append(item.Habits, habit.ID)
 	}
 	if plugin.Off != nil && plugin.Off.Try() == nil {
 		item.ByHand = ""
