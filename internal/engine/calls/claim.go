@@ -163,8 +163,11 @@ func claim(
 
 // settled answers a call that waited on the gate of a step that is no longer in doubt: its
 // result arrived, or another call claimed the decision. The call gets the outcome that its pass
-// is owed.
+// is owed. When the write did not go upstream after all, nobody runs it, and the call can come again.
 func (b *beginning) settled(ctx context.Context, st *journal.Step) (Answer, error) {
+	if st.Status == journal.StepStatusAbandoned {
+		return b.answerDenied(ctx, st)
+	}
 	owed, err := b.tx.StepsOwed(ctx, b.lookup)
 	if err != nil {
 		return Answer{}, err

@@ -542,3 +542,24 @@ func TestTheCallOfAGivenStepDoesNotRunAgain(t *testing.T) {
 		assert.Equal(t, calls.ActionExecute, f.begin(t, next).Action, "a new call")
 	})
 }
+
+// A call that waits on the gate of a write in doubt hears that this one did not run after all: nobody
+// runs it for the call, which can come again.
+func TestAWaitForAWriteThatDidNotRun(t *testing.T) {
+	t.Parallel()
+	for name, decide := range map[string]bool{"decided": true, "no decision": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			second, c, waiting := f.inDoubt(t, merge)
+			if decide {
+				f.decide(t, &waiting, gates.Decision{Verdict: journal.GateVerdictApprove})
+			}
+			f.giveUp(t, waiting.Step.Seq, &calls.Call{ClientCallID: *waiting.Step.ClientCallID})
+			claimed := f.claim(t, &waiting, c)
+			assert.Equal(t, calls.ActionDeny, claimed.Action)
+			assert.Contains(t, claimed.Reason, "It did not run after all. "+calls.MakeAgain)
+			assert.Equal(t, calls.ActionExecute, f.begin(t, merge(second)).Action)
+		})
+	}
+}
