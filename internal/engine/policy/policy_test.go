@@ -422,6 +422,8 @@ func TestParseNamesThePlaceOfEachProblem(t *testing.T) {
 		{rule(`"when": {"path": "$.a", "op": "in", "value": [null]}`), at + "when.value[0]", "must be a string"},
 		{rule(`"when": {"path": "$.a", "op": "matches", "value": "a?"}`), at + "when.value", "do not support"},
 		{rule(`"when": {"path": "$.a", "op": "exists", "value": "no"}`), at + "when.value", "must be true or false"},
+		{rule(`"when": {"path": "$.a", "op": "==", "value": "x\ud83c"}`), at + "when", "not valid Unicode"},
+		{rule(`"when": {"all": [{"path": "$[\"\\ud83c\"]", "op": "exists"}]}`), at + "when.all[0]", "not valid Unicode"},
 		{rule(`"undo": "never"`), at + "undo", "must be"},
 		{rule(`"undo": null`), at + "undo", "must be"},
 		{rule(`"undo": {}`), at + "undo", "must be"},

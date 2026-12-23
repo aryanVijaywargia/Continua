@@ -61,7 +61,8 @@ continua engine policy show
 The commands talk to the running server at `CONTINUA_ENDPOINT`. `apply` replaces the whole
 policy and prints warnings, for example for each verdict that is not enforced. A field, an
 operator or a value that Continua does not know is an error that names its place, and nothing
-is stored. The limit for a policy is 1 MiB. A run keeps the version that was active when it started.
+is stored. The limit for a policy is 1 MiB, and 1000 levels of lists and objects. A run keeps the
+version that was active when it started.
 
 A JSON file works too, and Continua takes it as it is. In YAML, write numbers as in JSON:
 `010`, `0x1F` and `1_000` are errors. `on`, `yes` and dates are texts. Anchors and tags are not
