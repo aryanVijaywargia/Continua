@@ -178,8 +178,14 @@ var (
 		`npm_[A-Za-z0-9]{36,}|hf_[A-Za-z0-9]{30,}|pypi-[\w-]{50,}|AIza[\w-]{35}|npmAuth(Token|Ident)["']?\s*:\s*["']?[\w+/=.-]{8,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{16,}`
 )
 
+// isCodeAbout is for code whose name begins like the one of a key, such as kubeconfig.go.
+func isCodeAbout(name string) bool {
+	name = strings.ToLower(filepath.Base(name))
+	return (strings.HasPrefix(name, "id_") || strings.HasPrefix(name, "kubeconfig")) && code.MatchString(name)
+}
+
 func hasSecretName(name string) bool {
-	return secretName.MatchString(name) && !example.MatchString(name)
+	return secretName.MatchString(name) && !example.MatchString(name) && (!isCodeAbout(name) || strings.Contains(name, ".envs/"))
 }
 
 // copyFile copies one file. It is false for a file that stays out.
@@ -210,15 +216,18 @@ func copyFile(project, folder, name, without string) (bool, error) {
 	}
 	defer func() { _ = source.Close() }()
 	start, err := io.ReadAll(io.LimitReader(source, 1<<20)) // A key is in a small file or at the top of one.
-	if err != nil || wholeKey.Match(start) || bytes.Contains(start, privateKey) && !code.MatchString(name) {
+	if err != nil {
 		return false, err
 	}
-	if cleaned := withoutTokens(start); !bytes.Equal(cleaned, start) {
-		if !code.MatchString(name) {
-			return false, nil
-		}
-		start = cleaned // Code with a made-up key for a test is code that the rest needs.
+	isCode := code.MatchString(name)
+	cleaned := withoutTokens(start)
+	if isCode { // Code with a made-up key for a test is code that the rest needs.
+		cleaned = inKey.ReplaceAll(cleaned, []byte("${1}x${2}"))
 	}
+	if !isCode && (bytes.Contains(start, privateKey) || !bytes.Equal(cleaned, start)) || wholeKey.Match(cleaned) {
+		return false, nil
+	}
+	start = cleaned
 	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm()|0o600) //nolint:gosec // G304: in the new folder.
 	if err != nil {
 		return false, err

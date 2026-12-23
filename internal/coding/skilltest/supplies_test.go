@@ -214,8 +214,11 @@ func TestSupply(t *testing.T) {
 	text, err = os.ReadFile(filepath.Join(project, "web/node_modules/left/token.js"))
 	require.NoError(t, err)
 	assert.Contains(t, string(text), "ghp_", "the file of the person")
+	const hasKey = ": a file with such a name or text can have a password or a key"
 	assert.Equal(t, []string{
+		".venv/pip.conf" + hasKey,
 		"web/node_modules/corp-skills/skills/harbor, web/node_modules/corp-skills/harbor: " + ofSkill,
+		"web/node_modules/.npmrc, web/node_modules/left/server.key, web/node_modules/left/service-account.json" + hasKey,
 		"web/node_modules/other, web/node_modules/whole: a link that leads out of the project",
 		"github.com/davecgh/go-spew@v1.1.2-0.20180830191138-d8f796af33cc/docs/harbor.mdx: " + ofSkill,
 	}, s.Missing)
@@ -248,6 +251,7 @@ func TestSupplies_openIn(t *testing.T) {
 	put(t, home, "python/lib/node_modules/@corp/a.js", "x")
 	put(t, home, "python/lib/python3.13/os.py", "x")
 	put(t, home, "python/lib/python3.13/site-packages/corp/a.py", "x")
+	put(t, home, "python/lib/python3.13/site-packages/corp-1.0.dist-info/METADATA", "x")
 	put(t, home, "python/lib/python3.13/site-packages/pip/a.py", "x")
 	put(t, home, ".local/lib/node_modules/@corp/a.js", "x")
 	// As uv makes it: the link goes over ~/.local/bin, and so does the file about it.
@@ -265,7 +269,8 @@ func TestSupplies_openIn(t *testing.T) {
 	s = &Supplies{project: filepath.Join(home, "ships"), folder: filepath.Join(home, "supplies"), Packages: []string{".venv"}, pythons: map[string]string{}}
 	require.NoError(t, s.addPython(t.Context(), home, "harbor", skillText))
 	mine := filepath.Join(home, "supplies/python/1")
-	assert.Equal(t, []string{mine}, s.Open)
+	assert.Equal(t, []string{filepath.Join(home, "python/lib/libpython3.13.so"), mine}, s.Open, "a program can name its library by its first place")
+	assert.Empty(t, s.Missing)
 	assert.Equal(t, []string{mine + "/bin"}, s.Programs)
 	names := []string{}
 	require.NoError(t, filepath.WalkDir(mine, func(path string, entry os.DirEntry, err error) error {
@@ -291,6 +296,12 @@ func TestSupplies_openIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "home = "+mine+"/bin\nversion = 3.13\n", string(text))
 
+	// These packages use the ones of the Python too, and those can be of all projects.
+	put(t, home, "supplies/packages/.venv/pyvenv.cfg", "include-system-site-packages = true\n")
+	require.NoError(t, s.addPython(t.Context(), home, "harbor", skillText))
+	require.Len(t, s.Missing, 1)
+	assert.Contains(t, s.Missing[0], "the Python packages in "+filepath.Join(home, "python")+": they can be of all your projects")
+
 	// A folder that only says that it is Python opens nothing.
 	put(t, home, "other/bin/python", "x")
 	put(t, home, "other/lib/secret.txt", "x")
@@ -299,6 +310,7 @@ func TestSupplies_openIn(t *testing.T) {
 	s.Open = nil
 	require.NoError(t, s.addPython(t.Context(), home, "harbor", skillText))
 	assert.Empty(t, s.Open)
+	assert.Contains(t, s.Missing, "Python, "+filepath.Join(home, "other")+": its library is not where Python has it")
 }
 
 // TestSupply_missing has packages that can't be read, and a Go beside the code of the person.
@@ -394,6 +406,7 @@ func TestClean(t *testing.T) {
 	files := map[string]string{
 		"a/id_rsa": key, "a/key.txt": key, "a/certs/ca.pem": "-----BEGIN CERTIFICATE-----", "a/store.p12": "x", "a/tokens.json": "{}",
 		"b/tokens.json": `{"access_token": "x"}`, "b/.condarc": "x", "b/.envrc": "x", "b/.env.example": "x", "b/secrets.json": "{}",
+		"a/kubeconfig.go": "x", "a/id_rsa.go": "x", "a/kubeconfig": "x",
 		"a/fixture.js": key, "a/docs.json": "Give the text that starts with -----BEGIN PRIVATE KEY----- here.", "a/program": "\x00" + key,
 		"a/package.json": "{}", "a/index.js": "x", "a/lib/words.js": skill,
 		"skilled/package.json": "{}", "skilled/SKILL.md": skill, "skilled/references/r.txt": "x", "skilled/index.js": "x", "skilled/forms.md": "x", "skilled/rules/a.md": "x",
@@ -414,13 +427,14 @@ func TestClean(t *testing.T) {
 	assert.Equal(t, []string{"a/lib/README.md", "a/lib/words.js", "go/a@v1.0.0/deep/SKILL.md", "many/skill", "p/tide-1.0.dist-info/METADATA", "python/SKILL.md", "scripted/skill",
 		"skilled/SKILL.md", "skilled/forms.md", "skilled/references/r.txt", "skilled/rules/a.md"}, c.skill)
 	assert.Equal(t, strings.Split(strings.TrimSpace(example), "\n"), c.known)
+	assert.ElementsMatch(t, []string{"a/id_rsa", "a/key.txt", "a/kubeconfig", "a/store.p12", "b/.condarc", "b/.envrc", "b/tokens.json"}, c.secret)
 	stay := []string{}
 	for name := range files {
 		if info, err := os.Stat(filepath.Join(folder, name)); err == nil && info.Size() > 0 {
 			stay = append(stay, name)
 		}
 	}
-	assert.ElementsMatch(t, []string{"a/certs/ca.pem", "a/tokens.json", "b/.env.example", "b/secrets.json", "a/fixture.js", "a/docs.json", "a/program", "a/package.json", "a/index.js",
+	assert.ElementsMatch(t, []string{"a/kubeconfig.go", "a/id_rsa.go", "a/certs/ca.pem", "a/tokens.json", "b/.env.example", "b/secrets.json", "a/fixture.js", "a/docs.json", "a/program", "a/package.json", "a/index.js",
 		"skilled/package.json", "skilled/index.js", "python/__init__.py", "python/more/b.py", "a/lib/alias.go", "many/other/SKILL.md", ".modules.yaml",
 		"go/a@v1.0.0/deep/help.go", "go/a@v1.0.0/README.md", "p/tide-1.0.dist-info/METADATA"}, stay)
 	about, err := os.ReadFile(filepath.Join(folder, "p/tide-1.0.dist-info/METADATA"))
@@ -474,13 +488,16 @@ func TestSupplies_programs(t *testing.T) {
 	put(t, other, "bin/node", "x")
 	require.NoError(t, os.Symlink("../lib/node_modules/pnpm/bin/pnpm.cjs", filepath.Join(other, "bin/pnpm")))
 	require.NoError(t, os.Chmod(filepath.Join(other, "lib/node_modules/pnpm/bin/pnpm.cjs"), 0o700)) //nolint:gosec // G302: a program.
-	put(t, home, "bin/yarn", "#!/bin/sh\n# npm_"+strings.Repeat("a", 36)+"\n")
-	require.NoError(t, os.Chmod(filepath.Join(home, "bin/yarn"), 0o700)) //nolint:gosec // G302: a program.
+	put(t, home, "bin/yarn", "#!/usr/bin/env node\n// npm_"+strings.Repeat("a", 36)+"\n")
+	put(t, home, ".local/share/corepack/corepack", "x")
+	for _, name := range []string{"bin/yarn", ".local/share/corepack/corepack"} {
+		require.NoError(t, os.Chmod(filepath.Join(home, name), 0o700)) //nolint:gosec // G302: a program.
+	}
 	put(t, bin, "go", "#!/bin/sh\nv=$(sed -n 's/^go //p' go.mod)\ncase $v in 1.99|1.98) exit 1;; 1.97) v=1.23.0;; esac\nprintf '%s\\n' /m /go$v go$v\n")
 	for _, name := range []string{"node", "go"} {
 		require.NoError(t, os.Chmod(filepath.Join(bin, name), 0o700)) //nolint:gosec // G302: a program.
 	}
-	t.Setenv("PATH", strings.Join([]string{bin, filepath.Join(home, "bin"), filepath.Join(other, "bin"), os.Getenv("PATH")}, string(filepath.ListSeparator)))
+	t.Setenv("PATH", strings.Join([]string{bin, filepath.Join(home, "bin"), filepath.Join(home, ".local/share/corepack"), filepath.Join(other, "bin"), os.Getenv("PATH")}, string(filepath.ListSeparator)))
 	project := filepath.Join(home, "ships")
 	files := make([]string, 0, 6)
 	for name, number := range map[string]string{"go.mod": "1.9", "a/go.mod": "1.25.1", "b/go.mod": "1.24", "c/go.mod": "1.99", "d/go.mod": "1.97", "a/testdata/go.mod": "1.98"} {
@@ -490,8 +507,13 @@ func TestSupplies_programs(t *testing.T) {
 	s := &Supplies{project: project}
 	s.addNode(t.Context(), home)
 	assert.ElementsMatch(t, []string{bin + "/node", bin + "/npm", home + "/.local/lib/node_modules/npm/bin/npm-cli.js", home + "/.local/lib/node_modules/npm",
-		other + "/bin/pnpm", other + "/lib/node_modules/pnpm/bin/pnpm.cjs", other + "/lib/node_modules/pnpm"}, s.Open, "not the yarn with a key in it")
+		home + "/.local/share/corepack/corepack", other + "/bin/pnpm", other + "/lib/node_modules/pnpm/bin/pnpm.cjs", other + "/lib/node_modules/pnpm"}, s.Open, "not the yarn with a key in it")
 	assert.Equal(t, []string{bin}, s.Programs)
+	assert.Empty(t, s.Missing)
+	put(t, home, "bin/yarn", "#!/usr/bin/env bash\nexec asdf exec yarn\n")
+	shim := &Supplies{project: project}
+	shim.addNode(t.Context(), home)
+	assert.Equal(t, []string{"yarn: " + home + "/bin/yarn only starts a program at another place"}, shim.Missing)
 	_, root, err := s.findGo(t.Context(), project, files)
 	require.NoError(t, err)
 	assert.Equal(t, "/go1.25.1", root)
@@ -582,26 +604,31 @@ func TestRealClaude_Supplies(t *testing.T) {
 // TestWithoutTokens has the forms of common keys, and words that only look like one.
 func TestWithoutTokens(t *testing.T) {
 	long := strings.Repeat("aB3", 20)
+	ghp := "ghp_" + long
 	for _, key := range []string{
 		"npm_" + long, "hf_" + long, "pypi-AgEI" + long, "AIza" + long[:35], "sk-" + long, "sk-proj-" + long, "sk-ant-api03-" + long, "sk-or-v1-" + long, "sk_live_" + long,
-		"ghp_" + long, "eyJhbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + long, "npmAuthToken: " + long,
+		ghp, "eyJhbGciOiJIUzI1." + "eyJzdWIiOiIxMjM0." + long, "npmAuthToken: " + long,
 	} {
 		assert.Equal(t, "a = 'x'", string(withoutTokens([]byte("a = '"+key+"'"))), key)
 	}
-	for _, text := range []string{"sk-fading-circle-and-more-names-of-a-class", "task-" + long, "npm_config_registry", "hf_hub_download", "npmAuthToken: ${NPM_TOKEN}", "eyJ"} {
+	for _, before := range []string{`\n`, `\t`, "TOKEN%3D", ghp + " "} {
+		assert.Equal(t, strings.Replace(before, ghp, "x", 1)+"x", string(withoutTokens([]byte(before+ghp))))
+	}
+	for _, text := range []string{"sk-admin-dashboard-sidebar-navigation-item", "sk-fading-circle-and-more-names-of-a-class", "task-" + long, "npm_config_registry", "hf_hub_download", "npmAuthToken: ${NPM_TOKEN}", "eyJ"} {
 		assert.Equal(t, text, string(withoutTokens([]byte(text))))
 	}
 	for name, want := range map[string]bool{
 		"a/.condarc": true, "pip.conf": true, "npmrc": true, ".envrc": true, "x/tokens.json": true, ".env.example": false, "a/.yarnrc.yml": false, "b/environment.go": false, "secrets.go": false,
+		"a/kubeconfig.go": false, "id_rsa.go": false, "id_rsa.old": true, ".envs/id_rsa.py": true,
 	} {
 		assert.Equal(t, want, hasSecretName(name), name)
 	}
 }
 
 func TestIsPrivateModule(t *testing.T) {
-	const patterns = "corp.example/team,*.inner.example\n\ngit.example/*/secret"
+	const patterns = "corp.example/team,*.inner.example\n\ngit.example/*/secret,slash.example/a/"
 	for module, want := range map[string]bool{
-		"corp.example/team": true, "corp.example/team/tool/v2": true, "corp.example/other": false, "go.inner.example/x": true, "git.example/a/secret/b": true, "git.example/a": false,
+		"corp.example/team": true, "corp.example/team/tool/v2": true, "corp.example/other": false, "go.inner.example/x": true, "git.example/a/secret/b": true, "git.example/a": false, "slash.example/a/b": true,
 	} {
 		assert.Equal(t, want, isPrivateModule(patterns, module), module)
 	}
@@ -610,10 +637,11 @@ func TestIsPrivateModule(t *testing.T) {
 
 func TestFindPrivate(t *testing.T) {
 	folder := t.TempDir()
-	put(t, folder, ".modules.yaml", "layoutVersion: 5\nregistries:\n  default: https://registry.npmjs.org/\n  '@corp': https://npm.corp.example/\n")
+	put(t, folder, ".modules.yaml", "layoutVersion: 5\nregistries:\n  default: https://registry.npmjs.org/\n  '@jsr': https://npm.jsr.io/\n  '@corp': https://npm.corp.example/\n")
 	put(t, folder, "lib/python3.13/site-packages/tide-1.0.dist-info/direct_url.json", `{"url": "https://git.corp.example/tide", "vcs_info": {}}`)
 	put(t, folder, "lib/python3.13/site-packages/ships-1.0.dist-info/direct_url.json", `{"url": "file:///home/me/ships"}`)
+	put(t, folder, ".package-lock.json", `{"packages": {"odd": {"resolved": "https://npm.corp.example/odd.tgz"}, "node_modules/a/node_modules/@corp/b": {"resolved": "https://npm.corp.example/b.tgz"}}}`)
 	s := &Supplies{}
 	s.findPrivate(folder)
-	assert.Equal(t, []string{"@corp/*", "tide"}, s.Private)
+	assert.Equal(t, []string{"@corp/b", "odd", "@corp/*", "tide"}, s.Private)
 }

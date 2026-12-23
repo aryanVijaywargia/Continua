@@ -60,6 +60,7 @@ func newProject(t *testing.T) string {
 	for _, secret := range secretFiles {
 		put(t, project, secret, "x")
 	}
+	put(t, project, "sign.go", "package main\n\nconst key = `-----BEGIN PRIVATE KEY-----\n"+strings.Repeat("a", 64)+"\n-----END PRIVATE KEY-----`\n\nconst other = \"AKIA"+"ABCDEFGHIJKLMNOP\"\n")
 	put(t, project, "docs/deploy.txt", "the key is AKIA"+"ABCDEFGHIJKLMNOP")
 	put(t, project, ".claude/commands/ops/harbor.md", "Find a code")
 	put(t, project, "node_modules/a/index.js", "a")
@@ -113,8 +114,11 @@ func TestCopy(t *testing.T) {
 	assert.Equal(t, []string{
 		".agents/skills/harbor/SKILL.md", ".claude/commands/ops/harbor.md", ".claude/skills/harbor/SKILL.md", ".claude/skills/harbor/references/codes.md",
 		".claude/skills/port", ".claude/skills/tide/SKILL.md", ".env.example", ".gitignore", "CLAUDE.local.md", "CLAUDE.md",
-		"in.go", "main.go", "new.go",
+		"in.go", "main.go", "new.go", "sign.go",
 	}, files)
+	text, err := os.ReadFile(filepath.Join(folder, "sign.go"))
+	require.NoError(t, err)
+	assert.Equal(t, "package main\n\nconst key = `-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----`\n\nconst other = \"x\"\n", string(text), "code without its keys")
 	assert.Contains(t, copied.LeftOut, "out", "a link out of the project")
 	assert.Contains(t, copied.LeftOut, ".claude/settings.local.json")
 	assert.Subset(t, copied.LeftOut, append(secretFiles, "docs/deploy.txt"))
