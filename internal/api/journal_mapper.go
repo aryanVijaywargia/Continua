@@ -227,7 +227,7 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 	st := &a.Step
 	out := CallBeginResponse{
 		RunId: st.RunID, Seq: st.Seq, StepKey: st.StepKey, SpanId: st.SpanID, Action: CallAction(a.Action),
-		Effect: StepEffect(st.Effect),
+		Effect: StepEffect(st.Effect), EndedAt: st.EndedAt,
 	}
 	if a.Action == calls.ActionExecute || a.Action == calls.ActionReplay || a.Recorded {
 		out.ArgsEdited = trueOrNil(st.EffectiveInput != nil)
@@ -236,6 +236,10 @@ func answerToAPI(a *calls.Answer) CallBeginResponse {
 	case calls.ActionExecute:
 		key := calls.IdempotencyKey(st)
 		out.IdempotencyKey, out.EffectiveArgs = &key, a.Value
+		if a.Gate != nil {
+			gate := gateToAPI(a.Gate)
+			out.Gate = &gate
+		}
 	case calls.ActionReplay:
 		diverged := st.Resumed && st.Diverged
 		out.Result, out.IsError, out.Resumed, out.Diverged = a.Value, &st.IsError, &st.Resumed, &diverged

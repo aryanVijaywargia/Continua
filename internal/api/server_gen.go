@@ -1466,7 +1466,10 @@ type CallBeginResponse struct {
 
 	// EffectiveArgs For `execute`. The arguments to send upstream; a person may have edited them at a gate.
 	EffectiveArgs interface{} `json:"effective_args,omitempty"`
-	Gate          *Gate       `json:"gate,omitempty"`
+
+	// EndedAt When the step ended. Not set for a call that runs, waits or is in doubt.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	Gate    *Gate      `json:"gate,omitempty"`
 
 	// HoldForMs For `wait`. How long to hold the agent's call, from its arrival, before it returns the
 	// error that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.
@@ -1514,6 +1517,9 @@ type CallClaimRequest struct {
 
 	// ExecutorId The attached executor of the caller, which runs the call after an approval
 	ExecutorId string `json:"executor_id"`
+
+	// PassId The pass of the executor. Only for a call that waits as an MCP task.
+	PassId *string `json:"pass_id,omitempty"`
 
 	// WaitMs How long to wait for a decision, in milliseconds
 	WaitMs *int `json:"wait_ms,omitempty"`
@@ -1565,6 +1571,9 @@ type CallKind string
 type CallWithdrawRequest struct {
 	ClientCallId string `json:"client_call_id"`
 	ExecutorId   string `json:"executor_id"`
+
+	// RunId The run of a call that waits as an MCP task. Leave it out for any other call.
+	RunId *openapi_types.UUID `json:"run_id,omitempty"`
 }
 
 // ClientInfo The MCP `clientInfo` that the agent sent in `initialize`, or the name and the key of an

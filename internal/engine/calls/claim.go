@@ -22,6 +22,9 @@ import (
 type Claimant struct {
 	ClientCallID string
 	ExecutorID   string
+	// PassID is the pass of the executor for a call that waits as an MCP task, else "". The executor
+	// can be another one than the one that began the call (ofTask).
+	PassID string
 }
 
 // The reasons to deny a claim.
@@ -79,7 +82,7 @@ func Claim(
 			if err := holdsRun(ctx, tx, run.ID, c.ExecutorID); err != nil {
 				return err
 			}
-			if ended(&run) {
+			if ended(&run) && c.PassID == "" {
 				return runEnded(&run)
 			}
 			if answer, err = claim(ctx, tx, engine, &run, seq, c, supplied); err != nil {
@@ -121,7 +124,14 @@ func claim(
 	}
 	holds := equal(st.ClientCallID, &c.ClientCallID)
 	passID := *st.PassID
-	if !holds {
+	switch {
+	case c.PassID != "" && holds:
+		passID = c.PassID
+	case c.PassID != "":
+		if passID, err = taskCall(ctx, tx, &st, c); err != nil {
+			return Answer{}, err
+		}
+	case !holds:
 		var denied int64
 		if passID, denied, err = tx.DeniedCall(ctx, run.ID, c.ClientCallID); errors.Is(err, journal.ErrNotFound) {
 			return Answer{}, notHeld
@@ -141,7 +151,15 @@ func claim(
 		argsHash: *st.ArgsHash,
 		key:      st.StepKey[:strings.LastIndexByte(st.StepKey, '#')],
 	}, true)
+	found := false
+	if c.PassID != "" {
+		b.call.PassID = c.PassID
+		if a, found, err = b.ofTask(ctx, &st, holds); err != nil {
+			return Answer{}, err
+		}
+	}
 	switch {
+	case found:
 	case st.Status == journal.StepStatusAwaitingGate, st.Status == journal.StepStatusInDoubt && st.GateID != nil:
 		a, err = b.decided(ctx, &st, holds, supplied)
 	case holds:
@@ -149,8 +167,8 @@ func claim(
 	default:
 		a, err = b.settled(ctx, &st)
 	}
-	// The gate of a superseded step is of another call.
-	if err == nil && a.Action == ActionDeny && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
+	// The gate of a superseded step is of another call. A task that runs learns its tool from the gate.
+	if err == nil && (a.Action == ActionDeny || a.Action == ActionExecute) && st.GateID != nil && st.Status != journal.StepStatusSuperseded {
 		gate, err := tx.Gate(ctx, *st.GateID)
 		if err != nil {
 			return Answer{}, err
@@ -240,7 +258,7 @@ func (b *beginning) decided(ctx context.Context, st *journal.Step, holds bool, s
 		}
 		st.ClientCallID, st.PassID = &b.call.ClientCallID, &b.call.PassID
 	}
-	st.ExecutorID = &b.call.ExecutorID
+	st.ExecutorID, st.PassID = &b.call.ExecutorID, &b.call.PassID
 	if verdict == journal.GateVerdictUseRecorded || verdict == journal.GateVerdictSupplyResult {
 		return b.answered(ctx, st, &gate, holds, supplied)
 	}

@@ -2255,6 +2255,11 @@ class CallClaimRequest(BaseModel):
         description="The attached executor of the caller, which runs the call after an approval",
         min_length=1,
     )
+    pass_id: str | None = Field(
+        None,
+        description="The pass of the executor. Only for a call that waits as an MCP task.",
+        min_length=1,
+    )
     wait_ms: int | None = Field(
         25000,
         description="How long to wait for a decision, in milliseconds",
@@ -2294,6 +2299,10 @@ class CallAbandonRequest(BaseModel):
 
 
 class CallWithdrawRequest(BaseModel):
+    run_id: UUID | None = Field(
+        None,
+        description="The run of a call that waits as an MCP task. Leave it out for any other call.",
+    )
     executor_id: str = Field(..., min_length=1)
     client_call_id: str = Field(..., min_length=1)
 
@@ -3448,7 +3457,11 @@ class CallBeginResponse(BaseModel):
     source: StepRef | None = Field(None, description="For `replay`. The recorded step.")
     gate: Gate | None = Field(
         None,
-        description="For `wait`: the gate the call waits on. The caller polls claimCall for the decision.\nFor a `deny` of claimCall: the gate with the decision.\n",
+        description="For `wait`: the gate the call waits on. The caller polls claimCall for the decision.\nFor a `deny` or `execute` of claimCall: the gate with the decision.\n",
+    )
+    ended_at: AwareDatetime | None = Field(
+        None,
+        description="When the step ended. Not set for a call that runs, waits or is in doubt.",
     )
     hold_for_ms: int | None = Field(
         None,

@@ -198,8 +198,9 @@ type response struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 type toolResult struct {
@@ -268,12 +269,16 @@ func errorLine(id json.RawMessage, code int, text string) []byte {
 // toolErrorLine answers a tools/call with a result that has isError. A model reads the
 // text of it, and an agent does not stop at it as at a JSON-RPC error.
 func toolErrorLine(id json.RawMessage, protocolVersion, text string) []byte {
+	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: newToolError(protocolVersion, text)})
+}
+
+func newToolError(protocolVersion, text string) *toolResult {
 	result := &toolResult{Content: []textContent{{Type: "text", Text: text}}, IsError: true}
 	if protocolVersion != "" {
 		// Each result of 2026-07-28 says whether it is the final one.
 		result.ResultType = "complete"
 	}
-	return encodeLine(&response{JSONRPC: "2.0", ID: id, Result: result})
+	return result
 }
 
 func encodeLine(r *response) []byte {

@@ -35,7 +35,12 @@ const (
 //
 // The hold ends without a decision when its time is over, when the agent cancels the call or is
 // gone, and when the MCP server ended (endHold). Only a cancelled call gets no answer.
+//
+// An agent that takes tasks gets a handle in place of all this (makeTask).
 func (s *shim) awaitGate(c *call, wait *beginAnswer) {
+	if s.makeTask(c, wait) {
+		return
+	}
 	c.holds(true)
 	st := &step{run: wait.RunId, seq: wait.Seq}
 	var hold time.Duration
@@ -155,24 +160,10 @@ func laterOf(a, b time.Time) time.Time {
 // the next equal call of any agent takes the gate over. So the shim withdraws the call first, which
 // also gives back a decision that continua gave to a claim whose answer the shim did not get. The
 // next equal call of the session waits for that record, and the agent for answerWait at most.
-//
-// A call that waited for the decision on another write in doubt still counts: continua denied it.
 func (s *shim) endHold(c *call, st *step, gate *contract.Gate, err error) {
-	if gate.Kind != contract.GateKindInDoubt {
-		s.passes.uncount(c.begun, st.run)
-	}
-	release := s.passes.hold(c.key)
-	recorded := make(chan struct{})
-	s.records.add()
-	go func() {
-		defer s.records.done()
-		defer release()
-		withdraw := func(ctx context.Context) error {
-			return s.client.withdraw(ctx, s.executorID, c.request.ClientCallId)
-		}
-		s.persist("that a call of "+s.cfg.Server+"/"+*c.request.Tool+" does not wait any more", withdraw, withdraw(s.ctx))
-		close(recorded)
-	}()
+	recorded := s.endWait(c, st, gate, func(ctx context.Context) error {
+		return s.client.withdraw(ctx, s.executorID, c.request.ClientCallId)
+	})
 	late := time.NewTimer(answerWait)
 	defer late.Stop()
 	select {
@@ -187,6 +178,15 @@ func (s *shim) endHold(c *call, st *step, gate *contract.Gate, err error) {
 		return
 	}
 	s.refuse(c, pausedReason(gate))
+}
+
+// endWait records with withdraw that the call does not wait any more. It counts no longer for the
+// pass, unless it waited for the decision on another write in doubt: continua denied it then.
+func (s *shim) endWait(c *call, st *step, gate *contract.Gate, withdraw func(ctx context.Context) error) (recorded <-chan struct{}) {
+	if gate.Kind != contract.GateKindInDoubt {
+		s.passes.uncount(c.begun, st.run)
+	}
+	return s.recordEnd(c.key, "that a call of "+s.cfg.Server+"/"+*c.request.Tool+" does not wait any more", withdraw)
 }
 
 // repeatIt tells the agent how its call can run after the hold. Continua knows the call by its tool

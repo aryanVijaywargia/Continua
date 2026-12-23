@@ -335,6 +335,7 @@ func TestEngineV2ErrorCodes(t *testing.T) {
 		{calls.ErrRunTaken, http.StatusConflict, "run_taken"},
 		{calls.ErrOtherProgram, http.StatusConflict, "run_has_other_key"},
 		{calls.ErrWithdrawn, http.StatusConflict, "call_withdrawn"},
+		{calls.ErrCallRunning, http.StatusConflict, "call_running"},
 		{calls.ErrAnswerUnread, http.StatusConflict, "answer_unread"},
 		{calls.ErrCallIDReused, http.StatusConflict, "client_call_id_reused"},
 		{calls.ErrNotHeld, http.StatusConflict, "call_not_held"},

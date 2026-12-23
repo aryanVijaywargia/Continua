@@ -1074,9 +1074,9 @@ func (b *beginning) answerFor(ctx context.Context, st *journal.Step) (Answer, er
 		}
 		return deny(st, inDoubtReason), nil
 	case journal.StepStatusAbandoned:
-		return deny(st, "The caller gave this call up before it ran."), nil
+		return deny(st, GaveUp), nil
 	case journal.StepStatusSuperseded:
-		return deny(st, takenOver), nil
+		return deny(st, TakenOver), nil
 	case journal.StepStatusPending:
 	}
 	return Answer{}, fmt.Errorf("step %d of run %s has no answer for a caller: it is %s", st.Seq, st.RunID, st.Status)

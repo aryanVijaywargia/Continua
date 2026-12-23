@@ -921,6 +921,12 @@ export interface paths {
          *     attachment, as for beginCall. A claim of a call that its executor withdrew gets `409`
          *     with code `call_withdrawn`, and claims nothing.
          *
+         *     A call that waits as an MCP task sends `pass_id`, from any executor that is in front of the
+         *     same MCP server. Then the claim also answers for a call that waits no longer: with its
+         *     outcome, also after the end of the run, and for a write in doubt with `deny`. While the
+         *     call runs, each executor but its claimant gets `409` with code `call_running`, so one
+         *     approval runs one call.
+         *
          */
         post: operations["claimCall"];
         delete?: never;
@@ -1119,6 +1125,10 @@ export interface paths {
          *     The begin or a claim can still be on its way, also while the executor holds its
          *     attachment. It gets `409` with code `call_withdrawn` then, and uses nothing up. The withdrawal also
          *     counts when the client goes before the answer.
+         *
+         *     With `run_id` the call waits as an MCP task, and any executor in front of the same MCP
+         *     server can end its wait. A call that another executor claimed, or that has an outcome,
+         *     stays as it is. A call that the run does not have gets `404`.
          *
          */
         post: operations["withdrawCall"];
@@ -4852,9 +4862,14 @@ export interface components {
             /** @description For `replay`. The recorded step. */
             source?: components["schemas"]["StepRef"];
             /** @description For `wait`: the gate the call waits on. The caller polls claimCall for the decision.
-             *     For a `deny` of claimCall: the gate with the decision.
+             *     For a `deny` or `execute` of claimCall: the gate with the decision.
              *      */
             gate?: components["schemas"]["Gate"];
+            /**
+             * Format: date-time
+             * @description When the step ended. Not set for a call that runs, waits or is in doubt.
+             */
+            ended_at?: string;
             /**
              * Format: int64
              * @description For `wait`. How long to hold the agent's call, from its arrival, before it returns the
@@ -4879,6 +4894,8 @@ export interface components {
             client_call_id: string;
             /** @description The attached executor of the caller, which runs the call after an approval */
             executor_id: string;
+            /** @description The pass of the executor. Only for a call that waits as an MCP task. */
+            pass_id?: string;
             /**
              * @description How long to wait for a decision, in milliseconds
              * @default 25000
@@ -4932,6 +4949,11 @@ export interface components {
             reason?: string;
         };
         CallWithdrawRequest: {
+            /**
+             * Format: uuid
+             * @description The run of a call that waits as an MCP task. Leave it out for any other call.
+             */
+            run_id?: string;
             executor_id: string;
             client_call_id: string;
         };
@@ -5541,7 +5563,8 @@ export interface components {
          *     run (code `run_ended`), or a claim or abandon by a caller that does not hold the
          *     step. Code `executor_not_attached` means that the executor of a call holds no
          *     attachment. Code `call_withdrawn` means that the executor withdrew the call before
-         *     (withdrawCall). Code `answer_unread` means that another session of the same agent has an
+         *     (withdrawCall). Code `call_running` means that another executor runs the call of an MCP
+         *     task (claimCall). Code `answer_unread` means that another session of the same agent has an
          *     equal write, and did not say yet how it ended for the agent: it got the recorded
          *     outcome, and the agent may not have it, or the agent cancelled it and it still runs.
          *     Send the begin again. Codes `run_busy`, `run_taken` and `run_has_other_key` are for the executors of kind

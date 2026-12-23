@@ -17,8 +17,9 @@
 // continua has them. The calls go upstream in the order of the agent, but the calls after one
 // that waits for a decision do not wait with it. Other messages do not wait for calls. The shim
 // writes a message of its own only where the upstream gives none: for a call that does not run,
-// whose result is recorded already, or whose answer is lost, and the progress of a call that
-// waits for a decision. It also answers a line of the agent that is not JSON, and does not pass it on: the
+// whose result is recorded already, or whose answer is lost, and the progress or the task of a
+// call that waits for a decision. For its tasks it adds the extension to the answer to a
+// server/discover, and takes its handles out of a subscriptions/listen. It also answers a line of the agent that is not JSON, and does not pass it on: the
 // upstream may read more than JSON, and the line can have a tools/call.
 //
 // Exactly once. A call goes upstream once, after continua answered execute, and nothing
@@ -54,6 +55,8 @@
 // Decisions. A call that waits on a gate is held until somebody decides, for a time that continua
 // gives, and the hold goes on while continua restarts (awaitGate). After that the shim withdraws
 // the call and tells the agent to repeat it. The gate stays, and the next equal call takes it over.
+//
+// An agent that takes the tasks of MCP gets a handle at once, and polls for the result (tasks.go).
 //
 // Runs. Continua finds the run of each call (calls.Resolve): the trace context of the call
 // comes first, then the run of `continua run`, then the connection.
@@ -227,6 +230,7 @@ type shim struct {
 
 	passes *passes
 	undos  *undos
+	tasks  *tasks
 }
 
 // Run is the shim, from the start of the upstream to the end of the agent or of the
@@ -316,7 +320,7 @@ func newShim(cfg *Config, log *logger, executor *contract.ExecutorRegisterReques
 		cfg: cfg, log: log, client: c, link: newLink(c, log, cfg.FailOpen, beginWait, executor),
 		attached: attached, detach: detach, stop: stop, beginWait: beginWait,
 		catalog: newCatalog(), executorID: executor.ExecutorId, passID: passID, ctx: ctx, answers: newTracker(), records: newTracker(), uploads: newTracker(),
-		inFlight: map[string]*call{}, ending: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(), undos: newUndos(),
+		inFlight: map[string]*call{}, ending: map[string]*call{}, unanswered: map[callInRun]*call{}, turn: first, passes: newPasses(), undos: newUndos(), tasks: newTasks(),
 	}
 }
 
@@ -413,11 +417,21 @@ func (s *shim) fromAgent(line []byte) {
 		return
 	}
 	defer s.undos.sees(&m)
+	if s.forTask(&m) {
+		return
+	}
 	switch m.method {
 	case methodToolsCall:
 		s.callTool(&m)
 		return
+	case methodListen:
+		s.tasks.listens(&m)
+	case methodDiscover:
+		s.tasks.asks(&m)
 	case methodCancelled:
+		if s.tasks.polled(m.cancelledKey()) {
+			return // the upstream does not know the request
+		}
 		if c := s.openCall(m.cancelledKey()); c != nil {
 			sent, late := c.cancelSent()
 			if given := c.takenBack(); late && given != nil {
@@ -498,9 +512,11 @@ func (s *shim) fromUpstreamFor(line []byte, related string) {
 			return
 		}
 		if c := s.take(idKey(m.id)); c != nil {
+			s.tasks.sees(m.result)
 			s.answered(c, &m)
 			return
 		}
+		line = s.tasks.passes(&m)
 		if s.catalog.answered(&m) {
 			s.catalogChanged()
 		}

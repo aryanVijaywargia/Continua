@@ -17,7 +17,8 @@ cannot be changed.
 A call of the Python SDK (`continua.run`) waits, and continues with your decision. An agent behind
 `continua mcp wrap` or the `/mcp/` front waits for the `hold_for` of the policy, else 50 seconds. After
 that the agent hears that nothing ran and that it has to repeat the call. You can decide before or
-after it does: the repeated call takes your decision, and an approval runs one call.
+after it does: the repeated call takes your decision, and an approval runs one call. An MCP client that
+takes [tasks](#clients-that-take-mcp-tasks) does not wait: it gets a handle and asks for the result.
 
 ## In the console
 
@@ -111,6 +112,32 @@ Both commands take `--json`. The exit code of `engine decide` is:
 
 The commands use the server at `CONTINUA_ENDPOINT` (default `http://localhost:8080`), the token in
 `CONTINUA_AUTH_TOKEN`, and the project in `CONTINUA_PROJECT` (default `default`).
+
+## Clients that take MCP tasks
+
+The [Tasks extension](https://github.com/modelcontextprotocol/ext-tasks) of MCP 2026-07-28 lets a server
+answer a call with a task, which the client polls. When a client says in a `tools/call` that it takes
+tasks (`io.modelcontextprotocol/tasks`), and the call has to wait for your decision, `continua mcp wrap`
+and the `/mcp/` front answer at once with a task. `hold_for` does not count then. Each other call is as
+before.
+
+| What the client does | What happens |
+| --- | --- |
+| Polls (`tasks/get`) before you decide | The task is `working` |
+| Polls after you approved | The call runs, once, and the task is `completed` with its result |
+| Polls after a rejection, or after the request expired | The task is `completed`, with the same error as a call that is held |
+| Cancels (`tasks/cancel`) | The task is `cancelled`, and nothing runs. When the call went to the MCP server already, it goes on, and the task ends with its result |
+| Makes the same call again while the task waits | The new call takes the request over, and the first task is `cancelled` |
+| Never polls | Nothing runs. After 10 minutes without a poll in the session that made the call, the task is `cancelled`. The request stays, and the next equal call takes it over |
+
+An approval runs nothing by itself: the call goes to the MCP server when the client polls. A client can
+also poll after a restart of Continua, and from another session with the same MCP server and project. When
+Continua or the agent stops while the approved call runs, the write can be in doubt: then no poll runs it
+again. When the MCP server asks for input before it finishes an approved call, the task ends with an error
+that says so.
+
+Continua does not take part in the experimental tasks of MCP 2025-11-25. Those, and the tasks that an
+MCP server makes itself, pass through unchanged.
 
 <Note>
   Continua has one trusted local operator. Each local program that can reach the server, and has the

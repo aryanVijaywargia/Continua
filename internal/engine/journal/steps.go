@@ -753,6 +753,16 @@ func (r reader) Withdrawn(ctx context.Context, executorID, clientCallID string) 
 	return n > 0, nil
 }
 
+// WithdrawnByAny reports whether some executor withdrew the call with this id, which is one of a shim
+// and so unique.
+func (r reader) WithdrawnByAny(ctx context.Context, clientCallID string) (bool, error) {
+	n, err := r.q.CountWithdrawals(ctx, clientCallID)
+	if err != nil {
+		return false, fmt.Errorf("look up the withdrawals of call %q: %w", clientCallID, err)
+	}
+	return n > 0, nil
+}
+
 // DeniedStep returns the run's step for which the call with this id was denied.
 func (r reader) DeniedStep(ctx context.Context, runID uuid.UUID, clientCallID string) (Step, error) {
 	call, err := r.q.GetDeniedCall(ctx, enginesqlite.GetDeniedCallParams{RunID: runID, ClientCallID: clientCallID})
