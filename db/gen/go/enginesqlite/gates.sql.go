@@ -11,27 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const cancelRunGates = `-- name: CancelRunGates :exec
-UPDATE engine_gates
-SET status = 'cancelled'
-WHERE engine_gates.run_id = ?1 AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?2
-  AND engine_gates.seq NOT IN (
-      SELECT engine_steps.seq FROM engine_steps WHERE engine_steps.run_id = ?1 AND engine_steps.kind = 'undo')
-`
-
-type CancelRunGatesParams struct {
-	RunID uuid.UUID
-	Now   int64
-}
-
-// Cancels the run's pending gates whose time has not passed. A gate that expired stays
-// pending in the row, and every read shows it expired: it stays expired. An undo goes on after
-// the end of the run, so the gate of a compensation stays pending.
-func (q *Queries) CancelRunGates(ctx context.Context, arg CancelRunGatesParams) error {
-	_, err := q.exec(ctx, q.cancelRunGatesStmt, cancelRunGates, arg.RunID, arg.Now)
-	return err
-}
-
 const countGates = `-- name: CountGates :one
 SELECT count(*) FROM engine_gates
 WHERE project_id = ?1
@@ -506,9 +485,11 @@ func (q *Queries) ListNextGateExpiry(ctx context.Context) ([]int64, error) {
 }
 
 const listOpenRunGates = `-- name: ListOpenRunGates :many
-SELECT id FROM engine_gates
-WHERE run_id = ?1 AND status = 'pending' AND expires_at > ?2
-ORDER BY requested_at, id
+SELECT engine_gates.id FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = ?1 AND engine_gates.status = 'pending'
+  AND engine_gates.expires_at > ?2 AND engine_steps.kind <> 'undo'
+ORDER BY engine_gates.requested_at, engine_gates.id
 `
 
 type ListOpenRunGatesParams struct {
@@ -517,7 +498,8 @@ type ListOpenRunGatesParams struct {
 }
 
 // The gates that the run holds and that wait for a decision. A gate whose time passed does
-// not wait any more, also when no write recorded that it expired.
+// not wait any more, also when no write recorded that it expired. An undo goes on after the end
+// of the run, so the gate of a compensation is not here.
 func (q *Queries) ListOpenRunGates(ctx context.Context, arg ListOpenRunGatesParams) ([]uuid.UUID, error) {
 	rows, err := q.query(ctx, q.listOpenRunGatesStmt, listOpenRunGates, arg.RunID, arg.Now)
 	if err != nil {

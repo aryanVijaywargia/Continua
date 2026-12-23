@@ -356,7 +356,8 @@ func (r reader) countGates(ctx context.Context, f GateFilter, now time.Time) (in
 	return int(n), nil
 }
 
-// CancelGates cancels the run's pending gates. A gate that expired stays expired.
+// CancelGates cancels the run's pending gates, except those of an undo, which goes on after the
+// end of the run. A gate that expired stays expired.
 func (t *Tx) CancelGates(ctx context.Context, runID uuid.UUID) error {
 	ids, err := t.q.ListOpenRunGates(ctx, enginesqlite.ListOpenRunGatesParams{RunID: runID, Now: t.now.UnixMicro()})
 	if err != nil {

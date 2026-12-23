@@ -96,10 +96,13 @@ ORDER BY engine_gates.status = 'pending', engine_gates.requested_at, engine_gate
 
 -- name: ListOpenRunGates :many
 -- The gates that the run holds and that wait for a decision. A gate whose time passed does
--- not wait any more, also when no write recorded that it expired.
-SELECT id FROM engine_gates
-WHERE run_id = sqlc.arg(run_id) AND status = 'pending' AND expires_at > sqlc.arg(now)
-ORDER BY requested_at, id;
+-- not wait any more, also when no write recorded that it expired. An undo goes on after the end
+-- of the run, so the gate of a compensation is not here.
+SELECT engine_gates.id FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.status = 'pending'
+  AND engine_gates.expires_at > sqlc.arg(now) AND engine_steps.kind <> 'undo'
+ORDER BY engine_gates.requested_at, engine_gates.id;
 
 -- name: ListExpiredGates :many
 -- The first gates whose time passed and that no write recorded as expired.
@@ -112,13 +115,3 @@ LIMIT sqlc.arg(max_gates);
 -- When the next pending gate expires, in the past for one that no write recorded. No row
 -- without a pending gate.
 SELECT expires_at FROM engine_gates WHERE status = 'pending' ORDER BY expires_at LIMIT 1;
-
--- name: CancelRunGates :exec
--- Cancels the run's pending gates whose time has not passed. A gate that expired stays
--- pending in the row, and every read shows it expired: it stays expired. An undo goes on after
--- the end of the run, so the gate of a compensation stays pending.
-UPDATE engine_gates
-SET status = 'cancelled'
-WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
-  AND engine_gates.seq NOT IN (
-      SELECT engine_steps.seq FROM engine_steps WHERE engine_steps.run_id = sqlc.arg(run_id) AND engine_steps.kind = 'undo');

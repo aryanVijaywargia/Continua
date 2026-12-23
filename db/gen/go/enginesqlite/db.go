@@ -24,9 +24,6 @@ func New(db DBTX) *Queries {
 func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	q := Queries{db: db}
 	var err error
-	if q.cancelRunGatesStmt, err = db.PrepareContext(ctx, cancelRunGates); err != nil {
-		return nil, fmt.Errorf("error preparing query CancelRunGates: %w", err)
-	}
 	if q.countCallsWithIDStmt, err = db.PrepareContext(ctx, countCallsWithID); err != nil {
 		return nil, fmt.Errorf("error preparing query CountCallsWithID: %w", err)
 	}
@@ -329,11 +326,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 
 func (q *Queries) Close() error {
 	var err error
-	if q.cancelRunGatesStmt != nil {
-		if cerr := q.cancelRunGatesStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing cancelRunGatesStmt: %w", cerr)
-		}
-	}
 	if q.countCallsWithIDStmt != nil {
 		if cerr := q.countCallsWithIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countCallsWithIDStmt: %w", cerr)
@@ -868,7 +860,6 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 type Queries struct {
 	db                             DBTX
 	tx                             *sql.Tx
-	cancelRunGatesStmt             *sql.Stmt
 	countCallsWithIDStmt           *sql.Stmt
 	countGatesStmt                 *sql.Stmt
 	countReplayedWritesStmt        *sql.Stmt
@@ -974,7 +965,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
 		db:                             tx,
 		tx:                             tx,
-		cancelRunGatesStmt:             q.cancelRunGatesStmt,
 		countCallsWithIDStmt:           q.countCallsWithIDStmt,
 		countGatesStmt:                 q.countGatesStmt,
 		countReplayedWritesStmt:        q.countReplayedWritesStmt,
