@@ -171,6 +171,16 @@ func (a *adviser) of(name string) *SkillAdvice {
 	return a.byName[name]
 }
 
+// fileOf returns the path of a skill as the user knows it.
+func (a *adviser) fileOf(item *agentsetup.Item) string {
+	where := shownFile(item.Project, item.File)
+	if item.Project == "" {
+		return where
+	}
+	_, folder := a.placeOf(item.Project)
+	return filepath.Join(folder, where)
+}
+
 // skill adds what the sessions and the files of one agent say about a skill.
 func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 	advice := a.of(seen.Name)
@@ -178,7 +188,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		advice.Seen = append(advice.Seen, *seen)
 	}
 	add := func(kind, says, do string, proof ...coding.Proof) {
-		if slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == seen.Agent && f.Says == says }) {
+		if slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == seen.Agent && f.Says == says && f.Do == do }) {
 			return // Two files can have the same fault.
 		}
 		advice.Facts = append(advice.Facts, SkillFact{Kind: kind, Agent: seen.Agent, Says: says, Do: do, Proof: proof})
@@ -190,7 +200,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 			continue
 		}
 		for _, c := range item.Skill.Commands {
-			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, IsThere: c.IsThere})
+			commands = append(commands, coding.SkillCommand{Text: c.Text, Project: a.projects[item.Project].ID, File: a.fileOf(item), MayBeThere: c.MayBeThere})
 		}
 	}
 	failures := seen.Fails(commands, a.now)
@@ -198,17 +208,14 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		failure := &failures[i]
 		add(SkillCommandFails, fmt.Sprintf("It says to run %s. That failed in %s, the last time on %s: %s.",
 			command(failure.Text), sessions(failure.Sessions), day(failure.Last), classWords[failure.Class]),
-			"Correct the command in the skill, or ask your agent to do it.", failure.Proof...)
+			fmt.Sprintf("Correct the command in %s, or ask your agent to do it.", command(failure.File)), failure.Proof...)
 	}
 	for _, item := range files {
 		if item.IsOff {
 			continue
 		}
-		skill, where, project := item.Skill, shownFile(item.Project, item.File), "this project"
-		if item.Project != "" {
-			words, folder := a.placeOf(item.Project)
-			project, where = words, filepath.Join(folder, where)
-		}
+		skill, where := item.Skill, a.fileOf(item)
+		project, _ := a.placeOf(item.Project)
 		onlyUser, onlyNameWanted = onlyUser && skill.OnlyUser, onlyNameWanted || skill.OnlyName
 		described = described || skill.Description != ""
 		if !slices.Contains(advice.Files, where) {

@@ -280,8 +280,10 @@ type SkillCommand struct {
 	Text string
 	// Project is the only one in which the skill is, or "" for a skill of the user.
 	Project string
-	// IsThere is true when its target or script is in the project now.
-	IsThere bool
+	// File is the one of the skill, as the user knows it.
+	File string
+	// MayBeThere is true when its target or script is in the project now, or when nothing says so.
+	MayBeThere bool
 }
 
 // SkillFailure is a command that a skill says to run, and that fails.
@@ -320,7 +322,7 @@ func (s *SkillSeen) Fails(commands []SkillCommand, now time.Time) (failures []Sk
 		}
 		slices.SortStableFunc(runs, func(a, b *run) int { return b.at.Compare(a.at) })
 		last := runs[0]
-		if now.Sub(last.at) > skillFailedFor || command.IsThere && last.class != shell.UnknownFlag {
+		if now.Sub(last.at) > skillFailedFor || command.MayBeThere && last.class != shell.UnknownFlag {
 			continue
 		}
 		var failed []*run

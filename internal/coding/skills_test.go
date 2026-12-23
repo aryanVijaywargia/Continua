@@ -129,7 +129,7 @@ func TestSkillSeen_Fails(t *testing.T) {
 	assert.True(t, failures[0].Proof[0].At.After(failures[0].Proof[1].At))
 
 	assert.Empty(t, notes.Fails(commands, time.Now().Add(skillFailedFor)), "it is long ago")
-	assert.Empty(t, notes.Fails([]SkillCommand{{Text: "make notes", IsThere: true}}, time.Now()), "it was repaired")
+	assert.Empty(t, notes.Fails([]SkillCommand{{Text: "make notes", MayBeThere: true}}, time.Now()), "it was repaired")
 	assert.Empty(t, notes.Fails([]SkillCommand{{Text: "make notes", Project: "another"}}, time.Now()))
 }
 

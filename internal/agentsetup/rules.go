@@ -104,7 +104,13 @@ func sameWords(text string) string {
 
 // hiddenIn says which lines are in a block of code or in a comment, where nothing is a rule.
 func hiddenIn(lines []string) []bool {
-	hidden := make([]bool, len(lines))
+	hidden, _ := hiddenBy(lines)
+	return hidden
+}
+
+// hiddenBy is hiddenIn, and also says which lines are in a comment.
+func hiddenBy(lines []string) (hidden, isComment []bool) {
+	hidden, isComment = make([]bool, len(lines)), make([]bool, len(lines))
 	open, comment := "", false
 	for i, line := range lines {
 		m := fence.FindStringSubmatch(line)
@@ -115,17 +121,18 @@ func hiddenIn(lines []string) []bool {
 				open = ""
 			}
 		case comment:
-			hidden[i], comment = true, !strings.Contains(line, "-->")
+			hidden[i], isComment[i], comment = true, true, !strings.Contains(line, "-->")
 		case m != nil:
 			hidden[i], open = true, m[1]
 		default:
 			if at := strings.LastIndex(line, "<!--"); at >= 0 {
 				hidden[i] = strings.HasPrefix(strings.TrimSpace(line), "<!--")
+				isComment[i] = hidden[i]
 				comment = !strings.Contains(line[at:], "-->")
 			}
 		}
 	}
-	return hidden
+	return hidden, isComment
 }
 
 // pointsOf returns the points of the lists in a file. What a program keeps up to date, between two
@@ -415,7 +422,8 @@ func canBeGone(text string) bool {
 func isPath(text string) bool { return pathInDoc.MatchString(text) && !strings.Contains(text, "..") }
 
 // goneIn returns what a piece of code names and what the project does not have any more, or "". A
-// path can also be one from the folder of a skill. asked counts the questions to Git.
+// path can also be one from the folder of a skill, whose text can name targets of other projects, so there
+// the history has to know them too. asked counts the questions to Git.
 func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
 	call, run := makeCall.FindStringSubmatch(text), runCall.FindStringSubmatch(text)
 	// Git does not list the files of the other repositories.
@@ -427,11 +435,13 @@ func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
 	case call != nil:
 		text = "make " + call[1]
 		targets := tree.targets()
-		missing = len(targets) > 0 && !targets[call[1]] && !tree.has(call[1])
+		missing = len(targets) > 0 && !targets[call[1]] && !tree.has(call[1]) &&
+			(folder == "" || r.wasDefined(tree.project, `(^|[[:space:]])`+regexp.QuoteMeta(call[1])+`[[:space:]]*:`, asked, "**/makefile", "**/GNUmakefile"))
 	case run != nil:
 		text = run[1] + " run " + run[2]
 		scripts := tree.scripts()
-		missing = len(scripts) > 0 && !scripts[run[2]] && run[2] != "env"
+		missing = len(scripts) > 0 && !scripts[run[2]] && run[2] != "env" &&
+			(folder == "" || r.wasDefined(tree.project, `"`+regexp.QuoteMeta(run[2])+`"[[:space:]]*:`, asked, "**/package.json"))
 	case !tree.has(text) && *asked < mostGone && (folder == "" || isGone(folder, text)):
 		*asked++
 		path := strings.TrimSuffix(strings.TrimPrefix(text, "./"), "/")
@@ -466,13 +476,27 @@ func (r *reader) filesOf(project string) *files {
 	return f
 }
 
-// starts is true when the project has the target, the script or the file that a command starts.
-func (f *files) starts(text string) bool {
+// hasOutsideSkills is has without the files that skills bring for themselves.
+func (f *files) hasOutsideSkills(path string) bool {
+	path = strings.TrimPrefix(path, "./")
+	if _, err := os.Lstat(filepath.Join(f.project, filepath.FromSlash(path))); !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return slices.ContainsFunc(f.names, func(name string) bool {
+		return !f.deleted[name] && strings.HasSuffix("/"+name, "/"+path) && !strings.Contains("/"+name, "/skills/")
+	})
+}
+
+// mayStart is false when the project does not have the target, the script or the file that a command
+// starts. It is true when Continua can't tell.
+func (f *files) mayStart(text string) bool {
 	if call := makeCall.FindStringSubmatch(text); call != nil {
-		return f.targets()[call[1]]
+		targets := f.targets()
+		return len(targets) == 0 || targets[call[1]]
 	}
 	if run := runCall.FindStringSubmatch(text); run != nil {
-		return f.scripts()[run[2]]
+		scripts := f.scripts()
+		return len(scripts) == 0 || scripts[run[2]]
 	}
 	return isPath(text) && f.has(text)
 }
@@ -568,6 +592,19 @@ func (f *files) scripts() map[string]bool {
 // wasInGit is true for a path that a commit of the branch had.
 func (r *reader) wasInGit(project, path string) bool {
 	return strings.TrimSpace(r.git(project, "--literal-pathspecs", "log", "-1", "--format=%H", "--", path)) != ""
+}
+
+// wasDefined is true when a commit of the branch changed a line like this in one of these files.
+func (r *reader) wasDefined(project, line string, asked *int, names ...string) bool {
+	if *asked >= mostGone {
+		return false
+	}
+	*asked++
+	args := []string{"log", "-1", "--format=%H", "--no-textconv", "--no-ext-diff", "-G" + line, "--"}
+	for _, name := range names {
+		args = append(args, ":(icase,glob)"+name)
+	}
+	return strings.TrimSpace(r.git(project, args...)) != ""
 }
 
 // git returns what a command of Git writes, or "" when it fails or takes too long.
