@@ -131,11 +131,24 @@ func (db *DB) Overview(ctx context.Context) (*Overview, error) {
 	if err != nil {
 		return nil, err
 	}
+	named := map[string]Repository{}
+	if len(projects) > 0 {
+		all, err := db.allSessions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range slices.Backward(all) { // The last session says the name, as in Projects.
+			named[all[i].Repository.ID] = all[i].Repository
+		}
+	}
 	overview := &Overview{Settings: settings, Consents: consents, Sessions: int(sessions)}
 	for _, row := range projects {
 		project, ok := joined[row.Project]
 		if !ok {
 			project = repositoryNamed(row.Project, deref(row.Name), deref(row.Path))
+		}
+		if as, ok := named[project.ID]; ok {
+			project = as // With what tells it from another one of its name.
 		}
 		if !slices.ContainsFunc(overview.Projects, func(r Repository) bool { return r.ID == project.ID }) {
 			overview.Projects = append(overview.Projects, project)

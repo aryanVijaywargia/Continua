@@ -26,6 +26,7 @@ import {
 import { ROOMY } from './look';
 import { NotHere } from '../NotHere';
 import { FailedRuns, FailedRunsLegend } from '../parts';
+import { fullName } from '../projectLook';
 import { useCodingFinding } from '../queries';
 import {
   AGENT_NAMES,
@@ -86,7 +87,7 @@ function FindingContent({ detail }: { detail: CodingFindingDetail }) {
         <Card className={ROOMY}>
           <h1 className={HERO}>{findingTitle(finding)}</h1>
           <p className="m-0 mt-1 text-xs text-fg-3">
-            {finding.repository.name}, {AGENT_NAMES[finding.agent]},{' '}
+            {fullName(finding.repository)}, {AGENT_NAMES[finding.agent]},{' '}
             {plural(finding.session_count, 'session')}, last seen{' '}
             <DateTime relative value={finding.last_seen_at} />
           </p>

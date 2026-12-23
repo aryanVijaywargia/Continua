@@ -26,13 +26,21 @@ import type {
   CodingSession,
   CodingSessionsQuery,
   CodingSessionSort,
+  CodingSetupItem,
   CodingSetupRequest,
   CodingStatus,
   CodingStep,
   CodingText,
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
-import { APPLIED_CHANGES, LISTED_EXTENSIONS, REPOSITORIES, SESSION_PLANS } from './plans';
+import {
+  APPLIED_CHANGES,
+  COPY,
+  LISTED_EXTENSIONS,
+  PARENTS,
+  REPOSITORIES,
+  SESSION_PLANS,
+} from './plans';
 import { findInInput, findPlace } from '../session/findPlace';
 import { problemOf } from '../words';
 import { countHours, drawActivity } from './activity';
@@ -79,6 +87,8 @@ export interface SampleApiOptions {
   firstVisit?: boolean;
   /** The person allowed only these projects, in a check-up, and no agent as a whole. */
   onlyProjects?: readonly string[];
+  /** One of the projects has an older copy in another folder. */
+  withCopy?: boolean;
   /** How long each answer of the import takes. */
   importTickMs?: number;
 }
@@ -90,6 +100,7 @@ export function createSampleApi(options: SampleApiOptions = {}): CodingApi {
 class SampleApi implements CodingApi {
   private readonly now: number;
   private readonly importTickMs: number;
+  private readonly withCopy: boolean;
   /** Built at the first question, so a page that needs only the status stays quick. */
   private sessions?: BuiltSession[];
   private status: CodingStatus;
@@ -98,6 +109,8 @@ class SampleApi implements CodingApi {
   private allowedBefore: string[] = [];
   /** The projects that the person said are another one, and that one. */
   private readonly joined = new Map<string, string>();
+  /** The person said that the copy is a project of its own. */
+  private copyIsApart = false;
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
   private readonly setup = new SampleSetup();
@@ -107,9 +120,11 @@ class SampleApi implements CodingApi {
     firstVisit = false,
     onlyProjects,
     importTickMs = 90,
+    withCopy = false,
   }: SampleApiOptions) {
     this.now = now;
     this.importTickMs = importTickMs;
+    this.withCopy = withCopy;
     for (const change of APPLIED_CHANGES) {
       const repository = REPOSITORIES[change.repository];
       this.decisions.set(findingId(repository.id, change.agent, repository.check), {
@@ -159,7 +174,9 @@ class SampleApi implements CodingApi {
   }
 
   private get built(): BuiltSession[] {
-    this.sessions ??= buildAll(this.now);
+    this.sessions ??= buildAll(this.now).map((built) =>
+      this.withCopy ? inCopy(built, this.now) : built
+    );
     return this.sessions;
   }
 
@@ -225,7 +242,6 @@ class SampleApi implements CodingApi {
     return structuredClone(this.status);
   }
 
-  /** The made-up projects have different names, so no two of them look like one. */
   async listProjects(): Promise<CodingProjectList> {
     this.requireConsent();
     const projects = new Map<string, CodingProjectList['projects'][number]>();
@@ -253,7 +269,10 @@ class SampleApi implements CodingApi {
       projects: [...projects.values()].sort((a, b) =>
         b.last_activity_at.localeCompare(a.last_activity_at)
       ),
-      alike: [],
+      alike:
+        !this.copyIsApart && [COPY.repository.id, COPY.of.id].every((id) => projects.has(id))
+          ? [{ project: COPY.repository.id, other: COPY.of.id, because: 'same_address' }]
+          : [],
     };
   }
 
@@ -267,9 +286,6 @@ class SampleApi implements CodingApi {
       if (!projects.some(({ repository }) => repository.id === id)) throw notFound();
     }
     if (same) {
-      for (const [folder, into] of this.joined) {
-        if (into === project) this.joined.set(folder, other);
-      }
       for (const { finding } of this.found()) {
         const { decision, repository } = finding;
         if (repository.id !== project || decision.state === 'open') continue;
@@ -277,6 +293,8 @@ class SampleApi implements CodingApi {
         this.decisions.set(finding.id.replace(project, other), decision);
       }
       this.joined.set(project, other);
+    } else {
+      this.copyIsApart ||= [project, other].includes(COPY.repository.id);
     }
     return this.listProjects();
   }
@@ -300,6 +318,7 @@ class SampleApi implements CodingApi {
     this.decisions.clear();
     this.reviews.clear();
     this.joined.clear();
+    this.copyIsApart = false;
     this.sessions = undefined;
     this.status = {
       state: 'consent_needed',
@@ -623,11 +642,17 @@ class SampleApi implements CodingApi {
 
   async getCleanUp({ agent, project }: CodingFilter) {
     this.requireConsent();
-    return this.setup.list(
+    const list = this.setup.list(
       (item) =>
         (!agent || agent.includes(item.agent)) &&
         (!project || !item.repository || project.includes(item.repository.id))
     );
+    const { projects } = await this.listProjects();
+    const named = (item: CodingSetupItem): CodingSetupItem => {
+      const known = projects.find(({ repository }) => repository.id === item.repository?.id);
+      return known ? { ...item, repository: known.repository } : item;
+    };
+    return { ...list, items: list.items.map(named), done: list.done.map(named) };
   }
 
   async changeSetup(body: CodingSetupRequest) {
@@ -718,11 +743,15 @@ class SampleApi implements CodingApi {
 
   /** The session in the project that the person said it is of. */
   private inProject(built: BuiltSession): BuiltSession {
-    const other = this.joined.get(built.session.repository.id);
-    if (!other) return built;
-    const { repository } = this.built.find(
-      ({ session }) => session.repository.id === other
-    )!.session;
+    const own = built.session.repository;
+    let other = this.joined.get(own.id);
+    while (other && this.joined.has(other)) other = this.joined.get(other);
+    const known =
+      this.built.find(({ session }) => session.repository.id === other)?.session.repository ?? own;
+    const isOne = [...this.joined.keys()].some((id) => id in PARENTS);
+    if (known === own && (!this.withCopy || isOne)) return built;
+    const parent = this.withCopy && !isOne ? PARENTS[known.id] : undefined;
+    const repository = { ...known, ...(parent ? { parent } : {}) };
     return { ...built, session: { ...built.session, repository } };
   }
 
@@ -820,6 +849,14 @@ class SampleApi implements CodingApi {
     if (!found) throw notFound();
     return found;
   }
+}
+
+function inCopy(built: BuiltSession, now: number): BuiltSession {
+  const { session } = built;
+  const isOld = now - Date.parse(session.last_activity_at) >= COPY.hours * HOUR;
+  return session.repository.id === COPY.of.id && isOld
+    ? { ...built, session: { ...session, repository: COPY.repository } }
+    : built;
 }
 
 function buildAll(now: number): BuiltSession[] {

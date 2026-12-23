@@ -18,6 +18,7 @@ import type {
   CodingFinding,
   CodingFindingList,
   CodingReviewRequest,
+  CodingProjectList,
   CodingSameProject,
   CodingFilter,
   CodingLatestSessions,
@@ -91,11 +92,13 @@ export function useCodingFacets() {
   });
 }
 
+const PROJECTS_KEY = [...CODING_KEY, 'projects'];
+
 /** Every project with a session, and which of them look like one. */
 export function useCodingProjects() {
   const api = useCodingApi();
   return useQuery({
-    queryKey: [...CODING_KEY, 'projects'],
+    queryKey: PROJECTS_KEY,
     queryFn: ({ signal }) => api.listProjects(signal),
     staleTime: FRESH_MS,
     refetchInterval: LIST_POLL_MS,
@@ -323,13 +326,25 @@ export const useGiveConsent = () =>
 export const useTakeBackPermission = () =>
   useCodingMutation((api, project: string) => api.takeBackPermission(project));
 
+/** The answer has the new projects, so no page shows the old question again. */
+function useProjectChange<Input>(
+  run: (api: CodingApi, input: Input) => Promise<CodingProjectList>
+) {
+  const client = useQueryClient();
+  return useCodingMutation(async (api, input: Input) => {
+    const list = await run(api, input);
+    client.setQueryData(PROJECTS_KEY, list);
+    return list;
+  });
+}
+
 export const useAnswerProject = () =>
-  useCodingMutation((api, { project, ...body }: CodingSameProject & { project: string }) =>
+  useProjectChange((api, { project, ...body }: CodingSameProject & { project: string }) =>
     api.answerProject(project, body)
   );
 
 export const useSeparateProject = () =>
-  useCodingMutation((api, project: string) => api.separateProject(project));
+  useProjectChange((api, project: string) => api.separateProject(project));
 
 /** Whether text goes away when it is kept for `next` days instead of `now`. 0 is for ever. */
 export const isShorter = (next: number, now = 0) => next !== 0 && (now === 0 || next < now);

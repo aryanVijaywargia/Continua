@@ -74,12 +74,13 @@ function Projects() {
     return <span className="text-xs text-fg-3">{scopeName}</span>;
   }
   return projects.map((id) => {
-    const { hint, name } = known?.find((project) => project.id === id) ?? { name: '1 project' };
+    const project = known?.find((each) => each.id === id);
+    const name = project?.name ?? '1 project';
     return (
       <button
         key={id}
         type="button"
-        aria-label={`Leave out ${fullName({ hint, name })}`}
+        aria-label={`Leave out ${project ? fullName(project) : name}`}
         onClick={() => {
           setProjects(projects.filter((other) => other !== id));
           focusPage();
@@ -87,7 +88,7 @@ function Projects() {
         className="inline-flex min-h-[28px] min-w-0 items-center gap-1.5 rounded-[6px] bg-sel px-2 text-xs font-medium text-fg hover:bg-bar max-md:min-h-[40px]"
       >
         <ProjectIcon name={name} size={14} tint={lookOf(id).tint} />
-        <ProjectName name={name} hint={hint} />
+        <ProjectName name={name} hint={project?.hint} />
         <X aria-hidden="true" className="h-3 w-3 shrink-0 text-fg-3" />
       </button>
     );

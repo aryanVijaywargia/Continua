@@ -21,6 +21,7 @@ import {
   Waiting,
 } from '../kit';
 import { NotHere } from '../NotHere';
+import { fullName } from '../projectLook';
 import { useCodingDraft, useCodingFinding, useDraftEdit } from '../queries';
 import { FILL_IN, folderScript, improvePrompt, skillFolder } from './draftText';
 import { BESIDE, ROOMY } from './look';
@@ -184,8 +185,8 @@ function DraftContent({
           ) : null}
           <p className="m-0 text-fg-2 [overflow-wrap:anywhere]">
             {kind === 'skill'
-              ? `Save it as ${folder}/${file.path} in ${finding.repository.name}.`
-              : `Paste the copied text into a terminal in ${finding.repository.name}. It makes the folder with its ${files.length} files.`}
+              ? `Save it as ${folder}/${file.path} in ${fullName(finding.repository)}.`
+              : `Paste the copied text into a terminal in ${fullName(finding.repository)}. It makes the folder with its ${files.length} files.`}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <CopyButton

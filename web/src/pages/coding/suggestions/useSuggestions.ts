@@ -1,4 +1,5 @@
 import type { CodingClaim, CodingFinding, CodingSameChange } from '../../../api/coding';
+import { fullName } from '../projectLook';
 import { useCodingClaims, useCodingFindings } from '../queries';
 import { useAllTime } from '../view';
 import { findingPath, findingTitle, isOpen, PATHS, plural } from '../words';
@@ -23,9 +24,15 @@ const asksForSomething = (finding: CodingFinding) =>
 
 export const WHOLE_SETUP = 'Your whole setup';
 
-/** The one project that a claim is about. Without one, it is about the whole setup. */
-export const projectOf = ({ repository, scope }: CodingClaim) =>
+/** The one project that a claim is about. */
+const projectOf = ({ repository, scope }: CodingClaim) =>
   scope === 'setup' ? undefined : repository;
+
+/** What a claim is about in words: one project, or the whole setup. */
+export function placeOf(claim: CodingClaim): string {
+  const project = projectOf(claim);
+  return project ? fullName(project) : WHOLE_SETUP;
+}
 
 /** The page of the one finding, or the place in the list for a suggestion without such a page. */
 export const suggestionPath = ({ id, reasons }: Suggestion) =>
@@ -102,6 +109,8 @@ export function useSuggestions() {
       )
     ),
     openFindings: findings.filter(asksForSomething),
+    /** The agents did something since the last search, and the next answer comes soon. */
+    outdated: Boolean(findingsQuery.data?.outdated || claimsQuery.data?.outdated),
     /** What came back, and has no change that Continua can name. */
     noted: claims.filter(
       ({ change, finding_id, still_true }) => !change && !finding_id && still_true !== 'no'

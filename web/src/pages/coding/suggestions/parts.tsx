@@ -2,7 +2,16 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Label, MAIN_ACTION } from '../kit';
 import { PATHS } from '../words';
-import { projectOf, WHOLE_SETUP, type Suggestion } from './useSuggestions';
+import { placeOf, type Suggestion } from './useSuggestions';
+
+/** Beside a title, where it moves nothing. It stays for as long as an agent works. */
+export function Updating() {
+  return (
+    <span title="An agent did something since the last search. The list follows by itself.">
+      Updating
+    </span>
+  );
+}
 
 export function Part({ children, title }: { children: ReactNode; title: string }) {
   return (
@@ -46,7 +55,7 @@ const TYPES: Partial<Record<Suggestion['claim']['kind'], string>> = {
 export function TypeAndPlace({ suggestion: { claim } }: { suggestion: Suggestion }) {
   return (
     <span className="block text-xs text-fg-3">
-      {TYPES[claim.kind] ?? 'Worth a look'} · <span>{projectOf(claim)?.name ?? WHOLE_SETUP}</span>
+      {TYPES[claim.kind] ?? 'Worth a look'} · <span>{placeOf(claim)}</span>
     </span>
   );
 }

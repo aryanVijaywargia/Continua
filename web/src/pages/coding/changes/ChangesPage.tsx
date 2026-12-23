@@ -14,6 +14,7 @@ import {
   STACK,
   Waiting,
 } from '../kit';
+import { fullName } from '../projectLook';
 import { useCodingEffects } from '../queries';
 import { useAllTime } from '../view';
 import { AGENT_NAMES } from '../words';
@@ -111,7 +112,7 @@ function Change({ change }: { change: CodingEffect }) {
           <Chip tone={VERDICTS[verdict].tone}>{VERDICTS[verdict].word}</Chip>
         )}
         <span>
-          <span>{repository?.name ?? SCOPES[scope]}</span> · {AGENT_NAMES[agent]} ·{' '}
+          <span>{repository ? fullName(repository) : SCOPES[scope]}</span> · {AGENT_NAMES[agent]} ·{' '}
           <DateTime relative value={at} />
           {until ? (
             <>
