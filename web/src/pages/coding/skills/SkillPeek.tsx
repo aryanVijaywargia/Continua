@@ -6,9 +6,11 @@ import { Stats } from '../sessions/SessionPeek';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { periodTitle, useCodingView } from '../view';
 import { shortAge } from '../words';
-import { SkillFacts } from './SkillFacts';
+import { MissedRequests } from './MissedRequests';
+import { FactList, OnEachModel } from './SkillFacts';
 import { Spark } from './UseList';
 import { barsOfUsers, usesIn, type UseSlots } from './uses';
+import { useSkillAdvice } from './useSkillAdvice';
 import { verdictOf } from './verdict';
 
 /** All that Continua knows about one skill, beside the list. */
@@ -31,7 +33,10 @@ export function SkillPeek({
 }) {
   const { period } = useCodingView();
   const modelColor = useModelColor();
+  const advice = useSkillAdvice(skill.name);
+  const hasModels = advice?.seen.some(({ models }) => models.length > 0);
   const Title = isPage ? 'h1' : 'h2';
+  const heading = isPage ? 'h2' : 'h3';
   const values = usesIn(skill, slots);
   const lastUse = skill.last_used_at ?? ever?.last_used_at;
   return (
@@ -55,13 +60,13 @@ export function SkillPeek({
           ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
-      <SkillFacts heading={isPage ? 'h2' : 'h3'} name={skill.name} />
+      {advice ? <FactList advice={advice} heading={heading} /> : null}
 
       {skill.uses > 0 ? (
         <>
           {isAllTime ? null : (
             <section aria-label="Use over time" className="mt-5">
-              <Label as="h3">Use over time</Label>
+              <Label as={heading}>Use over time</Label>
               <div className="mt-2">
                 <Spark color={color} height={64} values={values} />
               </div>
@@ -71,21 +76,30 @@ export function SkillPeek({
               </div>
             </section>
           )}
-          <section aria-label="Opened by" className="mt-4">
-            <Label as="h3">Opened by</Label>
-            <RankedBars
-              parts={barsOfUsers(skill.used_by, modelColor)}
-              total={skill.uses}
-              write={(uses) => uses.toLocaleString('en-US')}
-            />
-          </section>
-          <SessionsWith extension={skill} isAllTime={isAllTime} />
         </>
       ) : (
         <p className="m-0 mt-4 rounded-[8px] bg-soft px-3 py-2.5 text-fg-2">
           {verdictOf(skill, period, ever).text}. Agents can also miss a skill that would help them.
         </p>
       )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] gap-x-9">
+        {/* Beside the list, "Which model opens which skill" has these numbers. */}
+        {skill.uses > 0 && (isPage || !hasModels) ? (
+          <section aria-label="Opened by" className="mt-5">
+            <Label as={heading}>Opened by</Label>
+            <RankedBars
+              parts={barsOfUsers(skill.used_by, modelColor)}
+              total={skill.uses}
+              write={(uses) => uses.toLocaleString('en-US')}
+            />
+          </section>
+        ) : null}
+        {advice && hasModels ? <OnEachModel heading={heading} seen={advice.seen} /> : null}
+      </div>
+      {skill.uses > 0 ? <SessionsWith extension={skill} isAllTime={isAllTime} /> : null}
+      {advice && advice.seen.length > 0 ? (
+        <MissedRequests heading={heading} name={skill.name} />
+      ) : null}
 
       <section aria-label="Does it help?" className="mt-5 border-t border-line pt-3.5">
         <div className="flex items-center gap-3">

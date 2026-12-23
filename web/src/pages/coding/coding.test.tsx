@@ -2513,19 +2513,60 @@ describe('the other pages', () => {
   it('says what is so for the whole list, and which skill is worth a test', async () => {
     const api = createSampleApi();
     const list = await api.listSkills({});
-    const [skill] = list.skills;
+    // Agents open the first one often too, but nothing says that it is worth a test.
+    const [often, skill] = list.skills;
+    const seen = [{ ...skill.seen[0], sessions: 20, opened_sessions: 11, by_agent: 6, by_user: 5 }];
     api.listSkills = async () => ({
       ...list,
       reading: true,
       notes: [
         { kind: 'only_name', agent: 'claude_code', says: 'Only the name of 3 skills.', do: 'Go.' },
       ],
-      skills: [{ ...skill, group: 'worth_a_test' }],
+      skills: [
+        { ...often, group: 'fine' },
+        {
+          ...skill,
+          group: 'worth_a_test',
+          facts: [{ kind: 'not_tested', agent: seen[0].agent, says: 'A long sentence.' }],
+          seen,
+        },
+      ],
     });
-    open(PATHS.skills, api);
-    expect(await screen.findByRole('region', { name: 'Worth a test' })).toBeInTheDocument();
+    const { router, user } = open(PATHS.skills, api);
+    expect(await screen.findByRole('region', { name: 'Worth a test' })).toHaveTextContent(
+      'The agent opened it in 6 of 20 sessions.'
+    );
     expect(screen.getByText('Only the name of 3 skills.')).toBeInTheDocument();
     expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
+
+    // The page of the evals names the same skills.
+    await act(() => router.navigate(PATHS.evals));
+    api.listSkills = vi.fn(api.listSkills).mockRejectedValueOnce(new Error('Broken'));
+    await user.click(screen.getByRole('button', { name: /Claude Code/ }));
+    await user.click(await screen.findByRole('button', { name: /again/i }));
+    const toTest = await screen.findByRole('region', { name: 'Skills worth a test' });
+    expect(within(toTest).getAllByRole('link')).toHaveLength(1);
+    expect(within(toTest).getByRole('link', { name: skill.name })).toBeInTheDocument();
+    expect(toTest).toHaveTextContent('Opened in 11 of 20 sessions');
+  });
+
+  it('says on which models a skill was opened, also when nobody opened it lately', async () => {
+    const api = createSampleApi();
+    const list = await api.listSkills({});
+    const skill = list.skills.find(({ name }) => name === 'pdf-forms')!;
+    const models = [{ model: 'claude-opus-5-6', sessions: 9, opened_sessions: 4 }];
+    api.listSkills = async () => ({
+      ...list,
+      skills: [{ ...skill, seen: [{ ...skill.seen[0], models }] }],
+    });
+    const { router } = open('/agents/skills/pdf-forms', api);
+    const table = () => screen.findByRole('table', { name: 'Opened on each model' });
+    expect(await table()).toHaveTextContent('4 of 9 sessions');
+    // Without the advice, the card says who opened it in the chosen time.
+    await act(() => router.navigate('/agents/skills/release-notes'));
+    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
+    expect(within(card).getByRole('region', { name: 'Opened by' })).toBeInTheDocument();
+    expect(within(card).queryByRole('table')).not.toBeInTheDocument();
   });
 
   it('says what is wrong with a skill that no session had, also on a narrow screen', async () => {

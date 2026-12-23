@@ -31,10 +31,44 @@ const TO_FIX: Record<
   ],
 };
 
+/** In so many sessions an agent opened a skill until it is worth a test, as on the server. */
+const TEST_SESSIONS = 5;
+
 const WHOLE_PLUGIN =
   "Switch the whole plugin off and see if you miss it. One click brings it back.";
 const AGENT_MISSES =
   "Switch it off and see if you miss it. One click brings it back. Agents can also overlook a skill that would help, so keep it when you know what it is for.";
+
+/** The skills of `moreSkills` are in no session, so their models come from who used them. */
+function seenByUsers(extension: CodingExtension): CodingSkillAdvice["seen"] {
+  const { last_used_at, listed_sessions, used_by, used_sessions, uses } =
+    extension;
+  const first_listed_at = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  const all = used_by.map((user) => {
+    const opened = Math.max(1, Math.round((used_sessions * user.uses) / uses));
+    const sessions = Math.round((listed_sessions * user.uses) / uses);
+    return { ...user, opened, sessions: Math.max(opened, sessions) };
+  });
+  return [...new Set(all.map((user) => user.agent))].map((agent) => {
+    const users = all.filter((user) => user.agent === agent);
+    const total = (key: "opened" | "sessions") =>
+      users.reduce((sum, user) => sum + user[key], 0);
+    return {
+      agent,
+      sessions: total("sessions"),
+      opened_sessions: total("opened"),
+      by_user: 0,
+      by_agent: total("opened"),
+      first_listed_at,
+      ...(last_used_at ? { last_opened_at: last_used_at } : {}),
+      models: users.map(({ model = "", opened, sessions }) => ({
+        model,
+        sessions,
+        opened_sessions: opened,
+      })),
+    };
+  });
+}
 
 /** What to do with each made-up skill, with the counts of the list and the answers of Clean up. */
 export function sampleSkills(
@@ -57,6 +91,14 @@ export function sampleSkills(
         steps.some((step) => isUseOf(extensionOf(`Skill:${name}`), step)),
       );
       const toFix = using.length > 0 ? (TO_FIX[name]?.(using) ?? []) : [];
+      const own = using.length > 0 ? [] : seenByUsers(extension);
+      const all: Pick<
+        CodingSkillAdvice["seen"][number],
+        "agent" | "by_agent" | "sessions"
+      > = { agent, by_agent: used_sessions, sessions: listed_sessions };
+      const often = (own.length > 0 ? own : [all]).find(
+        ({ by_agent }) => by_agent >= TEST_SESSIONS,
+      );
       const fact: CodingSkillFact = done
         ? {
             kind: "kept",
@@ -72,17 +114,23 @@ export function sampleSkills(
                 unused.by_hand ??
                 (unused.kind === "plugin" ? WHOLE_PLUGIN : AGENT_MISSES),
             }
-          : used_sessions > 0
+          : often
             ? {
-                kind: "in_use",
-                agent,
-                says: `It was opened in ${used_sessions} of ${plural(listed_sessions, "session")}. That can be right for a skill that few tasks need.`,
+                kind: "not_tested",
+                agent: often.agent,
+                says: `The agent opened it itself in ${often.by_agent} of ${plural(often.sessions, "session")}. That does not show whether it helps.`,
               }
-            : {
-                kind: "too_early",
-                agent,
-                says: `Nobody opened it yet, but only ${plural(listed_sessions, "session")} had it. That is too few to say something.`,
-              };
+            : used_sessions > 0
+              ? {
+                  kind: "in_use",
+                  agent,
+                  says: `It was opened in ${used_sessions} of ${plural(listed_sessions, "session")}. That can be right for a skill that few tasks need.`,
+                }
+              : {
+                  kind: "too_early",
+                  agent,
+                  says: `Nobody opened it yet, but only ${plural(listed_sessions, "session")} had it. That is too few to say something.`,
+                };
       const models = [
         ...new Set(having.map(({ session }) => session.models[0])),
       ].map((model) => ({
@@ -101,26 +149,31 @@ export function sampleSkills(
               ? "fix"
               : fact.kind === "unused"
                 ? "try_without"
-                : "fine",
+                : fact.kind === "not_tested"
+                  ? "worth_a_test"
+                  : "fine",
           facts: [...toFix, fact],
           files: name.includes(":")
             ? []
             : [`~/.claude/skills/${name}/SKILL.md`],
           clean_up: Boolean(unused?.change),
-          seen: [
-            {
-              agent,
-              sessions: listed_sessions,
-              opened_sessions: used_sessions,
-              by_user: 0,
-              by_agent: used_sessions,
-              first_listed_at: having
-                .map(({ session }) => session.started_at)
-                .sort()[0],
-              ...(last_used_at ? { last_opened_at: last_used_at } : {}),
-              models: models.sort((a, b) => b.sessions - a.sessions),
-            },
-          ],
+          seen:
+            own.length > 0
+              ? own
+              : [
+                  {
+                    agent,
+                    sessions: listed_sessions,
+                    opened_sessions: used_sessions,
+                    by_user: 0,
+                    by_agent: used_sessions,
+                    first_listed_at: having
+                      .map(({ session }) => session.started_at)
+                      .sort()[0],
+                    ...(last_used_at ? { last_opened_at: last_used_at } : {}),
+                    models: models.sort((a, b) => b.sessions - a.sessions),
+                  },
+                ],
         },
       ];
     });
