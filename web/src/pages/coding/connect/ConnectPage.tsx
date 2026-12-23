@@ -126,7 +126,7 @@ export function ConnectPage() {
         />
         <Row
           title="It suggests, and you decide"
-          help="Continua never changes your files. It tells your agent to wait for your yes, and the approvals of your agent stay as they are."
+          help="Continua changes a file only for Clean up: it asks you first, and can bring back what it switched off. For all else it tells your agent to wait for your yes, and the approvals of your agent stay as they are."
         />
         <Row
           title="Test skills on your model, and say yes to a change here"
@@ -142,7 +142,7 @@ export function ConnectPage() {
 const QUESTIONS: ReadonlyArray<{ text: string; prompt?: string }> = [
   { text: 'What went wrong in this project lately?', prompt: 'what_went_wrong' },
   { text: 'How can I use fewer tokens here?', prompt: 'save_tokens' },
-  { text: 'Which skills and servers can I switch off?', prompt: 'test_skills' },
+  { text: 'Which skills and servers can I switch off?', prompt: 'clean_up' },
   { text: 'How did we solve this error before?' },
 ];
 

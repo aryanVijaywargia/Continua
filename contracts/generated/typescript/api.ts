@@ -2722,6 +2722,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Say for each change of the setup if it helped
+         * @description A change is a suggestion that the user took, something that they switched off, another main
+         *     model, a skill or an MCP server that is new or gone, or an edit of the instructions by an
+         *     agent. The answer compares the sessions of the 60 days before a change with those of the 60
+         *     days after it, of the same agent and of the same projects. A session that ran during the
+         *     change is on neither side.
+         *
+         *     The period picks the changes by their day. It does not cut the sessions.
+         *
+         */
+        get: operations["listCodingEffects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/findings/{id}/review": {
         parameters: {
             query?: never;
@@ -6589,6 +6616,75 @@ export interface components {
              * @description The time of the newest step that Continua has read. Absent without one.
              */
             read_up_to?: string;
+        };
+        CodingEffects: {
+            /** @description True when the agents did something since Continua last searched all sessions. The numbers of
+             *     the suggestions are from before that, and the server searches again on its own, so ask again
+             *     after some seconds.
+             *      */
+            outdated: boolean;
+            changes: components["schemas"]["CodingEffect"][];
+        };
+        CodingEffect: {
+            id: string;
+            /** @enum {string} */
+            kind: "suggestion" | "switched_off" | "model" | "added" | "removed" | "instructions";
+            agent: components["schemas"]["CodingAgentId"];
+            /** @description The project, for the scope `project` */
+            repository?: components["schemas"]["CodingRepository"];
+            /**
+             * @description Of which projects sessions are compared. `no_project` is the home folder.
+             *
+             * @enum {string}
+             */
+            scope: "project" | "some_projects" | "all_projects" | "no_project";
+            /** Format: date-time */
+            at: string;
+            /**
+             * Format: date-time
+             * @description When the user took the change back
+             */
+            until?: string;
+            /** @description What changed, in a sentence without its period. Names and commands are in backticks. */
+            title: string;
+            /**
+             * @description `unknown` is for too few sessions, and for a difference that chance can explain.
+             *
+             * @enum {string}
+             */
+            verdict: "better" | "worse" | "mixed" | "same" | "unknown";
+            /** @description The verdict in a sentence, with why it is `unknown` */
+            says: string;
+            sessions_before: number;
+            sessions_after: number;
+            /** @description True while more sessions can count */
+            open: boolean;
+            /** @description Those that both sides have */
+            numbers: components["schemas"]["CodingEffectNumber"][];
+            /** @description Other changes while the compared sessions ran, which can be the reason too */
+            beside?: string;
+        };
+        /** @description One number before and after a change. A lower one is better. */
+        CodingEffectNumber: {
+            /**
+             * @description - `its_problem`: the part of the sessions with the problem that the change was for, of those
+             *       that could have it
+             *     - `problems`: the part of the sessions in which something went wrong
+             *     - `request_cost`: what one request took in dollars, an estimate at list prices
+             *     - `setup_tokens`: how many tokens the agent read before it began to work
+             *
+             *     The last two are those of the middle session.
+             *
+             * @enum {string}
+             */
+            kind: "its_problem" | "problems" | "request_cost" | "setup_tokens";
+            says: string;
+            /** Format: double */
+            before: number;
+            /** Format: double */
+            after: number;
+            /** @enum {string} */
+            trend: "lower" | "higher" | "same" | "unknown";
         };
         CodingSkillList: {
             /** @description True while Continua has not read all sessions. It does not say what is unused then.
@@ -12173,6 +12269,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodingSetupResults"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingEffects: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The changes, the last one first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingEffects"];
                 };
             };
             400: components["responses"]["InvalidRequest"];

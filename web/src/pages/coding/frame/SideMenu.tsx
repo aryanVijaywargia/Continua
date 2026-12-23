@@ -10,6 +10,7 @@ import {
   List,
   Monitor,
   Plug,
+  Scale,
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
@@ -50,6 +51,9 @@ export function SideMenu() {
         </Section>
         <Section to={PATHS.cleanUp} icon={Eraser}>
           Clean up
+        </Section>
+        <Section to={PATHS.changes} icon={Scale}>
+          Did it help?
         </Section>
         <Section to={PATHS.connect} icon={Link2}>
           Connect an agent

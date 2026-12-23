@@ -444,6 +444,17 @@ const setupQuery = ({ agent, project }: CodingFilter): CodingSetupQuery => ({
   ...(agent ? { agent } : {}),
 });
 
+/** What came after each change of the setup. */
+export function useCodingEffects(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'changes', query],
+    queryFn: ({ signal }) => api.listEffects(query, signal),
+    staleTime: FRESH_MS,
+    refetchInterval: searchPoll,
+  });
+}
+
 /** What to do with each skill. The server reads the files each time, so it is not asked again on its own. */
 export function useCodingSkills(filter: CodingFilter) {
   const api = useCodingApi();

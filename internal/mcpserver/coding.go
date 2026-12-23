@@ -82,6 +82,11 @@ var codingTools = []codingTool{
 			"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
 	},
 	{
+		name: "coding_changes", limit: 4096, run: changes,
+		description: "Whether each change of the setup helped: a suggestion that the user took, something they switched off, another main model, new skills or servers, and edits of CLAUDE.md or AGENTS.md. It compares the sessions before and after it. Use it when the user asks if something got better or worse.",
+		schema:      `{"offset":{"type":"integer","minimum":0,"default":0,"description":"next_offset of the last answer"}}`,
+	},
+	{
 		name: "coding_extensions", limit: 4096, run: extensions,
 		description: "The skills and MCP servers that sessions had: how often each was used, by which models, how often it failed, and which nobody uses.",
 		schema: `{"kind":{"enum":["skill","mcp_server"]},

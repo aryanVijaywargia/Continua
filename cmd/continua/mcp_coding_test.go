@@ -49,7 +49,7 @@ func TestMCPServeCoding(t *testing.T) {
 	client := startMCP(t, "--tools", "coding", "--console-url", "http://localhost:9000/")
 	listed, err := client.ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	assert.Len(t, listed.Tools, 9)
+	assert.Len(t, listed.Tools, 10)
 	var answer struct {
 		Project string
 		URL     string

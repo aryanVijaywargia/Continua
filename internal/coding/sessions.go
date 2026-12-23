@@ -130,7 +130,9 @@ type Session struct {
 	// repository, the branch or the ID has it.
 	Found *Found
 
-	row *codingsqlite.Session
+	// folder is where it began, which can be a worktree of its Repository.
+	folder string
+	row    *codingsqlite.Session
 	// own is the project that its folder is in. Repository is another one when the user joined them.
 	own Repository
 }
@@ -370,6 +372,7 @@ func (db *DB) readSessions(ctx context.Context) ([]Session, error) {
 			Cost:     costOf(row.CostNanos, row.UnpricedAnswers),
 			Requests: row.RequestCount, Steps: row.StepCount, Subagents: rows[i].Subagents,
 			SourceMissing: rows[i].MainMissing == nil || *rows[i].MainMissing == 1,
+			folder:        deref(rows[i].FolderPath),
 			row:           row,
 		}
 		if row.LongestCommandUs != nil {
@@ -406,7 +409,8 @@ func (db *DB) addDetails(ctx context.Context, sessions []Session) error {
 		return fmt.Errorf("read the models: %w", err)
 	}
 	for _, row := range models {
-		if session := byID[row.Session]; !slices.Contains(session.Models, row.Name) {
+		session := byID[row.Session]
+		if modelOf(row.Name) != "" && !slices.Contains(session.Models, row.Name) {
 			session.Models = append(session.Models, row.Name)
 		}
 	}

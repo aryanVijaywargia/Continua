@@ -315,6 +315,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAnswersStmt, err = db.PrepareContext(ctx, listAnswers); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswers: %w", err)
 	}
+	if q.listAnswersByModelStmt, err = db.PrepareContext(ctx, listAnswersByModel); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAnswersByModel: %w", err)
+	}
 	if q.listAnswersOfSessionStmt, err = db.PrepareContext(ctx, listAnswersOfSession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswersOfSession: %w", err)
 	}
@@ -359,6 +362,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listFormerFoldersStmt, err = db.PrepareContext(ctx, listFormerFolders); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFormerFolders: %w", err)
+	}
+	if q.listInstructionEditsStmt, err = db.PrepareContext(ctx, listInstructionEdits); err != nil {
+		return nil, fmt.Errorf("error preparing query ListInstructionEdits: %w", err)
 	}
 	if q.listInvokedSkillsStmt, err = db.PrepareContext(ctx, listInvokedSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListInvokedSkills: %w", err)
@@ -443,6 +449,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSessionsOfModelStmt, err = db.PrepareContext(ctx, listSessionsOfModel); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSessionsOfModel: %w", err)
+	}
+	if q.listSessionsWithoutTextStmt, err = db.PrepareContext(ctx, listSessionsWithoutText); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSessionsWithoutText: %w", err)
 	}
 	if q.listSetupChangesStmt, err = db.PrepareContext(ctx, listSetupChanges); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSetupChanges: %w", err)
@@ -1156,6 +1165,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAnswersStmt: %w", cerr)
 		}
 	}
+	if q.listAnswersByModelStmt != nil {
+		if cerr := q.listAnswersByModelStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAnswersByModelStmt: %w", cerr)
+		}
+	}
 	if q.listAnswersOfSessionStmt != nil {
 		if cerr := q.listAnswersOfSessionStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listAnswersOfSessionStmt: %w", cerr)
@@ -1229,6 +1243,11 @@ func (q *Queries) Close() error {
 	if q.listFormerFoldersStmt != nil {
 		if cerr := q.listFormerFoldersStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listFormerFoldersStmt: %w", cerr)
+		}
+	}
+	if q.listInstructionEditsStmt != nil {
+		if cerr := q.listInstructionEditsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listInstructionEditsStmt: %w", cerr)
 		}
 	}
 	if q.listInvokedSkillsStmt != nil {
@@ -1369,6 +1388,11 @@ func (q *Queries) Close() error {
 	if q.listSessionsOfModelStmt != nil {
 		if cerr := q.listSessionsOfModelStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSessionsOfModelStmt: %w", cerr)
+		}
+	}
+	if q.listSessionsWithoutTextStmt != nil {
+		if cerr := q.listSessionsWithoutTextStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSessionsWithoutTextStmt: %w", cerr)
 		}
 	}
 	if q.listSetupChangesStmt != nil {
@@ -1877,6 +1901,7 @@ type Queries struct {
 	listActivityStmt              *sql.Stmt
 	listAllowedProjectsStmt       *sql.Stmt
 	listAnswersStmt               *sql.Stmt
+	listAnswersByModelStmt        *sql.Stmt
 	listAnswersOfSessionStmt      *sql.Stmt
 	listApartStmt                 *sql.Stmt
 	listBlocksStmt                *sql.Stmt
@@ -1892,6 +1917,7 @@ type Queries struct {
 	listFirstUsesStmt             *sql.Stmt
 	listFoldersStmt               *sql.Stmt
 	listFormerFoldersStmt         *sql.Stmt
+	listInstructionEditsStmt      *sql.Stmt
 	listInvokedSkillsStmt         *sql.Stmt
 	listJoinedStmt                *sql.Stmt
 	listLargeOutputsStmt          *sql.Stmt
@@ -1920,6 +1946,7 @@ type Queries struct {
 	listSessionStepTimesStmt      *sql.Stmt
 	listSessionTotalsStmt         *sql.Stmt
 	listSessionsOfModelStmt       *sql.Stmt
+	listSessionsWithoutTextStmt   *sql.Stmt
 	listSetupChangesStmt          *sql.Stmt
 	listSkillOpeningsStmt         *sql.Stmt
 	listSkillUsesStmt             *sql.Stmt
@@ -2097,6 +2124,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listActivityStmt:              q.listActivityStmt,
 		listAllowedProjectsStmt:       q.listAllowedProjectsStmt,
 		listAnswersStmt:               q.listAnswersStmt,
+		listAnswersByModelStmt:        q.listAnswersByModelStmt,
 		listAnswersOfSessionStmt:      q.listAnswersOfSessionStmt,
 		listApartStmt:                 q.listApartStmt,
 		listBlocksStmt:                q.listBlocksStmt,
@@ -2112,6 +2140,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listFirstUsesStmt:             q.listFirstUsesStmt,
 		listFoldersStmt:               q.listFoldersStmt,
 		listFormerFoldersStmt:         q.listFormerFoldersStmt,
+		listInstructionEditsStmt:      q.listInstructionEditsStmt,
 		listInvokedSkillsStmt:         q.listInvokedSkillsStmt,
 		listJoinedStmt:                q.listJoinedStmt,
 		listLargeOutputsStmt:          q.listLargeOutputsStmt,
@@ -2140,6 +2169,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSessionStepTimesStmt:      q.listSessionStepTimesStmt,
 		listSessionTotalsStmt:         q.listSessionTotalsStmt,
 		listSessionsOfModelStmt:       q.listSessionsOfModelStmt,
+		listSessionsWithoutTextStmt:   q.listSessionsWithoutTextStmt,
 		listSetupChangesStmt:          q.listSetupChangesStmt,
 		listSkillOpeningsStmt:         q.listSkillOpeningsStmt,
 		listSkillUsesStmt:             q.listSkillUsesStmt,

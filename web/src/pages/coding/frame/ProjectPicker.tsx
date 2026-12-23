@@ -5,7 +5,6 @@ import { ProjectIcon, ProjectName } from '../ProjectIcon';
 import { fullName, useProjectLook, useProjects } from '../projectLook';
 import { useScopeName } from '../useScopeName';
 import { useCodingView } from '../view';
-import { AskSameProject } from './AskSameProject';
 import { LatestSessions } from './LatestSessions';
 import { NotLoaded } from './NotLoaded';
 import { ProjectFolders } from './ProjectFolders';
@@ -101,7 +100,6 @@ export function ProjectPicker() {
           )}
         </button>
       </div>
-      <AskSameProject />
       {layout === 'projects' ? (
         <ProjectFolders projects={projects} pins={pins} />
       ) : (
