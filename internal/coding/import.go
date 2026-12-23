@@ -477,10 +477,7 @@ func (u *Update) remote(folder, address string, keep keeps) error {
 	if there && repositoryID(project) != *stored {
 		return nil
 	}
-	remote := remoteID(address)
-	if there {
-		remote = cmp.Or(u.folders.remoteOf(folder), remote)
-	}
+	remote := u.folders.addressOf(folder, remoteID(address))
 	if remote == "" {
 		return nil
 	}
@@ -572,6 +569,14 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 		}
 	}
 	db.folders.learnNames(projects, sameFolder)
+	addresses := map[string]string{} // Of a bare repository only its worktrees say it.
+	for _, row := range rows {
+		folder := deref(row.Path)
+		if remote := db.folders.remoteOf(folder); remote != "" {
+			project, _ := db.folders.projectOf(folder)
+			addresses[repositoryID(project)] = remote
+		}
+	}
 	found, remotes, temporary := map[string]string{}, map[string]string{}, map[string]int64{}
 	for _, row := range rows {
 		folder := deref(row.Path)
@@ -586,7 +591,7 @@ func (db *DB) findProjects(ctx context.Context, old map[string]string) error {
 		if there && changed && db.folders.left(folder, deref(row.Project)) {
 			found[row.ID] = project
 		}
-		if remote := db.folders.remoteOf(folder); project == folder && remote != "" && remote != deref(row.Remote) {
+		if remote := addresses[row.ID]; remote != "" && remote != deref(row.Remote) {
 			remotes[row.ID] = remote
 		}
 	}

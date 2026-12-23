@@ -47,6 +47,7 @@ func TestProjectFolder(t *testing.T) {
 		"notes/list.md": "",
 
 		"shop/.git/worktrees/fix/commondir": "../..\n",
+		"shop/.git/worktrees/fix/gitdir":    home + "/shop-fix/.git\n",
 		"shop/web/src/":                     "",
 		"shop-fix/.git":                     "gitdir: " + home + "/shop/.git/worktrees/fix\n",
 		"shop-fix/web/":                     "",
@@ -55,8 +56,10 @@ func TestProjectFolder(t *testing.T) {
 		"shop/lib/src/":                         "",
 		"shop/.git/modules/lib/":                "",
 		"bare.git/worktrees/main/commondir":     "../..",
+		"bare.git/worktrees/main/gitdir":        "../../../bare-main/.git",
 		"bare-main/.git":                        "gitdir: ../bare.git/worktrees/main",
 		"hidden/.bare/worktrees/main/commondir": "../..",
+		"hidden/.bare/worktrees/main/gitdir":    home + "/hidden/main/.git",
 		"hidden/main/.git":                      "gitdir: ../.bare/worktrees/main",
 
 		"moved/.git":  "gitdir: /gone/.git/worktrees/moved",
@@ -143,7 +146,7 @@ func TestSessions_OfAProject(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	writeTree(t, root, map[string]string{
-		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix",
+		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/.git/worktrees/fix/gitdir": "../../../../shop-fix/.git", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix",
 		"notes/": "",
 	})
 	shop := filepath.Join(root, "shop")
@@ -235,6 +238,7 @@ func TestSessions_AFolderThatIsSomethingElseNow(t *testing.T) {
 	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
 	writeTree(t, root, map[string]string{
 		"shop/.git/worktrees/fix/commondir": "../..", "blog/.git/worktrees/fix/commondir": "../..",
+		"shop/.git/worktrees/fix/gitdir": "../../../../fix/.git", "blog/.git/worktrees/fix/gitdir": "../../../../fix/.git",
 		"fix/.git": "gitdir: ../shop/.git/worktrees/fix", "shop/docs/": "",
 	})
 	storeIn(t, db, "fix", root+"/fix", start)

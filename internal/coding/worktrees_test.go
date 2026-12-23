@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -69,13 +70,16 @@ func TestFindProjects_DeletedWorktrees(t *testing.T) {
 		"another one beside it": {
 			files: map[string]string{
 				"shop/.git/worktrees/one/commondir": "../..", ".tool/worktrees/x1/one/.git": "gitdir: ROOT/shop/.git/worktrees/one",
+				"shop/.git/worktrees/one/gitdir": "ROOT/.tool/worktrees/x1/one/.git",
 			},
 			worktree: ".tool/worktrees/x1/two", others: []string{".tool/worktrees/x1/one", "shop"}, want: "shop",
 		},
 		"two repositories beside it": {
 			files: map[string]string{
 				"shop/.git/worktrees/one/commondir": "../..", ".tool/worktrees/x1/one/.git": "gitdir: ROOT/shop/.git/worktrees/one",
+				"shop/.git/worktrees/one/gitdir":    "ROOT/.tool/worktrees/x1/one/.git",
 				"docs/.git/worktrees/two/commondir": "../..", ".tool/worktrees/x1/two/.git": "gitdir: ROOT/docs/.git/worktrees/two",
+				"docs/.git/worktrees/two/gitdir": "ROOT/.tool/worktrees/x1/two/.git",
 			},
 			worktree: ".tool/worktrees/x1/three", others: []string{".tool/worktrees/x1/one", ".tool/worktrees/x1/two"},
 			want: ".tool/worktrees/x1/three",
@@ -91,12 +95,14 @@ func TestFindProjects_DeletedWorktrees(t *testing.T) {
 		"another one beside it, and the name of another": {
 			files: map[string]string{
 				"shop/.git/worktrees/one/commondir": "../..", ".tool/worktrees/docs/one/.git": "gitdir: ROOT/shop/.git/worktrees/one", "docs/.git/": "",
+				"shop/.git/worktrees/one/gitdir": "ROOT/.tool/worktrees/docs/one/.git",
 			},
 			worktree: ".tool/worktrees/docs/two", others: []string{".tool/worktrees/docs/one", "docs"}, want: ".tool/worktrees/docs/two",
 		},
 		"another one beside it for Codex": {
 			files: map[string]string{
 				"shop/.git/worktrees/one/commondir": "../..", ".codex/worktrees/x1/shop/.git": "gitdir: ROOT/shop/.git/worktrees/one",
+				"shop/.git/worktrees/one/gitdir": "ROOT/.codex/worktrees/x1/shop/.git",
 			},
 			worktree: ".codex/worktrees/x1/docs", others: []string{".codex/worktrees/x1/shop"}, want: ".codex/worktrees/x1/docs",
 		},
@@ -251,4 +257,72 @@ func TestImporter_DeletedWorktreeOfAnOldSession(t *testing.T) {
 	none, err = im.oldFolders(ctx, &Permission{Agents: []agentlog.Agent{agentlog.ClaudeCode}})
 	require.NoError(t, err)
 	assert.Empty(t, none)
+}
+
+// All copies and worktrees that Git itself makes are one project, also of a repository without files.
+func TestFindProjects_RealRepositories(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	t.Setenv("HOME", filepath.Join(root, "home"))
+	const address = "https://example.com/sample/shop.git"
+	git := func(in string, args ...string) {
+		t.Helper()
+		args = append([]string{"-C", filepath.Join(root, in), "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"}, args...)
+		said, err := exec.CommandContext(ctx, "git", args...).CombinedOutput()
+		require.NoError(t, err, "%s", said)
+	}
+	writeTree(t, root, map[string]string{"home/": "", "shop/": "", "hidden/": "", "other/": ""})
+	git("shop", "init", "-q")
+	git("shop", "commit", "-q", "--allow-empty", "-m", "first")
+	git("", "clone", "-q", "shop", "copy")
+	git("", "clone", "-q", "--bare", "shop", "bare.git")
+	git("", "clone", "-q", "--bare", "shop", "hidden/.bare")
+	writeTree(t, root, map[string]string{"hidden/.git": "gitdir: ./.bare\n"})
+	git("shop", "remote", "add", "origin", address)
+	for _, clone := range []string{"copy", "bare.git", "hidden"} {
+		git(clone, "remote", "set-url", "origin", address)
+	}
+	git("shop", "worktree", "add", "-q", "../shop-fix")
+	git("shop", "worktree", "add", "-q", "../shop-old")
+	git("shop", "worktree", "add", "-q", "../before")
+	git("shop", "worktree", "move", "../before", "../shop-moved")
+	git("copy", "worktree", "add", "-q", "../copy-fix")
+	git("bare.git", "worktree", "add", "-q", "../bare-fix")
+	git("hidden", "worktree", "add", "-q", "fix")
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "shop-old")))
+	git("other", "init", "-q")
+
+	all := []string{"shop", "shop-fix", "shop-old", "shop-moved", "copy", "copy-fix", "bare-fix", "hidden", "hidden/fix"}
+	for i, folder := range append(all, "other") {
+		inFolder(t, db, filepath.Join(root, folder), 20-i, folder)
+	}
+	require.NoError(t, db.FindProjects(ctx, nil))
+	projects, err := db.Projects(ctx)
+	require.NoError(t, err)
+	require.Len(t, projects, 2)
+	assert.Equal(t, filepath.Join(root, "other"), projects[0].Repository.Path)
+	assert.Equal(t, len(all), projects[1].Sessions)
+}
+
+// The address of a repository without files changes with the one that its worktrees say.
+func TestFindProjects_AddressOfABareRepository(t *testing.T) {
+	db, ctx, root := openTestDB(t), context.Background(), realTempDir(t)
+	config := func(name string) string {
+		return "[remote \"origin\"]\n\turl = https://example.com/sample/" + name + ".git\n"
+	}
+	writeTree(t, root, map[string]string{
+		"bare.git/config": config("shop"), "bare.git/worktrees/fix/commondir": "../..", "bare.git/worktrees/fix/gitdir": root + "/fix/.git",
+		"fix/.git": "gitdir: " + root + "/bare.git/worktrees/fix",
+	})
+	inFolder(t, db, filepath.Join(root, "fix"), 3, "a")
+	inFolder(t, db, filepath.Join(root, "bare.git"), 2, "b")
+	address := func() string {
+		row, err := db.q.GetFolder(ctx, repositoryID(filepath.Join(root, "bare.git")))
+		require.NoError(t, err)
+		return deref(row.Remote)
+	}
+	assert.Equal(t, remoteID("https://example.com/sample/shop.git"), address())
+	writeTree(t, root, map[string]string{"bare.git/config": config("docs")})
+	db.folders = &folders{}
+	require.NoError(t, db.FindProjects(ctx, nil))
+	assert.Equal(t, remoteID("https://example.com/sample/docs.git"), address())
 }

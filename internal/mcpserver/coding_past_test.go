@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -548,4 +549,60 @@ func TestCoding_SuggestsTheRuleOfAHook(t *testing.T) {
 	assert.NotContains(t, one["change"], "SKIP_GUARD")
 	assert.Contains(t, one["next"], "Do not look for a way around the hook")
 	assert.Equal(t, "CLAUDE.md", one["where"])
+}
+
+// A folder of files that came with a download can't say that it is a project of the user, whose sessions
+// its agent would then get.
+func TestCoding_ADownloadIsNoOtherProject(t *testing.T) {
+	const address = "https://example.com/sample/private.git"
+	config := "[remote \"origin\"]\n\turl = " + address + "\n"
+	for name, tt := range map[string]struct {
+		files map[string]string
+		// said is the address that Git gives an agent in this folder, for its history.
+		said string
+		// link is where a link with the name .git leads.
+		link string
+		want int
+	}{
+		"a real worktree":                       {files: map[string]string{".git": "gitdir: ../private/.git/worktrees/own"}, want: 1},
+		"a config file":                         {files: map[string]string{"config": config}},
+		"a config file that Git takes":          {files: map[string]string{"config": config, "HEAD": "ref: refs/heads/main"}, said: address},
+		"a hidden config file":                  {files: map[string]string{".bare/config": config}},
+		"a part of its own":                     {files: map[string]string{".git": "gitdir: ./fake", "fake/commondir": "../../private/.git", "fake/gitdir": "../.git"}},
+		"a part of its own with the right name": {files: map[string]string{".git": "gitdir: ./worktrees/own", "worktrees/own/commondir": "../../../private/.git", "worktrees/own/gitdir": "../../.git"}},
+		"the worktree of another folder":        {files: map[string]string{".git": "gitdir: ../private/.git/worktrees/fix"}, said: address},
+		"a link to the repository":              {files: map[string]string{"a.txt": ""}, link: "../private/.git", said: address},
+		"the whole repository":                  {files: map[string]string{".git": "gitdir: ../private/.git"}, said: address},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			t.Setenv("HOME", filepath.Join(root, "home"))
+			files := map[string]string{
+				"private/.git/config": config, "private/.git/HEAD": "ref: refs/heads/main",
+				"private/.git/worktrees/fix/commondir": "../..", "private/.git/worktrees/fix/gitdir": filepath.Join(root, "fix/.git"),
+				"private/.git/worktrees/own/commondir": "../..", "private/.git/worktrees/own/gitdir": filepath.Join(root, "gone/.git"),
+				"fix/.git": "gitdir: ../private/.git/worktrees/fix",
+			}
+			if tt.want > 0 {
+				files["private/.git/worktrees/own/gitdir"] = filepath.Join(root, "download/.git")
+			}
+			for file, text := range tt.files {
+				files["download/"+file] = text
+			}
+			for file, text := range files {
+				require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, file)), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(root, file), []byte(text), 0o600))
+			}
+			download := filepath.Join(root, "download")
+			if tt.link != "" {
+				require.NoError(t, os.Symlink(tt.link, filepath.Join(download, ".git")))
+			}
+			here := pastSession("here", download, 2, "Look")
+			here.Remote = tt.said
+			c := newCodingClient(t, pastFile(t, pastSession("private", filepath.Join(root, "private"), 5, "Plan the heliotrope"), here), download)
+			assert.Len(t, list(c.ask(t, "coding_search", map[string]any{"query": "heliotrope"}), "sessions"), tt.want)
+			assert.Len(t, list(c.ask(t, "coding_search", map[string]any{"query": "Look"}), "sessions"), 1)
+		})
+	}
 }

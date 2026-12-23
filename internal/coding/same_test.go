@@ -194,7 +194,7 @@ func TestProjects_NameOfTheJoined(t *testing.T) {
 	const there = "/home/dev/shop"
 	for name, other := range map[string]string{"gone": "/home/dev/old/shop", "temporary": writeRepository(t, filepath.Join(realTempDir(t), "shop"), address)} {
 		db := openTestDB(t)
-		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, there: true}
+		looked := &look{at: time.Now().Add(time.Hour), done: make(chan struct{}), project: there, git: there + "/.git", there: true}
 		close(looked.done)
 		db.folders.looks = map[string]*look{there: looked} // The folder of t.TempDir is a temporary one.
 		h := day(1, "go")

@@ -752,7 +752,7 @@ func TestService_AllowProject(t *testing.T) {
 	ctx, root, history := context.Background(), realTempDir(t), t.TempDir()
 	t.Setenv("HOME", filepath.Join(root, "home"))
 	writeTree(t, root, map[string]string{
-		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix", "shop-other/.git/": "",
+		"home/": "", "shop/.git/worktrees/fix/commondir": "../..", "shop/.git/worktrees/fix/gitdir": "../../../../shop-fix/.git", "shop/web/": "", "shop-fix/.git": "gitdir: ../shop/.git/worktrees/fix", "shop-other/.git/": "",
 	})
 	for name, folder := range map[string]string{"a": "/shop", "b": "/shop/web", "c": "/shop-fix", "d": "/shop-other", "e": "/home"} {
 		sessionIn(t, history, name, root+folder)

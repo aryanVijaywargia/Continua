@@ -41,18 +41,19 @@ func remoteID(address string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// remoteOf returns the remoteID of the repository in a project folder, or "". Of several remotes it
-// takes origin, and without that one none: two copies can have the same second one, such as the
-// project that both are a fork of.
-func remoteOf(project string) string {
-	for _, config := range []string{".git/config", "config", ".bare/config"} {
-		if text, err := readShort(filepath.Join(project, config)); err == nil {
-			if id := remoteID(originIn(text)); id != "" {
-				return id
-			}
-		}
+// remoteOf returns the remoteID of a repository, or "". git is the folder with its config, as
+// projectAndGit found it: a file with that name in any other folder says nothing. Of several remotes it
+// takes origin, and without that one none: two copies can have the same second one, such as the project
+// that both are a fork of.
+func remoteOf(git string) string {
+	if git == "" {
+		return ""
 	}
-	return ""
+	text, err := readShort(filepath.Join(git, "config"))
+	if err != nil {
+		return ""
+	}
+	return remoteID(originIn(text))
 }
 
 func originIn(config string) string {
