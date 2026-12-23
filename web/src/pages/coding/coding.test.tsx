@@ -2551,7 +2551,7 @@ describe('the other pages', () => {
     expect(all.getAllByRole('listitem')).toHaveLength(7);
     expect(all.getByRole('link', { name: /^pdf-forms/ })).toHaveTextContent('Never used');
     await user.type(screen.getByRole('textbox', { name: 'Find a skill' }), 'SQL');
-    expect(all.getAllByRole('listitem')).toHaveLength(1);
+    await waitFor(() => expect(all.getAllByRole('listitem')).toHaveLength(1));
     await user.click(all.getByRole('link', { name: /^sql-review/ }));
     expect(router.state.location.pathname).toBe('/agents/skills/sql-review');
   });

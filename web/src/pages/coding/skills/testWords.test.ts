@@ -22,7 +22,11 @@ describe('the bar of a small test', () => {
     );
 
   it('has each task once', () => {
-    expect(words({})).toEqual(['4 right without it', '3 more with it', '1 wrong with it and without it']);
+    expect(words({})).toEqual([
+      '4 right without it',
+      '3 more with it',
+      '1 wrong with it and without it',
+    ]);
     expect(words({ right: 3, rescued: 3, held: 2, unopened: 1, broke: 1 })).toEqual([
       '2 right without it',
       '2 more with it',

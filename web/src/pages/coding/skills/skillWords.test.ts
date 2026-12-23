@@ -13,6 +13,9 @@ const skill = (
   facts: [{ kind, agent: 'claude_code', says }],
   files: [`~/.claude/skills/${name}/SKILL.md`],
   seen: [],
+  tests: [],
+  can_test: true,
+  clean_up: false,
 });
 
 describe('what to do with the skills', () => {

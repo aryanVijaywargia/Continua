@@ -142,6 +142,8 @@ export function requestFor(kind: Kind, skills: readonly CodingSkillAdvice[]): st
         .join('\n')}\nDo this for each of them. ${ask}`;
 }
 
+const byPart = ({ part }: SkillTask) => (part === 'repair' ? 0 : 1);
+
 /** What the person can do with their skills. One prompt can repair many, so those come first. */
 export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
   const waiting = skills.filter(({ group }) => group === 'fix' || group === 'try_without');
@@ -160,8 +162,8 @@ export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
         cleanUp: own.some(({ clean_up }) => clean_up),
       },
     ];
-  }).sort((a, b) =>
-    a.part === 'repair' && b.part === 'repair' ? b.skills.length - a.skills.length : 0
+  }).sort(
+    (a, b) => byPart(a) - byPart(b) || (a.part === 'repair' ? b.skills.length - a.skills.length : 0)
   );
 }
 
