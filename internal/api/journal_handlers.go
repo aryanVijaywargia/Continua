@@ -225,6 +225,8 @@ func writeEngineV2Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusConflict, "run_has_other_key", err.Error())
 	case errors.Is(err, calls.ErrWithdrawn):
 		writeError(w, http.StatusConflict, "call_withdrawn", err.Error())
+	case errors.Is(err, calls.ErrCallRunning):
+		writeError(w, http.StatusConflict, "call_running", err.Error())
 	case errors.Is(err, calls.ErrAnswerUnread):
 		writeError(w, http.StatusConflict, "answer_unread", err.Error())
 	case errors.Is(err, calls.ErrCallIDReused):

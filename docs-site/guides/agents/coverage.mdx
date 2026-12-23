@@ -44,7 +44,9 @@ What a recorded call gives you today:
   calls go on. Then the model gets an error that says that nothing ran, and to repeat the exact
   call after the decision. For a call that is `in_doubt`, it says that the call may have run, and
   not to make it another way. The repeated call finds the decision, also after a restart of the
-  agent, and runs once.
+  agent, and runs once. A client that takes
+  [MCP tasks](/guides/agents/approvals#clients-that-take-mcp-tasks) gets a task at once, and polls
+  for the result.
 - **No second write when the agent stops waiting.** Some MCP clients stop waiting for a slow call
   and do not say so, and the model makes the same call again. While an equal call of the MCP
   session has no answer, Continua does not send the second one. It waits up to 5 seconds for the

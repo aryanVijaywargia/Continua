@@ -115,7 +115,8 @@ Decide it with `POST /v1/gates/{id}/decision`, or on the
 ## How long a call waits
 
 When a call needs a decision, `continua mcp wrap` and the `/mcp/` front hold it: the agent waits
-for the result of the tool as usual.
+for the result of the tool as usual. A client that takes
+[MCP tasks](/guides/agents/approvals#clients-that-take-mcp-tasks) gets a task in place of the hold.
 
 | What happens | What the agent gets |
 | --- | --- |

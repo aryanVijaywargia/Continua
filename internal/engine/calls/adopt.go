@@ -179,9 +179,6 @@ func (b *beginning) renew(g *journal.Gate, origin uuid.UUID) {
 	}
 }
 
-// takenOver denies the call of a superseded step.
-const takenOver = "A later call took over the approval of this one."
-
 // supersede ends the step that held a gate. One that its caller gave up ended before.
 func (b *beginning) supersede(ctx context.Context, st *journal.Step) error {
 	waits := st.Status == journal.StepStatusAwaitingGate

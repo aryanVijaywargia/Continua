@@ -191,6 +191,19 @@ func (q *Queries) CountStepsOfName(ctx context.Context, arg CountStepsOfNamePara
 	return i, err
 }
 
+const countWithdrawals = `-- name: CountWithdrawals :one
+SELECT count(*) FROM engine_withdrawn_calls WHERE client_call_id = ?
+`
+
+// The withdrawals of a call by any executor. No index: only a task that waits on the gate of another
+// call asks for it.
+func (q *Queries) CountWithdrawals(ctx context.Context, clientCallID string) (int64, error) {
+	row := q.queryRow(ctx, q.countWithdrawalsStmt, countWithdrawals, clientCallID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countWithdrawnCall = `-- name: CountWithdrawnCall :one
 SELECT count(*) FROM engine_withdrawn_calls WHERE executor_id = ? AND client_call_id = ?
 `

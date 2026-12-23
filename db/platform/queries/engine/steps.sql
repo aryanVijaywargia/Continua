@@ -416,6 +416,11 @@ ON CONFLICT DO NOTHING;
 -- name: CountWithdrawnCall :one
 SELECT count(*) FROM engine_withdrawn_calls WHERE executor_id = ? AND client_call_id = ?;
 
+-- name: CountWithdrawals :one
+-- The withdrawals of a call by any executor. No index: only a task that waits on the gate of another
+-- call asks for it.
+SELECT count(*) FROM engine_withdrawn_calls WHERE client_call_id = ?;
+
 -- name: UpsertUnreadAnswer :exec
 INSERT INTO engine_unread_answers (run_id, seq, client_call_id)
 VALUES (sqlc.arg(run_id), sqlc.arg(seq), sqlc.arg(client_call_id))

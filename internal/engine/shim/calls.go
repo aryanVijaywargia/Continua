@@ -61,6 +61,11 @@ type call struct {
 	answer   []byte
 	source   answerSource
 	repeated bool
+	// task is true for the call that the shim makes for a task (runTask): its answer goes to the
+	// polls of the agent. recorded is true when continua has its end.
+	task, recorded bool
+	// freed is true once the call holds up no equal one (free). The mu of the shim guards it.
+	freed bool
 }
 
 // answerSource is where the answer to a call is from.
@@ -94,7 +99,7 @@ func (c *call) cancelSent() (sent, late bool) {
 func (c *call) deliver(attached context.Context, given func(ctx context.Context) error) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.delivered, c.given = !c.cancelled && attached.Err() == nil, given
+	c.delivered, c.given = !c.cancelled && !c.task && attached.Err() == nil, given
 	return c.delivered
 }
 
@@ -188,8 +193,13 @@ func (s *shim) queue(c *call) *call {
 	turn, next := s.turn, make(chan struct{})
 	s.turn = next
 	go func() {
-		defer c.stop()
 		<-turn
+		if first := s.takeOver(c); first != nil {
+			close(next)
+			s.awaitEqual(c, first)
+			return
+		}
+		defer c.stop()
 		wait := s.decide(c)
 		close(next)
 		if wait != nil {
@@ -249,7 +259,7 @@ func (c *call) denyEqual(failOpen bool) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	const why = "This call did not run: when you made it, an equal call had no answer yet, so it can be a repeat of that call. "
-	if c.answer != nil {
+	if c.answer != nil && !c.task { // continua gives the end of a task to the equal call
 		return why + "The first call has ended" + c.outcome()
 	}
 	select {
@@ -310,6 +320,20 @@ func (c *call) ends(answer []byte, source answerSource) {
 	c.answer, c.source = answer, source
 }
 
+// taskAnswer returns the answer to a call that ended, and where it is from.
+func (c *call) taskAnswer() ([]byte, answerSource) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answer, c.source
+}
+
+// isRecorded reports whether continua has the end of the call.
+func (c *call) isRecorded() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.recorded
+}
+
 // wasRepeated reports whether an equal call was denied before the call had its answer.
 func (c *call) wasRepeated() bool {
 	c.mu.Lock()
@@ -346,6 +370,7 @@ func (s *shim) take(id string) *call {
 func (s *shim) free(c *call) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	c.freed = true
 	if equal := (callInRun{c.named, c.key}); s.unanswered[equal] == c {
 		delete(s.unanswered, equal)
 	}
@@ -355,7 +380,9 @@ func (s *shim) free(c *call) {
 func (s *shim) reply(c *call, line []byte, source answerSource) {
 	c.ends(line, source)
 	s.free(c)
-	s.agent.write(line)
+	if !c.task {
+		s.agent.write(line)
+	}
 }
 
 // finish ends the wait for the answer of the call. A call that the agent cancelled ends then, and
@@ -651,7 +678,7 @@ func (s *shim) tellRead(c *call, recorded *step) {
 // that the shim has written counts as delivered, because MCP does not say what the agent read.
 func (s *shim) undelivered(c *call) bool {
 	_, cancelled := c.state()
-	return cancelled || s.attached.Err() != nil
+	return cancelled || c.task || s.attached.Err() != nil
 }
 
 // giveBack tells continua in the background that the agent did not get the recorded result
@@ -860,17 +887,24 @@ func (s *shim) settle(c *call, record func(ctx context.Context, undelivered bool
 			defer s.passes.hold(c.key)()
 		}
 		s.free(c)
-		s.agent.answer(answer, func(lost bool) {
-			if lost && !undelivered {
-				s.lost(c, record)
-			}
+		if c.task {
 			release()
-		})
+		} else {
+			s.agent.answer(answer, func(lost bool) {
+				if lost && !undelivered {
+					s.lost(c, record)
+				}
+				release()
+			})
+		}
 		s.finish(c)
 		if changed && err == nil {
 			err = record(s.ctx, undelivered)
 		}
-		s.persist(s.endOf(c), func(ctx context.Context) error { return record(ctx, undelivered) }, err)
+		recorded := s.persist(s.endOf(c), func(ctx context.Context) error { return record(ctx, undelivered) }, err)
+		c.mu.Lock()
+		c.recorded = recorded
+		c.mu.Unlock()
 		close(c.settled)
 	}()
 }
@@ -942,14 +976,21 @@ func (s *shim) endOf(c *call) string {
 // lost records that the agent did not get the answer of a call after all, so that the next
 // equal call of the pass gets it. That call waits for the record (awaitRecords).
 func (s *shim) lost(c *call, record func(ctx context.Context, undelivered bool) error) {
-	done := s.passes.hold(c.key)
+	s.recordEnd(c.key, s.endOf(c), func(ctx context.Context) error { return record(ctx, true) })
+}
+
+// recordEnd tells continua in the background something that changes what the next equal call gets.
+// That call waits for it (awaitRecords). recorded is closed after it.
+func (s *shim) recordEnd(key, name string, record func(ctx context.Context) error) (recorded <-chan struct{}) {
+	release, ended := s.passes.hold(key), make(chan struct{})
 	s.records.add()
 	go func() {
 		defer s.records.done()
-		defer done()
-		again := func(ctx context.Context) error { return record(ctx, true) }
-		s.persist(s.endOf(c), again, again(s.ctx))
+		defer release()
+		s.persist(name, record, record(s.ctx))
+		close(ended)
 	}()
+	return ended
 }
 
 // crossed handles a call that the agent cancelled while its answer was on the way to it. The agent
@@ -966,7 +1007,9 @@ func (s *shim) abandon(c *call, st *step) {
 	if st == nil {
 		return
 	}
-	s.passes.uncount(c.begun, st.run)
+	if c.begun != nil { // not the call of a task that another shim made
+		s.passes.uncount(c.begun, st.run)
+	}
 	s.inBackground(s.notRun(c), func(ctx context.Context) error {
 		return s.client.abandon(ctx, st, c.request.ClientCallId)
 	})

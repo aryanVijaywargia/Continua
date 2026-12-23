@@ -45,6 +45,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countStepsOfNameStmt, err = db.PrepareContext(ctx, countStepsOfName); err != nil {
 		return nil, fmt.Errorf("error preparing query CountStepsOfName: %w", err)
 	}
+	if q.countWithdrawalsStmt, err = db.PrepareContext(ctx, countWithdrawals); err != nil {
+		return nil, fmt.Errorf("error preparing query CountWithdrawals: %w", err)
+	}
 	if q.countWithdrawnCallStmt, err = db.PrepareContext(ctx, countWithdrawnCall); err != nil {
 		return nil, fmt.Errorf("error preparing query CountWithdrawnCall: %w", err)
 	}
@@ -359,6 +362,11 @@ func (q *Queries) Close() error {
 	if q.countStepsOfNameStmt != nil {
 		if cerr := q.countStepsOfNameStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countStepsOfNameStmt: %w", cerr)
+		}
+	}
+	if q.countWithdrawalsStmt != nil {
+		if cerr := q.countWithdrawalsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countWithdrawalsStmt: %w", cerr)
 		}
 	}
 	if q.countWithdrawnCallStmt != nil {
@@ -867,6 +875,7 @@ type Queries struct {
 	countRunsStmt                  *sql.Stmt
 	countStepsInKeyRangeStmt       *sql.Stmt
 	countStepsOfNameStmt           *sql.Stmt
+	countWithdrawalsStmt           *sql.Stmt
 	countWithdrawnCallStmt         *sql.Stmt
 	createRunStmt                  *sql.Stmt
 	deleteDeniedCallStmt           *sql.Stmt
@@ -972,6 +981,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countRunsStmt:                  q.countRunsStmt,
 		countStepsInKeyRangeStmt:       q.countStepsInKeyRangeStmt,
 		countStepsOfNameStmt:           q.countStepsOfNameStmt,
+		countWithdrawalsStmt:           q.countWithdrawalsStmt,
 		countWithdrawnCallStmt:         q.countWithdrawnCallStmt,
 		createRunStmt:                  q.createRunStmt,
 		deleteDeniedCallStmt:           q.deleteDeniedCallStmt,
