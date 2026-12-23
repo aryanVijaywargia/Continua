@@ -85,6 +85,8 @@ func TestFoundCache_SearchesLessWhileNothingIsNew(t *testing.T) {
 	assert.Equal(t, searchPause, search("a"))
 	assert.Equal(t, 2*searchPause, search("a"))
 	assert.Equal(t, 4*searchPause, search("a"))
+	assert.Equal(t, 8*searchPause, search("a"))
+	assert.Equal(t, 16*searchPause, search("a"))
 	assert.Equal(t, longestPause, search("a"))
 	assert.Equal(t, longestPause, search("a"))
 	assert.Equal(t, searchPause, search("a", "b"))
@@ -101,6 +103,27 @@ func TestFoundCache_SearchesLessWhileNothingIsNew(t *testing.T) {
 
 	cache.took = longestPause // A search that takes very long gets no shorter pause.
 	assert.Equal(t, searchShare*longestPause, cache.pause())
+}
+
+// A page loads its numbers again after each new revision. So a search that found the same as before,
+// and to which nobody added anything, makes none: it would lead to the next search, and so on.
+func TestFoundCache_Revision(t *testing.T) {
+	var cache foundCache
+	changed := func(do func()) bool {
+		writes, news := cache.revision()
+		do()
+		nowWrites, nowNews := cache.revision()
+		return writes != nowWrites || news != nowNews
+	}
+	search := func(id string) func() {
+		return func() { cache.put(foundAll{findings: []Finding{{ID: id}}}, cache.begin(textState{})) }
+	}
+	assert.True(t, changed(search("a")))
+	assert.False(t, changed(search("a")))
+	assert.True(t, changed(search("b")))
+	assert.True(t, changed(cache.outdate))
+	assert.True(t, changed(search("b")), "the page still says that it is outdated")
+	assert.False(t, changed(search("b")))
 }
 
 // The list of all sessions is read once for a page, and what a caller does with it stays with the caller.
