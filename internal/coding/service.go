@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
@@ -283,12 +285,18 @@ func (s *Service) ChangeSettings(ctx context.Context, change SettingsChange) err
 const waitForReader = 3 * time.Second
 
 // DeleteAll deletes the file with its side files, and the consent, which is in it. The
-// histories of the agents stay. It also deletes a file that cannot open. While another process has
-// it open, it fails with ErrInUse, and nothing more is read.
+// histories of the agents stay, and so do the skill tests, without their results. It also deletes a file that
+// cannot open. While another process has it open, it fails with ErrInUse, and nothing more is read. While a skill test
+// runs, it does nothing and fails with skilltest.ErrBusy.
 func (s *Service) DeleteAll(ctx context.Context) error {
 	ctx = context.WithoutCancel(ctx) // A half-deleted file must not stay closed.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tests, err := skillsuite.HoldAll(filepath.Dir(s.path))
+	if err != nil {
+		return err
+	}
+	defer tests.Release()
 	s.pause()
 	if s.db != nil {
 		if err := s.db.forbidAll(ctx); err != nil {
@@ -298,7 +306,7 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 	if err := s.close(); err != nil {
 		return fmt.Errorf("close %s: %w", s.path, err)
 	}
-	err := sqlite.Delete(ctx, s.path)
+	err = sqlite.Delete(ctx, s.path)
 	for end := time.Now().Add(waitForReader); errors.Is(err, ErrInUse) && time.Now().Before(end); err = sqlite.Delete(ctx, s.path) {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -308,7 +316,7 @@ func (s *Service) DeleteAll(ctx context.Context) error {
 		return fmt.Errorf("delete %s: %w", s.path, err)
 	}
 	s.openErr = nil
-	return nil
+	return tests.Forget()
 }
 
 // DeleteSession deletes one session, as DB.DeleteSession does.

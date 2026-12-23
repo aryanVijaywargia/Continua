@@ -8,11 +8,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -25,8 +27,8 @@ func resetCmd() *cobra.Command {
 		Long: `Delete the SQLite file $CONTINUA_HOME/continua.db, with every trace in it, and
 coding.db next to it, with the sessions that Continua read of your coding agents and your
 consent to read them. What you switched off in the setup of your agents stays off, and
-Continua cannot bring it back after that. The WAL and shared-memory files go too, and no other file: reset
-keeps the empty lock files, and the agents' own histories. The next start creates an empty
+Continua cannot bring it back after that. The WAL and shared-memory files go too, and the
+results of your skill tests, and no other file: reset keeps those tests, the empty lock files, and the agents' own histories. The next start creates an empty
 continua.db. reset asks first; --yes deletes without asking, and is needed when stdin is
 not a terminal. It refuses while a server or another program has one of the files open:
 stop it first. A file that is not an SQLite database goes too.
@@ -70,7 +72,12 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 			found = append(found, file)
 		}
 	}
-	if len(found) == 0 {
+	tests, err := skillsuite.HoldAll(filepath.Dir(cfg.Database.Path))
+	if err != nil {
+		return err
+	}
+	defer tests.Release()
+	if len(found) == 0 && !tests.HasLeftovers() {
 		fmt.Fprintf(out, "Nothing to reset: %s does not exist.\n", cfg.Database.Path)
 		return nil
 	}
@@ -90,7 +97,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 	}
 
 	if !yes {
-		confirmed, err := confirmReset(in, out, found)
+		confirmed, err := confirmReset(in, out, found, tests.HasLeftovers())
 		if err != nil {
 			return err
 		}
@@ -109,6 +116,12 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
 	}
+	if err := tests.Forget(); err != nil {
+		return err
+	}
+	if tests.HasLeftovers() {
+		fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+	}
 	return nil
 }
 
@@ -120,14 +133,17 @@ type dataFile struct {
 }
 
 // confirmReset asks on out whether to delete the files, and reads the answer from in.
-func confirmReset(in io.Reader, out io.Writer, files []dataFile) (bool, error) {
-	questions := make([]string, len(files))
-	for i, file := range files {
+func confirmReset(in io.Reader, out io.Writer, files []dataFile, hasResults bool) (bool, error) {
+	questions := make([]string, 0, len(files)+1)
+	for _, file := range files {
 		size, wal, err := sqlite.Sizes(file.path)
 		if err != nil {
 			return false, err
 		}
-		questions[i] = fmt.Sprintf("%s (%s) and %s", file.path, byteSize(size+wal), file.holds)
+		questions = append(questions, fmt.Sprintf("%s (%s) and %s", file.path, byteSize(size+wal), file.holds))
+	}
+	if hasResults {
+		questions = append(questions, "the results of your skill tests")
 	}
 	fmt.Fprintf(out, "Delete %s? This cannot be undone. [y/N] ", strings.Join(questions, ", and "))
 	answer, err := bufio.NewReader(in).ReadString('\n')

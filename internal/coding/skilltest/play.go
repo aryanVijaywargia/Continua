@@ -1,0 +1,444 @@
+package skilltest
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/continua-ai/continua/internal/coding/verdict"
+)
+
+// Spec names one run of a test.
+type Spec struct {
+	Task string `json:"task"`
+	With bool   `json:"with"`
+	// Number counts the runs of this task on this side, from 1.
+	Number int `json:"number"`
+	// Try is 1, or more when the ones before broke.
+	Try int `json:"try"`
+}
+
+// Result is what one run came to.
+type Result struct {
+	Spec
+	Passed bool `json:"passed"`
+	Opened bool `json:"opened"`
+	// Folder has what the run said and made. Its name says nothing, because the agent sees it.
+	Folder  string  `json:"folder,omitempty"`
+	Version string  `json:"version,omitempty"`
+	Refused int     `json:"refused,omitempty"`
+	Dollars float64 `json:"dollars"`
+	// Work is Attempt.Work, the cost that the two sides are compared by.
+	Work   float64 `json:"work,omitempty"`
+	End    End     `json:"end,omitempty"`
+	Broken Broken  `json:"broken,omitempty"`
+	Why    string  `json:"why,omitempty"`
+	// Limit is Attempt.Limit. After a run with one the test waits.
+	Limit string `json:"limit,omitempty"`
+	// KnowsLimit is Attempt.KnowsLimit.
+	KnowsLimit bool `json:"knows_limit,omitempty"`
+	// Others is Attempt.Others.
+	Others []string `json:"others,omitempty"`
+}
+
+// ErrOther is for a file with the results of another test.
+var ErrOther = errors.New("the results are from another test")
+
+// ErrBusy is for a test that another process is playing.
+var ErrBusy = errors.New("this test is running already")
+
+// ErrPaused is for a test that can go on later from where it is, such as after a limit of the plan.
+var ErrPaused = errors.New("the test is paused")
+
+const (
+	mostRuns, mostTries = 4, 3
+	// mostFailed is after how many runs in a row, that Claude Code could not do, the test waits.
+	mostFailed = 3
+)
+
+// Plan is a test that is about to run. Nothing in it may change once the first run is done.
+type Plan struct {
+	Tasks []string
+	// About names all that must stay the same until the end: the model, the text of the skill, the project. A
+	// test that stopped goes on only with the same ones.
+	About []string
+	// Seed makes the order of the runs, so that the same plan has the same one.
+	Seed uint64
+	// AtOnce is how many runs go on at the same time.
+	AtOnce int
+	// Log is the file with the results. A test that stopped goes on after the last one in it.
+	Log string
+	// Look is verdict.First, or verdict.Confirm for the round after it.
+	Look func(*verdict.Test) (*verdict.Verdict, error)
+}
+
+// Played is a finished test.
+type Played struct {
+	*verdict.Verdict
+	Cost    *verdict.Cost
+	Results []Result
+}
+
+// Play does the runs of a test until the rule has a word. do does a single run and says if it passed.
+func (p *Plan) Play(ctx context.Context, do func(context.Context, Spec) (*Result, error)) (*Played, error) {
+	g := &game{plan: p, do: do}
+	if err := g.open(); err != nil {
+		return nil, err
+	}
+	defer func() { _ = unlockFile(g.log) }()
+	for number := 1; number <= mostRuns; number++ {
+		specs := make([]Spec, 0, 2*len(p.Tasks))
+		for _, task := range p.Tasks {
+			for _, with := range []bool{false, true} {
+				specs = append(specs, Spec{Task: task, With: with, Number: number})
+			}
+		}
+		if err := g.round(ctx, number, specs); err != nil {
+			return nil, err
+		}
+		test := g.test(number)
+		v, err := p.Look(test)
+		if err != nil {
+			return nil, err
+		}
+		if v.Word != verdict.GoOn {
+			return &Played{Verdict: v, Cost: verdict.CostOf(test), Results: g.results}, nil
+		}
+	}
+	return nil, errors.New("the rule has no word after the last run")
+}
+
+// ErrOver is for a test that can't go on: a run broke each time, or the lock did not hold.
+var ErrOver = errors.New("this test can't go on")
+
+// Hold keeps other processes from what the file stands for until release is called. When another one has it, the error
+// is ErrBusy.
+func Hold(name string) (release func() error, err error) {
+	file, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: the caller's own file.
+	if err != nil {
+		return nil, fmt.Errorf("open the lock file: %w", err)
+	}
+	if err := lockFile(file); err != nil {
+		return nil, errors.Join(fmt.Errorf("lock %s: %w", name, err), file.Close())
+	}
+	return func() error { return unlockFile(file) }, nil
+}
+
+type game struct {
+	plan *Plan
+	// kinds is for an opening check.
+	kinds map[string]verdict.RequestKind
+	do    func(context.Context, Spec) (*Result, error)
+	log   *os.File
+
+	lock    sync.Mutex
+	results []Result
+	failed  int
+	// limit is what the first run at a limit of the plan said.
+	limit string
+}
+
+// head is the first line of the results.
+type head struct {
+	Plan string `json:"plan"`
+}
+
+// open takes the file with the results and reads what was done before.
+func (g *game) open() (err error) {
+	is := []any{g.plan.Tasks, g.plan.Seed, g.plan.About}
+	if g.kinds != nil { // Its results are none for a test of the skill.
+		is = append(is, "openings", g.kinds)
+	}
+	plan, err := json.Marshal(is)
+	if err != nil {
+		return fmt.Errorf("write the plan: %w", err)
+	}
+	sum := sha256.Sum256(plan)
+	first := head{Plan: hex.EncodeToString(sum[:])}
+	g.log, err = os.OpenFile(g.plan.Log, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the results: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, g.log.Close())
+		}
+	}()
+	if err := lockFile(g.log); err != nil {
+		return fmt.Errorf("lock %s: %w", g.plan.Log, err)
+	}
+	data, err := io.ReadAll(g.log)
+	if err != nil {
+		return fmt.Errorf("read the results: %w", err)
+	}
+	// A line without an end is from a crash. That run is done again.
+	data = data[:bytes.LastIndexByte(data, '\n')+1]
+	if err := g.read(data, first); err != nil {
+		return err
+	}
+	if err = g.log.Truncate(int64(len(data))); err == nil && len(data) == 0 {
+		err = g.write(first)
+	}
+	if err != nil {
+		return fmt.Errorf("write the results: %w", err)
+	}
+	return nil
+}
+
+// read takes the results of the same test, one in each line after the head.
+func (g *game) read(data []byte, is head) error {
+	for i, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		if len(data) == 0 {
+			break
+		}
+		var was head
+		var r Result
+		switch {
+		case i == 0:
+			if json.Unmarshal(line, &was) != nil || was != is {
+				return fmt.Errorf("%w: %s", ErrOther, g.plan.Log)
+			}
+			continue
+		case json.Unmarshal(line, &r) != nil:
+			return fmt.Errorf("%w: line %d of %s is no result", ErrOther, i+1, g.plan.Log)
+		case r.Broken == NotLocked || r.Broken == SawSecret:
+			return isOpenLock(&r)
+		}
+		g.results = append(g.results, r)
+	}
+	return nil
+}
+
+func (g *game) write(line any) error {
+	data, err := json.Marshal(line)
+	if err == nil {
+		_, err = g.log.Write(append(data, '\n'))
+	}
+	if err != nil {
+		return fmt.Errorf("write a result: %w", err)
+	}
+	return nil
+}
+
+func isOpenLock(r *Result) error {
+	return fmt.Errorf("%w: %w: %s in task %s", ErrOver, ErrLock, r.Broken, r.Task)
+}
+
+// round does those of the runs with this number that are missing, in a random order. So a slow hour, or a change at
+// the maker of the model, comes to both sides and all tasks.
+func (g *game) round(ctx context.Context, number int, specs []Spec) error {
+	order := rand.New(rand.NewPCG(g.plan.Seed, uint64(number))) //nolint:gosec // G404: an order, not a secret.
+	order.Shuffle(len(specs), func(i, j int) { specs[i], specs[j] = specs[j], specs[i] })
+	// The others first, so that one that never comes to its end does not keep them from it, and shows as the reason.
+	slices.SortStableFunc(specs, func(a, b Spec) int { return cmp.Compare(g.cut(a), g.cut(b)) })
+
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	next := make(chan Spec)
+	var all sync.WaitGroup
+	for range max(1, g.plan.AtOnce) {
+		all.Go(func() {
+			for spec := range next {
+				if err := g.run(ctx, spec); err != nil {
+					stop(err)
+				}
+			}
+		})
+	}
+	for _, spec := range specs {
+		if ctx.Err() != nil || g.atLimit() != nil {
+			break
+		}
+		next <- spec
+	}
+	close(next)
+	all.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	for _, spec := range specs {
+		if !g.isDone(spec) {
+			return g.atLimit()
+		}
+	}
+	return nil
+}
+
+// atLimit is the error for a test that waits for the plan of the person. The runs that go on at that time come to
+// their end, and no new one starts.
+func (g *game) atLimit() error {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	if g.limit == "" {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrPaused, g.limit)
+}
+
+// run does one run, again when it breaks.
+func (g *game) run(ctx context.Context, spec Spec) error {
+	if g.isDone(spec) {
+		return nil
+	}
+	if g.isHopeless(spec) {
+		return fmt.Errorf("%w: Claude Code stopped in the middle of task %s each time, and other runs worked", ErrOver, spec.Task)
+	}
+	failed := 0
+	for spec.Try = g.tries(spec) + 1; spec.Try <= mostTries; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if g.atLimit() != nil {
+			return nil // round says it when the others are done.
+		}
+		r, err := g.do(ctx, spec)
+		if err != nil {
+			return err
+		}
+		r.Spec = spec
+		switch r.Broken {
+		case NotLocked, SawSecret:
+			return errors.Join(isOpenLock(r), g.add(r))
+		case Failed, NoResult:
+			// The next runs would most likely fail in the same way, such as without a sign-in or enough memory.
+			if err := g.add(r); err != nil {
+				return err
+			}
+			failed++
+			if g.noteFailed(true) >= mostFailed || failed >= mostFailed {
+				return fmt.Errorf("%w: Claude Code can't go on: %s", ErrPaused, cmp.Or(r.Why, "it stopped in the middle of its runs"))
+			}
+			continue
+		}
+		g.noteFailed(false)
+		if err := g.add(r); err != nil {
+			return err
+		}
+		if r.Broken == "" {
+			return nil
+		}
+		spec.Try++
+	}
+	return g.broke(spec)
+}
+
+// broke is the error for a run that broke each time, with the words of the last one.
+func (g *game) broke(spec Spec) error {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	why := ""
+	for i := range g.results {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && !r.Broken.IsPause() {
+			why = strings.TrimSpace(string(r.Broken) + " " + r.Why)
+		}
+	}
+	return fmt.Errorf("%w: task %s broke %d times: %s", ErrOver, spec.Task, mostTries, why)
+}
+
+// noteFailed counts the runs in a row that Claude Code could not do.
+func (g *game) noteFailed(isFailed bool) int {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	g.failed++
+	if !isFailed {
+		g.failed = 0
+	}
+	return g.failed
+}
+
+func (g *game) add(r *Result) error {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	if err := g.write(r); err != nil {
+		return err
+	}
+	g.results = append(g.results, *r)
+	if g.limit == "" {
+		g.limit = r.Limit
+	}
+	return nil
+}
+
+// cut counts how often Claude Code stopped in the middle of a run.
+func (g *game) cut(spec Spec) (n int) {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	for i := range g.results {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken == NoResult {
+			n++
+		}
+	}
+	return n
+}
+
+// isHopeless is true for a run that never came to its end in at least three starts, while others did after its first try.
+func (g *game) isHopeless(spec Spec) bool {
+	if g.cut(spec) < 3*mostFailed {
+		return false
+	}
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	first := slices.IndexFunc(g.results, func(r Result) bool { //nolint:gocritic // hugeParam: it is rare.
+		return r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken == NoResult
+	})
+	return slices.ContainsFunc(g.results[first:], func(r Result) bool { return r.Broken == "" }) //nolint:gocritic // As above.
+}
+
+// tries are those of a run that count. One that Claude Code could not do does not, so a test can always go on after it.
+func (g *game) tries(spec Spec) (n int) {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	for i := range g.results {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && !r.Broken.IsPause() {
+			n++
+		}
+	}
+	return n
+}
+
+func (g *game) isDone(spec Spec) bool {
+	g.lock.Lock()
+	defer g.lock.Unlock()
+	for i := range g.results {
+		if r := &g.results[i]; r.Task == spec.Task && r.With == spec.With && r.Number == spec.Number && r.Broken == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// test has the results up to this number, in the form of the rule. Their order in the file does not matter.
+func (g *game) test(number int) *verdict.Test {
+	test := &verdict.Test{Tasks: make([]verdict.Task, len(g.plan.Tasks))}
+	for i, name := range g.plan.Tasks {
+		task := &test.Tasks[i]
+		task.Without, task.With = make([]verdict.Run, number), make([]verdict.Run, number)
+		for j := range g.results {
+			r := &g.results[j]
+			if r.Task != name || r.Number > number || r.Broken.IsPause() {
+				continue
+			}
+			side, lost := task.Without, &test.LostWithout
+			if r.With {
+				side, lost = task.With, &test.LostWith
+			}
+			if r.Broken != "" {
+				*lost++
+				continue
+			}
+			side[r.Number-1] = verdict.Run{Passed: r.Passed, Opened: r.Opened, Cost: r.Work, Whole: r.Dollars}
+		}
+	}
+	return test
+}
