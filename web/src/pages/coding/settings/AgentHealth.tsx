@@ -1,6 +1,6 @@
 import type { CodingAgentHealth } from '../../../api/coding';
 import { Fold } from '../Row';
-import { plural } from '../words';
+import { LIST, plural } from '../words';
 
 /** Under this part of known records, the numbers of an agent need a warning. */
 const GOOD_COVERAGE = 0.99;
@@ -99,9 +99,9 @@ export function AgentHealth({ health }: { health: CodingAgentHealth }) {
             Sessions of{' '}
             {unchecked.length > VERSIONS_SHOWN
               ? `${unchecked.length} versions`
-              : `version ${unchecked.map((version) => version.version).join(', ')}`}{' '}
-            are marked “numbers not checked” in the list. Their numbers can be wrong until Continua knows the
-            new format.
+              : `${unchecked.length === 1 ? 'version' : 'versions'} ${LIST.format(unchecked.map(({ version }) => version))}`}{' '}
+            are marked “numbers not checked” in the list. Their numbers can be wrong until Continua
+            knows the new format.
           </p>
         ) : null}
       </Fold>

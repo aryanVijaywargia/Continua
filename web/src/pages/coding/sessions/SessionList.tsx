@@ -282,8 +282,8 @@ const SessionRow = memo(function SessionRow({
             >
               {titleOf(session)}
             </Link>
-            <span className="flex min-w-0 items-center gap-x-2 text-xs text-fg-3">
-              <span className="truncate">
+            <span className="flex min-w-0 items-center gap-x-2 text-xs text-fg-3 max-md:flex-wrap">
+              <span className="min-w-0 truncate">
                 {fullName(repository)} · {plural(request_count, 'request')}
               </span>
               {session.live ? <LiveMark /> : null}

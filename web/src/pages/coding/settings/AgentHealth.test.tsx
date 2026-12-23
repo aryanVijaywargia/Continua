@@ -10,7 +10,11 @@ const healthOf = (versions: number) => ({
   files_failed: 0,
   skipped_lines: 0,
   unknown: [],
-  versions: Array.from({ length: versions }, (_, i) => ({ version: `2.1.${i}`, checked: i === 0, session_count: 1 })),
+  versions: Array.from({ length: versions }, (_, i) => ({
+    version: `2.1.${i}`,
+    checked: i === 0,
+    session_count: 1,
+  })),
 });
 
 it('folds a long list of versions, and says how many are not checked', () => {
@@ -24,4 +28,6 @@ it('shows a short list as it is', () => {
   render(<AgentHealth health={healthOf(2)} />);
   expect(screen.getByText('2.1.1')).toBeVisible();
   expect(screen.getByText(/Sessions of version 2.1.1 are marked/)).toBeVisible();
+  render(<AgentHealth health={healthOf(4)} />);
+  expect(screen.getByText(/Sessions of versions 2.1.1, 2.1.2, and 2.1.3 are marked/)).toBeVisible();
 });

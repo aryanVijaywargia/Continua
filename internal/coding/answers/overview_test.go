@@ -232,6 +232,18 @@ func TestGrouped(t *testing.T) {
 	assert.Contains(t, groups[1].Next, "Ask for less")
 }
 
+func TestAddLimits_Running(t *testing.T) {
+	written := agentlog.Tokens{Output: 1}
+	for want, sessions := range map[string][]*coding.Session{
+		"1 session: still running, so its numbers can change.":    {{Live: true, Tokens: written}, {Tokens: written}},
+		"2 sessions: still running, so their numbers can change.": {{Live: true, Tokens: written}, {Live: true, Tokens: written}},
+	} {
+		o := &Overview{}
+		o.addLimits(&coding.Limits{}, &coding.Activity{Sessions: sessions}, time.Now())
+		assert.Contains(t, o.NotCovered, want)
+	}
+}
+
 // Cursor keeps no results, so nobody can say that its sessions had no problem.
 func TestCount_AgentWithoutResults(t *testing.T) {
 	ctx, dir := context.Background(), t.TempDir()

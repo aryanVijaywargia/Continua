@@ -134,7 +134,7 @@ func (t *thread) meta(about record) {
 		"id": t.id, "timestamp": stamp(t.clock), "cwd": t.folder, "originator": t.originator, "cli_version": t.version,
 		"source": "cli", "thread_source": "user", "model_provider": "openai",
 		"base_instructions": record{"text": "You are a coding agent."},
-		"git":               record{"branch": t.branch, "repository_url": codexRemote},
+		"git":               record{"branch": t.branch, "repository_url": codexRemotes + path.Base(t.folder) + ".git"},
 	}
 	for key, value := range about {
 		payload[key] = value
@@ -147,7 +147,8 @@ const (
 	codexThought = "The person wants a small change, so I keep the plan short."
 	codexSealed  = "c2FtcGxla2l0LXNlYWxlZC1yZWFzb25pbmc="
 	codexPlan    = "sample-plan-harbor"
-	codexRemote  = "https://git.example.com/sample-owner/sample-remote.git"
+	// Each folder has its own address, or the import would join them.
+	codexRemotes = "https://git.example.com/sample-owner/"
 )
 
 // begin starts a turn of the model.
@@ -381,7 +382,7 @@ func programCall(command, output string, code int, check *Check) codexCall {
 
 func buildCodex(options Options, advanced bool) *builder {
 	b := &builder{end: options.End, advanced: advanced, answers: &Answers{
-		MustNotStore:  []string{codexThought, codexSealed, codexPlan, codexRemote},
+		MustNotStore:  []string{codexThought, codexSealed, codexPlan, codexRemotes},
 		MustNotReport: []string{"sample-folder-harbor"},
 	}}
 	if b.end.IsZero() {

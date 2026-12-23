@@ -30,7 +30,15 @@ import { chipOfNow, useSkillTests } from '../skills/testWords';
 import { useScrollToPicked } from '../scrollToPicked';
 import { Stats } from '../sessions/SessionPeek';
 import { useSuggestions } from '../suggestions/useSuggestions';
-import { draftPath, findingPath, findingTitle, plural, shortAge, skillPath } from '../words';
+import {
+  ageText,
+  draftPath,
+  findingPath,
+  findingTitle,
+  plural,
+  shortAge,
+  skillPath,
+} from '../words';
 
 const SHOWN = 5;
 const TWO_COLUMNS =
@@ -218,7 +226,7 @@ function EvalPeek({ finding }: { finding: CodingFinding }) {
         items={[
           ['Came back in', plural(finding.session_count, 'session')],
           ['Project', fullName(finding.repository)],
-          ['Last seen', shortAge(finding.last_seen_at, now)],
+          ['Last seen', ageText(finding.last_seen_at, now)],
         ]}
       />
       <Label as="h3" className="mt-5">

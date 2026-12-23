@@ -783,6 +783,28 @@ func TestDraft(t *testing.T) {
 	assert.Empty(t, findingsOf(t, db, FindingRepeated), "it is made of private text")
 }
 
+// "Look again" alone is no task for an eval.
+func TestDraft_LaterRequest(t *testing.T) {
+	db := openTestDB(t)
+	commands := []string{"make migrate", "make seed", "make serve"}
+	newest := day(7, "Show the cities in the list").prompt("Look again")
+	for _, command := range commands {
+		newest.sh(command, "done", agentlog.OK)
+	}
+	storeAll(t, db, doing(9, "a", commands...), doing(8, "b", commands...), newest)
+	eval, err := db.Draft(context.Background(), theFinding(t, db, FindingRepeated).ID, EvalDraft)
+	require.NoError(t, err)
+	assert.Equal(t, "Show the cities in the list\n\nFILL IN: what was done until here, in place of this line. Then the user asked:\n\nLook again\n", eval.Files[0].Text)
+
+	// What the user asks for in many sessions is a task on its own.
+	db = openTestDB(t)
+	const request = "Write the release notes for the last week"
+	storeAll(t, db, day(9, request), day(8, request), day(7, "Fix the login").prompt(request).answer(1))
+	eval, err = db.Draft(context.Background(), theFinding(t, db, FindingRepeated).ID, EvalDraft)
+	require.NoError(t, err)
+	assert.Equal(t, request+"\n", eval.Files[0].Text)
+}
+
 // The numbers of a check need no text, but a draft does.
 // A skill cannot have a tag in its description, and a placeholder looks like one.
 func TestLesson_ADescriptionWithoutTags(t *testing.T) {

@@ -5,7 +5,7 @@ import { Card, Dot, Label } from '../kit';
 import { Stats } from '../sessions/SessionPeek';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { periodTitle, useCodingView } from '../view';
-import { shortAge } from '../words';
+import { ageText } from '../words';
 import { MissedRequests } from './MissedRequests';
 import { FactList, OnEachModel } from './SkillFacts';
 import { SkillAnswer, SkillNotTested } from './SkillTests';
@@ -61,7 +61,7 @@ export function SkillPeek({
             'In sessions',
             `${skill.used_sessions} of ${Math.max(skill.listed_sessions, skill.used_sessions)}`,
           ],
-          ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
+          ['Last use', lastUse ? ageText(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
       <SkillAnswer advice={advice} heading={heading} results={results} tests={tests} />

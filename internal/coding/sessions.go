@@ -216,11 +216,14 @@ type FacetValue struct {
 	Count        int
 }
 
-// SessionPage is one page of the list. A filter's own values are counted without it.
+// SessionPage is one page of the list. A filter's own values are counted without it. Fact and Problem are
+// one filter here.
 type SessionPage struct {
 	Sessions                              []Session
 	Total                                 int
 	Agents, Repositories, Machines, Facts []FacetValue
+	// Problems is how many sessions have a problem.
+	Problems int
 }
 
 // Sessions lists the sessions.
@@ -258,12 +261,11 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 	var found []Session
 	for i := range all {
 		session := &all[i]
-		if !inPeriod[session.row.ID] || query.Problem && !session.HasProblem() ||
-			inTexts[session.row.ID] == nil && !session.contains(query.Text) {
+		if !inPeriod[session.row.ID] || inTexts[session.row.ID] == nil && !session.contains(query.Text) {
 			continue
 		}
 		agent, repository, machine, fact := query.hasAgent(session), query.hasProject(session), query.hasMachine(session),
-			query.Fact == "" || session.has(query.Fact)
+			(query.Fact == "" || session.has(query.Fact)) && (!query.Problem || session.HasProblem())
 		if repository && machine && fact {
 			page.Agents = count(page.Agents, string(session.Agent), "")
 		}
@@ -278,6 +280,9 @@ func (db *DB) Sessions(ctx context.Context, query *SessionQuery) (*SessionPage, 
 				if session.has(kind) {
 					page.Facts = count(page.Facts, string(kind), "")
 				}
+			}
+			if session.HasProblem() {
+				page.Problems++
 			}
 			if fact {
 				found = append(found, *session)

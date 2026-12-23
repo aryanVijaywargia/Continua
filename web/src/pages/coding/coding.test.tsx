@@ -127,10 +127,12 @@ describe('the first visit', () => {
 
     await user.click(screen.getByRole('checkbox', { name: /Codex/ }));
     await user.click(screen.getByRole('checkbox', { name: /Gemini CLI/ }));
+    vi.mocked(window.scrollTo).mockClear();
     await user.click(screen.getByRole('button', { name: 'Read my sessions' }));
 
     expect(await findNumber('Sessions', '28')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Codex/ })).not.toBeInTheDocument();
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
   });
 
   it('needs at least one agent', async () => {
@@ -1410,6 +1412,22 @@ describe('the simple view', () => {
 });
 
 describe('the session list', () => {
+  it('counts each choice as if no other one was chosen', async () => {
+    const { user } = open(PATHS.sessions);
+    const choices = within(await screen.findByRole('group', { name: 'Show' }));
+    const named = () =>
+      choices
+        .getAllByRole('button')
+        .slice(1)
+        .map((button) => button.textContent);
+    const problems = await choices.findByRole('button', { name: /^With a problem \d+$/ });
+    const before = named();
+    await user.click(problems);
+    const count = /\d+$/.exec(problems.textContent!)![0];
+    expect(await screen.findByText(`${count} sessions found`)).toBeInTheDocument();
+    expect(named()).toEqual(before);
+  });
+
   it('finds the session with the longest wait', async () => {
     const { router, user } = open(PATHS.sessions);
     await screen.findByText('44 sessions');
@@ -2022,6 +2040,22 @@ const toDecide = async () =>
     .filter((button) => button.hasAttribute('aria-current'));
 
 describe('the suggestions', () => {
+  it('counts all that is open by its kind, and says what came of the changes', async () => {
+    open(PATHS.suggestions);
+    const cards = await screen.findByRole('group', { name: 'Your suggestions in numbers' });
+    const [card, , changes] = [...cards.children] as HTMLElement[];
+    await waitFor(() => expect(card).toHaveTextContent(/^To decide8/));
+    const parts = [
+      ...card.lastElementChild!.textContent!.matchAll(
+        /(\d+) (?:problem|cost|repeated|clean|worth)/g
+      ),
+    ];
+    expect(parts.reduce((sum, [, number]) => sum + Number(number), 0)).toBe(8);
+    expect(card).toHaveTextContent(/\d problems/);
+    expect(changes).toHaveTextContent(/^Changes you made/);
+    expect(changes).toHaveTextContent('1 came back, 1 did not, 1 without an answer');
+  });
+
   it('shows what is open first, and what was decided below it', async () => {
     const { user } = open(PATHS.suggestions);
     expect(await toDecide()).toHaveLength(8);
@@ -2935,6 +2969,7 @@ describe('the other pages', () => {
     open(`${PATHS.tools}?server=tracker`, api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(await within(server).findByText(/4 of 9 calls failed/)).toBeInTheDocument();
+    expect(server).toHaveTextContent(`Over all time in ${claim.repository!.name}`);
     expect(within(server).getByRole('link', { name: 'Show the proof' })).toHaveAttribute(
       'href',
       sessionPath('one')

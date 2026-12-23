@@ -107,7 +107,9 @@ export function Stats({ items }: { items: ReadonlyArray<readonly [string, ReactN
       {items.map(([name, value]) => (
         <div key={name} className="min-w-0 px-3 py-2">
           <dt className="text-xs text-fg-3">{name}</dt>
-          <dd className="m-0 truncate text-[15px] font-semibold tracking-[-0.01em]">{value}</dd>
+          <dd className="m-0 truncate text-[15px] font-semibold tracking-[-0.01em] max-md:whitespace-normal max-md:[overflow-wrap:anywhere]">
+            {value}
+          </dd>
         </div>
       ))}
     </dl>

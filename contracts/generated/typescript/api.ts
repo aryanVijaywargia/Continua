@@ -6179,13 +6179,16 @@ export interface components {
             /** @description How many sessions match the filters */
             total: number;
             /** @description The values of each filter with their number of sessions. A filter's own values are
-             *     counted without that filter, so the other choices stay visible.
+             *     counted without that filter, so the other choices stay visible. `fact` and `problem` are
+             *     one filter here.
              *      */
             facets: {
                 agents: components["schemas"]["CodingFacetValue"][];
                 repositories: components["schemas"]["CodingFacetValue"][];
                 machines: components["schemas"]["CodingFacetValue"][];
                 facts: components["schemas"]["CodingFacetValue"][];
+                /** @description How many sessions the `problem` filter picks */
+                problems: number;
             };
         };
         /** @enum {string} */

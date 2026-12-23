@@ -66,8 +66,13 @@ func (h *History) Agent() agentlog.Agent { return agentlog.ClaudeCode }
 // Folder implements agentlog.History.
 func (h *History) Folder() string { return h.folder }
 
-// checkedVersions are the versions whose real files the reader was compared with.
-var checkedVersions []string
+// checkedVersions are the versions whose real files the reader was compared with. 2.1.278, 2.1.283 and
+// 2.1.292 are not here, though the reader shows what their files say: most answers of subagents have no
+// stop_reason there and only the output count from their start, so the output is too low.
+var checkedVersions = []string{
+	"2.1.209", "2.1.229", "2.1.246", "2.1.280", "2.1.281", "2.1.282", "2.1.302",
+	"2.1.332", "2.1.341", "2.1.347", "2.1.350", "2.1.354", "2.1.355",
+}
 
 // maxWhere is how much of a file Where reads. The first records can be without a folder, such as
 // the title.

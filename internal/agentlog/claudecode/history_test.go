@@ -70,6 +70,13 @@ func TestHistory_Files(t *testing.T) {
 	assert.Empty(t, none)
 }
 
+func TestHistory_Checked(t *testing.T) {
+	h := NewHistory(t.TempDir())
+	assert.True(t, h.Checked("2.1.355"))
+	assert.False(t, h.Checked("2.1.292"), "its subagents have too few output tokens")
+	assert.False(t, h.Checked("2.1.999"), "nobody compared it yet")
+}
+
 // What cannot be read does not hide the rest.
 func TestHistory_AFolderThatCannotBeRead(t *testing.T) {
 	t.Parallel()

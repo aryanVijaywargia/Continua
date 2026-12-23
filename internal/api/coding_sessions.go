@@ -108,6 +108,7 @@ func (s *Server) ListCodingSessions(w http.ResponseWriter, r *http.Request, para
 		list.Facets.Repositories = mapAll(page.Repositories, codingFacet)
 		list.Facets.Machines = mapAll(page.Machines, codingFacet)
 		list.Facets.Facts = mapAll(page.Facts, codingFacet)
+		list.Facets.Problems = page.Problems
 		return list, nil
 	})
 }

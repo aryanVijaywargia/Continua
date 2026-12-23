@@ -716,7 +716,7 @@ func (f *changeFinder) find(ctx context.Context, found *foundAll) error {
 	if f.switched, err = f.db.SetupChanges(ctx); err != nil {
 		return err
 	}
-	f.switched = slices.DeleteFunc(f.switched, func(c SetupChange) bool { return c.State == SetupKept || c.UndoneAt.Equal(c.At) })
+	f.switched = slices.DeleteFunc(f.switched, func(c SetupChange) bool { return c.State == SetupKept || c.State == SetupBack && !f.wasOff(&c) })
 	f.suggestions(found)
 	f.switchedOff()
 	if err := f.instructions(ctx); err != nil {
@@ -860,6 +860,21 @@ func (f *changeFinder) hadPlugin(agent agentlog.Agent, plugin string) bool {
 	return false
 }
 
+// wasOff reports whether a change that was taken back was there for a session. What was off only between two
+// sessions changed nothing for anyone.
+func (f *changeFinder) wasOff(c *SetupChange) bool {
+	project := ""
+	if c.Project != "" {
+		project = f.repositoryIn(c.Project).ID
+	}
+	for _, s := range f.byRow {
+		if s.Agent == c.Agent && (project == "" || s.Repository.ID == project) && !s.StartedAt.Before(c.At) && s.StartedAt.Before(c.UndoneAt) {
+			return true
+		}
+	}
+	return false
+}
+
 // switchedOff adds what the user switched off with Continua.
 func (f *changeFinder) switchedOff() {
 	rows := slices.Clone(f.switched)
@@ -889,7 +904,10 @@ func (f *changeFinder) switchedOff() {
 			}
 		}
 		change.At, change.Until = row.At, row.UndoneAt
-		change.Names = append(change.Names, Changed{row.Kind, row.Name})
+		// Two rules can begin with the same words, and only their number shows.
+		if name := (Changed{row.Kind, row.Name}); row.Kind == KindRule || !slices.Contains(change.Names, name) {
+			change.Names = append(change.Names, name)
+		}
 		last = row
 	}
 	flush()

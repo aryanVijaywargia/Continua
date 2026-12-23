@@ -26,7 +26,7 @@ import { NotHere } from '../NotHere';
 import { SERIES } from '../projectLook';
 import { useCodingExtensions } from '../queries';
 import { periodTitle, useCodingView, type Period } from '../view';
-import { modelName, PATHS, plural, shortAge, skillPath, whenInSentence } from '../words';
+import { ageText, modelName, PATHS, plural, skillPath, whenInSentence } from '../words';
 import { UseList } from './UseList';
 import { SkillFacts } from './SkillFacts';
 import { SkillModels } from './SkillModels';
@@ -363,7 +363,7 @@ function Unused({
                         : `It was there in ${plural(listed_sessions, 'session')}, and nobody opened it`
                     }
                   >
-                    {before ? `${shortAge(before, now)} ago` : `0 of ${listed_sessions}`}
+                    {before ? ageText(before, now) : `0 of ${listed_sessions}`}
                   </span>
                 </Link>
               </li>

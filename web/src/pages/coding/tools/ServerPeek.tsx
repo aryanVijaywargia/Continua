@@ -9,7 +9,8 @@ import { Spark } from '../skills/UseList';
 import { barsOfUsers, usesIn, type UseSlots } from '../skills/uses';
 import { verdictOf } from '../skills/verdict';
 import { periodTitle, useCodingView } from '../view';
-import { PATHS, plural, proofPath, serverName, shortAge } from '../words';
+import { fullName } from '../projectLook';
+import { ageText, PATHS, plural, proofPath, serverName } from '../words';
 
 const DOTS = { good: 'var(--ok)', look: 'var(--warn)', plain: 'var(--series-rest)' };
 
@@ -50,7 +51,7 @@ export function ServerPeek({
         items={[
           ['Calls', write(uses)],
           ['Tools used', write(tools.filter(({ count }) => count > 0).length)],
-          ['Last use', lastUse ? shortAge(lastUse, new Date()) : ever ? 'never' : '–'],
+          ['Last use', lastUse ? ageText(lastUse, new Date()) : ever ? 'never' : '–'],
         ]}
       />
 
@@ -70,7 +71,8 @@ export function ServerPeek({
         </h3>
         {claim ? (
           <p className="m-0 mt-1 leading-[1.5]">
-            Over all time: <Sentence>{claim.says}</Sentence>{' '}
+            Over all time{claim.repository ? ` in ${fullName(claim.repository)}` : ''}:{' '}
+            <Sentence>{claim.says}</Sentence>{' '}
             {claim.proof[0] ? (
               <Link to={proofPath(claim.proof[0])} className={TEXT_LINK}>
                 Show the proof
