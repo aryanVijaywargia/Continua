@@ -111,7 +111,8 @@ runs are not a run and its fork, the page says so and compares nothing.
 
 ### Decide a gate
 
-The run shows the gates of its calls. **Decide** on a pending gate opens a dialog with only
+The run shows the gates of its calls, and the [Approvals](/guides/agents/approvals) page shows the
+pending gates of all runs. **Decide** on a pending gate opens a dialog with only
 the choices that the gate takes (`POST /v1/gates/{id}/decision`):
 
 | Gate | Choices |
@@ -124,10 +125,19 @@ For a divergence gate the dialog lists the unused recorded steps that the call c
 shows how the call's arguments differ from those of the one you pick. A rejected call gets
 your comment in its tool error.
 
+The trace of the run keeps the record: each gate is a span under the span of its call, such as
+`approval: github/merge_pull_request`. The **Events** view shows when the call asked, and who
+decided what, when, and with which comment. A gate that nobody decided in time ends at its expiry.
+
 While a fork is armed, a write of an agent that no run binds waits on an approval gate in its
 own run. That gate links the fork: bind, release, or cancel the fork to end the hold. After an
 hour without `continua run --fork`, a new write is held only when it would repeat a recorded one.
 You can still start an agent on the fork later.
+
+When the agent of a waiting call stops waiting, the gate stays and you can still decide. The next
+equal call takes the gate over: the gate moves to the run of that call, and links the run that
+opened it. The step of the first call is then `superseded` or `abandoned`, and the trace of each of
+the two calls has a span for the gate.
 
 ## Runs list
 

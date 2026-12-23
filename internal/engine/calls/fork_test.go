@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/engine/calls"
+	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
 	"github.com/continua-ai/continua/internal/engine/proc"
 	"github.com/continua-ai/continua/internal/engine/undo"
@@ -476,4 +477,38 @@ func TestAShimOfAnotherProjectDoesNotBindAFork(t *testing.T) {
 	assert.Equal(t, journal.RunStatusArmed, f.detail(t).Status)
 	register(f.project, &journal.Executor{ID: "its own", PIDChain: []journal.Process{process}})
 	assert.Equal(t, journal.RunStatusOpen, f.detail(t).Status)
+}
+
+// The source can end while a write waits for an approval of the policy. The fork asks for that write
+// itself, so it is no reason to hold the writes after it: the fork is at its live frontier.
+func TestAForkOfARunThatWaitedForAnApproval(t *testing.T) {
+	t.Parallel()
+	for name, withdrawn := range map[string]bool{"killed": false, "after the hold": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, shortGrace)
+			f.usePolicy(t, mergePolicy(askPolicy))
+			source := f.attach(t, "source")
+			f.record(t, source.stepCall("build", `{}`), `{"built": 1}`)
+			c := source.mergeCall(`{"pr": 1}`)
+			held := f.begin(t, c)
+			require.Equal(t, calls.ActionWait, held.Action)
+			if withdrawn {
+				require.NoError(t, calls.Withdraw(context.Background(), f.engine, f.project, source.id, c.ClientCallID))
+			}
+			source.die()
+
+			f.replay(t, 0)
+			fork := f.attach(t, "fork")
+			require.Equal(t, calls.ActionReplay, f.begin(t, fork.stepCall("build", `{}`)).Action)
+			c = fork.mergeCall(`{"pr": 1}`)
+			answer := f.begin(t, c)
+			require.Equal(t, calls.ActionWait, answer.Action)
+			assert.Equal(t, journal.GateKindApproval, answer.Gate.Kind)
+			assert.Equal(t, held.Gate.ID, answer.Gate.ID, "the caller of the source is gone")
+			f.decide(t, &answer, gates.Decision{Verdict: journal.GateVerdictApprove})
+			require.Equal(t, calls.ActionExecute, f.claim(t, &answer, c).Action)
+			assert.Equal(t, calls.ActionExecute, f.begin(t, fork.stepCall("deploy", `{}`)).Action)
+		})
+	}
 }

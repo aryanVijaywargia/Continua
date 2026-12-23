@@ -27,6 +27,7 @@ const policyDoc = `{"servers": {"github": {"tools": [
 	{"match": "merge", "undo": {"tool": "revert", "args": {"pr": "{{args.pr}}"}}},
 	{"match": "tag", "undo": {"server": "git", "tool": "untag", "args": {"pr": "{{args.pr}}"}}},
 	{"match": "label", "idempotent": true, "undo": {"tool": "unlabel", "args": {"pr": "{{args.pr}}"}}},
+	{"match": "pay", "verdict": "require_approval", "undo": {"tool": "refund", "args": {"pr": "{{args.pr}}"}}},
 	{"match": "invite", "undo": {"manual": "Remove the person from the team."}},
 	{"match": "deploy", "undo": {"tool": "rollback", "args": {"pr": "{{args.pr}}"}, "idempotent": true}},
 	{"match": "delete", "undo": "irreversible"}
@@ -630,6 +631,45 @@ func TestTheGateOfAnItem(t *testing.T) {
 		&gates.Decision{ID: "no", Verdict: journal.GateVerdictReject, DecidedBy: "test"})
 	require.NoError(t, err)
 	assert.Nil(t, f.preview(t, from(1)).Items[0].Gate)
+}
+
+// A call that waits for an approval did not run, so a plan has no item for it: not while it
+// waits, not after it was withdrawn, and not after an equal call took its gate over (#589).
+func TestACallThatWaitsForAnApprovalIsNotInThePlan(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	f.write(t, "merge")
+	server, tool := "github", "pay"
+	call := func(id string) *calls.Call {
+		return &calls.Call{
+			ClientCallID: id, ExecutorID: "shim", PassID: "pass", Occurrence: 1,
+			Kind: journal.StepKindMCP, Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":9}`),
+		}
+	}
+	wait := func(id string) calls.Answer {
+		answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, call(id))
+		require.NoError(t, err)
+		require.Equal(t, calls.ActionWait, answer.Action)
+		assertStates(t, f.preview(t, from(1)), "1:planned")
+		return answer
+	}
+	first := wait("pay-1")
+	require.NoError(t, calls.Withdraw(ctx, f.engine, f.project, "shim", "pay-1"))
+	assertStates(t, f.preview(t, from(1)), "1:planned")
+	second := wait("pay-2")
+	require.Equal(t, first.Gate.ID, second.Gate.ID)
+
+	_, err := gates.Decide(ctx, f.engine, f.project, second.Gate.ID,
+		&gates.Decision{ID: "yes", Verdict: journal.GateVerdictApprove, DecidedBy: "test"})
+	require.NoError(t, err)
+	assertStates(t, f.preview(t, from(1)), "1:planned")
+	answer, err := calls.Claim(ctx, f.engine, f.project, f.run.ID, second.Step.Seq,
+		calls.Claimant{ClientCallID: "pay-2", ExecutorID: "shim"}, time.Second)
+	require.NoError(t, err)
+	require.Equal(t, calls.ActionExecute, answer.Action)
+	f.complete(t, call("pay-2"), second.Step.Seq)
+	assertStates(t, f.preview(t, from(1)), fmt.Sprintf("%d:planned", second.Step.Seq), "1:planned")
 }
 
 // A step stays in the plan when its call turns out to have failed: the same request finds it.

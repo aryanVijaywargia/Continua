@@ -14,10 +14,11 @@
 //
 // Pass-through. Each message goes on as the bytes that came, in both directions. Only the
 // tools/call requests wait, for the answer of continua, and their responses wait until
-// continua has them. The calls go upstream in the order of the agent, and other messages
-// do not wait for them. The shim writes a message of its own only where the upstream gives
-// none: for a call that does not run, whose result is recorded already, or whose answer is
-// lost. It also answers a line of the agent that is not JSON, and does not pass it on: the
+// continua has them. The calls go upstream in the order of the agent, but the calls after one
+// that waits for a decision do not wait with it. Other messages do not wait for calls. The shim
+// writes a message of its own only where the upstream gives none: for a call that does not run,
+// whose result is recorded already, or whose answer is lost, and the progress of a call that
+// waits for a decision. It also answers a line of the agent that is not JSON, and does not pass it on: the
 // upstream may read more than JSON, and the line can have a tools/call.
 //
 // Exactly once. A call goes upstream once, after continua answered execute, and nothing
@@ -49,6 +50,10 @@
 // waits for their results and records them, which settles them, and withdraws the calls whose
 // begin has no answer. It waits up to drainTimeout for continua. After a signal it waits for
 // about a second, and it ends the upstream before it ends itself.
+//
+// Decisions. A call that waits on a gate is held until somebody decides, for a time that continua
+// gives, and the hold goes on while continua restarts (awaitGate). After that the shim withdraws
+// the call and tells the agent to repeat it. The gate stays, and the next equal call takes it over.
 //
 // Runs. Continua finds the run of each call (calls.Resolve): the trace context of the call
 // comes first, then the run of `continua run`, then the connection.
@@ -499,6 +504,9 @@ func (s *shim) fromUpstreamFor(line []byte, related string) {
 		if s.catalog.answered(&m) {
 			s.catalogChanged()
 		}
+	}
+	if m.method == methodToolsChanged || m.isArray() { // a batch can have one in it
+		s.catalog.changed()
 	}
 	s.agent.relay(line, related)
 	s.agent.waitForRoom()

@@ -30,10 +30,11 @@ const maxDocumentDepth = 1000
 // surrogate or of bytes that are not UTF-8: the undo would then send another value.
 const notUnicode = "has a character that is not valid Unicode, or U+FFFD in its place"
 
-// The bounds of a gate_timeout.
+// The bounds of a gate_timeout and of a hold_for.
 const (
-	minGateTimeout = time.Second
+	minWait        = time.Second
 	maxGateTimeout = 30 * 24 * time.Hour
+	maxHoldFor     = 24 * time.Hour
 )
 
 // Parse reads a document that a user wants to store. The error is an InvalidError with every
@@ -225,26 +226,31 @@ func (p *parser) settings(s *settings) fields {
 		"verdict": func(place string, raw json.RawMessage) {
 			s.verdict = oneOf(p, place, raw, VerdictAllow, VerdictDeny, VerdictRequireApproval)
 		},
-		"gate_timeout": func(place string, raw json.RawMessage) {
-			const want = `a duration such as "30m" or "24h"`
-			text, ok := value[string](p, place, raw, want)
-			if !ok {
-				return
-			}
-			timeout, err := time.ParseDuration(text)
-			switch {
-			case err != nil:
-				p.fail(place, "must be %s", want)
-			case timeout < minGateTimeout || timeout > maxGateTimeout:
-				p.fail(place, "must be from 1s to 720h")
-			default:
-				s.gateTimeout = timeout
-			}
-		},
+		"gate_timeout": func(place string, raw json.RawMessage) { s.gateTimeout = p.wait(place, raw, maxGateTimeout) },
+		"hold_for":     func(place string, raw json.RawMessage) { s.holdFor = p.wait(place, raw, maxHoldFor) },
 		"on_timeout": func(place string, raw json.RawMessage) {
 			s.onTimeout = oneOf(p, place, raw, journal.GateTimeoutDeny, journal.GateTimeoutAllow)
 		},
 	}
+}
+
+// wait reads a duration from minWait to longest, or returns 0.
+func (p *parser) wait(place string, raw json.RawMessage, longest time.Duration) time.Duration {
+	const want = `a duration such as "30m" or "24h"`
+	text, ok := value[string](p, place, raw, want)
+	if !ok {
+		return 0
+	}
+	wait, err := time.ParseDuration(text)
+	switch {
+	case err != nil:
+		p.fail(place, "must be %s", want)
+	case wait < minWait || wait > longest:
+		p.fail(place, "must be from 1s to %.0fh", longest.Hours())
+	default:
+		return wait
+	}
+	return 0
 }
 
 // defaults reads the defaults of the document or of a server.

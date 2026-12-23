@@ -30,16 +30,21 @@ Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents
 | Built-in tools of the agent: file read and edit, shell, web fetch, search, subagents | No | For example the Bash, Edit, Write, Read and WebFetch tools of Claude Code, and the edits and terminal commands of Cursor. They do not use MCP |
 | Model calls: prompts, completions, tokens, cost | No | The gateway sees no model call. To record them, send traces with the [Python SDK](/sdk/python/overview) or [OpenTelemetry](/guides/opentelemetry), or wrap the client of your own agent with [`continua.wrap`](/sdk/python/durable-runs#answers-of-a-model) |
 | Hooks, skills, slash commands, rules files of the agent | No | |
-| A changed call (other arguments) in a run that is started again | Yes, as a new step | It runs. In a replay run a changed write waits on a divergence gate instead (see below) |
-| A read tool in a run that is started again | Yes | It gets the recorded result, like a write, because Continua does not trust `readOnlyHint` yet. The result can be old |
+| A changed call (other arguments) in a run that is started again | Yes, as a new step | It runs, unless the [policy](/guides/agents/policy) denies it or asks for your approval. In a replay run a changed write waits on a divergence gate instead (see below) |
+| A read tool in a run that is started again | Yes | A call with equal arguments gets the recorded result, like a write, also when the policy says that the tool reads. The result can be old |
 
 What a recorded call gives you today:
 
 - **No second write after a restart in the same run.** When a later agent process makes an
   equal call, a call that finished gets its recorded result. Inside one agent process, an
   equal write runs again after the first one has its answer. A call that may have run, but whose result is lost, is `in_doubt`, and the same call
-  waits on a gate of kind `in_doubt`. The model gets an error that says that the call may have
-  run, not to make it another way, and to ask the user.
+  waits on a gate of kind `in_doubt` for your decision.
+- **A call that needs a decision waits for it.** The shim and the front hold the call for
+  [50 seconds, or the time of your policy](/guides/agents/policy#how-long-a-call-waits). Other
+  calls go on. Then the model gets an error that says that nothing ran, and to repeat the exact
+  call after the decision. For a call that is `in_doubt`, it says that the call may have run, and
+  not to make it another way. The repeated call finds the decision, also after a restart of the
+  agent, and runs once.
 - **No second write when the agent stops waiting.** Some MCP clients stop waiting for a slow call
   and do not say so, and the model makes the same call again. While an equal call of the MCP
   session has no answer, Continua does not send the second one. It waits up to 5 seconds for the
@@ -57,8 +62,9 @@ What a recorded call gives you today:
   ([MCP 2026-07-28 has none of its own](/guides/agents/cursor#which-run-a-call-goes-to)), so a call
   of one agent can be denied for an equal call of the other one.
 - **A restart of Continua during a call** does not lose the call through the shim: the shim
-  waits and records the result when Continua is back. Through the front it does: the front
-  runs in the Continua server.
+  waits and records the result when Continua is back. It also goes on to wait for a decision.
+  Through the front it does: the front runs in the Continua server. A call that waited for a
+  decision there did not run, and the agent can repeat it.
 - **A replay never repeats a recorded write without a decision.** A fork serves the results
   of the run that it replays to equal calls, through the step that you chose, or a result
   that you put in place of one (`POST /v1/runs/{id}/fork`). A write that the recording does
@@ -74,23 +80,25 @@ What a recorded call gives you today:
   is killed. A fork whose recording was deleted holds no write. A fork that you arm in the
   console and do not start holds each such write for an hour. After that it holds only the writes
   that would repeat a recorded one, until you release or cancel it.
+- **The policy decides before a call goes to the MCP server.** A call that your
+  [policy](/guides/agents/policy) denies does not go there, and the model gets the reason. A call
+  that needs an approval waits for [your decision](/guides/agents/policy#how-long-a-call-waits), and
+  goes there once when you approve it. A tool counts as a write, unless
+  a rule says that it reads, or you trust the `readOnlyHint` of its server.
 - **Undo:** a completed write stores [how to undo it](/guides/agents/policy#undo), also one in
   doubt whose result you supply. `POST /v1/runs/{id}/undo` lists what an undo of the run would
   do, with `dry_run`, or starts it. The shim or the front of an open agent makes the calls, or
-  `continua engine undo --run <run>`. The undo of a tool of
-  an SDK program runs in that program, with [`on_failure="undo"`](/sdk/python/durable-runs#undo-when-the-program-fails).
-- **Not yet built:** the shim and the front do not wait for your decision yet, as an SDK run does:
-  they refuse the call. You can store a
-  [policy](/guides/agents/policy), but Continua does not enforce its verdicts yet: it opens no approval gate, denies no call and
-  trusts no read-only tool.
+  `continua engine undo --run <run>`. The undo of a tool of an SDK program runs in that program,
+  with [`on_failure="undo"`](/sdk/python/durable-runs#undo-when-the-program-fails).
 
 ## Test results with Claude Code
 
 We ran the prototype probes of the engine design (P1 to P5 and P7) on Claude Code 2.1.350,
 headless (`claude -p --model haiku`), on macOS, on 2026-12-19. The MCP server was a toy
 server whose `append_line` tool appends one line to a file: the number of lines counts the
-writes that reached the server. Approval gates are not built, so P2 and P3 test a held call
-and a restart without an approval.
+writes that reached the server. There were no approval gates then, so P2 and P3 test a held call
+and a restart without an approval. We did not measure yet how long Claude Code waits for a call
+that needs a decision.
 
 | Probe | What we did | Shim (stdio) | Front (HTTP) |
 | --- | --- | --- | --- |

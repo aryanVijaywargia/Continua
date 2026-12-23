@@ -2137,7 +2137,7 @@ class RunStep(BaseModel):
     step_name: str | None = None
     args_hash: str | None = Field(
         None,
-        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers.\n",
+        description="SHA-256 of the canonical JSON of the arguments, without the paths that policy\nignores. The canonical JSON is RFC 8785 with two differences: an integer that a\ndouble cannot hold keeps all its digits, so two large ids are two calls, and\n`null` is equal to `{}`. A hash that a caller computes with an RFC 8785 library\ncan therefore differ: use the hash in the server's answers. Arguments that have a\nkey twice in one object hash as their text, because tools do not agree on which value\ncounts.\n",
     )
     effect: StepEffect
     status: StepStatus
@@ -2175,8 +2175,14 @@ class RunStep(BaseModel):
     )
     undo_state: UndoState
     undo_spec: UndoSpec | None = None
-    policy_version: int | None = None
-    policy_rule: str | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that gave the call its verdict and effect. Absent when no policy was asked.",
+    )
+    policy_rule: str | None = Field(
+        None,
+        description="The place of the rule that decided, such as `servers.github.tools[0]`. Absent when a default did.",
+    )
     span_id: str = Field(..., description="The external id of the step's span")
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
@@ -2224,7 +2230,7 @@ class CallBeginRequest(BaseModel):
     )
     effect_hint: StepEffect | None = Field(
         None,
-        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server no policy trusts for `readOnlyHint`.\n",
+        description="The effect that the caller knows, from the tool's `readOnlyHint` or the SDK\ndecorator. A policy rule wins over it. Without it the call counts as a write.\nSo does a call of kind `mcp` whose server the policy of the run does not trust for\n`readOnlyHint` (`trust_annotations`). Send `read` for an MCP tool only from a tool\nlist that is current: a write that counts as a read can run twice.\n",
     )
     trace_context: TraceContext | None = None
     confirms_errors: bool | None = Field(
@@ -2322,6 +2328,11 @@ class GateStatus(Enum):
     consumed = "consumed"
 
 
+class GateOrder(Enum):
+    newest = "newest"
+    expiry = "expiry"
+
+
 class GateVerdict(Enum):
     """
     `use_recorded`, `supply_result` and `go_live` are for divergence gates. An `in_doubt`
@@ -2396,8 +2407,13 @@ class Gate(BaseModel):
         None,
         description="For a divergence gate, the unconsumed recorded steps of the source run that the call can use",
     )
-    policy_version: int | None = None
-    policy_rule: str | None = None
+    policy_version: int | None = Field(
+        None,
+        description="The policy version that asks for an approval of the call, also on a `divergence` gate",
+    )
+    policy_rule: str | None = Field(
+        None, description="The place of its rule. Absent when a default asks for it."
+    )
     on_timeout: GateTimeoutAction
     requested_at: AwareDatetime
     expires_at: AwareDatetime
@@ -2564,8 +2580,8 @@ class PolicyDocument(BaseModel):
 
     - `version`: the version of the format, 1.
     - `defaults`: `verdict` (`allow`, `deny` or `require_approval`), `gate_timeout` (such as
-      `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`) and `effect` (only
-      `write`). Without them: `allow`, `24h`, `deny`, `write`.
+      `30m`, from `1s` to `720h`), `on_timeout` (`deny` or `allow`), `hold_for` (from `1s` to
+      `24h`) and `effect` (only `write`). Without them: `allow`, `24h`, `deny`, `50s`, `write`.
     - `servers`: an object with a server for each name. SDK tools and steps are under `sdk`.
       A server has `default` (as `defaults`, and it wins over them), `trust_annotations`
       (true: the MCP `readOnlyHint` of its tools counts) and `tools`, a list of rules.
@@ -2575,9 +2591,12 @@ class PolicyDocument(BaseModel):
     - `match`: tool names that `|` separates, in which `*` is any text. The whole name must
       match, with the same case.
     - `when`: one comparison, `{all: [...]}` or `{any: [...]}` with at least one comparison.
-    - `verdict`, `gate_timeout`, `on_timeout`: they win over the default of the server.
-    - `effect`: `read` or `write`. It wins over `readOnlyHint`. Without either, a tool is a
-      write.
+    - `verdict`, `gate_timeout`, `on_timeout`, `hold_for`: they win over the default of the
+      server. `hold_for` is how long the agent's call waits for a decision before the agent
+      gets an error that tells it to repeat the call. Make it shorter than the time that the
+      agent waits for a tool. It has no effect for the server `sdk`.
+    - `effect`: `read` or `write`. It wins over `readOnlyHint` and over the effect of an SDK
+      tool. Without either, a tool is a write.
     - `idempotent`: true for a tool that is safe to send again. See beginCall.
     - `ignore_args`: paths that the call key leaves out, for the server `sdk`. See beginCall.
     - `undo`: `irreversible`, `{manual: text}` or `{tool, server, args, idempotent}`. When a
@@ -2610,7 +2629,8 @@ class PolicyDocument(BaseModel):
     - `exists`: `value` is true (the default) or false. An argument that is null exists.
 
     A comparison cannot be evaluated, also with `!=` and `not_in`, when the arguments do not
-    have the path (`exists` can), or have a value of another type than `value` there. When a
+    have the path (`exists` can), or have a value of another type than `value` there. No
+    comparison can be evaluated when the arguments have a key twice in one object. When a
     `when` depends on such a comparison, the call gets the strictest of the results with and
     without the rule: `deny` before `require_approval` before `allow`, and `write` before
     `read`. When some of the approvals have `on_timeout: deny`, the shortest wait of these
@@ -2622,7 +2642,7 @@ class PolicyDocument(BaseModel):
 class PolicyWarning(BaseModel):
     code: str = Field(
         ...,
-        description="`verdict_not_enforced`, `no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
+        description="`no_effect`, `idempotent_pattern`, `write_without_undo`,\n`irreversible_allowed` or `invalid_policy`\n",
     )
     message: str
     rule: str | None = Field(
@@ -2660,7 +2680,7 @@ class PolicyTestRequest(BaseModel):
     args: Any = Field(..., description="The call's arguments (any valid JSON)")
     read_only_hint: bool | None = Field(
         None,
-        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it.",
+        description="The tool's MCP `readOnlyHint`. It counts only for a server that the policy trusts for it. For the server `sdk`, whether the SDK tool is a read.",
     )
 
 
@@ -3386,6 +3406,10 @@ class CallBeginResponse(BaseModel):
     seq: int
     step_key: str
     action: CallAction
+    effect: StepEffect = Field(
+        ...,
+        description="The effect of the step. A policy rule can say another one than `effect_hint`. A caller\nof a `write` that broke off reports `outcome_unknown`, and does not abandon it.\n",
+    )
     span_id: str = Field(..., description="The external id of the step's span")
     idempotency_key: str | None = Field(
         None, description="For `execute`. The caller sends it upstream in `_meta`."
@@ -3419,7 +3443,7 @@ class CallBeginResponse(BaseModel):
     )
     hold_for_ms: int | None = Field(
         None,
-        description="For `wait`. How long to hold the agent's call before it returns the error\nthat tells the agent to retry.\n",
+        description="For `wait`. How long to hold the agent's call, from its arrival, before it returns the\nerror that tells the agent to retry: the `hold_for` of the policy of the run, or 50 s.\n",
     )
     reason: str | None = Field(
         None,
@@ -3440,7 +3464,7 @@ class Policy(BaseModel):
     created_at: AwareDatetime | None = None
     warnings: list[PolicyWarning] | None = Field(
         None,
-        description="The linter's warnings on the document, such as a verdict that is not enforced yet,\na write tool with no undo and no approval, or an irreversible tool that the policy\nallows\n",
+        description="The linter's warnings on the document, such as a write tool with no undo and no\napproval, or an irreversible tool that the policy allows\n",
     )
 
 
