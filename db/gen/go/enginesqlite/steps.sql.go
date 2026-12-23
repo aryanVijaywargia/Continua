@@ -557,11 +557,11 @@ WHERE engine_steps.run_id = ?1 AND engine_steps.seq <= ?2
   AND engine_steps.kind <> 'undo'
   AND (SELECT count(*) FROM engine_steps AS outer_step
        JOIN engine_steps AS served ON served.run_id = ?3 AND served.source_seq = outer_step.seq
-       WHERE engine_steps.kind = 'tool' AND outer_step.run_id = engine_steps.run_id
+       WHERE engine_steps.kind IN ('tool', 'mcp', 'model') AND outer_step.run_id = engine_steps.run_id
          AND outer_step.step_key = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
   AND (SELECT count(*) FROM engine_steps AS served
        JOIN engine_steps AS outer_step ON outer_step.run_id = served.source_run_id AND outer_step.seq = served.source_seq
-       WHERE engine_steps.kind = 'tool' AND instr(engine_steps.step_name, ' > ') > 0
+       WHERE engine_steps.kind IN ('tool', 'mcp', 'model') AND instr(engine_steps.step_name, ' > ') > 0
          AND served.run_id = ?3 AND outer_step.effect = 'read'
          AND outer_step.step_name || '#' || outer_step.occurrence
            = substr(engine_steps.step_name, 1, instr(engine_steps.step_name, ' > ') - 1)) = 0
@@ -588,7 +588,8 @@ type GetReplayStepLeftParams struct {
 // them has an outcome to consume. A step that did not run and will not (abandoned, superseded)
 // and a read without an outcome are not left. A compensation is not a call of the agent.
 //
-// An SDK tool that another tool calls has the step name "<step key of the outer call> > <name>".
+// What an SDK tool calls, another tool, an MCP tool or a model, has the step name
+// "<step key of the outer call> > <name>".
 // It is not left when the outer call was served: then the outer tool does not run, and nothing
 // makes the inner call. A read that failed and ran again has several steps, so there the name has
 // the occurrence of the outer call in place of the number of its key.

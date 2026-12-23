@@ -103,7 +103,7 @@ jobs:
       - name: Run local-first E2E (SQLite, no DATABASE_URL)
         run: |
           cd sdks/python
-          uv run pytest tests/test_local_server_e2e.py tests/test_run_e2e.py -v
+          uv run pytest tests/test_local_server_e2e.py tests/test_run_e2e.py tests/test_mcp_e2e.py -v
         env:
           CONTINUA_BIN: ${{ github.workspace }}/bin/continua
 
