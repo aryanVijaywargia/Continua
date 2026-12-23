@@ -141,7 +141,8 @@ The console shows the runs and their steps on the
 [Engine runs](/debugger/engine-runs#engine-v2-runs) page.
 
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
-does not change that span.
+does not change that span. A gate is a child span of its call, from the request to the decision,
+with the verdict, the actor, the comment, the scope, the policy version and the rule.
 
 The journal stores a value over 16 KiB, or one that nests over 500 levels deep, once, by its
 SHA-256, and runs, steps and gates refer to it. When the engine starts, and then every 24 hours,

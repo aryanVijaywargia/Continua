@@ -699,3 +699,52 @@ func TestOwnerDeletesUnreferencedPayloads(t *testing.T) {
 		assert.Zero(t, f.payloads(t))
 	})
 }
+
+// The owner records the expiry of a gate when it is due, which ends the span of the gate: of a gate
+// that expired before the engine started, of one that waits, and of one that opened after that and
+// expires before it. Nothing but a read of the gates looks at them.
+func TestOwnerRecordsGateExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		f := newFixture(t)
+		open := func(write func(context.Context, func(context.Context, *journal.Tx) error) error, seq int64, timeout time.Duration) {
+			require.NoError(t, write(ctx, func(ctx context.Context, tx *journal.Tx) error {
+				_, err := tx.InsertGate(ctx, &journal.Gate{
+					ProjectID: f.project, Kind: journal.GateKindApproval, Status: journal.GateStatusPending, RunID: f.run,
+					Seq: seq, OriginRunID: f.run, OnTimeout: journal.GateTimeoutDeny, ExpiresAt: tx.Now().Add(timeout),
+				})
+				return err
+			}))
+		}
+		ended := func() (ends []time.Duration) {
+			rows, err := f.db.ReadDB().QueryContext(ctx,
+				"SELECT duration_ms FROM spans WHERE status = 'completed' ORDER BY duration_ms")
+			require.NoError(t, err)
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var ms int64
+				require.NoError(t, rows.Scan(&ms))
+				ends = append(ends, time.Duration(ms)*time.Millisecond)
+			}
+			require.NoError(t, rows.Err())
+			return ends
+		}
+		open(journal.New(f.db).WithTx, 1, time.Minute)
+		time.Sleep(time.Hour)
+		s := supervise(t, f.db)
+		assert.Empty(t, ended())
+
+		require.NoError(t, s.Start(ctx))
+		synctest.Wait()
+		assert.Equal(t, []time.Duration{time.Minute}, ended(), "the span ends when the gate expired")
+
+		open(s.WithTx, 2, 24*time.Hour)
+		open(s.WithTx, 3, 30*time.Minute)
+		time.Sleep(30 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, []time.Duration{time.Minute, 30 * time.Minute}, ended())
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		assert.Equal(t, []time.Duration{time.Minute, 30 * time.Minute, 24 * time.Hour}, ended())
+	})
+}

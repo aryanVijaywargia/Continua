@@ -229,7 +229,7 @@ func (a *runAnalyzer) notableCalls() []CallFinding {
 }
 
 func (a *runAnalyzer) finding(st *journal.Step) CallFinding {
-	finding := CallFinding{Step: st, Name: a.cutName(stepName(st)), Duration: a.duration(st), ErrorPreview: a.preview(st.Error)}
+	finding := CallFinding{Step: st, Name: a.cutName(st.CallName()), Duration: a.duration(st), ErrorPreview: a.preview(st.Error)}
 	if st.GateID == nil || a.gates[*st.GateID] == nil {
 		return finding // a retried call took the gate over
 	}
@@ -271,19 +271,6 @@ func (a *runAnalyzer) redact(text string) string {
 		return text
 	}
 	return a.in.Redact(text)
-}
-
-// stepName returns the name that the call's span has.
-func stepName(st *journal.Step) string {
-	switch {
-	case st.StepName != nil:
-		return *st.StepName
-	case st.Server != nil && st.Tool != nil:
-		return *st.Server + "/" + *st.Tool
-	case st.Tool != nil:
-		return *st.Tool
-	}
-	return string(st.Kind)
 }
 
 func deref(text *string) string {

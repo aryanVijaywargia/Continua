@@ -213,7 +213,8 @@ func TestRandomProgramsRunEachWriteOnce(t *testing.T) {
 					for pass, passes := 1, 2+m.random.IntN(5); pass <= passes; pass++ {
 						m.live(fmt.Sprintf("%d-%d", seed, pass), pass, pass == passes)
 					}
-					require.Len(t, f.spans(t), len(f.detail(t).Steps))
+					detail := f.detail(t)
+					require.Len(t, f.spans(t), len(detail.Steps)+len(detail.Gates))
 				}
 			})
 		})
