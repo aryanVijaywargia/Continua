@@ -3394,6 +3394,80 @@ class CodingPreviousTotals(CodingTotals):
 
 
 class Kind6(Enum):
+    suggestion = "suggestion"
+    switched_off = "switched_off"
+    model = "model"
+    added = "added"
+    removed = "removed"
+    instructions = "instructions"
+
+
+class Scope(Enum):
+    """
+    Of which projects sessions are compared. `no_project` is the home folder.
+
+    """
+
+    project = "project"
+    some_projects = "some_projects"
+    all_projects = "all_projects"
+    no_project = "no_project"
+
+
+class Verdict3(Enum):
+    """
+    `unknown` is for too few sessions, and for a difference that chance can explain.
+
+    """
+
+    better = "better"
+    worse = "worse"
+    mixed = "mixed"
+    same = "same"
+    unknown = "unknown"
+
+
+class Kind7(Enum):
+    """
+    - `its_problem`: the part of the sessions with the problem that the change was for, of those
+      that could have it
+    - `problems`: the part of the sessions in which something went wrong
+    - `request_cost`: what one request took in dollars, an estimate at list prices
+    - `setup_tokens`: how many tokens the agent read before it began to work
+
+    The last two are those of the middle session.
+
+    """
+
+    its_problem = "its_problem"
+    problems = "problems"
+    request_cost = "request_cost"
+    setup_tokens = "setup_tokens"
+
+
+class Trend(Enum):
+    lower = "lower"
+    higher = "higher"
+    same = "same"
+    unknown = "unknown"
+
+
+class CodingEffectNumber(BaseModel):
+    """
+    One number before and after a change. A lower one is better.
+    """
+
+    kind: Kind7 = Field(
+        ...,
+        description="- `its_problem`: the part of the sessions with the problem that the change was for, of those\n  that could have it\n- `problems`: the part of the sessions in which something went wrong\n- `request_cost`: what one request took in dollars, an estimate at list prices\n- `setup_tokens`: how many tokens the agent read before it began to work\n\nThe last two are those of the middle session.\n",
+    )
+    says: str
+    before: float
+    after: float
+    trend: Trend
+
+
+class Kind8(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
     rule = "rule"
@@ -3428,7 +3502,7 @@ class CodingSetupItem(BaseModel):
     """
 
     id: str
-    kind: Kind6
+    kind: Kind8
     reason: Reason3 | None = Field(
         None,
         description="- `unused`: no session used it\n- `double`: the same server or the same rule is there two times\n- `missing`: the program of the server is not there any more\n- `old_rule`: the rule names a command or a file that the project does not have any\n  more. It can be better to correct it than to take it out\n",
@@ -3684,7 +3758,7 @@ class CodingClaimKind(Enum):
     failing_extension = "failing_extension"
 
 
-class Scope(Enum):
+class Scope1(Enum):
     """
     Whether it is about one project or about the whole setup of the user
     """
@@ -3706,7 +3780,7 @@ class StillTrue(Enum):
     unknown = "unknown"
 
 
-class Kind7(Enum):
+class Kind9(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
 
@@ -3716,7 +3790,7 @@ class CodingClaimExtension(BaseModel):
     The skill or the MCP server that the claim is about. Absent when it is about none.
     """
 
-    kind: Kind7
+    kind: Kind9
     name: str = Field(
         ...,
         description="The name of a skill of a plugin starts with that of the plugin and a colon",
@@ -4657,6 +4731,44 @@ class Spent(BaseModel):
     long_conversations: CodingSpentOn
 
 
+class CodingEffect(BaseModel):
+    id: str
+    kind: Kind6
+    agent: CodingAgentId
+    repository: CodingRepository | None = Field(
+        None, description="The project, for the scope `project`"
+    )
+    scope: Scope = Field(
+        ...,
+        description="Of which projects sessions are compared. `no_project` is the home folder.\n",
+    )
+    at: AwareDatetime
+    until: AwareDatetime | None = Field(
+        None, description="When the user took the change back"
+    )
+    title: str = Field(
+        ...,
+        description="What changed, in a sentence without its period. Names and commands are in backticks.",
+    )
+    verdict: Verdict3 = Field(
+        ...,
+        description="`unknown` is for too few sessions, and for a difference that chance can explain.\n",
+    )
+    says: str = Field(
+        ..., description="The verdict in a sentence, with why it is `unknown`"
+    )
+    sessions_before: int
+    sessions_after: int
+    open: bool = Field(..., description="True while more sessions can count")
+    numbers: list[CodingEffectNumber] = Field(
+        ..., description="Those that both sides have"
+    )
+    beside: str | None = Field(
+        None,
+        description="Other changes while the compared sessions ran, which can be the reason too",
+    )
+
+
 class CodingCleanUp(BaseModel):
     reading: bool = Field(
         ...,
@@ -4728,7 +4840,7 @@ class CodingClaim(BaseModel):
         description="What the sessions show, with the numbers. Commands are in backticks. It can have private\ntext.\n",
     )
     agent: CodingAgentId
-    scope: Scope = Field(
+    scope: Scope1 = Field(
         ...,
         description="Whether it is about one project or about the whole setup of the user",
     )
@@ -4791,7 +4903,7 @@ class CodingClaimDetail(BaseModel):
 
 
 class CodingExtension(BaseModel):
-    kind: Kind7
+    kind: Kind9
     name: str
     listed_sessions: int = Field(
         ..., description="In how many sessions the agent could use it"
@@ -5140,6 +5252,14 @@ class CodingOverview(BaseModel):
         None,
         description="The time of the newest step that Continua has read. Absent without one.",
     )
+
+
+class CodingEffects(BaseModel):
+    outdated: bool = Field(
+        ...,
+        description="True when the agents did something since Continua last searched all sessions. The numbers of\nthe suggestions are from before that, and the server searches again on its own, so ask again\nafter some seconds.\n",
+    )
+    changes: list[CodingEffect]
 
 
 class CodingExtensionList(BaseModel):

@@ -1,5 +1,6 @@
 import { Route } from 'react-router-dom';
 import { CodingSessionsPage } from './CodingSessionsPage';
+import { ChangesPage } from './changes/ChangesPage';
 import { CleanUpPage } from './cleanup/CleanUpPage';
 import { ConnectPage } from './connect/ConnectPage';
 import { EvalsPage } from './evals/EvalsPage';
@@ -29,6 +30,7 @@ export const codingRoutes = (
     <Route path="suggestions/:id/skill" element={<DraftPage kind="skill" />} />
     <Route path="suggestions/:id/eval" element={<DraftPage kind="eval" />} />
     <Route path="clean-up" element={<CleanUpPage />} />
+    <Route path="changes" element={<ChangesPage />} />
     <Route path="connect" element={<ConnectPage />} />
     <Route path="settings" element={<CodingSettingsPage />} />
     <Route

@@ -1,0 +1,848 @@
+package coding
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"math"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+const (
+	// comparedFor is how long before and after a change the sessions are compared.
+	comparedFor = 60 * 24 * time.Hour
+	// A list of extensions can show with so much delay what the user said about one, or before it.
+	saidWithin = 7 * 24 * time.Hour
+	// Things that the user switched off within sameVisit are one change, and so are edits of the
+	// instructions with less than sameWork between them.
+	sameVisit = 10 * time.Minute
+	sameWork  = 48 * time.Hour
+	// A model is the main one from the first of modelSessions sessions of which modelShare used it
+	// most. At the end of the history leastModelSessions are enough.
+	modelSessions, leastModelSessions = 10, 5
+	modelShare                        = 0.7
+	// A skill or a server is new, or gone, when so many sessions on each side say so. One that is
+	// often missing has to be missing for so long that chance does it less often than byGap.
+	listedSessions = 3
+	byGap          = 0.01
+)
+
+// ChangeKind is a kind of Change, as in the contract.
+type ChangeKind string
+
+// The kinds.
+const (
+	ChangeSuggestion   ChangeKind = "suggestion"
+	ChangeSwitchedOff  ChangeKind = "switched_off"
+	ChangeModel        ChangeKind = "model"
+	ChangeAdded        ChangeKind = "added"
+	ChangeRemoved      ChangeKind = "removed"
+	ChangeInstructions ChangeKind = "instructions"
+)
+
+// Changed is a thing that a change was about. Kind is an ExtensionKind, KindRule, "model" or "file".
+type Changed struct{ Kind, Name string }
+
+// Answered is a suggestion that the user took, with how many of the sessions that could have its
+// problem had it. One of Finding and Habit is set.
+type Answered struct {
+	Finding *Finding
+	Habit   *Habit
+	Compared
+	// Again is how many of the later sessions had it.
+	Again int
+	// StillFails is true when the command, or the one in its place, fails for other reasons more often
+	// now, so that much of the gain is lost.
+	StillFails bool
+}
+
+// Scope says of which projects the sessions count, as in the contract.
+type Scope string
+
+// The scopes. ScopeNoProject is the home folder.
+const (
+	ScopeProject      Scope = "project"
+	ScopeSomeProjects Scope = "some_projects"
+	ScopeAllProjects  Scope = "all_projects"
+	ScopeNoProject    Scope = "no_project"
+)
+
+// Change is something that is different in the setup of an agent since a day, with the sessions of
+// before and after it. It says what came after the change and not that the change is the reason: the
+// work can be another one too.
+type Change struct {
+	ID    string
+	Kind  ChangeKind
+	Agent agentlog.Agent
+	Scope Scope
+	// Repository is only there for ScopeProject.
+	Repository Repository
+	// From is when it began and At when it was done: only edits of the instructions take longer.
+	From, At time.Time
+	// Until is when the user took it back, or zero.
+	Until time.Time
+	Names []Changed
+	// Answered is only there for ChangeSuggestion.
+	Answered []Answered
+	// Before and After are how many sessions are compared. Open is true while more can come.
+	Before, After int
+	Open          bool
+	// Problems is the part of the sessions with a problem, Cost what one request took in dollars, and
+	// Setup how many tokens the agent read before it began.
+	Problems, Cost, Setup Compared
+	// AllProblems is false when too few of the sessions still have their text. Then Problems has only
+	// what can be seen without it.
+	AllProblems bool
+	// Moved is true when no project has sessions on both sides, so that Before and After are 0.
+	Moved bool
+	// Near are the other changes while the compared sessions ran, the nearest first. Each of them can
+	// be the reason too.
+	Near []*Change
+
+	// projects has those whose sessions count, or is nil for all.
+	projects map[string]bool
+	// since and until are the times between which the sessions count.
+	since, until time.Time
+}
+
+// Changes compares the sessions before and after each change of the setup in the period of the
+// filter, the last change first. A session counts when it is of the same agent, and of the same
+// project or of all in which the change was.
+func (db *DB) Changes(ctx context.Context, filter *Filter) ([]*Change, error) {
+	found, err := db.findAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	finder := &changeFinder{db: db, byRow: map[int64]*Session{}, byAgent: map[agentlog.Agent][]*Session{}, filter: filter}
+	for i := range all {
+		s := &all[i]
+		finder.byRow[s.row.ID] = s
+		if filter.hasMachine(s) && !s.OnlyInherited() {
+			finder.byAgent[s.Agent] = append(finder.byAgent[s.Agent], s)
+		}
+	}
+	for _, sessions := range finder.byAgent {
+		slices.SortFunc(sessions, func(a, b *Session) int { return cmp.Or(a.StartedAt.Compare(b.StartedAt), cmp.Compare(a.ID, b.ID)) })
+	}
+	if err := finder.find(ctx, &found); err != nil {
+		return nil, err
+	}
+	settings, err := db.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	noText, err := db.q.ListSessionsWithoutText(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read which sessions have no text: %w", err)
+	}
+	now := time.Now()
+	textSince, hasNoText := expiry(int64(settings.KeepTextDays), now), make(map[int64]bool, len(noText))
+	for _, session := range noText {
+		hasNoText[session] = true
+	}
+	hasText := func(s *Session) bool {
+		return !settings.HideText && !s.StartedAt.Before(textSince) && !hasNoText[s.row.ID]
+	}
+	changes := finder.changes
+	models := map[agentlog.Agent][]time.Time{}
+	for _, c := range changes {
+		if c.Kind == ChangeModel {
+			models[c.Agent] = append(models[c.Agent], c.At)
+		}
+	}
+	for _, c := range changes {
+		c.compare(finder.byAgent[c.Agent], models[c.Agent], hasText, now)
+	}
+	slices.SortFunc(changes, func(a, b *Change) int { return cmp.Or(b.At.Compare(a.At), cmp.Compare(a.ID, b.ID)) })
+	for _, c := range changes {
+		for _, other := range changes {
+			if other != c && other.Agent == c.Agent && other.From.Before(c.until) && other.At.After(c.since) && c.meets(other) {
+				c.Near = append(c.Near, other)
+			}
+		}
+		slices.SortStableFunc(c.Near, func(a, b *Change) int { return cmp.Compare(a.At.Sub(c.At).Abs(), b.At.Sub(c.At).Abs()) })
+	}
+	return slices.DeleteFunc(changes, func(c *Change) bool { return !filter.covers(c.At) }), nil
+}
+
+// meets reports whether the sessions of both changes can be the same ones.
+func (c *Change) meets(other *Change) bool {
+	if c.projects == nil || other.projects == nil {
+		return true
+	}
+	for project := range c.projects {
+		if other.projects[project] {
+			return true
+		}
+	}
+	return false
+}
+
+// sides returns the sessions before the change and after it. One that ran during the change is on
+// neither.
+func (c *Change) sides(sessions []*Session) (before, after []*Session) {
+	for _, s := range sessions {
+		switch {
+		case s.Live, c.projects != nil && !c.projects[s.Repository.ID]:
+		case !s.StartedAt.Before(c.At) && s.StartedAt.Before(c.until):
+			after = append(after, s)
+		case !s.StartedAt.Before(c.since) && s.LastActivity.Before(c.From):
+			before = append(before, s)
+		}
+	}
+	return before, after
+}
+
+// endAtModels leaves out the sessions beyond another change of the main model, which changes all numbers,
+// when enough are left without them.
+func (c *Change) endAtModels(sessions []*Session, models []time.Time) {
+	since, until := c.since, c.until
+	for _, at := range models {
+		if at.Before(c.From) && at.After(since) {
+			since = at
+		}
+		if at.After(c.At) && at.Before(until) {
+			until = at
+		}
+	}
+	shorter := *c
+	shorter.since, shorter.until = since, until
+	before, after := shorter.sides(sessions)
+	if c.hasEnough(before) {
+		c.since = since
+	}
+	if c.hasEnough(after) {
+		c.until = until
+	}
+}
+
+// hasEnough reports whether one side has enough sessions, and for each suggestion enough that can show
+// its problem.
+func (c *Change) hasEnough(side []*Session) bool {
+	for i := range c.Answered {
+		could := 0
+		for _, s := range side {
+			m := c.Answered[i].measured()
+			could += int(flag(m == nil || m.could[s.ID]))
+		}
+		if could < comparedSessions {
+			return false
+		}
+	}
+	return len(side) >= comparedSessions
+}
+
+// inProject has the compared sessions of one project.
+type inProject struct{ before, after []*Session }
+
+// compare counts the sessions on both sides. models has when the main model of the agent changed.
+func (c *Change) compare(sessions []*Session, models []time.Time, hasText func(s *Session) bool, now time.Time) {
+	c.since, c.until = c.From.Add(-comparedFor), c.At.Add(comparedFor)
+	if !c.Until.IsZero() && c.Until.Before(c.until) {
+		c.until = c.Until
+	}
+	c.endAtModels(sessions, models)
+	c.Open = c.until.After(now)
+	before, after := c.sides(sessions)
+	byProject := map[string]*inProject{}
+	project := func(s *Session) *inProject {
+		if byProject[s.Repository.ID] == nil {
+			byProject[s.Repository.ID] = &inProject{}
+		}
+		return byProject[s.Repository.ID]
+	}
+	for _, s := range before {
+		project(s).before = append(project(s).before, s)
+	}
+	for _, s := range after {
+		project(s).after = append(project(s).after, s)
+	}
+	var projects []*inProject
+	for _, id := range slices.Sorted(maps.Keys(byProject)) {
+		p := byProject[id]
+		// A project that is only on one side is other work, and says nothing about the change.
+		if len(p.before) == 0 && len(before) > 0 || len(p.after) == 0 && len(after) > 0 {
+			continue
+		}
+		projects = append(projects, p)
+		c.Before, c.After = c.Before+len(p.before), c.After+len(p.after)
+	}
+	c.Moved = len(projects) == 0 && len(before) > 0
+	c.compareProblems(projects, hasText)
+	for i := range c.Answered {
+		c.Answered[i].compare(projects)
+	}
+	c.Cost = valuesIn(projects, func(s *Session) (float64, bool) {
+		return float64(s.row.CostNanos) / 1e9 / float64(max(1, s.Requests)), s.row.CostNanos > 0 && s.row.UnpricedAnswers == 0 && s.Requests > 0
+	})
+	c.Setup = valuesIn(projects, func(s *Session) (float64, bool) { return float64(s.row.SetupTokens), s.row.SetupTokens > 0 })
+}
+
+// compareProblems leaves out the sessions without text, or when too few are left, the problems that only
+// text shows. Then nobody knows if these others are the same.
+func (c *Change) compareProblems(projects []*inProject, hasText func(s *Session) bool) {
+	c.AllProblems = true
+	c.Problems = sharesIn(projects, hasText, (*Session).HasProblem, chanceOfOther)
+	if min(c.Problems.SessionsBefore, c.Problems.SessionsAfter) >= comparedSessions ||
+		c.Problems.SessionsBefore == c.Before && c.Problems.SessionsAfter == c.After {
+		return
+	}
+	c.AllProblems = false
+	c.Problems = sharesIn(projects, func(*Session) bool { return true }, (*Session).failedVisibly, chanceOfOther)
+	if c.Problems.Trend == TrendSame {
+		c.Problems.Trend = TrendUnknown
+	}
+}
+
+// failedVisibly is HasProblem for what no text is needed for. Of a session that was already old when
+// Continua read it first, or that ran while text was hidden, nobody knows the rest.
+func (s *Session) failedVisibly() bool {
+	return s.has(EndedFailing) || s.has(UnmarkedFailures) || s.has(BlockedCalls)
+}
+
+// sharesIn compares how many of the sessions that could have something had it.
+func sharesIn(projects []*inProject, could, had func(s *Session) bool, chance float64) Compared {
+	count := func(sessions []*Session) (with, all int) {
+		for _, s := range sessions {
+			if could(s) {
+				with, all = with+int(flag(had(s))), all+1
+			}
+		}
+		return with, all
+	}
+	all := make([]counts, len(projects))
+	for i, p := range projects {
+		all[i].with, all[i].all = count(p.before)
+		all[i].withAfter, all[i].allAfter = count(p.after)
+	}
+	return compareShares(all, chance)
+}
+
+func valuesIn(projects []*inProject, of func(s *Session) (value float64, isKnown bool)) Compared {
+	known := func(sessions []*Session) (found []float64) {
+		for _, s := range sessions {
+			if value, ok := of(s); ok {
+				found = append(found, value)
+			}
+		}
+		return found
+	}
+	all := make([]values, len(projects))
+	for i, p := range projects {
+		all[i] = values{known(p.before), known(p.after)}
+	}
+	return compareValues(all)
+}
+
+// compare counts the sessions with the problem of the suggestion.
+func (a *Answered) compare(projects []*inProject) {
+	m := a.measured()
+	if m == nil { // The user took it a moment ago.
+		for _, p := range projects {
+			a.SessionsBefore += len(p.before)
+		}
+		a.Trend = TrendUnknown
+		return
+	}
+	in := func(ids map[string]bool) func(s *Session) bool { return func(s *Session) bool { return ids[s.ID] } }
+	isSure := func(s *Session) bool { return m.could[s.ID] && !m.unsure[s.ID] }
+	a.Compared = sharesIn(projects, isSure, in(m.had), chanceOfOwn)
+	if len(m.unsure) > 0 {
+		// Those that nobody is sure of can be the very ones with the problem, or have it no more.
+		isStill := func(s *Session) bool { return m.had[s.ID] && !m.unsure[s.ID] }
+		for _, had := range []func(s *Session) bool{in(m.had), isStill} {
+			if sharesIn(projects, in(m.could), had, chanceOfOwn).Trend != a.Trend {
+				a.Trend = TrendUnknown
+			}
+		}
+	}
+	a.Again = int(math.Round(a.After * float64(a.SessionsAfter)))
+	if m.otherwise != nil && a.Trend == TrendLower {
+		others := sharesIn(projects, in(m.could), in(m.otherwise), chanceOfOwn)
+		a.StillFails = others.After-others.Before >= (a.Before-a.After)/2
+	}
+}
+
+func (a *Answered) measured() *measured {
+	if a.Finding != nil {
+		return a.Finding.measured
+	}
+	return a.Habit.measured
+}
+
+// changeFinder finds the changes that the histories and the answers of the user show.
+type changeFinder struct {
+	db      *DB
+	filter  *Filter
+	byRow   map[int64]*Session
+	byAgent map[agentlog.Agent][]*Session
+	changes []*Change
+	// listed has which sessions had each extension.
+	listed map[extensionOf]map[*Session]bool
+	// switched has what the user switched off here, or back on.
+	switched []SetupChange
+	// said has the extensions of which the user said that they switched them off or made them.
+	said []answerAbout
+}
+
+// answerAbout is what the user said about an extension.
+type answerAbout struct {
+	extensionOf
+	at     time.Time
+	isMade bool
+}
+
+func (f *changeFinder) find(ctx context.Context, found *foundAll) error {
+	listed, err := f.db.q.ListListed(ctx)
+	if err != nil {
+		return fmt.Errorf("read the listed extensions: %w", err)
+	}
+	f.listed = map[extensionOf]map[*Session]bool{}
+	for _, row := range listed {
+		if s := f.byRow[row.Session]; s != nil {
+			key := extensionOf{s.Agent, extensionKey{agentlog.ExtensionKind(row.Kind), row.Name}}
+			if f.listed[key] == nil {
+				f.listed[key] = map[*Session]bool{}
+			}
+			f.listed[key][s] = true
+		}
+	}
+	if f.switched, err = f.db.SetupChanges(ctx); err != nil {
+		return err
+	}
+	f.switched = slices.DeleteFunc(f.switched, func(c SetupChange) bool { return c.State == SetupKept || c.UndoneAt.Equal(c.At) })
+	f.suggestions(found)
+	f.switchedOff()
+	f.extensions()
+	if err := f.models(ctx); err != nil {
+		return err
+	}
+	return f.instructions(ctx)
+}
+
+// add keeps a change that the filter picks. No projects means all.
+func (f *changeFinder) add(c *Change, projects []Repository) {
+	c.Scope = ScopeAllProjects
+	switch {
+	case len(f.filter.Agents) > 0 && !slices.Contains(f.filter.Agents, c.Agent):
+		return
+	case len(projects) > 0:
+		c.projects = map[string]bool{}
+		for _, project := range projects {
+			c.projects[project.ID] = true
+		}
+		switch {
+		case len(c.projects) > 1:
+			c.Scope = ScopeSomeProjects
+		case projects[0].ID == "":
+			c.Scope = ScopeNoProject
+		default:
+			c.Scope, c.Repository = ScopeProject, projects[0]
+		}
+	}
+	if len(f.filter.Projects) > 0 && c.projects != nil &&
+		!slices.ContainsFunc(f.filter.Projects, func(id string) bool { return c.projects[id] || id == NoProject && c.projects[""] }) {
+		return
+	}
+	names := make([]string, 0, len(c.Names))
+	for _, name := range c.Names {
+		names = append(names, name.Kind+" "+name.Name)
+	}
+	for i := range c.Answered {
+		names = append(names, c.Answered[i].id())
+	}
+	c.ID = "effect_" + idOf(append([]string{string(c.Kind), string(c.Agent), c.Repository.ID, strconv.FormatInt(c.At.UnixMicro(), 10)}, names...)...)
+	f.changes = append(f.changes, c)
+}
+
+func (a *Answered) id() string {
+	if a.Finding != nil {
+		return a.Finding.ID
+	}
+	return a.Habit.ID
+}
+
+// suggestions adds the suggestions that the user took. Those that they took with one click are one change.
+func (f *changeFinder) suggestions(found *foundAll) {
+	type key struct {
+		at         time.Time
+		agent      agentlog.Agent
+		repository string
+		kind       ChangeKind
+	}
+	byKey := map[key]*Change{}
+	add := func(kind ChangeKind, agent agentlog.Agent, repository Repository, at time.Time) *Change {
+		key := key{at, agent, repository.ID, kind}
+		if byKey[key] == nil {
+			byKey[key] = &Change{Kind: kind, Agent: agent, Repository: repository, From: at, At: at}
+		}
+		return byKey[key]
+	}
+	for i := range found.findings {
+		if finding := &found.findings[i]; finding.Decision.State == DecisionApplied && finding.Kind != FindingNotSeenAgain {
+			c := add(ChangeSuggestion, finding.Agent, finding.Repository, finding.Decision.At)
+			c.Answered = append(c.Answered, Answered{Finding: finding})
+			if skill := finding.Decision.Skill; skill != "" {
+				f.said = append(f.said, answerAbout{extensionOf{finding.Agent, extensionKey{agentlog.Skill, skill}}, finding.Decision.At, true})
+			}
+		}
+	}
+	habits := slices.Concat(found.habits, found.rare)
+	for i := range habits {
+		habit := &habits[i]
+		switch {
+		case habit.Decision.State != DecisionApplied:
+		case habit.Kind != HabitUnused:
+			c := add(ChangeSuggestion, habit.Agent, habit.Repository, habit.Decision.At)
+			c.Answered = append(c.Answered, Answered{Habit: habit})
+			if habit.Kind == HabitFailingExtension { // That it is gone can be what the user did about it.
+				f.said = append(f.said, answerAbout{extensionOf{habit.Agent, extensionKey{habit.Extension, habit.Name}}, habit.Decision.At, false})
+			}
+		case !slices.ContainsFunc(f.switched, func(s SetupChange) bool { return s.Subject == habit.ID && s.State == SetupOff }):
+			c := add(ChangeSwitchedOff, habit.Agent, habit.Repository, habit.Decision.At)
+			c.Names = append(c.Names, Changed{string(habit.Extension), habit.Name})
+			f.said = append(f.said, answerAbout{extensionOf{habit.Agent, extensionKey{habit.Extension, habit.Name}}, habit.Decision.At, false})
+		}
+	}
+	for _, c := range byKey {
+		if c.Kind == ChangeSwitchedOff && !f.hadHere(c) {
+			continue
+		}
+		var projects []Repository
+		if c.Repository.ID != "" {
+			projects = []Repository{c.Repository}
+		}
+		f.add(c, projects)
+	}
+}
+
+// hadHere leaves out the names of what no project of the filter had. It reports whether one is left.
+func (f *changeFinder) hadHere(c *Change) bool {
+	if len(f.filter.Projects) == 0 || c.Repository.ID != "" {
+		return true
+	}
+	c.Names = slices.DeleteFunc(c.Names, func(name Changed) bool {
+		if name.Kind != string(agentlog.Skill) && name.Kind != string(agentlog.MCPServer) {
+			return false
+		}
+		for s := range f.listed[extensionOf{c.Agent, extensionKey{agentlog.ExtensionKind(name.Kind), name.Name}}] {
+			if f.filter.hasProject(s) {
+				return false
+			}
+		}
+		return true
+	})
+	return len(c.Names) > 0
+}
+
+// switchedOff adds what the user switched off with Continua.
+func (f *changeFinder) switchedOff() {
+	rows := slices.Clone(f.switched)
+	slices.SortFunc(rows, func(a, b SetupChange) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Project, b.Project), a.At.Compare(b.At))
+	})
+	var last *SetupChange
+	var change *Change
+	flush := func() {
+		if change == nil || !f.hadHere(change) {
+			return
+		}
+		if change.Repository.ID == "" {
+			f.add(change, nil)
+			return
+		}
+		f.add(change, []Repository{change.Repository})
+	}
+	for i := range rows {
+		row := &rows[i]
+		if last == nil || row.Agent != last.Agent || row.Project != last.Project || row.At.Sub(last.At) > sameVisit || !near(row.UndoneAt, last.UndoneAt) {
+			flush()
+			change = &Change{Kind: ChangeSwitchedOff, Agent: row.Agent, From: row.At}
+			if row.Project != "" {
+				change.Repository = f.repositoryIn(row.Project)
+			}
+		}
+		change.At, change.Until = row.At, row.UndoneAt
+		change.Names = append(change.Names, Changed{row.Kind, row.Name})
+		last = row
+	}
+	flush()
+}
+
+func near(a, b time.Time) bool { return a.Sub(b).Abs() <= sameVisit }
+
+// repositoryIn is the project in a folder as the sessions have it, because its text can be hidden.
+func (f *changeFinder) repositoryIn(folder string) Repository {
+	repository := RepositoryIn(folder)
+	for _, s := range f.byRow {
+		if s.own.ID == repository.ID || s.Repository.ID == repository.ID {
+			return s.Repository
+		}
+	}
+	return repository
+}
+
+// extensions adds the skills and the MCP servers that are new in the sessions, or gone.
+func (f *changeFinder) extensions() {
+	type moment struct {
+		kind  ChangeKind
+		agent agentlog.Agent
+		first *Session
+		where string
+	}
+	changes := map[moment]*Change{}
+	projects := map[moment][]Repository{}
+	// Of these sessions the list is known.
+	lists := map[extensionOf][]*Session{}
+	seen := map[extensionOf]map[*Session]bool{}
+	for key, sessions := range f.listed {
+		of := extensionOf{key.agent, extensionKey{kind: key.kind}}
+		if seen[of] == nil {
+			seen[of] = map[*Session]bool{}
+		}
+		maps.Copy(seen[of], sessions)
+	}
+	for of, sessions := range seen {
+		for _, s := range f.byAgent[of.agent] {
+			if sessions[s] {
+				lists[of] = append(lists[of], s)
+			}
+		}
+	}
+	for key, with := range f.listed {
+		if key.isBuiltIn() {
+			continue
+		}
+		where := map[string]Repository{}
+		for s := range with {
+			where[s.Repository.ID] = s.Repository
+		}
+		var could []*Session
+		for _, s := range lists[extensionOf{key.agent, extensionKey{kind: key.kind}}] {
+			if _, ok := where[s.Repository.ID]; ok {
+				could = append(could, s)
+			}
+		}
+		first := slices.IndexFunc(could, func(s *Session) bool { return with[s] })
+		if first < 0 {
+			continue
+		}
+		last := first
+		for i, s := range could {
+			if with[s] {
+				last = i
+			}
+		}
+		// One that comes and goes, such as a server that often does not start, changed nothing.
+		had, between := 0, last+1-first
+		for _, s := range could[first : last+1] {
+			had += int(flag(with[s]))
+		}
+		if had*2 < between || had < listedSessions {
+			continue
+		}
+		isLong := func(gap int) bool {
+			return gap >= listedSessions && math.Pow(float64(between-had+1)/float64(between+2), float64(gap)) < byGap
+		}
+		add := func(kind ChangeKind, at int) {
+			s := could[at]
+			ids := slices.Sorted(maps.Keys(where))
+			m := moment{kind, key.agent, s, strings.Join(ids, " ")}
+			if changes[m] == nil {
+				changes[m] = &Change{Kind: kind, Agent: key.agent, From: s.StartedAt, At: s.StartedAt}
+				for _, id := range ids {
+					projects[m] = append(projects[m], where[id])
+				}
+			}
+			changes[m].Names = append(changes[m].Names, Changed{string(key.kind), key.name})
+		}
+		if isLong(first) && !f.switchedHere(&key, could[first-1].StartedAt, could[first].StartedAt, true) {
+			add(ChangeAdded, first)
+		}
+		if after := last + 1; isLong(len(could)-after) && !f.switchedHere(&key, could[last].StartedAt, could[after].StartedAt, false) {
+			add(ChangeRemoved, after)
+		}
+	}
+	for m, c := range changes {
+		slices.SortFunc(c.Names, func(a, b Changed) int { return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name)) })
+		f.add(c, projects[m])
+	}
+}
+
+// switchedHere reports whether the user switched it off with Continua between two sessions, or back on,
+// or said about that time that they did. That is a change of its own.
+func (f *changeFinder) switchedHere(key *extensionOf, from, to time.Time, back bool) bool {
+	if slices.ContainsFunc(f.said, func(s answerAbout) bool {
+		return s.extensionOf == *key && s.isMade == back && s.at.After(from.Add(-saidWithin)) && s.at.Before(to.Add(saidWithin))
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(f.switched, func(c SetupChange) bool {
+		at := c.At
+		if back {
+			at = c.UndoneAt
+		}
+		return c.Agent == key.agent && c.Kind == string(key.kind) && c.Name == key.name && at.After(from) && at.Before(to)
+	})
+}
+
+// models adds the days on which another model became the main one of an agent.
+func (f *changeFinder) models(ctx context.Context) error {
+	rows, err := f.db.q.ListAnswersByModel(ctx)
+	if err != nil {
+		return fmt.Errorf("count the answers of the models: %w", err)
+	}
+	type most struct {
+		model   string
+		answers int64
+	}
+	main := map[int64]most{}
+	for _, row := range rows {
+		if row.Answers > main[row.Session].answers {
+			main[row.Session] = most{row.Name, row.Answers}
+		}
+	}
+	for agent, all := range f.byAgent {
+		sessions := slices.DeleteFunc(slices.Clone(all), func(s *Session) bool { return main[s.row.ID].model == "" })
+		now := ""
+		for i, s := range sessions {
+			model, next := main[s.row.ID].model, sessions[i:min(i+modelSessions, len(sessions))]
+			if model == now || len(next) < leastModelSessions {
+				continue
+			}
+			with := 0
+			for _, s := range next {
+				with += int(flag(main[s.row.ID].model == model))
+			}
+			if float64(with) < modelShare*float64(len(next)) {
+				continue
+			}
+			if now != "" {
+				f.add(&Change{Kind: ChangeModel, Agent: agent, From: s.StartedAt, At: s.StartedAt, Names: []Changed{{"model", model}, {"model", now}}}, nil)
+			}
+			now = model
+		}
+	}
+	return nil
+}
+
+var (
+	ofHome = regexp.MustCompile(`^(?:/root|/(?:home|Users)/[^/]+)/\.(claude|codex|agents)/(.+)$`)
+	// A skill is in a folder of its own.
+	ofSkill = regexp.MustCompile(`^skills/([^/]+)/SKILL\.md$`)
+)
+
+// instructions adds the edits that agents made in the files with instructions, and in skills. What
+// the user wrote in an editor is not in any history.
+func (f *changeFinder) instructions(ctx context.Context) error {
+	rows, err := f.db.q.ListInstructionEdits(ctx)
+	if err != nil {
+		return fmt.Errorf("read the edits of the instructions: %w", err)
+	}
+	type place struct {
+		agent      agentlog.Agent
+		repository string
+	}
+	last := map[place]*Change{}
+	var order []*Change
+	projects := map[*Change][]Repository{}
+	for _, row := range rows {
+		s := f.byRow[row.Session]
+		if s == nil || row.File == nil {
+			continue
+		}
+		changed, agents, everywhere := instructionFile(*row.File, s)
+		for _, agent := range agents {
+			at, in := timeOf(row.StartedAt), place{agent, ""}
+			if !everywhere {
+				in.repository = s.Repository.ID
+			}
+			if !slices.ContainsFunc(f.byAgent[agent], func(s *Session) bool { return everywhere || s.Repository.ID == in.repository }) {
+				continue // Nobody reads it there.
+			}
+			c := last[in]
+			if c == nil || at.Sub(c.At) > sameWork {
+				c = &Change{Kind: ChangeInstructions, Agent: agent, From: at}
+				if !everywhere {
+					projects[c] = []Repository{s.Repository}
+				}
+				last[in], order = c, append(order, c)
+			}
+			c.At = at
+			if !slices.Contains(c.Names, changed) {
+				c.Names = append(c.Names, changed)
+			}
+		}
+	}
+	for _, c := range order {
+		if in := projects[c]; in != nil || f.hadHere(c) {
+			f.add(c, in)
+		}
+	}
+	return nil
+}
+
+// instructionFile says for which agents a file has instructions, and whether they are for all their
+// projects. It returns no agent for a file that only looks like one, such as an example deep in a
+// repository.
+func instructionFile(file string, s *Session) (changed Changed, agents []agentlog.Agent, everywhere bool) {
+	file = strings.TrimSpace(file)
+	if strings.ContainsAny(file, "\n\"'") {
+		return Changed{}, nil, false
+	}
+	folder := ""
+	switch home := ofHome.FindStringSubmatch(file); {
+	case home != nil:
+		folder, file, everywhere = home[1], home[2], true
+	case path.IsAbs(file):
+		inside, ok := strings.CutPrefix(worktree.ReplaceAllString(file, ""), s.own.Path+"/")
+		if !ok { // A worktree can be anywhere.
+			inside, ok = strings.CutPrefix(file, s.folder+"/")
+		}
+		if s.own.Path == "" || s.folder == "" || !ok {
+			return Changed{}, nil, false
+		}
+		file = inside
+	}
+	if folder == "" {
+		file = strings.TrimPrefix(file, "./")
+		if dot, inside, ok := strings.Cut(file, "/"); ok && slices.Contains([]string{".claude", ".codex", ".agents"}, dot) {
+			folder, file = dot[1:], inside
+		}
+	}
+	switch folder {
+	case "claude":
+		agents = []agentlog.Agent{agentlog.ClaudeCode}
+	case "codex", "agents":
+		agents = []agentlog.Agent{agentlog.Codex}
+	}
+	if skill := ofSkill.FindStringSubmatch(file); skill != nil && folder != "" {
+		return Changed{string(agentlog.Skill), skill[1]}, agents, everywhere
+	}
+	switch file {
+	case "CLAUDE.md":
+		return Changed{"file", file}, []agentlog.Agent{agentlog.ClaudeCode}, everywhere
+	case "AGENTS.md":
+		if agents == nil { // Claude Code reads it only when CLAUDE.md says so, which nobody knows here.
+			agents = []agentlog.Agent{agentlog.Codex}
+			if s.Agent != agentlog.Codex {
+				agents = append(agents, s.Agent)
+			}
+		}
+		return Changed{"file", file}, agents, everywhere
+	default:
+		return Changed{}, nil, false
+	}
+}

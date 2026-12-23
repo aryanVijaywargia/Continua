@@ -127,9 +127,11 @@ export function StoredText({ status }: { status: CodingStatus }) {
           Continua deletes its copy of {plural(status.import?.sessions ?? 0, 'session')} and stops
           reading. Sessions that your agents have deleted themselves are then gone. This cannot be
           undone.
-          {switchedOff.length > 0
-            ? ` You switched off ${plural(switchedOff.length, 'thing')} under Clean up. They stay off, and Continua cannot bring them back after this. Bring back first what you still want.`
-            : ''}
+          {!cleanUp.data
+            ? ' What you switched off under Clean up stays off, and Continua cannot bring it back after this.'
+            : switchedOff.length > 0
+              ? ` You switched off ${plural(switchedOff.length, 'thing')} under Clean up. They stay off, and Continua cannot bring them back after this. Bring back first what you still want.`
+              : ''}
         </ConfirmDialog>
       ) : null}
     </Group>

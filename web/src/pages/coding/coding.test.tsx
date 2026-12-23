@@ -149,6 +149,62 @@ describe('the first visit', () => {
   });
 });
 
+describe('Did it help?', () => {
+  it('says for each change if it is better, and keeps what nobody knows yet apart', async () => {
+    open(PATHS.changes);
+    const shown = await screen.findByRole('region', { name: 'What your sessions show' });
+    const rows = within(shown).getAllByRole('heading', { level: 3 });
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'You switched off 7 skills such as logo-lab, slides-kit and tax-forms for all projects',
+      'claude-opus-5-6 became the main model, after claude-sonnet-5-6',
+      'You made a change because make lint failed',
+      'The skill release-notes is new',
+    ]);
+    const lint = within(rows[2].closest('li')!);
+    expect(lint.getByText('Better')).toBeInTheDocument();
+    expect(lint.getByText('It is better since then: the problem is rarer.')).toBeInTheDocument();
+    expect(lint.getByText('quill-parser')).toBeInTheDocument();
+    expect(within(rows[3].closest('li')!).getByText('Some projects')).toBeInTheDocument();
+    expect(lint.getAllByRole('listitem')[0]).toHaveTextContent(
+      'Less than before: Before, make lint failed (a file was missing) in 11 of 20 sessions that ran it (55%), and since then in 1 of 16 (6%).'
+    );
+    expect(rows[0].closest('li')).toHaveTextContent(
+      'While these sessions ran, claude-opus-5-6 became'
+    );
+    const early = screen.getByRole('region', { name: 'Too early or not clear' });
+    expect(early).toHaveTextContent('An agent changed CLAUDE.md');
+    expect(early).toHaveTextContent('there were 4 since then');
+  });
+
+  it('shows those of the chosen project and those of all projects', async () => {
+    keepView({ agent: 'claude_code', projects: ['r-4b1e07'], period: '7d' });
+    const api = createSampleApi();
+    const look = vi.spyOn(api, 'listEffects');
+    open(PATHS.changes, api);
+    await screen.findByRole('region', { name: 'What your sessions show' });
+    expect(look.mock.lastCall?.[0]).toEqual({ agent: ['claude_code'], project: ['r-4b1e07'] });
+    expect(screen.queryByRole('region', { name: 'Too early or not clear' })).toBeNull();
+  });
+
+  it('says what makes a change show up when there is none', async () => {
+    const api = createSampleApi();
+    api.listEffects = async () => ({ outdated: false, changes: [] });
+    open(PATHS.changes, api);
+    expect(await screen.findByText(/Continua knows of no change yet/)).toBeInTheDocument();
+  });
+
+  it('can try again', async () => {
+    const api = createSampleApi();
+    api.listEffects = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('No answer'))
+      .mockResolvedValue({ outdated: false, changes: [] });
+    const { user } = open(PATHS.changes, api);
+    await user.click(await screen.findByRole('button', { name: /try again/i }));
+    expect(await screen.findByText(/Continua knows of no change yet/)).toBeInTheDocument();
+  });
+});
+
 describe('Clean up', () => {
   const ticks = () =>
     screen
