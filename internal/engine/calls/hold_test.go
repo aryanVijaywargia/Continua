@@ -45,6 +45,53 @@ func (s *sdk) begin(c *calls.Call) error {
 	return err
 }
 
+// A call of an SDK program that waits when its run ends waits for nothing: no later run can take its
+// gate over, so the gate leaves the inbox. The gate of an MCP call stays for an equal call.
+func TestTheEndOfARunEndsTheWaitsOfItsProgram(t *testing.T) {
+	t.Parallel()
+	for _, status := range []journal.RunStatus{journal.RunStatusCompleted, journal.RunStatusFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newFixture(t, shortGrace)
+			f.usePolicy(t, `{"defaults": {"verdict": "require_approval"}}`)
+			program := f.sdk("program")
+			require.NoError(t, program.register())
+			program.attach(t)
+			pay, mail := "pay", "mail"
+			waits, gaveUp := program.stepCall(pay, `{}`), program.stepCall(mail, `{}`)
+			waits.Kind, waits.Tool, gaveUp.Kind, gaveUp.Tool = journal.StepKindTool, &pay, journal.StepKindTool, &mail
+			f.begin(t, waits)
+			left := f.begin(t, gaveUp)
+			_, err := calls.Abandon(ctx, f.engine, f.project, f.run.ID, left.Step.Seq, gaveUp.ClientCallID, nil)
+			require.NoError(t, err)
+			f.begin(t, merge(f.attach(t, "shim")))
+
+			_, err = calls.EndRun(ctx, f.engine, f.project, f.run.ID, &calls.RunEnd{Status: status})
+			require.NoError(t, err)
+			detail := f.detail(t)
+			steps := make([]journal.StepStatus, 0, len(detail.Steps))
+			for i := range detail.Steps {
+				steps = append(steps, detail.Steps[i].Status)
+			}
+			assert.Equal(t, []journal.StepStatus{
+				journal.StepStatusAbandoned, journal.StepStatusAbandoned, journal.StepStatusAwaitingGate,
+			}, steps)
+			gates := map[int64]journal.GateStatus{}
+			for i := range detail.Gates {
+				gates[detail.Gates[i].Seq] = detail.Gates[i].Status
+			}
+			assert.Equal(t, map[int64]journal.GateStatus{
+				1: journal.GateStatusCancelled, 2: journal.GateStatusCancelled, 3: journal.GateStatusPending,
+			}, gates)
+
+			// The program can still give the call up.
+			_, err = calls.Abandon(ctx, f.engine, f.project, f.run.ID, 1, waits.ClientCallID, nil)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestOneSDKPassHoldsARun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, shortGrace)

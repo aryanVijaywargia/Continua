@@ -645,6 +645,58 @@ describe('a fork after the undo of the later steps', () => {
     expect(dialog.getByRole('button', { name: 'Arm fork' })).toBeEnabled();
   });
 
+  it('names the later write that waits for a decision, and those that never ran in no list', async () => {
+    const steps = RUN.steps.map((s) =>
+      s.seq === 3
+        ? { ...s, status: 'awaiting_gate' as const, ended_at: undefined }
+        : s.seq === 4
+          ? { ...s, status: 'failed' as const }
+          : s
+    );
+    serve({
+      fork: () => jsonResponse({ code: 'undo_not_ended', message: 'Decide on step 3 first.' }, 409),
+      post: () => plan([{ ...CLOSE, state: 'skipped' }], { dry_run: true }),
+      run: { ...RUN, status: 'open', steps },
+    });
+    const { dialog, user } = await openFork();
+    const writes = dialog.getByRole('region', { name: 'Writes after this step' });
+    expect(within(writes).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '2 github/create_issue',
+    ]);
+    expect(dialog.getByText(/^Step 3 \(github\/send_mail\) waits for a decision/)).toBeInTheDocument();
+    expect(await dialog.findByText(/^Nothing is left to undo after step 1/)).toHaveTextContent(
+      /Decide on step 3 first: an approval runs it in this run, also after the fork\.$/
+    );
+    await user.click(dialog.getByRole('button', { name: 'Arm fork' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Decide on step 3 first.');
+  });
+
+  it('asks for the decision on a write in doubt that the user undid', async () => {
+    const steps = RUN.steps.map((s) =>
+      s.seq === 2 ? { ...s, status: 'in_doubt' as const, gate_id: GATE_ID, ended_at: undefined } : s
+    );
+    const gate: Gate = {
+      id: GATE_ID,
+      kind: 'in_doubt',
+      status: 'pending',
+      run_id: RUN_ID,
+      seq: 2,
+      origin_run_id: RUN_ID,
+      on_timeout: 'deny',
+      requested_at: '2026-12-16T10:02:00.000Z',
+      expires_at: '2026-12-17T10:02:00.000Z',
+    };
+    serve({
+      post: () => plan([{ ...CLOSE, state: 'done' }], { dry_run: true }),
+      run: { ...RUN, gates: [gate], steps },
+    });
+    const { dialog } = await openFork();
+    expect(await dialog.findByText(/^Nothing is left to undo after step 1/)).toHaveTextContent(
+      /Decide on step 2 first/
+    );
+    expect(dialog.queryByText(/did not run/)).toBeNull();
+  });
+
   it('arms one fork, whatever the user clicks while the server makes it', async () => {
     let answer: (response: Response) => void = () => undefined;
     serve({ fork: () => new Promise((resolve) => (answer = resolve)), post: () => plan([MERGE], { dry_run: true }) });

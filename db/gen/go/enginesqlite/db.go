@@ -207,6 +207,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listNextGateExpiryStmt, err = db.PrepareContext(ctx, listNextGateExpiry); err != nil {
 		return nil, fmt.Errorf("error preparing query ListNextGateExpiry: %w", err)
 	}
+	if q.listOpenProgramGatesStmt, err = db.PrepareContext(ctx, listOpenProgramGates); err != nil {
+		return nil, fmt.Errorf("error preparing query ListOpenProgramGates: %w", err)
+	}
 	if q.listOpenRunGatesStmt, err = db.PrepareContext(ctx, listOpenRunGates); err != nil {
 		return nil, fmt.Errorf("error preparing query ListOpenRunGates: %w", err)
 	}
@@ -649,6 +652,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listNextGateExpiryStmt: %w", cerr)
 		}
 	}
+	if q.listOpenProgramGatesStmt != nil {
+		if cerr := q.listOpenProgramGatesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listOpenProgramGatesStmt: %w", cerr)
+		}
+	}
 	if q.listOpenRunGatesStmt != nil {
 		if cerr := q.listOpenRunGatesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listOpenRunGatesStmt: %w", cerr)
@@ -969,6 +977,7 @@ type Queries struct {
 	listLastOutcomesStmt           *sql.Stmt
 	listLostCompensationsStmt      *sql.Stmt
 	listNextGateExpiryStmt         *sql.Stmt
+	listOpenProgramGatesStmt       *sql.Stmt
 	listOpenRunGatesStmt           *sql.Stmt
 	listOpenWritesStmt             *sql.Stmt
 	listOtherKeyingsOfPassStmt     *sql.Stmt
@@ -1080,6 +1089,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listLastOutcomesStmt:           q.listLastOutcomesStmt,
 		listLostCompensationsStmt:      q.listLostCompensationsStmt,
 		listNextGateExpiryStmt:         q.listNextGateExpiryStmt,
+		listOpenProgramGatesStmt:       q.listOpenProgramGatesStmt,
 		listOpenRunGatesStmt:           q.listOpenRunGatesStmt,
 		listOpenWritesStmt:             q.listOpenWritesStmt,
 		listOtherKeyingsOfPassStmt:     q.listOtherKeyingsOfPassStmt,

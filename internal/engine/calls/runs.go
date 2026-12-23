@@ -133,7 +133,7 @@ type RunEnd struct {
 // changes nothing, and with another one fails with ErrRunEnded. A call that still runs
 // keeps running, and Complete records its result, while its executor lives. A read of an
 // executor that is gone ends as failed. Cancelling also cancels the run's
-// pending gates.
+// pending gates, and each other end those that no later run can take over (endWaits).
 func EndRun(
 	ctx context.Context, engine *supervisor.Supervisor, projectID, runID uuid.UUID, end *RunEnd,
 ) (run journal.Run, err error) {
@@ -164,9 +164,12 @@ func EndRun(
 			return err
 		}
 		if end.Status == journal.RunStatusCancelled {
-			if err := tx.CancelGates(ctx, runID); err != nil {
-				return err
-			}
+			err = tx.CancelGates(ctx, runID)
+		} else {
+			err = endWaits(ctx, tx, &run)
+		}
+		if err != nil {
+			return err
 		}
 		reading, err := tx.ReadingExecutors(ctx, runID)
 		if err != nil {
@@ -184,6 +187,29 @@ func EndRun(
 		return tx.EndRunTrace(ctx, &run)
 	})
 	return run, err
+}
+
+// endWaits gives up the calls of an SDK program that wait for a decision when their run ends: nobody
+// can make them again in this run, and no other run can take their gates over (adoptedOf). Else the
+// inbox asks the user for a decision that changes nothing.
+func endWaits(ctx context.Context, tx *journal.Tx, run *journal.Run) error {
+	seqs, err := tx.CancelProgramGates(ctx, run.ID)
+	if err != nil {
+		return err
+	}
+	for _, seq := range seqs {
+		st, err := tx.Step(ctx, run.ID, seq)
+		if err != nil {
+			return err
+		}
+		if st.Status != journal.StepStatusAwaitingGate {
+			continue // the caller gave it up before, or it may have run
+		}
+		if _, err := abandon(ctx, tx, run, &st); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // idleWindow is how long the connection of an executor can be silent before its next call

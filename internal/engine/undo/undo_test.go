@@ -476,6 +476,33 @@ func TestAForkAfterAWriteThatNobodyUndid(t *testing.T) {
 	require.NoError(t, fork())
 }
 
+// A later call that waits for a decision holds up the fork while its caller is there: an approval
+// runs it after the undo. An equal call of the fork takes the gate of a caller that is gone.
+func TestAForkWhileALaterCallWaits(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	fork := func(through int64) error {
+		_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: &through, UndoAfter: true})
+		return err
+	}
+	die := f.attach(t, shim("other", "github", "/work", "a"))
+	server, tool := "github", "pay"
+	answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, &calls.Call{
+		ClientCallID: "pay", ExecutorID: "other", PassID: "other pass", Occurrence: 1,
+		Kind: journal.StepKindMCP, Server: &server, Tool: &tool, Args: json.RawMessage(`{"pr":1}`),
+	})
+	require.NoError(t, err)
+	require.Equal(t, calls.ActionWait, answer.Action)
+
+	err = fork(0)
+	require.ErrorIs(t, err, undo.ErrNotEnded)
+	require.ErrorContains(t, err, "decide on it first")
+	require.NoError(t, fork(1), "it is not after the fork")
+	die()
+	require.NoError(t, fork(0))
+}
+
 // More steps join a plan that is in progress.
 func TestARequestJoinsThePlanInProgress(t *testing.T) {
 	t.Parallel()
@@ -615,12 +642,19 @@ func TestAWriteThatRanAgainAfterItsUndo(t *testing.T) {
 	t.Run("after a decision", func(t *testing.T) {
 		t.Parallel()
 		f, again, seq := lose(t, "merge")
+		fork := func() error {
+			_, err := calls.ForkRun(ctx, f.engine, f.project, f.run.ID, &calls.Fork{ThroughSeq: new(int64), UndoAfter: true})
+			return err
+		}
+		require.NoError(t, fork())
 		answer, err := calls.Begin(ctx, f.engine, f.project, f.run.ID, again)
 		require.NoError(t, err)
 		require.Equal(t, calls.ActionWait, answer.Action)
+		require.ErrorContains(t, fork(), "decide on it first", "an approval runs the write again")
 		_, err = gates.Decide(ctx, f.engine, f.project, answer.Gate.ID,
 			&gates.Decision{ID: "yes", Verdict: journal.GateVerdictApprove, DecidedBy: "test"})
 		require.NoError(t, err)
+		require.ErrorIs(t, fork(), undo.ErrNotEnded)
 		answer, err = calls.Claim(ctx, f.engine, f.project, f.run.ID, seq,
 			calls.Claimant{ClientCallID: again.ClientCallID, ExecutorID: again.ExecutorID}, time.Second)
 		require.NoError(t, err)

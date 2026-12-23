@@ -96,7 +96,7 @@ func ForkRun(
 			through = &last
 		}
 		if f.UndoAfter {
-			if err := plans.Settled(ctx, tx, source.ID, *through); err != nil {
+			if err := plans.Settled(ctx, engine, tx, &source, *through); err != nil {
 				return err
 			}
 		}

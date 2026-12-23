@@ -1311,7 +1311,8 @@ paths:
         Marks the run and its trace `completed` or `failed`. `continua run` calls it when
         its command exits. No call can begin on the run afterwards, but the result of a
         call that still runs is recorded while its executor is attached. A read of an executor
-        that is gone becomes `failed`. A run that has this status already stays as it
+        that is gone becomes `failed`. The calls of an SDK program that wait for a decision become
+        `abandoned`, and their gates `cancelled`. A run that has this status already stays as it
         is; one with another end gets `409`.
       tags: [Runs]
       parameters:
@@ -1401,8 +1402,9 @@ paths:
         With `undo_after`, the source's writes after `through_seq` have to be undone before there
         is a fork: undo them with undoRun. Until each one is undone or skipped, the answer is `409`
         with code `undo_not_ended`, and nothing is made. A write that runs or is in doubt holds up the
-        fork too. One that nothing can undo does not, unless an undo waits for the user to skip
-        it. A replayed write changed nothing in this run, so it does not count: its effect
+        fork too, and so does one that waits for a decision while its caller is there, and a step in
+        doubt with an open gate. One that nothing can undo does not, unless an undo waits for the
+        user to skip it. A replayed write changed nothing in this run, so it does not count: its effect
         belongs to the run that made the call.
 
         The response has the command that starts the agent on the new run.

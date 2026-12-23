@@ -136,6 +136,15 @@ WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.status = 'pending'
   AND engine_gates.expires_at > sqlc.arg(now) AND engine_steps.kind <> 'undo'
 ORDER BY engine_gates.requested_at, engine_gates.id;
 
+-- name: ListOpenProgramGates :many
+-- The gates of ListOpenRunGates that only this run can use: those of the calls of an SDK program. A
+-- later run can take the gate of an equal MCP call over (ListAdoptableGates).
+SELECT engine_gates.id, engine_gates.seq FROM engine_gates
+JOIN engine_steps ON engine_steps.run_id = engine_gates.run_id AND engine_steps.seq = engine_gates.seq
+WHERE engine_gates.run_id = sqlc.arg(run_id) AND engine_gates.status = 'pending'
+  AND engine_gates.expires_at > sqlc.arg(now) AND engine_steps.kind NOT IN ('undo', 'mcp')
+ORDER BY engine_gates.requested_at, engine_gates.id;
+
 -- name: ListExpiredGates :many
 -- The first gates whose time passed and that no write recorded as expired.
 SELECT id FROM engine_gates

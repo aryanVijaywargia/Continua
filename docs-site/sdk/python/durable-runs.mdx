@@ -97,6 +97,8 @@ This works until the `gate_timeout` of the rule is over, 24 hours by default. Th
 the first request, also when you decided before. A pass that starts later asks again. When the time
 is over while the program waits, the call raises `CallDeniedError`.
 
+When the run ends, completed, failed or cancelled, its requests without a decision leave **Approvals**.
+
 Once a pass got the rejection, it is the result of that step. Each later pass gets it again, also
 with other arguments, and so does a fork that starts after the step.
 

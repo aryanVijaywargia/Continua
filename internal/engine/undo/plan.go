@@ -111,16 +111,44 @@ func (b *book) add(ctx context.Context, tx *journal.Tx, item *Item) error {
 
 // Settled returns ErrNotEnded when a write of the run after the step `after` still has an effect
 // that somebody can undo, or can have one: nobody asked for its undo, or the undo did not end. A
-// step that the user skipped, one that nothing can undo, and one that did not run are settled.
-func Settled(ctx context.Context, tx *journal.Tx, runID uuid.UUID, after int64) error {
-	record, err := tx.UndoRecord(ctx, runID)
+// step that the user skipped, one that nothing can undo, and one that did not run are settled. A call
+// that waits for a decision can still run while its caller is there: an approval would run it after
+// the undo. Nobody runs the call of a cancelled run, or of a caller that is gone. An equal call of
+// the fork can take the gate of the second one over. A step in doubt with an open gate waits too,
+// also when the user undid it: an approval of its gate runs the write again. The step does not name
+// the calls that wait on that gate, so it waits until the decision, whoever is there.
+func Settled(ctx context.Context, engine *supervisor.Supervisor, tx *journal.Tx, run *journal.Run, after int64) error {
+	record, err := tx.UndoRecord(ctx, run.ID)
 	if err != nil {
 		return err
 	}
-	b := newBook(runID, &record)
+	waits := func(st *journal.Step) (bool, error) {
+		switch {
+		case st.Status == journal.StepStatusAwaitingGate:
+			return run.Status != journal.RunStatusCancelled && st.ExecutorID != nil && !engine.Lost(*st.ExecutorID), nil
+		case st.Status == journal.StepStatusInDoubt && st.GateID != nil:
+			gate, err := tx.Gate(ctx, *st.GateID)
+			open := gate.Status == journal.GateStatusPending && !gate.Expired(tx.Now()) || gate.Status == journal.GateStatusApproved
+			return open, err
+		default:
+			return false, nil
+		}
+	}
+	b := newBook(run.ID, &record)
 	for i := range b.Writes {
-		if st := &b.Writes[i]; st.Seq > after && !b.settled(st) {
-			return fmt.Errorf("%w: undo or skip step %d of run %s first", ErrNotEnded, st.Seq, runID)
+		st := &b.Writes[i]
+		if st.Seq <= after {
+			continue
+		}
+		undecided, err := waits(st)
+		switch {
+		case err != nil:
+			return err
+		case undecided:
+			return fmt.Errorf("%w: step %d of run %s waits for your decision and can still run: decide on it first",
+				ErrNotEnded, st.Seq, run.ID)
+		case !b.settled(st):
+			return fmt.Errorf("%w: undo or skip step %d of run %s first", ErrNotEnded, st.Seq, run.ID)
 		}
 	}
 	return nil
