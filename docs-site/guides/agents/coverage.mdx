@@ -14,6 +14,9 @@ each server, in one of two ways:
 Each `tools/call` that passes becomes a step of a run, with a span in the trace of the run,
 before it goes to the server. Nothing else of the agent is recorded as a step.
 
+An agent that you write in Python needs neither: [`continua.mcp.wrap`](/sdk/python/durable-runs#mcp-tools)
+records the same steps from inside the program.
+
 Setup guides: [Claude Code](/guides/agents/claude-code), [Cursor](/guides/agents/cursor),
 [Hermes](/guides/agents/hermes), [OpenClaw](/guides/agents/openclaw).
 

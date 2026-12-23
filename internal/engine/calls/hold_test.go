@@ -172,7 +172,8 @@ func TestAFailedReadRunsAgain(t *testing.T) {
 	}
 }
 
-// The steps of the tools that a served tool called are served with it.
+// The steps of the calls that a served tool made are served with it: of tools, of MCP tools and of
+// models.
 func TestAReplayOfNestedTools(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, shortGrace)
@@ -186,6 +187,12 @@ func TestAReplayOfNestedTools(t *testing.T) {
 	began := f.begin(t, outer)
 	f.record(t, tool(recorder, "process#1 > notify"), `"sent"`)
 	f.record(t, tool(recorder, "process#1 > notify#1 > log"), `"kept"`)
+	for _, kind := range []journal.StepKind{journal.StepKindMCP, journal.StepKindModel} {
+		inner := recorder.mergeCall(`{}`)
+		name := "process#1 > github/merge:" + string(kind)
+		inner.Kind, inner.StepName = kind, &name
+		f.record(t, inner, `{}`)
+	}
 	f.complete(t, &began, outer.ClientCallID, `"done"`)
 	f.replay(t, 0)
 

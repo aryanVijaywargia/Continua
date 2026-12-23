@@ -130,6 +130,34 @@ A read can call other reads, but not a write: the write does not run, and the ca
 error. A read runs again after a fault, so it must not change anything. Give a tool that calls a
 write `effect="write"`, or call the write outside of it.
 
+### MCP tools
+
+`continua.mcp.wrap` records the tool calls of an MCP client in the same way:
+
+```python
+async with ClientSession(read, write) as session:
+    await session.initialize()
+    tools = continua.mcp.wrap(session, server="github")
+    async with continua.run("triage-agent", key="ticket-17"):
+        await tools.call_tool("create_issue", {"title": "Broken link"})
+```
+
+It takes a `ClientSession` of the `mcp` package, version 1.26 or later, or a `Client` of version 2.
+`server` is the name of the server in Continua. You can leave it out with version 2, where the
+server tells its own name.
+
+- The steps have the names that [`continua mcp wrap`](/guides/agents/coverage) gives them: the
+  server, the tool and a hash of the arguments. So a call with other arguments is another step,
+  and equal calls get numbers. Use one of the two for a server, not both, or each call is recorded
+  twice.
+- Every MCP tool counts as a write. A call that broke off, or whose answer is lost, waits for your
+  decision, and a tool with `effect="read"` cannot call an MCP tool.
+- An error that the server answers is the result of the call. A later pass gets the same error, and
+  the call is not sent again.
+- Two equal calls at the same time have no fixed order. The second one raises `StepNameError`.
+- The rest of the client works as before. The session that you passed in stays usable, and Continua
+  does not record its calls.
+
 ### Threads and processes
 
 A run stays in the thread or task of its block. A tool call in another place raises an error and
