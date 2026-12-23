@@ -23,7 +23,7 @@ import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
 import { RepairButton, RepairPanel } from '../work/Repair';
 import { Repaired } from '../work/Repaired';
-import { canRepair, useRepairOf } from '../work/repairs';
+import { repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { SkillCharts } from './SkillCharts';
 import { SkillPage } from './SkillPage';
@@ -212,6 +212,7 @@ function Task({
   const [isOpen, setIsOpen] = useState(false);
   const { isReady } = useHelper();
   const names = skills.map((skill) => skill.name);
+  const canDo = repairKindOf(kind);
   const running = useRepairOf(names);
   const repair = part === 'repair' ? running : undefined;
   const prompt = (quiet: boolean) => (
@@ -271,10 +272,10 @@ function Task({
             />
             {prompt(true)}
           </div>
-        ) : repair ? null : isReady && canRepair(kind) ? (
+        ) : repair ? null : isReady && canDo ? (
           <div className="flex flex-wrap items-center gap-2">
             <RepairButton
-              kind={kind}
+              kind={canDo}
               label={
                 isOne
                   ? 'Repair it'

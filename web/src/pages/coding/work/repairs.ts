@@ -2,14 +2,16 @@ import type { CodingRepair, CodingRepairRequest } from '../../../api/coding';
 import { useCodingRepairs } from '../queries';
 
 export type RepairKind = CodingRepairRequest['kind'];
-const KINDS: readonly string[] = [
-  'gone',
-  'command_fails',
-  'no_description',
-] satisfies readonly RepairKind[];
+const KINDS: Readonly<Record<string, RepairKind>> = {
+  gone: 'gone',
+  command_fails: 'command_fails',
+  no_description: 'no_description',
+  // Only the pages know this one. For the server it has no description that an agent sees.
+  behind_comment: 'no_description',
+};
 
-/** Can an agent do this one here? The others need more than the files of the skill. */
-export const canRepair = (kind: string): kind is RepairKind => KINDS.includes(kind);
+/** What an agent can repair here. The other faults need more than the files of the skill. */
+export const repairKindOf = (kind: string): RepairKind | undefined => KINDS[kind];
 
 /** What goes on with these skills now. A repair that the person has decided about is over. */
 export function useRepairOf(skills: readonly string[]): CodingRepair | undefined {

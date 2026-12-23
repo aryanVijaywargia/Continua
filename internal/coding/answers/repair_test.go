@@ -31,6 +31,12 @@ func TestRepairTargets(t *testing.T) {
 	assert.Contains(t, release.Faults[0]+release.Faults[1], "make notes")
 	assert.Len(t, byName["bare"].Faults, 1)
 
+	// The agent does not see a description behind a comment.
+	s.write(t, "harbor/.claude/skills/bare/SKILL.md", "<!-- By us. -->\n---\ndescription: Use it to tie.\n---\nTie.\n")
+	hidden := targetsOf("bare")
+	require.Len(t, hidden, 1)
+	assert.Contains(t, hidden[0].Faults[0], "a comment stands before it")
+
 	// A link in a project can lead to a private file of the user, or to a secret of the project.
 	bare := filepath.Join(s.project, ".claude/skills/bare/SKILL.md")
 	require.NoError(t, os.Remove(bare))

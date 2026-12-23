@@ -38,7 +38,7 @@ import {
 import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
 import { RepairButton, RepairPanel } from '../work/Repair';
-import { canRepair, useRepairOf } from '../work/repairs';
+import { repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { slotsOf, usesIn } from './uses';
 import { useEver } from './useEver';
@@ -184,6 +184,7 @@ function Do({ children, note, text }: { children: ReactNode; note: ReactNode; te
 function RepairIt({ kind, name, text }: { kind: string; name: string; text: string }) {
   const { helper, isReady, name: helperName } = useHelper();
   const repair = useRepairOf([name]);
+  const canDo = repairKindOf(kind);
   if (repair) {
     return (
       <RepairPanel repair={repair}>
@@ -191,13 +192,13 @@ function RepairIt({ kind, name, text }: { kind: string; name: string; text: stri
       </RepairPanel>
     );
   }
-  if (helper && isReady && canRepair(kind)) {
+  if (helper && isReady && canDo) {
     return (
       <Do
         note={`${helperName} does the work and shows you the change before it is saved. ${priceOf(helper)}`}
         text={text}
       >
-        <RepairButton main kind={kind} label="Repair it" skills={[name]} />
+        <RepairButton main kind={canDo} label="Repair it" skills={[name]} />
       </Do>
     );
   }
@@ -207,7 +208,7 @@ function RepairIt({ kind, name, text }: { kind: string; name: string; text: stri
       <PromptText text={text} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <CopyForAgent main text={text} />
-        {helper && !isReady && canRepair(kind) ? <ConnectLink helper={helper} /> : null}
+        {helper && !isReady && canDo ? <ConnectLink helper={helper} /> : null}
       </div>
     </div>
   );

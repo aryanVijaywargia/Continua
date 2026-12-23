@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingSkillAdvice, CodingSkillFact } from '../../../api/coding';
 import { skillsOf, requestFor, tasksOf } from './skillWords';
+import { repairKindOf } from '../work/repairs';
 
 const skill = (
   name: string,
@@ -74,6 +75,8 @@ describe('what to do with the skills', () => {
       ['Your agent can’t see the description of 2 skills', 'A comment stands before it.'],
       [undefined, 'It has no description, so your agent can’t tell when to use it.'],
     ]);
+    // The agent can repair both here.
+    expect(tasks.map(({ kind }) => repairKindOf(kind))).toEqual(Array(2).fill('no_description'));
     expect(tasks[0].request).toContain('move that up');
     expect(tasks[0].request).not.toContain(says);
     expect(tasksOf([hidden('a')])[0].why).toBe(
