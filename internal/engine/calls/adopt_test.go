@@ -17,6 +17,7 @@ import (
 	"github.com/continua-ai/continua/internal/engine/calls"
 	"github.com/continua-ai/continua/internal/engine/gates"
 	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/continua-ai/continua/internal/engine/policy"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 )
 
@@ -540,12 +541,73 @@ type heldCall struct {
 // give them up, claim, die and start again, in two projects, while a user decides and the server
 // restarts. No write runs without an approval, and no approval runs two. None is lost either: an
 // agent that makes the call again gets each one that did not run.
+//
+// An armed replay holds the writes, or a policy that the user changes all the time (#595). Then the
+// version of the run of each call says what can happen to it: also run without an approval, at once or
+// when the time of the gate passed, or not run at all.
 func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 	t.Parallel()
+	t.Run("an armed replay", func(t *testing.T) {
+		t.Parallel()
+		randomHolds(t, nil)
+	})
+	t.Run("a policy that changes", func(t *testing.T) {
+		t.Parallel()
+		randomHolds(t, []holdRule{
+			{verdict: policy.VerdictRequireApproval, timeout: time.Hour, onTimeout: journal.GateTimeoutDeny},
+			{verdict: policy.VerdictRequireApproval, timeout: 10 * time.Second, onTimeout: journal.GateTimeoutDeny},
+			{verdict: policy.VerdictRequireApproval, timeout: 10 * time.Second, onTimeout: journal.GateTimeoutAllow},
+			{verdict: policy.VerdictRequireApproval, timeout: time.Hour, onTimeout: journal.GateTimeoutDeny, reads: true},
+			{verdict: policy.VerdictAllow},
+			{verdict: policy.VerdictDeny},
+		})
+	})
+}
+
+// holdRule is what a policy of the random test says about each write.
+type holdRule struct {
+	verdict   policy.Verdict
+	timeout   time.Duration
+	onTimeout journal.GateTimeoutAction
+	reads     bool
+}
+
+func (r *holdRule) document() string {
+	rule := fmt.Sprintf(`"verdict": %q`, r.verdict)
+	if r.timeout > 0 {
+		rule += fmt.Sprintf(`, "gate_timeout": %q, "on_timeout": %q`, r.timeout, r.onTimeout)
+	}
+	if r.reads {
+		rule += `, "effect": "read"`
+	}
+	return mergePolicy(rule)
+}
+
+// randomHolds is the test with an armed replay, or with these rules. The policy of the first one is
+// active at the start and at the end.
+func randomHolds(t *testing.T, rules []holdRule) {
 	seeds := modelSeeds(t)
-	var adoptions, givenBack int
+	var adoptions, givenBack, timedOut int
+	events := 40
+	if rules != nil {
+		events = 100 // fewer calls wait
+	}
 	synctest.Test(t, func(t *testing.T) {
-		f, other := heldFixture(t)
+		var f *fixture
+		var other uuid.UUID
+		if rules == nil {
+			f, other = heldFixture(t)
+		} else {
+			f = newFixture(t, shortGrace)
+			other = f.otherProject(t)
+		}
+		var versions []*holdRule // versions[n-1] is version n
+		usePolicy := func(rule *holdRule) {
+			if len(versions) == 0 || *versions[len(versions)-1] != *rule {
+				f.usePolicy(t, rule.document())
+				versions = append(versions, rule)
+			}
+		}
 		f.exec(t, "PRAGMA synchronous = OFF") // no power cuts here
 		for seed := range seeds {
 			random := rand.New(rand.NewPCG(seed, 589))
@@ -571,8 +633,27 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 			}
 			holder := map[uuid.UUID]string{} // gate: the call that begin gave it to last
 			ran, used, approved := map[uuid.UUID]int{}, map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
+			expires := map[uuid.UUID]time.Time{} // of a gate with an approval
+			// begin returns nil for a call that the policy ran or denied.
 			begin := func(c *connection, key int) *heldCall {
-				call, answer := c.held(fmt.Sprintf(`{"seed": %d, "key": %d}`, seed, key))
+				call, answer := c.call(fmt.Sprintf(`{"seed": %d, "key": %d}`, seed, key), nil)
+				rule := &holdRule{verdict: policy.VerdictRequireApproval, onTimeout: journal.GateTimeoutDeny}
+				if rules != nil {
+					rule = versions[*answer.Step.PolicyVersion-1]
+				}
+				if answer.Action != calls.ActionWait {
+					logf("%s, %s: %s", call.ClientCallID, rule.verdict, answer.Action)
+					want := map[policy.Verdict]calls.Action{policy.VerdictAllow: calls.ActionExecute, policy.VerdictDeny: calls.ActionDeny}[rule.verdict]
+					check(answer.Action == want, "%s: %s with the verdict %s", call.ClientCallID, answer.Action, rule.verdict)
+					if want == calls.ActionExecute {
+						c.end(call, &answer, calls.Completion{Result: json.RawMessage(`{}`)})
+					}
+					return nil
+				}
+				open := answer.Gate.Status == journal.GateStatusPending
+				check(rule.verdict == policy.VerdictRequireApproval || rule.verdict == policy.VerdictAllow && !open,
+					"%s waits on a gate that is %s with the verdict %s", call.ClientCallID, answer.Gate.Status, rule.verdict)
+				check(!open || answer.Gate.OnTimeout == rule.onTimeout, "%s: the gate of %s ends with %s", call.ClientCallID, rule.onTimeout, answer.Gate.OnTimeout)
 				if before := holder[answer.Gate.ID]; before != "" {
 					adoptions++
 					check(!slices.ContainsFunc(waiting, func(w *heldCall) bool { return w.ClientCallID == before }),
@@ -587,7 +668,11 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 				require.NoError(t, err)
 				logf("%s claims: %s %s", h.ClientCallID, claimed.Action, claimed.Reason)
 				if claimed.Action == calls.ActionExecute {
-					check(approved[h.answer.Gate.ID], "%s runs without an approval", h.ClientCallID)
+					late := h.answer.Gate.OnTimeout == journal.GateTimeoutAllow && !time.Now().Before(h.answer.Gate.ExpiresAt)
+					check(approved[h.answer.Gate.ID] || late, "%s runs without an approval", h.ClientCallID)
+					if !approved[h.answer.Gate.ID] {
+						timedOut++
+					}
 					h.running, used[h.answer.Gate.ID] = true, true
 				}
 				return claimed.Action == calls.ActionDeny
@@ -597,8 +682,11 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 				check(ran[h.answer.Gate.ID] == 1, "the approval %s runs two calls", h.answer.Gate.ID)
 				h.by.end(h.Call, &h.answer, calls.Completion{Result: json.RawMessage(`{}`)})
 			}
+			if rules != nil {
+				usePolicy(&rules[0])
+			}
 			connect()
-			for range 40 {
+			for range events {
 				var h *heldCall
 				at := -1
 				if len(waiting) > 0 {
@@ -606,9 +694,18 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 					h = waiting[at]
 				}
 				drop := func() { waiting = slices.Delete(waiting, at, at+1) }
-				switch event := random.IntN(12); {
+				switch event := random.IntN(14); {
 				case event < 3 || h == nil:
-					waiting = append(waiting, begin(live[random.IntN(len(live))], random.IntN(2)))
+					if h := begin(live[random.IntN(len(live))], random.IntN(2)); h != nil {
+						waiting = append(waiting, h)
+					}
+				case event == 12 && rules != nil:
+					rule := &rules[random.IntN(len(rules))]
+					logf("the user stores %+v", *rule)
+					usePolicy(rule)
+				case event == 13 && rules != nil && random.IntN(2) == 0:
+					logf("time passes")
+					time.Sleep(11 * time.Second)
 				case event < 6 && h.running:
 					run(h)
 					drop()
@@ -641,7 +738,7 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 						if random.IntN(4) == 0 {
 							verdict = journal.GateVerdictReject
 						}
-						approved[g.ID] = verdict == journal.GateVerdictApprove
+						approved[g.ID], expires[g.ID] = verdict == journal.GateVerdictApprove, g.ExpiresAt
 						decideGate(t, f, project, g.ID, gates.Decision{Verdict: verdict})
 						logf("the user decides %s: %s", g.ID, verdict)
 					}
@@ -684,6 +781,9 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 				c.die()
 			}
 			live, waiting = nil, nil
+			if rules != nil {
+				usePolicy(&rules[0])
+			}
 			last := connect()
 			for key := range 2 {
 				for {
@@ -698,11 +798,12 @@ func TestRandomHoldsRunEachApprovalOnce(t *testing.T) {
 				}
 			}
 			for gate, yes := range approved {
-				check(!yes || used[gate], "nobody gets the approval %s", gate)
+				check(!yes || used[gate] || !time.Now().Before(expires[gate]), "nobody gets the approval %s", gate)
 			}
 			last.die()
 		}
 	})
 	assert.Positive(t, adoptions)
 	assert.Positive(t, givenBack)
+	assert.Equal(t, rules != nil, timedOut > 0)
 }
