@@ -34,11 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /v1/traces` reads the attributes of the Langfuse and LangSmith SDKs: session, user, trace name, tags, environment, release, type, model, tokens, cost, level, input and output. It also reads the cost in `gen_ai.usage.cost` and `llm.cost.total`, and the span event attribute `continua.event.type`, which makes an event a `decision`, `effect` or `wait` (#239)
 
 ### Changed
+- A call of Claude Code through `continua mcp wrap` waits 9 minutes for a decision when the policy has no `hold_for`, in place of 50 seconds: Claude Code took the answer after 570 seconds in a test (#589)
 - The AI features are on by default, and `CONTINUA_AI_PREVIEW` has no effect any more: the Copilot panel, Investigate, semantic search, `/v1/mcp` and `continua mcp serve`. Continua sends nothing to a model until you connect one in **Settings** and agree to its host. `CONTINUA_AI_DISABLED=1` removes them all (#625)
 - AI preview: the semantic index reads the newest spans and traces first. A span that runs waits until it ends, or until it got no write for 10 minutes, so its text goes to the embedding model once and not after each change; `index_coverage` stays under 1 meanwhile. Clients that send the same new query at the same time share one request to the model (#720)
 - `continua mcp wrap --header` and `continua mcp add --header` expand only `${NAME}`. A bare `$NAME` is now literal text: write `${NAME}` for an environment variable (#585)
 
 ### Fixed
+- A run with a request that waits for a decision shows **Waiting** and not **Running**, and `GET /v1/runs?status=waiting_gate` finds it. Before, no run ever had this status (#589)
 - `continua mcp wrap` that is killed after Continua has the result of a write, and before the agent has the answer, no longer makes the write run twice: the shim says when the agent has the answer (`answer_follows` of `:complete`), and until then an equal write of the next MCP session of the agent gets the recorded result (#903)
 - The same for a call that waited for a decision: when a user supplied the result of a write in doubt, and the MCP session of the call ended before the agent had it, the next equal write of the agent gets that result and does not run (#903)
 - **Redact secrets and PII** also finds a secret in a YAML block, in a URL-encoded query, after a flag such as `--password` or `mysql -p`, in `curl -u user:password`, and in a header or variable that is stored as a name and a value or as a pair, in JSON, Python and YAML. Go and JavaScript code such as `APIKey: key` stays (#670)

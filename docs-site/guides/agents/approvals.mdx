@@ -15,7 +15,8 @@ A gate expires, by default after 24 hours. Then the call is denied. The first de
 cannot be changed.
 
 A call of the Python SDK (`continua.run`) waits, and continues with your decision. An agent behind
-`continua mcp wrap` or the `/mcp/` front waits for the `hold_for` of the policy, else 50 seconds. After
+`continua mcp wrap` or the `/mcp/` front waits for the `hold_for` of the policy, else
+[50 seconds, or 9 minutes for Claude Code](/guides/agents/policy#how-long-a-call-waits). After
 that the agent hears that nothing ran and that it has to repeat the call. You can decide before or
 after it does: the repeated call takes your decision, and an approval runs one call. An MCP client that
 takes [tasks](#clients-that-take-mcp-tasks) does not wait: it gets a handle and asks for the result.

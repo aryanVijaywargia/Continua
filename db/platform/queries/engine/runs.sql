@@ -54,27 +54,40 @@ LIMIT 1;
 SELECT * FROM engine_runs WHERE id = sqlc.arg(id) AND project_id = sqlc.arg(project_id);
 
 -- name: ListRuns :many
--- Newest first. A NULL filter matches every run.
+-- Newest first. A NULL filter matches every run. An open run with a gate that waits for a decision
+-- has the status waiting_gate, which no row stores (ListWaitingRuns).
 SELECT * FROM engine_runs
-WHERE project_id = sqlc.arg(project_id)
-  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
-  AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
-  AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
-  AND (source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
-  AND (created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL)
-ORDER BY created_at DESC, id DESC
+WHERE engine_runs.project_id = sqlc.arg(project_id)
+  AND (sqlc.narg(status) IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
+          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
+        ) THEN 'waiting_gate' ELSE engine_runs.status END = sqlc.narg(status))
+  AND (engine_runs.origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
+  AND (engine_runs.name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+  AND (engine_runs.source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
+  AND (engine_runs.created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL)
+ORDER BY engine_runs.created_at DESC, engine_runs.id DESC
 LIMIT sqlc.arg(page_limit) OFFSET sqlc.arg(page_offset);
+
+-- name: ListWaitingRuns :many
+-- Those of the runs that have a gate without a decision. The slice is last, because the arguments after
+-- it would have wrong numbers.
+SELECT DISTINCT run_id FROM engine_gates
+WHERE expires_at > sqlc.arg(now) AND status = 'pending' AND run_id IN (sqlc.slice(run_ids));
 
 -- name: CountRuns :one
 SELECT count(*) FROM engine_runs
-WHERE project_id = sqlc.arg(project_id)
-  AND (status = sqlc.narg(status) OR sqlc.narg(status) IS NULL)
-  AND (origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
-  AND (name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
-  AND (source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
-  AND (created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL);
+WHERE engine_runs.project_id = sqlc.arg(project_id)
+  AND (sqlc.narg(status) IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
+          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > sqlc.arg(now)
+        ) THEN 'waiting_gate' ELSE engine_runs.status END = sqlc.narg(status))
+  AND (engine_runs.origin = sqlc.narg(origin) OR sqlc.narg(origin) IS NULL)
+  AND (engine_runs.name = sqlc.narg(name) OR sqlc.narg(name) IS NULL)
+  AND (engine_runs.source_run_id = sqlc.narg(source_run_id) OR sqlc.narg(source_run_id) IS NULL)
+  AND (engine_runs.created_at >= sqlc.narg(created_from) OR sqlc.narg(created_from) IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(sqlc.narg(ended) AS INTEGER) OR sqlc.narg(ended) IS NULL);
 
 -- name: UpdateRun :one
 -- Writes the columns that change after a run is created.

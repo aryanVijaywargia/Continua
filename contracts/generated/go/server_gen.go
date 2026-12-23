@@ -3088,7 +3088,7 @@ type Run struct {
 	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: a call waits on a gate.
+	// join it. `waiting_gate`: an open run that has a gate without a decision.
 	Status     RunStatus      `json:"status"`
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 
@@ -3166,7 +3166,7 @@ type RunDetail struct {
 	SourceRunId *openapi_types.UUID `json:"source_run_id,omitempty"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: a call waits on a gate.
+	// join it. `waiting_gate`: an open run that has a gate without a decision.
 	Status     RunStatus      `json:"status"`
 	StepCounts *RunStepCounts `json:"step_counts,omitempty"`
 	Steps      []RunStep      `json:"steps"`
@@ -3360,7 +3360,7 @@ type RunDigestRun struct {
 	StartedAt   time.Time           `json:"started_at"`
 
 	// Status `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-	// join it. `waiting_gate`: a call waits on a gate.
+	// join it. `waiting_gate`: an open run that has a gate without a decision.
 	Status  RunStatus          `json:"status"`
 	TraceId openapi_types.UUID `json:"trace_id"`
 }
@@ -3450,7 +3450,7 @@ type RunOverride struct {
 }
 
 // RunStatus `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-// join it. `waiting_gate`: a call waits on a gate.
+// join it. `waiting_gate`: an open run that has a gate without a decision.
 type RunStatus string
 
 // RunStep defines model for RunStep.

@@ -4276,7 +4276,7 @@ export interface components {
         RunOrigin: "gateway" | "sdk";
         /**
          * @description `armed`: a fork or replay run that no caller has bound yet. `open`: calls can
-         *     join it. `waiting_gate`: a call waits on a gate.
+         *     join it. `waiting_gate`: an open run that has a gate without a decision.
          *
          * @enum {string}
          */

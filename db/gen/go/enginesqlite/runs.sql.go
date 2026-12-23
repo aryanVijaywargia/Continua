@@ -7,24 +7,29 @@ package enginesqlite
 
 import (
 	"context"
+	"strings"
 
 	"github.com/google/uuid"
 )
 
 const countRuns = `-- name: CountRuns :one
 SELECT count(*) FROM engine_runs
-WHERE project_id = ?1
-  AND (status = ?2 OR ?2 IS NULL)
-  AND (origin = ?3 OR ?3 IS NULL)
-  AND (name = ?4 OR ?4 IS NULL)
-  AND (source_run_id = ?5 OR ?5 IS NULL)
-  AND (created_at >= ?6 OR ?6 IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(?7 AS INTEGER) OR ?7 IS NULL)
+WHERE engine_runs.project_id = ?1
+  AND (?2 IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
+          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?3
+        ) THEN 'waiting_gate' ELSE engine_runs.status END = ?2)
+  AND (engine_runs.origin = ?4 OR ?4 IS NULL)
+  AND (engine_runs.name = ?5 OR ?5 IS NULL)
+  AND (engine_runs.source_run_id = ?6 OR ?6 IS NULL)
+  AND (engine_runs.created_at >= ?7 OR ?7 IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(?8 AS INTEGER) OR ?8 IS NULL)
 `
 
 type CountRunsParams struct {
 	ProjectID   uuid.UUID
-	Status      *string
+	Status      interface{}
+	Now         int64
 	Origin      *string
 	Name        *string
 	SourceRunID *uuid.UUID
@@ -36,6 +41,7 @@ func (q *Queries) CountRuns(ctx context.Context, arg CountRunsParams) (int64, er
 	row := q.queryRow(ctx, q.countRunsStmt, countRuns,
 		arg.ProjectID,
 		arg.Status,
+		arg.Now,
 		arg.Origin,
 		arg.Name,
 		arg.SourceRunID,
@@ -608,20 +614,24 @@ func (q *Queries) ListOtherKeyingsOfPass(ctx context.Context, arg ListOtherKeyin
 
 const listRuns = `-- name: ListRuns :many
 SELECT id, project_id, origin, name, run_key, status, mode, source_run_id, replay_through_seq, replay_released, overrides, capture_group, launch, process_pid, process_start_time, policy_version, tool_catalog_ref, trace_id, session_id, output_ref, error, last_call_at, created_at, updated_at, ended_at, mcp_ignore_args FROM engine_runs
-WHERE project_id = ?1
-  AND (status = ?2 OR ?2 IS NULL)
-  AND (origin = ?3 OR ?3 IS NULL)
-  AND (name = ?4 OR ?4 IS NULL)
-  AND (source_run_id = ?5 OR ?5 IS NULL)
-  AND (created_at >= ?6 OR ?6 IS NULL)
-  AND ((ended_at IS NOT NULL) = CAST(?7 AS INTEGER) OR ?7 IS NULL)
-ORDER BY created_at DESC, id DESC
-LIMIT ?9 OFFSET ?8
+WHERE engine_runs.project_id = ?1
+  AND (?2 IS NULL OR CASE WHEN engine_runs.status = 'open' AND EXISTS (
+          SELECT 1 FROM engine_gates WHERE engine_gates.run_id = engine_runs.id
+            AND engine_gates.status = 'pending' AND engine_gates.expires_at > ?3
+        ) THEN 'waiting_gate' ELSE engine_runs.status END = ?2)
+  AND (engine_runs.origin = ?4 OR ?4 IS NULL)
+  AND (engine_runs.name = ?5 OR ?5 IS NULL)
+  AND (engine_runs.source_run_id = ?6 OR ?6 IS NULL)
+  AND (engine_runs.created_at >= ?7 OR ?7 IS NULL)
+  AND ((engine_runs.ended_at IS NOT NULL) = CAST(?8 AS INTEGER) OR ?8 IS NULL)
+ORDER BY engine_runs.created_at DESC, engine_runs.id DESC
+LIMIT ?10 OFFSET ?9
 `
 
 type ListRunsParams struct {
 	ProjectID   uuid.UUID
-	Status      *string
+	Status      interface{}
+	Now         int64
 	Origin      *string
 	Name        *string
 	SourceRunID *uuid.UUID
@@ -631,11 +641,13 @@ type ListRunsParams struct {
 	PageLimit   int64
 }
 
-// Newest first. A NULL filter matches every run.
+// Newest first. A NULL filter matches every run. An open run with a gate that waits for a decision
+// has the status waiting_gate, which no row stores (ListWaitingRuns).
 func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun, error) {
 	rows, err := q.query(ctx, q.listRunsStmt, listRuns,
 		arg.ProjectID,
 		arg.Status,
+		arg.Now,
 		arg.Origin,
 		arg.Name,
 		arg.SourceRunID,
@@ -682,6 +694,52 @@ func (q *Queries) ListRuns(ctx context.Context, arg ListRunsParams) ([]EngineRun
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWaitingRuns = `-- name: ListWaitingRuns :many
+SELECT DISTINCT run_id FROM engine_gates
+WHERE expires_at > ?1 AND status = 'pending' AND run_id IN (/*SLICE:run_ids*/?)
+`
+
+type ListWaitingRunsParams struct {
+	Now    int64
+	RunIds []uuid.UUID
+}
+
+// Those of the runs that have a gate without a decision. The slice is last, because the arguments after
+// it would have wrong numbers.
+func (q *Queries) ListWaitingRuns(ctx context.Context, arg ListWaitingRunsParams) ([]uuid.UUID, error) {
+	query := listWaitingRuns
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.Now)
+	if len(arg.RunIds) > 0 {
+		for _, v := range arg.RunIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", strings.Repeat(",?", len(arg.RunIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:run_ids*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var run_id uuid.UUID
+		if err := rows.Scan(&run_id); err != nil {
+			return nil, err
+		}
+		items = append(items, run_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

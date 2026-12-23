@@ -79,7 +79,7 @@ each call is allowed and recorded. The rules of SDK tools are under the server `
   wins over the `effect` in the code. See [Reads and writes](#reads-and-writes).
 - **`hold_for`** is how long a call of the agent waits for your decision, from `1s` to `24h`, such
   as `5m`. It can also be in `defaults` and in the `default` of a server. Without it, a call
-  waits 50 seconds. See [How long a call waits](#how-long-a-call-waits).
+  waits 50 seconds, or 9 minutes for Claude Code. See [How long a call waits](#how-long-a-call-waits).
 - **`idempotent: true`** is for a tool that is safe to send again: a call that may have run then
   runs again with no gate, so a write can happen twice. This works as soon as you store the
   policy, so name only such tools: a pattern with `*` gives a warning. It counts only in the
@@ -151,8 +151,15 @@ When you change the policy before the agent makes the call again in a new run:
   the timeouts of the new version, and its time starts again.
 
 Set `hold_for` to less than the time that your agent waits for a tool. A client that asks for
-progress gets a message each 20 seconds, and some clients wait longer then. Continua has no
-measured values for single agents, so each one gets the 50 seconds.
+progress gets a message each 20 seconds, and some clients wait longer then. Without a `hold_for`:
+
+| Agent | How long a call waits |
+| --- | --- |
+| Claude Code with `continua mcp wrap` | 9 minutes. Claude Code 2.1.357 took the answer after 570 seconds in our test |
+| Each other agent, and each one on the `/mcp/` front | 50 seconds. We have no measured values |
+
+An agent that nobody watches, such as `claude -p`, can end after the error, and then nobody makes the
+approved call. So give it a `hold_for` that is long enough for you to decide.
 
 SDK programs wait until you decide, and `hold_for` does nothing for them. A program that starts
 again takes the request of its own run over, but not when an argument that `ignore_args` names

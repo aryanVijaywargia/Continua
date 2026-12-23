@@ -276,6 +276,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listUnsettledCallsStmt, err = db.PrepareContext(ctx, listUnsettledCalls); err != nil {
 		return nil, fmt.Errorf("error preparing query ListUnsettledCalls: %w", err)
 	}
+	if q.listWaitingRunsStmt, err = db.PrepareContext(ctx, listWaitingRuns); err != nil {
+		return nil, fmt.Errorf("error preparing query ListWaitingRuns: %w", err)
+	}
 	if q.markStepsInDoubtStmt, err = db.PrepareContext(ctx, markStepsInDoubt); err != nil {
 		return nil, fmt.Errorf("error preparing query MarkStepsInDoubt: %w", err)
 	}
@@ -761,6 +764,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listUnsettledCallsStmt: %w", cerr)
 		}
 	}
+	if q.listWaitingRunsStmt != nil {
+		if cerr := q.listWaitingRunsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listWaitingRunsStmt: %w", cerr)
+		}
+	}
 	if q.markStepsInDoubtStmt != nil {
 		if cerr := q.markStepsInDoubtStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing markStepsInDoubtStmt: %w", cerr)
@@ -984,6 +992,7 @@ type Queries struct {
 	listUnreadStepsStmt            *sql.Stmt
 	listUnreadStepsOfOtherRunsStmt *sql.Stmt
 	listUnsettledCallsStmt         *sql.Stmt
+	listWaitingRunsStmt            *sql.Stmt
 	markStepsInDoubtStmt           *sql.Stmt
 	narrowGateScopesStmt           *sql.Stmt
 	nextCompletionOrderStmt        *sql.Stmt
@@ -1094,6 +1103,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listUnreadStepsStmt:            q.listUnreadStepsStmt,
 		listUnreadStepsOfOtherRunsStmt: q.listUnreadStepsOfOtherRunsStmt,
 		listUnsettledCallsStmt:         q.listUnsettledCallsStmt,
+		listWaitingRunsStmt:            q.listWaitingRunsStmt,
 		markStepsInDoubtStmt:           q.markStepsInDoubtStmt,
 		narrowGateScopesStmt:           q.narrowGateScopesStmt,
 		nextCompletionOrderStmt:        q.nextCompletionOrderStmt,
