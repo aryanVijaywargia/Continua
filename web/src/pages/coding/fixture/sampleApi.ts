@@ -109,7 +109,6 @@ class SampleApi implements CodingApi {
   private allowedBefore: string[] = [];
   /** The projects that the person said are another one, and that one. */
   private readonly joined = new Map<string, string>();
-  /** The person said that the copy is a project of its own. */
   private readonly decisions = new Map<string, CodingFinding['decision']>();
   private readonly reviews = new Map<string, CodingReview>();
   private readonly setup = new SampleSetup();
@@ -288,7 +287,6 @@ class SampleApi implements CodingApi {
         this.decisions.set(finding.id.replace(project, other), decision);
       }
       this.joined.set(project, other);
-    } else {
     }
     return this.listProjects();
   }
