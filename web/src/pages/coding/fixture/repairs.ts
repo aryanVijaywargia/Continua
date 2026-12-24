@@ -40,7 +40,12 @@ function changeOf({ facts, files: [path], name }: CodingSkillAdvice): CodingRepa
   };
 }
 
+const LINE =
+  'Before `git push`, open a pull request for the branch, and never push with force. If a push with force seems needed, ask the user first.';
+
 const SAYS: Record<CodingRepairRequest['kind'], (count: number) => string> = {
+  line: () =>
+    'The hook wants a pull request in place of a push with force. I saw that in its script, .claude/hooks/guard.sh.',
   no_description: (count) =>
     count === 1
       ? 'I read the skill and wrote one sentence that says when to use it.'
@@ -103,6 +108,12 @@ export class SampleRepairs {
     );
   }
 
+  /** The line that waits for the person, by the claim that asks for it. */
+  lineFor(claim: string): string | undefined {
+    const repair = this.repairs.find((one) => one.claim === claim);
+    return repair?.state === 'ready' ? repair.line : undefined;
+  }
+
   list(): CodingRepair[] {
     return this.repairs.map((repair) => ({ ...this.now(repair), files: [] }));
   }
@@ -117,7 +128,8 @@ export class SampleRepairs {
     const repair: CodingRepair = {
       id: `repair-${this.repairs.length + 1}`,
       kind: body.kind,
-      skills: body.skills,
+      skills: body.skills ?? [],
+      ...(body.claim ? { claim: body.claim } : {}),
       agent: 'claude_code',
       state: 'working',
       started_at: new Date().toISOString(),
@@ -150,6 +162,7 @@ export class SampleRepairs {
     if (repair.state === 'working' && Date.now() - Date.parse(repair.started_at) >= this.takesMs) {
       repair.state = 'ready';
       repair.says = SAYS[repair.kind](repair.skills.length);
+      if (repair.claim) repair.line = LINE;
       repair.ended_at = new Date().toISOString();
     }
     return repair.state === 'working' ? { ...repair, files: [] } : repair;

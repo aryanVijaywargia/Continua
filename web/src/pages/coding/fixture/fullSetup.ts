@@ -168,6 +168,7 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
         proof: [{ session_id: id, at: started_at }],
         ...(made.change && !isTask ? { where: 'CLAUDE.md' } : {}),
         can_add: made.change !== undefined && !isTask,
+        ...(isTask ? { can_write: true } : {}),
       })
     )
   );

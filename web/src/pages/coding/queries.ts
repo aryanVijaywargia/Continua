@@ -641,6 +641,15 @@ function showRepair(client: QueryClient, repair: CodingRepair) {
   }));
 }
 
+/** For a line that an agent wrote: it is the change of its claim then. */
+export function useRefreshClaims() {
+  const client = useQueryClient();
+  return useCallback(
+    () => void client.invalidateQueries({ queryKey: [...CODING_KEY, 'claims'] }),
+    [client]
+  );
+}
+
 export function useStartRepair() {
   const client = useQueryClient();
   const api = useCodingApi();

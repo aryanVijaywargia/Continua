@@ -615,6 +615,12 @@ class SampleApi implements CodingApi {
       list.claims.push(...fullClaims(sessions).filter((claim) => !isDecided(claim)));
       list.total = list.claims.length;
     }
+    list.claims = list.claims.map((claim) => {
+      const change = this.repairs.lineFor(claim.id);
+      return change
+        ? { ...claim, change, where: 'CLAUDE.md', can_add: true, can_write: false }
+        : claim;
+    });
     return list;
   }
 
@@ -803,7 +809,7 @@ class SampleApi implements CodingApi {
     const { skills } = await this.listSkills({});
     return this.repairs.start(
       body,
-      skills.filter(({ name }) => body.skills.includes(name))
+      skills.filter(({ name }) => body.skills?.includes(name))
     );
   }
 

@@ -39,6 +39,40 @@ type skillCopy struct {
 	left []string
 }
 
+// skillJob is the repair of skills.
+type skillJob struct {
+	targets []answers.RepairTarget
+	copies  []skillCopy
+}
+
+func (j *skillJob) prepare(folder string) (err error) {
+	j.copies, err = copySkills(j.targets, folder)
+	return err
+}
+
+func (j *skillJob) task(string) *helper.Task {
+	task := &helper.Task{Prompt: promptFor(j.copies)}
+	for i := range j.copies {
+		task.Read = append(task.Read, j.copies[i].Read...)
+	}
+	return task
+}
+
+func (j *skillJob) result(_, says string) (*coding.Repair, error) {
+	end := &coding.Repair{Says: shownPaths(says, j.copies)}
+	for i := range j.copies {
+		files, err := j.copies[i].changed()
+		if err != nil {
+			return nil, err
+		}
+		end.Files = append(end.Files, files...)
+	}
+	if len(end.Files) > maxChanged {
+		return nil, helper.Problem(fmt.Sprintf("The agent changed %d files, which is too much for a repair, so Continua took nothing of it.", len(end.Files)))
+	}
+	return end, nil
+}
+
 var notInNames = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
 // copySkills puts a copy of each skill into the folder. A command file goes alone: beside it are other commands.

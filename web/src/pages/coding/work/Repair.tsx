@@ -1,4 +1,4 @@
-/** The repair of skills by an agent: the button, what the agent does, and the yes of the person. */
+/** The work of an agent, such as the repair of skills: the button, what the agent does, and the yes of the person. */
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { CodingRepair } from '../../../api/coding';
@@ -11,16 +11,19 @@ import type { RepairKind } from './repairs';
 import { useNotice } from './useNotice';
 
 export function RepairButton({
+  claim,
   kind,
   label,
   main = false,
-  skills,
+  skills = [],
   what,
 }: {
+  /** What asks for a line, for that kind. The others have skills. */
+  claim?: string;
   kind: RepairKind;
   label: string;
   main?: boolean;
-  skills: readonly string[];
+  skills?: readonly string[];
   what?: string;
 }) {
   const start = useStartRepair();
@@ -29,7 +32,7 @@ export function RepairButton({
       <Action
         busy={start.isPending}
         main={main}
-        onClick={() => start.mutate({ kind, skills: [...skills] })}
+        onClick={() => start.mutate(claim ? { kind, claim } : { kind, skills: [...skills] })}
       >
         {label}
         {what ? <span className="sr-only">: {what}</span> : null}
@@ -155,7 +158,8 @@ export function RepairPanel({ children, repair }: { children?: ReactNode; repair
   return (
     <div className={BOX} role="status">
       <p className="m-0 font-medium">
-        {repair.problem ?? `${AGENT_NAMES[repair.agent]} changed nothing.`}
+        {repair.problem ??
+          `${AGENT_NAMES[repair.agent]} ${repair.claim ? 'wrote no line' : 'changed nothing'}.`}
       </p>
       {repair.says ? (
         <p className="m-0 mt-1 max-w-[76ch] whitespace-pre-line text-fg-2 [overflow-wrap:anywhere]">
@@ -163,7 +167,12 @@ export function RepairPanel({ children, repair }: { children?: ReactNode; repair
         </p>
       ) : null}
       <div className={BUTTONS}>
-        <RepairButton kind={repair.kind} label="Try again" skills={repair.skills} />
+        <RepairButton
+          claim={repair.claim}
+          kind={repair.kind}
+          label="Try again"
+          skills={repair.skills}
+        />
         {children}
       </div>
     </div>
@@ -186,7 +195,7 @@ function Working({ repair }: { repair: CodingRepair }) {
         className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-line-strong border-t-fg motion-reduce:animate-none"
       />
       <span role="status">
-        {AGENT_NAMES[agent]} works on {skills.length === 1 ? 'it' : `${skills.length} skills`}
+        {AGENT_NAMES[agent]} works on {skills.length > 1 ? `${skills.length} skills` : 'it'}
       </span>
       <span className="tabular-nums text-fg-3">
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}

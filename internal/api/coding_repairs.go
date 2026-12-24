@@ -167,31 +167,61 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONRequest(w, r, &body) {
 		return
 	}
+	skills, isLine := valueOf(body.Skills), string(body.Kind) == answers.KindLine
 	switch {
-	case !answers.CanRepair(string(body.Kind)):
-		writeError(w, http.StatusBadRequest, "invalid_request", "kind is gone, command_fails or no_description.")
+	case !isLine && !answers.CanRepair(string(body.Kind)):
+		writeError(w, http.StatusBadRequest, "invalid_request", "kind is gone, command_fails, no_description or line.")
 		return
-	case len(body.Skills) == 0 || len(body.Skills) > maxRepairSkills:
+	case isLine && valueOf(body.Claim) == "":
+		writeError(w, http.StatusBadRequest, "invalid_request", "claim has the id of the claim that asks for a line.")
+		return
+	case !isLine && (len(skills) == 0 || len(skills) > maxRepairSkills):
 		writeError(w, http.StatusBadRequest, "invalid_request", "skills has 1 to 50 names.")
 		return
 	case s.helpers == nil:
 		writeRepairError(w, helper.ErrNotReady)
 		return
 	}
-	targets, linked, err := s.repairTargets(r, body.Skills)
-	if err == nil && len(targets) == 0 && len(linked) > 0 {
-		err = answers.ErrLinked
+	start := s.startRepair
+	if isLine {
+		start = s.startLine
 	}
-	if err != nil {
-		writeRepairError(w, err)
-		return
-	}
-	started, err := s.helpers.repairs.Start(r.Context(), string(body.Kind), targets)
+	started, err := start(r, &body)
 	if err != nil {
 		writeRepairError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, codingRepair(started))
+}
+
+func (s *Server) startRepair(r *http.Request, body *CodingRepairRequest) (*coding.Repair, error) {
+	targets, linked, err := s.repairTargets(r, valueOf(body.Skills))
+	if err == nil && len(targets) == 0 && len(linked) > 0 {
+		err = answers.ErrLinked
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.helpers.repairs.Start(r.Context(), string(body.Kind), targets)
+}
+
+func (s *Server) startLine(r *http.Request, body *CodingRepairRequest) (*coding.Repair, error) {
+	var target *answers.LineTarget
+	err := s.coding.View(func(db *coding.DB) error {
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return err
+		}
+		target, err = answers.LineTargetOf(r.Context(), db, scope, *body.Claim)
+		if errors.Is(err, coding.ErrNotFound) {
+			return repair.ErrNothing
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.helpers.repairs.StartLine(r.Context(), target)
 }
 
 func (s *Server) repairTargets(r *http.Request, skills []string) (targets []answers.RepairTarget, linked []string, err error) {
@@ -308,9 +338,9 @@ func writeRepairError(w http.ResponseWriter, err error) {
 	conflict := func(code, message string) { writeError(w, http.StatusConflict, code, message) }
 	switch {
 	case errors.Is(err, repair.ErrRunning):
-		conflict("coding_repair_running", "One of these skills is in a repair already. Look at that one first.")
+		conflict("coding_repair_running", "An agent works on this already, or its result waits for you. Look at that one first.")
 	case errors.Is(err, repair.ErrTooMany):
-		conflict("coding_repair_running", "Three repairs are running already. Wait until one of them is done.")
+		conflict("coding_repair_running", "Three agents are working already. Wait until one of them is done.")
 	case errors.Is(err, repair.ErrNothing):
 		conflict("coding_nothing_to_repair", "There is nothing to repair any more. Load the page again.")
 	case errors.Is(err, answers.ErrLinked):
@@ -338,7 +368,10 @@ func codingRepair(r *coding.Repair) CodingRepair {
 	mapped := CodingRepair{
 		Id: r.ID(), Kind: CodingRepairKind(r.Kind), Skills: slices.Clone(r.Skills), Agent: CodingAgentId(r.Agent), State: CodingRepairState(r.State),
 		Says: present(r.Says), Problem: present(problem), StartedAt: r.StartedAt, EndedAt: present(r.EndedAt), DecidedAt: present(r.DecidedAt),
-		Files: []CodingRepairFile{},
+		Files: []CodingRepairFile{}, Line: present(r.Line),
+	}
+	if r.Subject != "" {
+		mapped.Claim = present(answers.ClaimID(r.Subject))
 	}
 	for i := range r.Files {
 		file := &r.Files[i]

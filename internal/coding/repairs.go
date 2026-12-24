@@ -37,14 +37,17 @@ const (
 // ErrRepairState reports that a repair is in another state than the user saw.
 var ErrRepairState = errors.New("the repair is in another state")
 
-// Repair is one run of the user's own agent that repairs skills.
+// Repair is one run of the user's own agent that repairs skills, or writes a line for the instructions of a project.
 type Repair struct {
 	id int64
 	// Kind is the fault that the user saw.
 	Kind   string
 	Skills []string
-	Agent  agentlog.Agent
-	State  RepairState
+	// Subject is the id of the finding or the habit that asks for a line, and Line what the agent wrote. The line is no
+	// file: the change of the instructions is an advice of the setup.
+	Subject, Line string
+	Agent         agentlog.Agent
+	State         RepairState
 	// Says is what the agent said at the end, and Problem why it failed.
 	Says, Problem string
 	// Quote is what the program of the agent said about the Problem.
@@ -81,6 +84,7 @@ func repairRow(id string) (int64, error) {
 func repairOf(row *codingsqlite.Repair) (*Repair, error) {
 	r := &Repair{
 		id: row.ID, Kind: row.Kind, Agent: agentlog.Agent(row.Agent), State: RepairState(row.State), Says: deref(row.Says), Problem: deref(row.Problem), Quote: deref(row.Quote),
+		Subject: deref(row.Subject), Line: deref(row.Line),
 		StartedAt: timeOf(row.StartedAt),
 	}
 	if row.EndedAt != nil {
@@ -95,14 +99,27 @@ func repairOf(row *codingsqlite.Repair) (*Repair, error) {
 	return r, nil
 }
 
-// StartRepair stores a repair that works now, and returns its id.
-func (db *DB) StartRepair(ctx context.Context, kind string, skills []string, agent agentlog.Agent) (id string, err error) {
-	names, err := json.Marshal(skills)
+// WrittenLines returns the lines that agents wrote and the user did not discard, by the id of what asks for each.
+func (db *DB) WrittenLines(ctx context.Context) (map[string]string, error) {
+	rows, err := db.q.ListWrittenLines(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the written lines: %w", err)
+	}
+	lines := make(map[string]string, len(rows))
+	for _, row := range rows {
+		lines[row.Subject] = row.Line
+	}
+	return lines, nil
+}
+
+// StartRepair stores a repair that works now, and returns its id. It has a Kind, Skills or a Subject, and an Agent.
+func (db *DB) StartRepair(ctx context.Context, r *Repair) (id string, err error) {
+	names, err := json.Marshal(append([]string{}, r.Skills...))
 	if err != nil {
 		return "", err
 	}
 	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
-		row, err := q.AddRepair(ctx, codingsqlite.AddRepairParams{Kind: kind, Skills: string(names), Agent: string(agent), Now: time.Now().UnixMicro()})
+		row, err := q.AddRepair(ctx, codingsqlite.AddRepairParams{Kind: r.Kind, Skills: string(names), Subject: orNull(r.Subject), Agent: string(r.Agent), Now: time.Now().UnixMicro()})
 		id = repairID(row)
 		return err
 	})
@@ -188,7 +205,7 @@ func getRepair(ctx context.Context, q *codingsqlite.Queries, id string) (*Repair
 	return r, nil
 }
 
-// EndRepair stores what became of the work: RepairReady with files, RepairFailed or RepairStopped. It changes
+// EndRepair stores what became of the work: RepairReady with files or a line, RepairFailed or RepairStopped. It changes
 // nothing when the user stopped the repair before.
 func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 	number, err := repairRow(id)
@@ -208,7 +225,11 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 			}
 			return orNull(cleanAnswer(text).text)
 		}
-		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(end.State), Says: words(end.Says), Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
+		state, line := end.State, words(end.Line)
+		if end.Line != "" && line == nil { // The user hides texts since the start.
+			state = RepairStopped
+		}
+		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(state), Says: words(end.Says), Line: line, Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
 		if err != nil || n == 0 {
 			return err
 		}
@@ -234,6 +255,9 @@ func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error 
 	ctx = context.WithoutCancel(ctx)
 	isChosen := func(file *RepairFile) bool { return len(skills) == 0 || slices.Contains(skills, file.Skill) }
 	mark := func(r *Repair) error {
+		if r.Line != "" {
+			return fmt.Errorf("%w: a line is added as an advice", ErrRepairState)
+		}
 		if !slices.ContainsFunc(r.Files, func(file RepairFile) bool { return isChosen(&file) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 			return ErrNotFound
 		}

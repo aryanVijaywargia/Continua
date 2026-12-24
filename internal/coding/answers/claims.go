@@ -115,6 +115,9 @@ func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *codin
 	if len(kinds) > 0 {
 		claims = slices.DeleteFunc(claims, func(c Claim) bool { return !slices.Contains(kinds, c.Kind) })
 	}
+	if err := withLines(ctx, db, claims); err != nil {
+		return nil, err
+	}
 	slices.SortStableFunc(claims, func(a, b Claim) int {
 		return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(b.Sessions, a.Sessions), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
@@ -135,11 +138,14 @@ func Decided(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ..
 		}
 	}
 	slices.SortStableFunc(claims, func(a, b Claim) int { return b.Decision.At.Compare(a.Decision.At) })
-	return claims, nil
+	return claims, withLines(ctx, db, claims)
 }
 
 // SubjectID returns the id of the finding or the habit that the user means with the id of a claim.
 func SubjectID(id string) string { return strings.TrimPrefix(id, idPrefix) }
+
+// ClaimID returns the id of the claim about a finding or a habit.
+func ClaimID(subject string) string { return idPrefix + subject }
 
 const idPrefix = "claim_"
 

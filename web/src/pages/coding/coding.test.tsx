@@ -2562,6 +2562,31 @@ describe('the suggestions', () => {
     expect(screen.queryByText('CLAUDE.md')).not.toBeInTheDocument();
   });
 
+  it('lets the agent write the line, and adds it only after a yes', async () => {
+    const api = createSampleApi({ fullSetup: true, helper: 'ready', repairMs: 0 });
+    const { claims } = await api.listClaims({ grouped: true });
+    const { id } = claims.find(({ can_write }) => can_write)!;
+    const { user } = open(`${PATHS.suggestions}#${id}`, api);
+    const article = within(
+      await screen.findByRole('article', { name: /a command that is refused/ })
+    );
+    expect(await article.findByText(/You see the line before it is added/)).toHaveTextContent(
+      'uses a part of your plan’s limit'
+    );
+    const changeSetup = vi.spyOn(api, 'changeSetup');
+    const write = { name: 'Let Claude Code write the line' };
+    await user.click(article.getByRole('button', write));
+    const add = { name: 'Add it to CLAUDE.md' };
+    await article.findByRole('button', add, { timeout: 5000 });
+    expect(article.getByText(/Claude Code wrote this line/)).toHaveTextContent('I saw that in');
+    expect(changeSetup).not.toHaveBeenCalled();
+    await user.click(article.getByRole('button', { name: 'Discard the line' }));
+
+    await user.click(await article.findByRole('button', write));
+    await user.click(await article.findByRole('button', add, { timeout: 5000 }));
+    expect(changeSetup).toHaveBeenCalledWith({ action: 'add_advice', ids: [id] });
+  });
+
   describe('with one change for several checks', () => {
     /** The checks of all projects, as if they were of one. */
     async function sameChange() {

@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { Code, MAIN_ACTION, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
-import { CopyForAgent } from '../simple';
 import {
   AGENT_NAMES,
   draftPath,
@@ -11,10 +10,12 @@ import {
   proofPath,
   whenInSentence,
 } from '../words';
+import { useLineOf } from '../work/repairs';
 import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
 import { Block, Change, OneLine, Part } from './parts';
 import { placeInSentence, type Suggestion } from './useSuggestions';
+import { WriteLine, WrittenBy } from './WriteLine';
 
 /** What Continua saw, what would help, and what the person can do with it. */
 export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
@@ -134,7 +135,8 @@ function ClaimBody({
   place: string;
   reasons: Suggestion['reasons'];
 }) {
-  const { can_add, change = '', proof, says, where } = claim;
+  const { can_add, change = '', id, proof, says, where } = claim;
+  const repair = useLineOf(id);
   return (
     <>
       <Part title={`What Continua saw in ${place}`}>
@@ -148,14 +150,15 @@ function ClaimBody({
       <Part title="What to do">
         {where ? <OneLine file={where} /> : <Sentence>{change}</Sentence>}
       </Part>
-      {where ? <Change file={where} text={change} /> : null}
-      <Decide
-        reasons={reasons}
-        change={where ? change : undefined}
-        file={can_add ? where : undefined}
-      >
-        {where ? null : <CopyForAgent main text={taskPrompt(claim)} />}
-      </Decide>
+      {where ? (
+        <>
+          <Change file={where} text={change} />
+          {repair ? <WrittenBy repair={repair} /> : null}
+          <Decide reasons={reasons} change={change} file={can_add ? where : undefined} />
+        </>
+      ) : (
+        <WriteLine claim={claim} prompt={taskPrompt(claim)} reasons={reasons} />
+      )}
     </>
   );
 }
