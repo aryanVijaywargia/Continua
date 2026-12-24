@@ -345,6 +345,36 @@ func TestSupply_missing(t *testing.T) {
 	require.NoError(t, s.Fill(t.Context(), folder))
 }
 
+// TestSupply_sums has a copy of another commit than the one that the ignored go.work.sum of the project is for.
+func TestSupply_sums(t *testing.T) {
+	home, project := suppliedHome(t)
+	folder, to := filepath.Join(home, "runs/1/copy"), filepath.Join(home, "runs/supplies")
+	_, err := Copy(t.Context(), project, folder, "")
+	require.NoError(t, err)
+	before := gitIn(t, folder, "status", "--porcelain", "--ignored")
+	whole, err := os.ReadFile(filepath.Join(project, "go.work.sum"))
+	require.NoError(t, err)
+	const old = "corp.example/old v1.0.0 h1:old=\n"
+	put(t, project, "go.work.sum", old)
+	s, err := Supply(t.Context(), project, folder, home, to, "", "")
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(s.Missing, "\n"), "go.work.sum")
+	assert.Equal(t, old+string(whole), string(s.Sums["go.work.sum"]))
+	assert.DirExists(t, filepath.Join(to, "go/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2"))
+	assert.NoDirExists(t, filepath.Join(to, "sums"))
+	assert.Equal(t, before, gitIn(t, folder, "status", "--porcelain", "--ignored"), "the copy that the runs start from changed")
+	text, err := os.ReadFile(filepath.Join(project, "go.work.sum"))
+	require.NoError(t, err)
+	assert.Equal(t, old, string(text), "the file of the person changed")
+
+	// Go can't read this one, and the runs get what the project has.
+	put(t, folder, "go.work", "go 9.99\n\nuse .\n")
+	s, err = Supply(t.Context(), project, folder, home, filepath.Join(home, "runs/more"), "", "")
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(s.Missing, "\n"), "lines of go.work.sum that this state of the project can need")
+	assert.Equal(t, old, string(s.Sums["go.work.sum"]))
+}
+
 // TestSupply_python has folders of Python packages in which Fill could write over the files of the person, and one with
 // a copy of the program.
 func TestSupply_python(t *testing.T) {

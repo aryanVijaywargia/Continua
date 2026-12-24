@@ -39,7 +39,7 @@ func TestSmallChanges(t *testing.T) {
 	require.False(t, IsRoot(t.Context(), project), "a project without a commit has no earlier work")
 	root := commit("Begin the shop with a cart", map[string]string{"cart.go": text})
 	require.True(t, IsRoot(t.Context(), project))
-	plain := commit("Add a discount to the cart (#12)\n\nIt is a percentage.\n\nCo-Authored-By: Somebody <a@example.com>\nCloses #11", map[string]string{"cart.go": text + "d\ne\nf\n"})
+	plain := commit("Add a discount to the cart (#12)\n\nIt is a percentage.\n\nCo-Authored-By: Somebody <a@example.com>\nCloses #11\nPart of #9, #10 and #12.", map[string]string{"cart.go": text + "d\ne\nf\n"})
 	tested := commit("Round the price of the cart", map[string]string{"price.go": text, "price_test.go": text})
 	lines := func(n int) string { return strings.Repeat("a\n", n) }
 	good := map[string]string{}
@@ -89,6 +89,7 @@ func TestSmallChanges(t *testing.T) {
 	for _, c := range changes {
 		if message, isGood := good[c.ID]; isGood {
 			assert.Equal(t, message, c.Text)
+			assert.NotEmpty(t, c.Files)
 			delete(good, c.ID)
 			continue
 		}
@@ -99,9 +100,9 @@ func TestSmallChanges(t *testing.T) {
 	assert.Empty(t, good, "these are tasks too")
 	const about = "Add a discount to the cart\n\nIt is a percentage."
 	assert.Equal(t, map[string]SmallChange{
-		plain:  {ID: plain, Parent: root, Text: about},
-		tested: {ID: tested, Parent: plain, Text: "Round the price of the cart", HasTest: true},
-		far:    {ID: far, Parent: root, Text: "Show the tax in the cart"},
+		plain:  {ID: plain, Parent: root, Text: about, Files: []string{"cart.go"}},
+		tested: {ID: tested, Parent: plain, Text: "Round the price of the cart", HasTest: true, Files: []string{"price.go", "price_test.go"}},
+		far:    {ID: far, Parent: root, Text: "Show the tax in the cart", Files: []string{"tax.go"}},
 	}, byID)
 
 	assert.Equal(t, about, ChangeText(t.Context(), project, plain))

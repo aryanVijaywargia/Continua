@@ -724,8 +724,9 @@ class SampleApi implements CodingApi {
 
   async getChangeTest(change: string): Promise<CodingChangeTest> {
     this.requireConsent();
-    const at = this.advice.get(change)?.at;
+    const { at, no_test } = this.advice.get(change) ?? {};
     if (!at) throw new Error('There is no such change.');
+    if (no_test) return { why_not: no_test, requests: [], shows_problem: false };
     const day = 86_400_000;
     return {
       command: 'continua changes test change_12',
@@ -794,8 +795,7 @@ class SampleApi implements CodingApi {
         at: new Date().toISOString(),
       });
       await this.decide({ ids: body.ids, state: 'applied' });
-      const can_test = (claim?.agent ?? 'claude_code') === 'claude_code';
-      return { results: body.ids.map((id) => ({ id, done: true, change: change_id, can_test })) };
+      return { results: body.ids.map((id) => ({ id, done: true, change: change_id })) };
     }
     const [id] = body.ids;
     const advice = this.advice.get(id);

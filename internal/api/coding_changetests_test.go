@@ -72,14 +72,12 @@ func TestCodingChangeTest(t *testing.T) {
 		require.True(t, result.Done, result.Problem)
 		return result
 	}
-	assert.Nil(t, change("bring_back", w.Change.ID()).CanTest)
+	change("bring_back", w.Change.ID())
 	test = getCoding[CodingChangeTest](t, router, target)
 	assert.Equal(t, "You took it back.", *test.WhyNot)
 	assert.Nil(t, test.Command)
 	assert.Empty(t, test.Requests)
 	added := change("add_advice", w.Change.Subject)
-	require.NotNil(t, added.CanTest)
-	assert.True(t, *added.CanTest)
 	assert.Nil(t, getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+*added.Change+"/test").Result, "its own test is another one")
 }
 
@@ -119,5 +117,4 @@ func TestCodingChangeTest_Commits(t *testing.T) {
 	change("bring_back", w.Change.ID())
 	added := change("add_advice", w.Change.Subject)
 	require.True(t, added.Done, added.Problem)
-	assert.Nil(t, added.CanTest, "nobody is sent to a test that most likely does not show if the line helps")
 }

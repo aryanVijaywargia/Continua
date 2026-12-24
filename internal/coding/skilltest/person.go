@@ -33,6 +33,8 @@ type Person struct {
 	// one is in many texts by chance.
 	secrets [][]byte
 	named   []*regexp.Regexp
+	// server is the managed file that says which server Claude Code asks, or "". Nothing here could change that.
+	server string
 }
 
 // Opening is a setting that would let a run out of the lock.
@@ -98,6 +100,9 @@ func ReadPerson(environment []string, home string) (*Person, error) {
 		}
 		p.domains = append(p.domains, s.domains()...)
 		for variable, value := range s.Env {
+			if file.isManaged && choosesServer(variable) {
+				p.server = file.name
+			}
 			// Claude Code gives these to each command, whatever the environment of the run is.
 			if !slices.Contains(p.variables, variable) && isName.MatchString(variable) {
 				p.variables = append(p.variables, variable)

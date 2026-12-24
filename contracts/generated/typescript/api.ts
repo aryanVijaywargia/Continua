@@ -7244,7 +7244,11 @@ export interface components {
              *     `command`, when `shows_problem` is false
              *      */
             unseen?: string;
-            /** @description The earlier requests and commits whose work would be done again */
+            /** @description Why the last start of the test came to no run, when too few tasks have a check that passes in a closed copy */
+            no_start?: string;
+            /** @description The earlier requests and commits whose work would be done again. The command tries their checks
+             *     first, and another commit takes the place of one whose check can't pass
+             *      */
             requests: components["schemas"]["CodingChangeTestRequest"][];
             result?: components["schemas"]["CodingChangeTestResult"];
         };
@@ -7443,8 +7447,6 @@ export interface components {
             problem?: string;
             /** @description The id to bring it back, after `switch_off` and `keep` */
             change?: string;
-            /** @description True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test` */
-            can_test?: boolean;
         };
         /** @description A part of what was spent. For `long_conversations` it is all of the answers of main agents
          *     that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.

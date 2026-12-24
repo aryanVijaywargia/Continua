@@ -118,6 +118,31 @@ func TestOffer_AddCommits(t *testing.T) {
 		ids = append(ids, offer.Requests[i].Change)
 	}
 	assert.Equal(t, []string{"", "with it", "tested", "newest"}, ids, "from the time of the problem, with a test, then the newest, and no work twice")
+	require.Len(t, offer.spare, 2)
+	assert.Equal(t, "later", offer.spare[0].Change)
+}
+
+// TestOffer_AddCommits_Spread has much work on one day in one part of the project.
+func TestOffer_AddCommits_Spread(t *testing.T) {
+	t.Parallel()
+	offer := &Offer{}
+	var changes []skilltest.SmallChange
+	add := func(id string, day int, files ...string) {
+		at := time.Date(2026, 12, day, 20-len(changes), 0, 0, 0, time.Local)
+		changes = append(changes, skilltest.SmallChange{ID: id, Parent: "p", At: at, Text: "Change the shop with " + id, HasTest: true, Files: files})
+	}
+	add("a1", 9, "internal/cart/deep/a.go", "internal/cart/b.go", "web/src/c.ts")
+	add("a2", 9, "internal/cart/a.go")
+	add("a3", 9, "internal/cart/b.go")
+	add("web", 9, "web/src/pages/a.ts")
+	add("older", 8, "internal/cart/a.go")
+	add("oldest", 7, "main.go")
+	offer.addCommits(changes, &coding.Past{})
+	ids := make([]string, 0, len(changes))
+	for _, r := range append(append([]Request{}, offer.Requests...), offer.spare...) {
+		ids = append(ids, r.Change)
+	}
+	assert.Equal(t, []string{"a1", "oldest", "web", "older", "a2", "a3"}, ids)
 }
 
 // TestPlay_Skipped stops a test without its newest request. The command to go on does not repeat --skip.
@@ -202,6 +227,36 @@ func TestPlay_Commits(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, last)
 	assert.NotContains(t, texts(third.Requests), first.Requests[2].Text())
+	require.NoError(t, third.Close())
+}
+
+// TestPlay_OtherVersion goes on with a test whose copies have other names.
+func TestPlay_OtherVersion(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 4, nil)
+	errStop := errors.New("stop")
+	runs := 0
+	first := newTest(t, w, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		if runs++; runs > 1 {
+			return nil, errStop
+		}
+		return careful(ctx, job)
+	})
+	first.AtOnce = 1
+	_, err := first.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	_, err = first.Play(t.Context())
+	require.ErrorIs(t, err, errStop)
+	require.NoError(t, first.Close())
+	require.NoError(t, os.Rename(first.base(&first.Requests[0], false), filepath.Join(first.started, "project-1-false")))
+	second := newTest(t, w, careful)
+	_, err = second.Prepare(t.Context(), false)
+	require.ErrorIs(t, err, skilltest.ErrOver)
+	require.ErrorContains(t, err, "another version of Continua made them")
+	require.NoError(t, second.Close())
+	third := newTest(t, w, careful)
+	_, err = third.Prepare(t.Context(), true)
+	require.NoError(t, err)
 	require.NoError(t, third.Close())
 }
 

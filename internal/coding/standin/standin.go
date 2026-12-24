@@ -1,14 +1,15 @@
-// Package standin is a model with a script, for tests with the real Claude Code on this machine. They need no account.
+// Package standin is a model with a script, which runs on this machine: Claude Code asks it in place of a real one, and it
+// needs no account. It is for the tests of Continua, and to try the check of a project behind the lock of a run.
 package standin
 
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
-	"testing"
+	"time"
 )
 
 // Model is the name of the model.
@@ -27,8 +28,11 @@ type Step struct {
 
 // Script answers in place of the model: it calls one tool after the other, and keeps what came back.
 type Script struct {
-	*httptest.Server
-	steps []Step
+	// URL is where it listens. Only programs on this machine can ask it.
+	URL string
+
+	server *http.Server
+	steps  []Step
 
 	mu      sync.Mutex
 	Tools   []string
@@ -37,14 +41,36 @@ type Script struct {
 	Said string
 }
 
-// New starts a Script. Each request gets the next step.
-func New(t *testing.T, steps ...Step) *Script {
-	t.Helper()
+// Start starts a Script. Each request gets the next step.
+func Start(steps ...Step) (*Script, error) {
 	s := &Script{steps: steps, Answers: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/messages", s.answer)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "{}") })
-	s.Server = httptest.NewServer(mux)
+	listener, err := net.Listen("tcp", "127.0.0.1:0") //nolint:noctx // It takes no time.
+	if err != nil {
+		return nil, fmt.Errorf("start the script: %w", err)
+	}
+	s.URL, s.server = "http://"+listener.Addr().String(), &http.Server{Handler: mux, ReadHeaderTimeout: time.Minute}
+	go func() { _ = s.server.Serve(listener) }() // It ends with Close.
+	return s, nil
+}
+
+// Close stops it.
+func (s *Script) Close() { _ = s.server.Close() }
+
+// New is Start for a test.
+func New(t interface {
+	Helper()
+	Fatal(args ...any)
+	Cleanup(done func())
+}, steps ...Step,
+) *Script {
+	t.Helper()
+	s, err := Start(steps...)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(s.Close)
 	return s
 }

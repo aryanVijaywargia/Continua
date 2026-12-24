@@ -1,0 +1,180 @@
+package changetest
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/coding/skilltest"
+)
+
+// checks answers in place of the lock: what a folder of the project has in the file check.txt.
+type checks struct {
+	sync.Mutex
+	lines []string
+	// own is what the check of a request prints when it fails.
+	own string
+}
+
+func (c *checks) try(_ context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error) {
+	c.Lock()
+	defer c.Unlock()
+	a := &skilltest.Attempt{End: skilltest.EndDone}
+	for _, line := range lines {
+		if line == "go test ./..." && c.own != "" {
+			a.Calls = append(a.Calls, &skilltest.Call{Tool: "Bash", Line: line, Failed: true, Output: "Exit code 1\n" + c.own})
+			continue
+		}
+		c.lines = append(c.lines, strings.ReplaceAll(line, job.Lock.Run, "RUN"))
+		folder := strings.TrimPrefix(line, "go test ")
+		text, _ := os.ReadFile(filepath.Join(job.Lock.Run, folder, "check.txt")) // The top has none.
+		switch string(text) {
+		case "slow":
+			a.End = skilltest.EndTime
+			return a, nil
+		case "unknown":
+			return nil, fmt.Errorf("%w: Claude Code is ill", skilltest.ErrNotTried)
+		case "port":
+			a.Calls = append(a.Calls, &skilltest.Call{
+				Tool: "Bash", Line: line, Failed: true,
+				Output: "Exit code 1\n--- FAIL: TestTax\n    " + job.Lock.Run + "/tax.go:1: listen tcp 127.0.0.1:0: bind: operation not permitted\nFAIL",
+			})
+		default:
+			a.Calls = append(a.Calls, &skilltest.Call{Tool: "Bash", Line: line, Output: passed})
+		}
+	}
+	return a, nil
+}
+
+func TestPrepare_LeavesOut(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	folders := map[string]string{"port1": "port", "port2": "port", "slow1": "slow", "good1": "good", "ill1": "unknown", "good2": "good"}
+	names := []string{"good2", "ill1", "good1", "slow1", "port2", "port1"}
+	for name, text := range folders {
+		w.Write(t, name+"/a.go", "package a\n")
+		w.Write(t, name+"/check.txt", text)
+	}
+	w.Commit(t, 0, "Work")
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+		w.Commit(t, 0, "Add the number of "+name)
+	}
+	is := &checks{}
+	var said []string
+	test := newTest(t, w, careful)
+	test.Try, test.Say = is.try, func(line string) { said = append(said, line) }
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Add part 2 to the cart", "Add part 1 to the cart", "Add the number of good1", "Add the number of ill1"}, texts(test.Requests))
+	assert.Len(t, test.leftOut, 3)
+	assert.Equal(t, "2 tasks were left out: their checks do not pass in a closed copy of the project, even before a change. "+
+		"1 task was left out: its check takes longer than 5 minutes.", test.LeftOutText())
+	all := strings.Join(said, "\n")
+	assert.Contains(t, all, "is left out: its check does not pass in a closed copy, even before a change (go test ./port1): ./tax.go:1: listen tcp 127.0.0.1:0: bind: operation not permitted.")
+	assert.Contains(t, all, "was not tried, and stays: Claude Code is ill.")
+	assert.Equal(t, 2, len(slices.DeleteFunc(slices.Clone(is.lines), func(line string) bool { return line != "go test ./..." })), "a request with its own check")
+	copies, err := filepath.Glob(filepath.Join(test.started, "project-*"))
+	require.NoError(t, err)
+	assert.Len(t, copies, 8, "those of the tasks that were left out are gone")
+
+	r, err := test.Play(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, test.Close())
+	assert.Equal(t, 8, r.Runs)
+	assert.Contains(t, r.Says(), test.LeftOutText())
+	no, err := NoStart(w.Data, w.Change)
+	require.NoError(t, err)
+	assert.Empty(t, no)
+}
+
+func TestPrepare_TooFewLeft(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	w.Write(t, "port/a.go", "package a\n")
+	w.Write(t, "port/check.txt", "port")
+	w.Commit(t, 0, "Work")
+	w.Write(t, "port/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+	w.Commit(t, 0, "Add the number of the port")
+	test := newTest(t, w, careful)
+	test.Try = (&checks{}).try
+	_, err := test.Prepare(t.Context(), false)
+	require.ErrorIs(t, err, ErrNoTest)
+	require.ErrorContains(t, err, "only 2 of 3 are left. 1 task was left out: its check does not pass")
+	require.NoError(t, test.Close())
+	assert.NoDirExists(t, test.started)
+	no, err := NoStart(w.Data, w.Change)
+	require.NoError(t, err)
+	assert.Equal(t, "The last start came to no run, because only 2 of 3 tasks were left. 1 task was left out: its check does not pass in a closed copy of the project, even before a change.", no)
+
+	test = newTest(t, w, careful)
+	play(t, test) // Without the tries.
+	no, err = NoStart(w.Data, w.Change)
+	require.NoError(t, err)
+	assert.Empty(t, no)
+}
+
+// TestPrepare_Requests has checks that pass only after the work of the request. That is no reason to leave it out.
+func TestPrepare_Requests(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 4, nil)
+	var said []string
+	test := newTest(t, w, careful)
+	test.Try, test.Say = (&checks{own: "FAIL\t./discount/... [setup failed]"}).try, func(line string) { said = append(said, line) }
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.Len(t, test.Requests, 4)
+	assert.Contains(t, strings.Join(said, "\n"), "was not tried, and stays: its check needs the work of the task (go test ./...): FAIL ./discount/... [setup failed].")
+	require.NoError(t, test.Close())
+
+	test = newTest(t, w, careful)
+	test.Try = (&checks{own: "listen tcp: bind: operation not permitted"}).try
+	_, err = test.Prepare(t.Context(), false)
+	require.ErrorContains(t, err, "only 0 of 4 are left. 4 tasks were left out: their checks do not pass")
+	require.NoError(t, test.Close())
+}
+
+func TestMovedTo(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]string{
+		"cd /home/u/shop/web && npm test":    "cd /run/$1/copy/web && npm test",
+		"cd /home/u/shop; make test":         "cd /run/$1/copy; make test",
+		"make -C /home/u/shop":               "make -C /run/$1/copy",
+		"go test ./...":                      "go test ./...",
+		"cd /home/u/shop-web && npm test":    "",
+		"cd ~/other && npm test":             "",
+		"go test ./... > /tmp/out.txt":       "",
+		`cd "$HOME/shop" && go test ./...`:   "",
+		"cd /home/u/shop && ls /home/u/data": "",
+	} {
+		got, isInside := movedTo(line, "/home/u/shop", "/run/$1/copy", "/home/u")
+		assert.Equal(t, want, got)
+		assert.Equal(t, want != "", isInside, line)
+	}
+}
+
+func TestLeftOutText(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, leftOutText(nil))
+	assert.Equal(t, "1 task was left out: its check takes longer than 5 minutes. 2 tasks were left out: their checks show a key or a token of yours.",
+		leftOutText([]LeftOut{{Why: Leaks}, {Why: Slow}, {Why: Leaks}}))
+}
+
+func TestReason(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, ": listen: operation not permitted", reason("error here\nlisten: operation not permitted\n"))
+	assert.Equal(t, ": an error came", reason("=== RUN\n  an error came.\nFAIL"))
+	assert.Equal(t, ": FAIL", reason("\nFAIL\n"))
+	assert.Equal(t, ": deny network-outbound 0.0.0.0:4 (host is not on the allow list)", reason("--- FAIL: TestA\nit was denied\n<sandbox_violations>\ndeny network-outbound 0.0.0.0:4 (host is not on the allow list)\n"))
+	assert.Equal(t, ": --- FAIL: TestA (0.00s)", reason("a warning: no error\n--- FAIL: TestA (0.00s)\n"))
+	assert.Empty(t, reason(" \n"))
+	assert.Len(t, []rune(reason(strings.Repeat("ä", 300))), 206)
+}

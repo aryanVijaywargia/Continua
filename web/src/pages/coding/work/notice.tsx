@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { useChangeCodingSetup, useChangeRepair } from '../queries';
+import { useChangeCodingSetup, useChangeRepair, useCodingChangeTest } from '../queries';
 import { testPath } from '../words';
 import { NoticeContext, type Notice } from './useNotice';
 
@@ -68,14 +68,20 @@ function Shown({
           Undo
         </button>
       )}
-      {test && !isUndone ? (
-        <Link to={testPath(test)} className={`${LINK} inline-flex items-center`}>
-          Test it
-        </Link>
-      ) : null}
+      {test && !isUndone ? <TestLink change={test} /> : null}
       <button type="button" className={LINK} onClick={onClose}>
         Close
       </button>
     </div>
   );
+}
+
+/** Comes as soon as the look for earlier tasks is done, and only when a test can show if the line helps. */
+function TestLink({ change }: { change: string }) {
+  const { data } = useCodingChangeTest(change);
+  return data?.command && data.shows_problem ? (
+    <Link to={testPath(change)} className={`${LINK} inline-flex items-center`}>
+      Test it
+    </Link>
+  ) : null;
 }

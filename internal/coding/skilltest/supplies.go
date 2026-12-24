@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	slashed "path"
@@ -41,8 +42,9 @@ type Supplies struct {
 	Variables []string
 	// Packages are folders in the project that Git ignores, such as web/node_modules. Fill puts them into a copy.
 	Packages []string
-	// Sums are the go.work.sum files that Git ignores, as many projects have it. Go builds nothing without them.
-	Sums []string
+	// Sums are the go.work.sum files that Git ignores, as many projects have it, by their names in the project. Go builds
+	// nothing without them.
+	Sums map[string][]byte
 	// About says in words what the runs get, for the person.
 	About []string
 	// Missing says what they do not get, and why.
@@ -66,7 +68,7 @@ const askTime = 20 * time.Second
 // one for the packages, which is for all runs. skill is the text of the skill, and what has it stays out: the side
 // without the skill must not find it in a package. What can't be read is missing for both sides, which is fair.
 func Supply(ctx context.Context, project, copied, home, folder, name, skill string) (*Supplies, error) {
-	s := &Supplies{project: project, folder: folder, pythons: map[string]string{}}
+	s := &Supplies{project: project, folder: folder, pythons: map[string]string{}, Sums: map[string][]byte{}}
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return nil, fmt.Errorf("make the folder of the packages: %w", err)
 	}
@@ -197,21 +199,18 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 		return err
 	}
 	private := ask(ctx, s.project, "go", "env", "GOPRIVATE", "GONOPROXY", "GONOSUMDB")
-	sums := slices.Concat(has["go.sum"], has["go.work.sum"])
-	for _, work := range has["go.work"] {
-		name, err := filepath.Rel(copied, work+".sum")
-		if err != nil {
-			return err
-		}
-		if info, err := os.Lstat(filepath.Join(s.project, name)); err == nil && info.Mode().IsRegular() && !slices.Contains(sums, work+".sum") {
-			s.Sums, sums = append(s.Sums, filepath.ToSlash(name)), append(sums, filepath.Join(s.project, name))
-		}
+	if err := s.findSums(ctx, copied, modules, root, has); err != nil {
+		return err
 	}
-	for _, name := range sums {
-		text, err := os.ReadFile(name) //nolint:gosec // G304: in the copy or the project.
+	sums := slices.Collect(maps.Values(s.Sums))
+	for _, name := range slices.Concat(has["go.sum"], has["go.work.sum"]) {
+		text, err := os.ReadFile(name) //nolint:gosec // G304: in the copy.
 		if err != nil {
 			return err
 		}
+		sums = append(sums, text)
+	}
+	for _, text := range sums {
 		for _, line := range sumLine.FindAllStringSubmatch(string(text), -1) {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -244,6 +243,91 @@ func (s *Supplies) addGo(ctx context.Context, home, copied string, has map[strin
 	s.note("the modules of Go", cleaned)
 	s.Open, s.About = append(s.Open, to), append(s.About, "the modules in go.sum that Go has on this computer")
 	return nil
+}
+
+// findSums takes each go.work.sum that Git ignores from the project, and lets Go add the lines that the copy needs: it can
+// be of another commit, whose go.sum files have other modules. For one line that is missing Go would go to the network.
+func (s *Supplies) findSums(ctx context.Context, copied, modules, root string, has map[string][]string) error {
+	for _, work := range has["go.work"] {
+		if slices.Contains(has["go.work.sum"], work+".sum") {
+			continue
+		}
+		name, err := filepath.Rel(copied, work+".sum")
+		if err != nil {
+			return err
+		}
+		var text []byte
+		if info, err := os.Lstat(filepath.Join(s.project, name)); err == nil && info.Mode().IsRegular() {
+			if text, err = os.ReadFile(filepath.Join(s.project, name)); err != nil { //nolint:gosec // G304: of the project.
+				return err
+			}
+		}
+		whole, err := s.completeSum(ctx, copied, name, modules, root, text)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			s.Missing = append(s.Missing, fmt.Sprintf("lines of %s that this state of the project can need: %v", filepath.ToSlash(name), err))
+			whole = text
+		}
+		if len(whole) > 0 {
+			s.Sums[filepath.ToSlash(name)] = whole
+		}
+	}
+	return nil
+}
+
+// completeSum adds the lines in a copy of its own, outside of the lock but with nothing that could run or load something:
+// `go list` reads the imports and compiles nothing, it finds no other program, its settings are only these, and its only
+// server is the folder of the modules that are on this computer. As each build of the person does, it can unpack one of them.
+func (s *Supplies) completeSum(ctx context.Context, copied, name, modules, root string, text []byte) (_ []byte, err error) {
+	const longest = time.Minute
+	ctx, stop := context.WithTimeout(ctx, longest)
+	defer stop()
+	place := filepath.Join(s.folder, "sums")
+	defer func() { err = errors.Join(err, takeAway(place)) }()
+	if _, err := Copy(ctx, copied, filepath.Join(place, "copy"), ""); err != nil {
+		return nil, err
+	}
+	sum, nothing := filepath.Join(place, "copy", name), filepath.Join(place, "nothing")
+	if err := errors.Join(os.Mkdir(nothing, 0o700), os.WriteFile(sum, text, 0o600)); err != nil {
+		return nil, err
+	}
+	run := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, filepath.Join(root, "bin", "go"), args...) //nolint:gosec // G204: the Go of the project.
+		cmd.Dir, cmd.WaitDelay = filepath.Dir(sum), time.Second
+		server := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(modules, "cache", "download"))}
+		cmd.Env = []string{
+			"PATH=" + nothing, "HOME=" + place, "TMPDIR=" + nothing, "GOENV=off", "GOTOOLCHAIN=local", "GOFLAGS=-buildvcs=false", "GOVCS=*:off",
+			"GOPROXY=" + server.String(), "GOPRIVATE=", "GONOPROXY=none", "GOSUMDB=off", "GOMODCACHE=" + modules, "GOCACHE=" + filepath.Join(place, "cache"),
+			"CGO_ENABLED=1", // Without it Go leaves out the files with C, and what they import. It does not compile them here.
+		}
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			said, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+			return nil, fmt.Errorf("%w: %s", err, said)
+		}
+		return out, err
+	}
+	out, err := run("work", "edit", "-json")
+	if err != nil {
+		return nil, err
+	}
+	var work struct{ Use []struct{ DiskPath string } }
+	if err := json.Unmarshal(out, &work); err != nil {
+		return nil, err
+	}
+	list := []string{"list", "-e", "-deps", "-test", "--"}
+	for _, use := range work.Use {
+		if filepath.IsLocal(use.DiskPath) {
+			list = append(list, "./"+slashed.Join(filepath.ToSlash(use.DiskPath), "..."))
+		}
+	}
+	if _, err := run(list...); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(sum) //nolint:gosec // G304: in the copy.
 }
 
 // isPrivateModule says if one of the patterns of the person, as in GOPRIVATE, has the module or a folder above it.
@@ -1293,12 +1377,8 @@ func (s *Supplies) Fill(ctx context.Context, folder string) error {
 		return nil
 	}
 	rules := ""
-	for _, name := range s.Sums {
-		text, err := os.ReadFile(filepath.Join(s.project, filepath.FromSlash(name))) //nolint:gosec // G304: of the project.
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(folder, filepath.FromSlash(name)), text, 0o600); err != nil {
+	for _, name := range slices.Sorted(maps.Keys(s.Sums)) {
+		if err := os.WriteFile(filepath.Join(folder, filepath.FromSlash(name)), s.Sums[name], 0o600); err != nil {
 			return err
 		}
 		rules += "/" + name + "\n"

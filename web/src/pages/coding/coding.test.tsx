@@ -4155,7 +4155,36 @@ describe('the buttons that do it here', () => {
     await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
     await user.click(await screen.findByRole('button', { name: /^Test it/ }));
     expect(await screen.findByText(/came up in 3 of 16 earlier sessions/)).toBeVisible();
+    expect(screen.queryByText(/The last start came to no run/)).not.toBeInTheDocument();
     expect(screen.queryByText(/You see if the problem is gone/)).not.toBeInTheDocument();
+  });
+
+  it('leads from an added line to its test only when that can show the problem', async () => {
+    const api = createSampleApi();
+    const getTest = api.getChangeTest.bind(api);
+    const looked = vi.fn(async (id: string) => ({ ...(await getTest(id)), shows_problem: false }));
+    api.getChangeTest = looked;
+    const { user } = open(PATHS.suggestions, api);
+    await user.click((await screen.findAllByRole('button', { name: /^Add it to / }))[0]);
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeVisible();
+    await waitFor(() => expect(looked).toHaveBeenCalled());
+    await act(async () => {
+      await looked.mock.results[0].value;
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(screen.queryByRole('link', { name: 'Test it' })).not.toBeInTheDocument();
+  });
+
+  it('says why the last start of a test came to no run', async () => {
+    const api = await withLine('claude_code');
+    const getTest = api.getChangeTest.bind(api);
+    const no_start = 'The last start came to no run, because only 2 of 6 tasks were left.';
+    api.getChangeTest = async (id) => ({ ...(await getTest(id)), no_start });
+    const { user } = open(PATHS.done, api);
+    await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
+    await user.click(await screen.findByRole('button', { name: /^Test it/ }));
+    expect(await screen.findByText(no_start)).toBeVisible();
+    expect(screen.getByText('continua changes test change_12')).toBeVisible();
   });
 
   it('says it for a second test too, and which tasks it would do', async () => {
