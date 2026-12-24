@@ -178,6 +178,9 @@ func blockOf(output string) hookBlock {
 		says = rest
 		if name, rest, named := strings.Cut(says, "]: "); named && strings.HasPrefix(name, "[") {
 			command, says = name[1:], rest
+			if command == "command hook" { // Newer versions tell only the kind.
+				command = ""
+			}
 		}
 	} else if _, rest, ok := strings.Cut(says, "blocked by PreToolUse hook: "); ok { // Codex adds the command.
 		says, _, _ = strings.Cut(rest, ". Command: ")
@@ -187,6 +190,16 @@ func blockOf(output string) hookBlock {
 		return hookBlock{}
 	}
 	return hookBlock{says: shorten(says, maxTitle), command: command, rule: shorten(changing.ReplaceAllString(says, "$1<…>"), maxRule)}
+}
+
+// HookWords returns the parts of HookSays between which stood a file, a time or a long number. The end of a long message is
+// not in it.
+func (h *Habit) HookWords() []string {
+	says := h.HookSays
+	if cut, ok := strings.CutSuffix(says, "…"); ok {
+		says = cut[:max(0, strings.LastIndexByte(cut, ' '))]
+	}
+	return strings.Split(changing.ReplaceAllString(says, "$1\x00"), "\x00")
 }
 
 // changing is a file with its whole path, a time or a long number. A short number can be the name of

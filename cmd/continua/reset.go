@@ -117,7 +117,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		}
 		fmt.Fprintf(out, "Deleted %s.%s\n", file.path, file.after)
 	}
-	if err := os.RemoveAll(filepath.Join(filepath.Dir(cfg.Database.CodingFile()), coding.RepairsFolder)); err != nil {
+	if err := coding.DeleteRepairsFolder(filepath.Dir(cfg.Database.CodingFile())); err != nil {
 		return err
 	}
 	if err := tests.Forget(); err != nil {

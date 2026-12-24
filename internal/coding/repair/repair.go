@@ -215,18 +215,11 @@ func (s *Service) keepAlive(ctx context.Context, id string, stop func()) {
 	}
 }
 
-// newFolder makes a folder for one run. Its path has no link in it, because the rules of the agent compare paths.
+// newFolder makes a folder for one run.
 func (s *Service) newFolder() (string, error) {
-	parent := filepath.Join(s.section.Folder(), coding.RepairsFolder)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return "", fmt.Errorf("make a folder for the repair: %w", err)
-	}
-	parent, err := filepath.EvalSymlinks(parent)
+	parent, err := coding.MakeRepairsFolder(s.section.Folder())
 	if err != nil {
 		return "", fmt.Errorf("make a folder for the repair: %w", err)
-	}
-	if parent, err = filepath.Abs(parent); err != nil {
-		return "", err
 	}
 	forgetOld(parent)
 	folder, err := os.MkdirTemp(parent, "r-")
@@ -274,9 +267,13 @@ func (s *Service) run(ctx context.Context, folder string, job job) *coding.Repai
 		}
 	}
 	task.Read = read
+	if data, err := filepath.EvalSymlinks(s.section.Folder()); err == nil { // Such as one in the project.
+		task.Closed = []string{data}
+	}
 	var end *coding.Repair
 	says, err := s.agent.Run(ctx, task)
-	if err == nil {
+	isRefused := errors.Is(err, helper.ErrWriteRefused)
+	if err == nil || isRefused { // It can have written the file another time.
 		end, err = job.result(folder, says)
 	}
 	var problem helper.Problem
@@ -295,8 +292,14 @@ func (s *Service) run(ctx context.Context, folder string, job job) *coding.Repai
 		return &coding.Repair{State: coding.RepairFailed, Problem: "Continua had an error during the work of the agent."}
 	case len(end.Files) == 0 && end.Line == "":
 		end.State = coding.RepairFailed
+		if isRefused {
+			end.Problem = "Claude Code was not allowed to write in the folder that Continua made for its work, so there is no result. Nothing is wrong with your project."
+		}
 	default:
 		end.State = coding.RepairReady
+		if isRefused {
+			end.Says = strings.TrimSpace(end.Says + "\n\nClaude Code did not allow all that the agent wanted to write. Look if something is missing.")
+		}
 	}
 	return end
 }

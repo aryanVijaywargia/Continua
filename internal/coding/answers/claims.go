@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -101,6 +102,10 @@ func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *codin
 			return nil, err
 		}
 	}
+	var places *agentsetup.Places
+	if setup != nil {
+		places = setup.Places
+	}
 	var claims []Claim
 	for i := range findings {
 		if findings[i].Decision.State != coding.DecisionRejected && findings[i].Review.Verdict != "wrong" {
@@ -109,7 +114,7 @@ func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *codin
 	}
 	for i := range habits {
 		if !habits[i].Decided() && (habits[i].Kind != coding.HabitUnused || canGo[habits[i].ID]) {
-			claims = append(claims, ofHabit(&habits[i]))
+			claims = append(claims, ofHabit(&habits[i], places))
 		}
 	}
 	if len(kinds) > 0 {
@@ -134,7 +139,7 @@ func Decided(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ..
 	var claims []Claim
 	for i := range habits {
 		if habits[i].Decided() && (len(kinds) == 0 || slices.Contains(kinds, string(habits[i].Kind))) {
-			claims = append(claims, ofHabit(&habits[i]))
+			claims = append(claims, ofHabit(&habits[i], nil))
 		}
 	}
 	slices.SortStableFunc(claims, func(a, b Claim) int { return b.Decision.At.Compare(a.Decision.At) })
@@ -436,7 +441,8 @@ var classWords = map[shell.ErrorClass]string{
 	shell.Timeout: "it ran out of time",
 }
 
-func ofHabit(h *coding.Habit) Claim {
+// ofHabit makes the claim about a habit. places says where the hooks of the user are, and can be nil.
+func ofHabit(h *coding.Habit, places *agentsetup.Places) Claim {
 	c := Claim{
 		ID: idPrefix + h.ID, Kind: string(h.Kind), Agent: h.Agent, Setup: h.Repository.ID == "", Repository: h.Repository,
 		Times: h.Times, Sessions: h.Sessions, OfSessions: h.OfSessions, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen,
@@ -466,7 +472,7 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Change = "Before you say that the tests pass, run them after your last change and quote the line that shows the result. If you did not run them, or one failed, say so."
 		c.Where = InstructionFile(h.Agent)
 	case coding.HabitRefused:
-		c.refused(h)
+		c.refused(h, places)
 	case coding.HabitLargeOutput:
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",
