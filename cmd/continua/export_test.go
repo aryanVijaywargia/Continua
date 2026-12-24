@@ -126,10 +126,6 @@ func TestExportRefusals(t *testing.T) {
 	_, err = runCommand(t, nil, "export", "demo-code-review-agent", "-o", "ambiguous.db")
 	require.ErrorContains(t, err, `2 traces have trace_id "demo-code-review-agent", one in each of their projects: export one by its id`)
 	assert.NoFileExists(t, filepath.Join(dir, "ambiguous.db"))
-
-	t.Setenv("DATABASE_URL", "postgres://continua@127.0.0.1:1/continua")
-	_, err = runCommand(t, nil, "export", "demo-code-review-agent", "-o", "postgres.db")
-	require.ErrorContains(t, err, "export reads the SQLite store, and DATABASE_URL is set")
 }
 
 func TestExportFileName(t *testing.T) {

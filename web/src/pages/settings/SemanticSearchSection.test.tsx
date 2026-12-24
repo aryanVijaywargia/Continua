@@ -22,7 +22,6 @@ const AI_SETTINGS: AISettings = {
 };
 
 const OFF: SemanticSettings = {
-  supported: true,
   enabled: false,
   provider: '',
   base_url: '',
@@ -230,12 +229,5 @@ describe('SemanticSearchSection', () => {
     await user.click(section.getByRole('button', { name: 'Delete index' }));
     await user.click(section.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(sent).toEqual([{ method: 'DELETE' }]));
-  });
-
-  it('tells that a Postgres store has no semantic search', async () => {
-    fakeServer({ ...OFF, supported: false });
-    const section = await renderSection();
-    expect(section.getByText(/needs the default SQLite store/)).toBeInTheDocument();
-    expect(section.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 });

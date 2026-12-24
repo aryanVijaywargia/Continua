@@ -264,7 +264,7 @@ func TestGetExecutorOnOlderTables(t *testing.T) {
 	assert.Contains(t, decodeJSONBody[Error](t, rec).Message, "this command only reads")
 }
 
-// A server that stores its data in Postgres has no engine v2, and says so.
+// A server without the engine, as the commands that only read start it, says so.
 func TestServerWithoutEngineV2(t *testing.T) {
 	t.Parallel()
 	platformStore := testutil.NewStore(t)
@@ -304,7 +304,7 @@ func TestServerWithoutEngineV2(t *testing.T) {
 		assert.Equal(t, http.StatusNotImplemented, rec.Code, route)
 		body := decodeJSONBody[Error](t, rec)
 		assert.Equal(t, errEngineUnavailable, body.Code, route)
-		assert.Contains(t, body.Message, "DATABASE_URL", route)
+		assert.Contains(t, body.Message, "only reads the data file", route)
 
 		// A page on another site can send a text body without a preflight.
 		if route[0] == http.MethodPost {

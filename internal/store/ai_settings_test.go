@@ -11,7 +11,7 @@ import (
 )
 
 // PutAISettings writes, overwrites and deletes keys together, and AISettings reads them
-// back. The keys are unique: on Postgres every suite shares the table.
+// back.
 func TestStores_AISettingsRoundTrip(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()

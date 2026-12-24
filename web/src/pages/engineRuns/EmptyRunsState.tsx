@@ -12,7 +12,7 @@ export function EmptyRunsState({
   body: ReactNode;
   children?: ReactNode;
   icon: LucideIcon;
-  state: 'empty-project' | 'filter-no-matches' | 'engine-unavailable';
+  state: 'empty-project' | 'filter-no-matches';
   title: string;
 }) {
   return (

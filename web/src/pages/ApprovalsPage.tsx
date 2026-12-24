@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Database, Inbox } from 'lucide-react';
+import { ArrowUpRight, Inbox } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { fetchPendingGates, type Gate, type GateList } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
@@ -9,7 +9,7 @@ import { LoadErrorState } from '../components/ui/PageState';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { appendProjectToPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { ApprovalCard } from './approvals/ApprovalCard';
-import { MAX_LISTED_GATES, hasNoGates, isByExpiry, mergeGates } from './approvals/approvalsView';
+import { MAX_LISTED_GATES, isByExpiry, mergeGates } from './approvals/approvalsView';
 import { EmptyRunsState } from './engineRuns/EmptyRunsState';
 import { ENGINE_RUNS_POLL_MS } from './engineRuns/engineRunsView';
 import { JOURNAL_GATES_KEY } from './journalRuns/useGateDecision';
@@ -40,30 +40,13 @@ function PendingGates({ projectId }: { projectId?: string }) {
     queryFn: () => fetchPendingGates(MAX_LISTED_GATES),
     // A list of an earlier visit would show gates that are decided by now.
     gcTime: 0,
-    refetchInterval: ({ state }) => (hasNoGates(state.error) ? false : ENGINE_RUNS_POLL_MS),
+    refetchInterval: ENGINE_RUNS_POLL_MS,
   });
   const { data: list, error } = query;
   const [shown, setShown] = useState<{ list?: GateList; gates: Gate[] }>({ gates: [] });
   const summaryRef = useRef<HTMLParagraphElement>(null);
   if (list && list !== shown.list) {
     setShown({ list, gates: mergeGates(shown.gates, list.gates) });
-  }
-
-  if (hasNoGates(error)) {
-    return (
-      <EmptyRunsState
-        state="engine-unavailable"
-        icon={Database}
-        title="This server has no approvals"
-        body={
-          <>
-            Approvals need a server that stores its data in SQLite. This one stores it in Postgres.
-            To use approvals, start the server without{' '}
-            <code className="font-mono text-xs">DATABASE_URL</code>.
-          </>
-        }
-      />
-    );
   }
 
   const listed = new Set(list?.gates.map((gate) => gate.id));

@@ -49,8 +49,6 @@ type world struct {
 	// testutil.ToolArgs reads them.
 	args  map[string]any
 	trace store.TraceRead
-	// runs is nil on Postgres, which has no engine runs.
-	runs *journal.Store
 }
 
 func newWorld(t *testing.T) *world {
@@ -89,21 +87,18 @@ func newWorld(t *testing.T) *world {
 	second := testutil.TraceByExternalID(t, s, project.ID, "t-2")
 	spans, err := s.ListSpanSummariesByTrace(ctx, store.BoundScope(project.ID), first.ID)
 	require.NoError(t, err)
-	runs, runID := testutil.Journal(s), uuid.Nil
-	if runs != nil {
-		failure := testutil.StrPtr("connection refused " + strings.Repeat(".", 160) + errorEnd + " " + userEmail)
-		runID = testutil.CreateRun(t, runs, &journal.Run{
-			ProjectID: project.ID, TraceID: first.ID, Origin: journal.RunOriginGateway, Name: "mail " + userEmail,
-			Status: journal.RunStatusFailed, Mode: journal.RunModeLive, Error: failure,
-			Output: &journal.PayloadRef{Value: json.RawMessage(`{"note":"` + payloadText + `"}`)},
-		}, journal.Step{
-			Kind: journal.StepKindMCP, Tool: testutil.StrPtr("send to " + userEmail), Effect: journal.StepEffectWrite,
-			Status: journal.StepStatusFailed, Error: failure, Attempt: 1, UndoState: journal.UndoStateNone, SpanID: "t-1-span",
-			Input: &journal.PayloadRef{Value: json.RawMessage(`{"note":"` + payloadText + `"}`)},
-		}).ID
-	}
+	runs := testutil.Journal(s)
+	failure := testutil.StrPtr("connection refused " + strings.Repeat(".", 160) + errorEnd + " " + userEmail)
+	runID := testutil.CreateRun(t, runs, &journal.Run{
+		ProjectID: project.ID, TraceID: first.ID, Origin: journal.RunOriginGateway, Name: "mail " + userEmail,
+		Status: journal.RunStatusFailed, Mode: journal.RunModeLive, Error: failure,
+		Output: &journal.PayloadRef{Value: json.RawMessage(`{"note":"` + payloadText + `"}`)},
+	}, journal.Step{
+		Kind: journal.StepKindMCP, Tool: testutil.StrPtr("send to " + userEmail), Effect: journal.StepEffectWrite,
+		Status: journal.StepStatusFailed, Error: failure, Attempt: 1, UndoState: journal.UndoStateNone, SpanID: "t-1-span",
+		Input: &journal.PayloadRef{Value: json.RawMessage(`{"note":"` + payloadText + `"}`)},
+	}).ID
 	return &world{
-		runs: runs,
 		source: mcpserver.Source{
 			Router:    api.NewInProcessRouter(api.NewReadServer(s, runs), middleware.NewLocalProjectResolver(s)),
 			ProjectID: project.ID,
@@ -117,13 +112,6 @@ func newWorld(t *testing.T) *world {
 		},
 		trace: first,
 	}
-}
-
-// tools returns the registry, without the tools of the engine runs when the store has none.
-func (w *world) tools() []tools.Tool {
-	return slices.DeleteFunc(slices.Clone(tools.Registry), func(tool tools.Tool) bool {
-		return w.runs == nil && strings.HasPrefix(tool.Path, "/v1/runs")
-	})
 }
 
 func (w *world) argsFor(t *testing.T, tool *tools.Tool) map[string]any {
@@ -171,7 +159,7 @@ func with(args map[string]any, name string, value any) map[string]any {
 func TestToolsReturnPayloadTextOnlyOnRequest(t *testing.T) {
 	w := newWorld(t)
 	client := w.connect(t, mcpserver.Options{})
-	for _, served := range w.tools() {
+	for _, served := range tools.Registry {
 		tool := &served
 		t.Run(tool.Name, func(t *testing.T) {
 			text, isError := call(t, client, tool.Name, w.argsFor(t, tool))
@@ -239,7 +227,7 @@ func TestNoPayloads(t *testing.T) {
 	w := newWorld(t)
 	client := w.connect(t, mcpserver.Options{NoPayloads: true})
 	assert.Contains(t, client.InitializeResult().Instructions, "This server never returns that text.")
-	for _, served := range w.tools() {
+	for _, served := range tools.Registry {
 		tool := &served
 		text, isError := call(t, client, tool.Name, w.argsFor(t, tool))
 		require.False(t, isError, text)
@@ -382,7 +370,7 @@ func TestRedaction(t *testing.T) {
 	for _, redact := range []bool{true, false} {
 		w.source.Redact = redact
 		client := w.connect(t, mcpserver.Options{})
-		for _, served := range w.tools() {
+		for _, served := range tools.Registry {
 			tool := &served
 			args := w.argsFor(t, tool)
 			if len(tool.Untrusted) > 0 {

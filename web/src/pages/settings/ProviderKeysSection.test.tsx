@@ -40,7 +40,6 @@ function row(provider: string, change: Partial<AIProviderKey> = {}): AIProviderK
 }
 
 const SEMANTIC: SemanticSettings = {
-  supported: true,
   enabled: false,
   provider: 'openai',
   base_url: 'https://api.openai.com/v1',

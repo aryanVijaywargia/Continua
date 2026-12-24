@@ -285,9 +285,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listTracesBySessionAscStmt, err = db.PrepareContext(ctx, listTracesBySessionAsc); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTracesBySessionAsc: %w", err)
 	}
-	if q.lockTraceUUIDStmt, err = db.PrepareContext(ctx, lockTraceUUID); err != nil {
-		return nil, fmt.Errorf("error preparing query LockTraceUUID: %w", err)
-	}
 	if q.putAISettingStmt, err = db.PrepareContext(ctx, putAISetting); err != nil {
 		return nil, fmt.Errorf("error preparing query PutAISetting: %w", err)
 	}
@@ -317,6 +314,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.touchAIThreadStmt, err = db.PrepareContext(ctx, touchAIThread); err != nil {
 		return nil, fmt.Errorf("error preparing query TouchAIThread: %w", err)
+	}
+	if q.traceUUIDStmt, err = db.PrepareContext(ctx, traceUUID); err != nil {
+		return nil, fmt.Errorf("error preparing query TraceUUID: %w", err)
 	}
 	if q.updateAIRunStmt, err = db.PrepareContext(ctx, updateAIRun); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateAIRun: %w", err)
@@ -776,11 +776,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listTracesBySessionAscStmt: %w", cerr)
 		}
 	}
-	if q.lockTraceUUIDStmt != nil {
-		if cerr := q.lockTraceUUIDStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing lockTraceUUIDStmt: %w", cerr)
-		}
-	}
 	if q.putAISettingStmt != nil {
 		if cerr := q.putAISettingStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing putAISettingStmt: %w", cerr)
@@ -829,6 +824,11 @@ func (q *Queries) Close() error {
 	if q.touchAIThreadStmt != nil {
 		if cerr := q.touchAIThreadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing touchAIThreadStmt: %w", cerr)
+		}
+	}
+	if q.traceUUIDStmt != nil {
+		if cerr := q.traceUUIDStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing traceUUIDStmt: %w", cerr)
 		}
 	}
 	if q.updateAIRunStmt != nil {
@@ -987,7 +987,6 @@ type Queries struct {
 	listTracesAscStmt                      *sql.Stmt
 	listTracesBySessionStmt                *sql.Stmt
 	listTracesBySessionAscStmt             *sql.Stmt
-	lockTraceUUIDStmt                      *sql.Stmt
 	putAISettingStmt                       *sql.Stmt
 	putPayloadDocStmt                      *sql.Stmt
 	putVecStmt                             *sql.Stmt
@@ -998,6 +997,7 @@ type Queries struct {
 	sampleVecDocsStmt                      *sql.Stmt
 	spanVersionStmt                        *sql.Stmt
 	touchAIThreadStmt                      *sql.Stmt
+	traceUUIDStmt                          *sql.Stmt
 	updateAIRunStmt                        *sql.Stmt
 	updateProjectStmt                      *sql.Stmt
 	updateSessionStmt                      *sql.Stmt
@@ -1097,7 +1097,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listTracesAscStmt:                      q.listTracesAscStmt,
 		listTracesBySessionStmt:                q.listTracesBySessionStmt,
 		listTracesBySessionAscStmt:             q.listTracesBySessionAscStmt,
-		lockTraceUUIDStmt:                      q.lockTraceUUIDStmt,
 		putAISettingStmt:                       q.putAISettingStmt,
 		putPayloadDocStmt:                      q.putPayloadDocStmt,
 		putVecStmt:                             q.putVecStmt,
@@ -1108,6 +1107,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		sampleVecDocsStmt:                      q.sampleVecDocsStmt,
 		spanVersionStmt:                        q.spanVersionStmt,
 		touchAIThreadStmt:                      q.touchAIThreadStmt,
+		traceUUIDStmt:                          q.traceUUIDStmt,
 		updateAIRunStmt:                        q.updateAIRunStmt,
 		updateProjectStmt:                      q.updateProjectStmt,
 		updateSessionStmt:                      q.updateSessionStmt,

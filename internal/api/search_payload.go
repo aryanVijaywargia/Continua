@@ -21,10 +21,6 @@ var errPayloadMode = errors.New("in_payloads takes the keyword mode only")
 // coverage of the index. The index holds redacted text when the project redacts, or when
 // the answer is redacted, so neither its matches nor its order tell a hidden value.
 func (s *Server) preparePayloadSearch(ctx context.Context, search *store.SpanSearch) (float64, error) {
-	payloads, ok := s.store.(store.PayloadStore)
-	if !ok {
-		return 0, store.ErrNoPayloadStore
-	}
 	conditions, err := search.Validate()
 	if err != nil {
 		return 0, err
@@ -42,7 +38,7 @@ func (s *Server) preparePayloadSearch(ctx context.Context, search *store.SpanSea
 		}
 	}
 	search.PayloadsRedacted = redacted
-	coverage, err := payloads.IndexPayloads(ctx, search.Scope.ProjectID(), redacted, payloadCleaner(redacted), payloadBudget)
+	coverage, err := s.store.IndexPayloads(ctx, search.Scope.ProjectID(), redacted, payloadCleaner(redacted), payloadBudget)
 	if err != nil {
 		return 0, fmt.Errorf("index the payload text: %w", err)
 	}

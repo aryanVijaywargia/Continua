@@ -487,15 +487,6 @@ describe('PolicyPage', () => {
     expect(panel.queryByText('Allow')).not.toBeInTheDocument();
   });
 
-  it('says that a server on Postgres has no policy', async () => {
-    fakeServer({
-      get: () => jsonResponse({ code: 'engine_unavailable', message: 'SQLite only' }, 501),
-    });
-    renderTraceRoutes(['/engine/policy']);
-    expect(await screen.findByRole('heading', { name: 'This server has no policy' })).toBeInTheDocument();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-  });
-
   it('offers a retry when the policy does not load', async () => {
     const server = fakeServer({
       get: () => jsonResponse({ code: 'engine_owned_elsewhere', message: 'Another process' }, 409),

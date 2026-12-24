@@ -22,7 +22,7 @@ import (
 )
 
 // A writer that gives up waiting for the write lock gets a *store.ConflictError, which
-// ingest retries; another error passes unchanged.
+// the API answers with 503; another error passes unchanged.
 func TestConflictOrErrMapsBusy(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -45,6 +45,55 @@ func TestConflictOrErrMapsBusy(t *testing.T) {
 
 	other := errors.New("other")
 	assert.Equal(t, other, conflictOrErr(other))
+}
+
+// A program outside the write gate, such as a sqlite3 shell, holds the write lock. A write
+// that waits longer than busy_timeout fails with a *store.ConflictError and stores nothing.
+// A write that gets the lock in time stores the time at which it got it, not the time at
+// which it began: the live timeline poll resumes after the newest row that it has seen, so
+// a row that commits later must sort after it (#419).
+func TestWithTxBehindAForeignWriter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	project, err := s.CreateProject(ctx, "p")
+	require.NoError(t, err)
+	other, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, other.Close()) }()
+	write := func() (trace store.Trace, err error) {
+		err = s.WithTx(ctx, func(tx store.Tx) (err error) {
+			trace, err = tx.UpsertTrace(ctx, &store.UpsertTraceParams{ProjectID: project.ID, TraceID: "t", Status: "running"})
+			return err
+		})
+		return trace, err
+	}
+
+	_, err = s.write.ExecContext(ctx, "PRAGMA busy_timeout = 0")
+	require.NoError(t, err)
+	holder, err := other.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	_, err = write()
+	var conflict *store.ConflictError
+	require.ErrorAs(t, err, &conflict)
+
+	_, err = s.write.ExecContext(ctx, "PRAGMA busy_timeout = 5000")
+	require.NoError(t, err)
+	var trace store.Trace
+	written := make(chan error)
+	go func() {
+		var err error
+		trace, err = write()
+		written <- err
+	}()
+	time.Sleep(50 * time.Millisecond) // The write waits for the lock now.
+	released := time.Now().Truncate(time.Microsecond)
+	require.NoError(t, holder.Rollback())
+	require.NoError(t, <-written)
+	assert.False(t, trace.CreatedAt.Before(released), "created at %s, the lock was free at %s", trace.CreatedAt, released)
 }
 
 // MigrateComponent gives up on a writer outside the write gate as WithTx does, with a

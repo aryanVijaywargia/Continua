@@ -152,30 +152,3 @@ func TestDoctorReportsAPortThatAnotherProgramHolds(t *testing.T) {
 	assert.Contains(t, out, "Port:     PROBLEM: "+otherURL.Host+" is in use by another program, and PORT is set, "+
 		"so continua cannot start")
 }
-
-// With DATABASE_URL doctor reports the Postgres database, and a database it cannot reach
-// is a problem.
-func TestDoctorOnPostgres(t *testing.T) {
-	setSQLiteServeTestEnv(t)
-	t.Setenv("DATABASE_URL", "postgres://continua:secret@127.0.0.1:1/continua?sslmode=disable&connect_timeout=5")
-	out, err := runCommand(t, nil, "doctor")
-	require.EqualError(t, err, "doctor found 1 problem(s)")
-	assert.Contains(t, out, "Data:     Postgres database continua on 127.0.0.1:1 (DATABASE_URL)\n")
-	assert.Contains(t, out, "Database: PROBLEM: cannot connect")
-	assert.Contains(t, out, "Engine:   not available: the engine needs SQLite, and DATABASE_URL is set\n")
-	assert.NotContains(t, out, "secret")
-
-	db := newIsolatedPlatformTestDatabase(t)
-	t.Setenv("DATABASE_URL", db.databaseURL)
-	out, err = runCommand(t, nil, "doctor")
-	require.NoError(t, err, out)
-	assert.Regexp(t, `Schema:   platform \d+\n`, out)
-	assert.Contains(t, out, "Size:     ")
-
-	_, err = db.pool.Exec(context.Background(), "UPDATE schema_migrations SET version = 999999")
-	require.NoError(t, err)
-	out, err = runCommand(t, nil, "doctor")
-	require.EqualError(t, err, "doctor found 1 problem(s)")
-	assert.Regexp(t, `Schema:   PROBLEM: platform 999999: this binary knows platform \d+, so it cannot migrate `+
-		`the database: run a newer continua\n`, out)
-}

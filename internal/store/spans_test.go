@@ -181,8 +181,7 @@ func TestSpanReadsAndWrites_ConvertEveryColumn(t *testing.T) {
 }
 
 // Metadata sent in a later record merges into a span or trace whose first record had
-// none: a stored NULL merges as {} (#552). Before, Postgres computed `NULL || x`, which
-// is NULL, and dropped the metadata of every later record.
+// none: a stored NULL merges as {} (#552).
 func TestUpsert_MetadataMergesIntoARecordThatHadNone(t *testing.T) {
 	s := testutil.NewStore(t)
 	ctx := context.Background()

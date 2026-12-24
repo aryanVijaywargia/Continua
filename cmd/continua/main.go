@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/spf13/cobra"
 	"go.uber.org/dig"
 	"go.uber.org/fx"
@@ -26,7 +24,6 @@ import (
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
@@ -74,7 +71,6 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(engineCmd())
 	rootCmd.AddCommand(exportCmd())
 	rootCmd.AddCommand(mcpCmd())
-	rootCmd.AddCommand(migrateCmd())
 	rootCmd.AddCommand(resetCmd())
 	rootCmd.AddCommand(runCmd())
 	rootCmd.AddCommand(toolsCmd())
@@ -127,9 +123,8 @@ type serveOptions struct {
 
 // storageHelp says where the server stores its data, and the address settings.
 const storageHelp = `Storage:
-  DATABASE_URL not set  SQLite at $CONTINUA_HOME/continua.db (CONTINUA_HOME defaults to
-                        ~/.continua). It holds the engine journal.
-  DATABASE_URL set      Postgres at that URL. The engine does not run there.
+  SQLite at $CONTINUA_HOME/continua.db (CONTINUA_HOME defaults to ~/.continua). It
+  holds the engine journal too.
 
 Address: HOST (default 127.0.0.1) and PORT (default 8080). When PORT is not set and 8080
 is in use, the server takes the next free port and prints its URL. A HOST that is not a
@@ -184,10 +179,6 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 	}
 	repair := fx.Options()
 	if serve.repairTotals {
-		if cfg.Database.URL != "" {
-			return fx.New(logger, fx.Error(errors.New("--repair-totals repairs the SQLite store, and DATABASE_URL is set: "+
-				"Postgres computes a trace's totals from all its spans at each write")))
-		}
 		repair = fx.Invoke(repairTotals)
 	}
 
@@ -195,8 +186,9 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 		logger,
 		fx.Supply(cfg, serve, api.BuildVersion(version)),
 
-		// Provide the platform store, and the engine on SQLite
-		storeModule(cfg),
+		// Provide the platform store and the engine, whose journal is in the same file
+		sqlite.Module,
+		supervisor.Module,
 
 		// Provide ingest service
 		ingest.Module,
@@ -207,33 +199,10 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 		repair,
 
 		// Start HTTP server
-		fx.Invoke(fx.Annotate(startHTTPServer, fx.ParamTags(``, ``, ``, ``, ``, `optional:"true"`))),
+		fx.Invoke(startHTTPServer),
 
 		fx.Options(opts...),
 	)
-}
-
-// storeModule provides the platform store that cfg picks. Without DATABASE_URL it is
-// the SQLite file cfg.Database.Path, which holds the journal of engine v2 (#578). With
-// DATABASE_URL it is Postgres, where engine v2 does not run.
-func storeModule(cfg *config.Config) fx.Option {
-	if cfg.Database.URL == "" {
-		return fx.Options(sqlite.Module, supervisor.Module)
-	}
-	return pg.Module
-}
-
-// dataLocation names the store that the server writes to, so that a user who forgot
-// DATABASE_URL sees that the server runs on SQLite. It never shows the password.
-func dataLocation(db config.DatabaseConfig) string {
-	if db.URL == "" {
-		return db.Path
-	}
-	pgCfg, err := pgconn.ParseConfig(db.URL)
-	if err != nil {
-		return "Postgres (DATABASE_URL)"
-	}
-	return fmt.Sprintf("Postgres database %s on %s:%d (DATABASE_URL)", pgCfg.Database, pgCfg.Host, pgCfg.Port)
 }
 
 // constructionErrorFilter drops Fx's reports of a failed constructor, invoke or
@@ -265,119 +234,7 @@ func (l constructionErrorFilter) LogEvent(event fxevent.Event) {
 	l.Logger.LogEvent(event)
 }
 
-func migrateCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "migrate",
-		Short: "Run database migrations",
-		// Maintenance only: serve applies the platform migrations itself.
-		Hidden: true,
-	}
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "up",
-		Short: "Apply all pending migrations",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return runMigrationsUp()
-		},
-	})
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "down [steps]",
-		Short: "Rollback migrations (default: 1 step)",
-		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			steps := 1
-			if len(args) == 1 {
-				n, err := strconv.Atoi(args[0])
-				if err != nil || n < 1 {
-					return fmt.Errorf("invalid steps %q: must be a positive integer", args[0])
-				}
-				steps = n
-			}
-			return runMigrationsDown(steps)
-		},
-	})
-
-	cmd.AddCommand(&cobra.Command{
-		Use:   "force <version>",
-		Short: "Set the migration version and clear the dirty flag",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			version, err := strconv.Atoi(args[0])
-			if err != nil {
-				return fmt.Errorf("invalid version %q: must be an integer", args[0])
-			}
-			return withPlatformMigrator(func(m *migrate.Migrate) error {
-				if err := m.Force(version); err != nil {
-					return fmt.Errorf("force migration version: %w", err)
-				}
-				fmt.Printf("Set migration version to %d\n", version)
-				return nil
-			})
-		},
-	})
-
-	return cmd
-}
-
-func runMigrationsUp() error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-
-	ctx := context.Background()
-	if cfg.Database.URL == "" {
-		return errors.New("migrate up needs DATABASE_URL: the server applies the SQLite migrations at each start")
-	}
-	if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
-		return err
-	}
-
-	fmt.Println("Migrations applied successfully")
-	return nil
-}
-
-func runMigrationsDown(steps int) error {
-	return withPlatformMigrator(func(m *migrate.Migrate) error {
-		if err := m.Steps(-steps); err != nil {
-			return fmt.Errorf("rollback migrations: %w", err)
-		}
-		fmt.Printf("Rolled back %d migration step(s)\n", steps)
-		return nil
-	})
-}
-
-func withPlatformMigrator(fn func(*migrate.Migrate) error) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	if cfg.Database.URL == "" {
-		return errors.New("migrate down and migrate force need DATABASE_URL: " +
-			"the SQLite schema has no down migrations and no version to force")
-	}
-
-	m, err := pg.NewPlatformMigrator(cfg.Database.URL)
-	if err != nil {
-		return err
-	}
-	defer closeMigrator(m)
-	return fn(m)
-}
-
-func closeMigrator(m *migrate.Migrate) {
-	srcErr, dbErr := m.Close()
-	if srcErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: close migration source: %v\n", srcErr)
-	}
-	if dbErr != nil {
-		fmt.Fprintf(os.Stderr, "warning: close migration db: %v\n", dbErr)
-	}
-}
-
-// startHTTPServer starts the HTTP server with graceful shutdown. engine is nil on
-// Postgres.
+// startHTTPServer starts the HTTP server with graceful shutdown.
 func startHTTPServer(
 	lc fx.Lifecycle, cfg *config.Config, serve serveOptions, handler http.Handler, apiServer *api.Server,
 	engine *supervisor.Supervisor,
@@ -399,7 +256,11 @@ func startHTTPServer(
 			addr := listener.Addr().(*net.TCPAddr)
 			url := serverURL(addr.IP.String(), strconv.Itoa(addr.Port))
 			fmt.Fprintf(serve.out, "Continua is running at %s\n", url)
-			fmt.Fprintln(serve.out, "Data: "+dataLocation(cfg.Database))
+			fmt.Fprintln(serve.out, "Data: "+cfg.Database.Path)
+			if cfg.Database.UnusedURL {
+				fmt.Fprintln(serve.out, "DATABASE_URL is set, but Continua no longer uses Postgres. Traces that an earlier "+
+					"version stored there stay there, and v0.2.0 is the last release that reads them.")
+			}
 			go func() {
 				if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					slog.Error("http server stopped unexpectedly", "err", err)
@@ -416,11 +277,9 @@ func startHTTPServer(
 			fmt.Fprintln(serve.out, "Stopping HTTP server...")
 			// The MCP sessions of the front record the ends of their calls in the engine.
 			apiServer.StopMCPFront()
-			if engine != nil {
-				// Shutdown waits for every request, and an executor holds its
-				// attachment open for its whole life.
-				engine.Stop()
-			}
+			// Shutdown waits for every request, and an executor holds its attachment open
+			// for its whole life.
+			engine.Stop()
 			// An AI event stream lasts as long as its run.
 			apiServer.StopAI()
 			return server.Shutdown(ctx)

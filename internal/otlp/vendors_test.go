@@ -178,7 +178,7 @@ func TestNormalizeKeepsAnotherLangfuseInput(t *testing.T) {
 	}
 }
 
-// Postgres rejects such a number, and with it the whole export.
+// No float64 holds such a number.
 func TestNormalizeKeepsHugeNumbersAsText(t *testing.T) {
 	t.Parallel()
 

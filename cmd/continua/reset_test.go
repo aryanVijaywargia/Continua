@@ -79,11 +79,6 @@ func TestReset(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Deleted "+path+". The next start creates an empty file.\n", resetOut)
 	assert.ElementsMatch(t, remain, testutil.DirNames(t, home))
-
-	t.Setenv("DATABASE_URL", "postgres://continua@127.0.0.1:1/continua")
-	_, err = runCommand(t, strings.NewReader(""), "reset", "--yes")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "DATABASE_URL is set: continua does not delete a Postgres database")
 }
 
 // A reset that stdin cannot confirm refuses before it opens the file, whose WAL SQLite

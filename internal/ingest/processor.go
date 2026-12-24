@@ -58,12 +58,8 @@ func (p *Processor) ProcessBatch(
 	projectID uuid.UUID,
 	req *IngestRequest,
 ) (*ProcessedBatch, error) {
-	// Every row lock this batch takes is on a session or a trace, or is reached through
-	// a trace it already holds: the span trigger bumps the parent trace's version, span
-	// and event inserts key on the trace, and the rollup updates it. Locking sessions,
-	// then every referenced trace, each sorted by external id, before any span or event
-	// write gives all concurrent batches one global lock order, so they queue instead of
-	// deadlocking.
+	// Sessions go first, because a trace names its session, and then every referenced
+	// trace, because spans and events key on a trace.
 	sessionIDs, err := p.upsertSessions(ctx, tx, projectID, req.Traces)
 	if err != nil {
 		return nil, err
@@ -125,14 +121,12 @@ func (p *Processor) ProcessBatch(
 
 // upsertSessions materializes the session of every trace that names one and returns the
 // session UUID for each trace index. Traces are visited stably sorted by session id, so
-// session row locks follow one global order while each session still merges its traces'
-// context in request order.
+// each session merges its traces' context in request order.
 //
 // A trace keeps the first session it is filed under: the stored one, else the first one
 // the batch names for it. A record that names another session is left out here, so its
-// session is not created and lists with no traces. The stored sessions are read without
-// a lock; a batch that files the trace in between only leaves that empty session behind,
-// and upsertTrace still keeps the first session.
+// session is not created and lists with no traces. upsertTrace keeps the first session
+// too.
 func (p *Processor) upsertSessions(
 	ctx context.Context,
 	tx store.Tx,
@@ -225,7 +219,7 @@ func (p *Processor) lockTraces(
 			continue
 		}
 
-		internalID, err := tx.LockTraceUUID(ctx, projectID, traceID)
+		internalID, err := tx.TraceUUID(ctx, projectID, traceID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return nil, &ValidationError{Errors: []string{fmt.Sprintf("unknown trace reference: %s", traceID)}}
@@ -287,9 +281,8 @@ const MaxSpanCost = 999999.999999
 // into a bigint, and two counts near MaxInt64 overflowed it (#503).
 const MaxTokenCount = 1_000_000_000_000
 
-// MaxIdentityBytes bounds every id and key that lands in a btree-indexed column. A
-// Postgres btree tuple caps out at 2704 bytes, and past that the write failed the
-// whole batch with "index row size ... exceeds btree version 4 maximum".
+// MaxIdentityBytes bounds every id and key that lands in an indexed column, so
+// that one record cannot fill the pages of an index.
 const MaxIdentityBytes = 512
 
 func validateTrace(label string, trace *TraceInput) []string {
@@ -400,7 +393,7 @@ func appendTimeError(errs []string, label, field string, value *time.Time) []str
 }
 
 // appendNULError rejects a record with a NUL character in any of its strings, payload
-// keys and values included: Postgres stores one in neither text nor jsonb.
+// keys and values included, because SQLite's text functions end a text at it.
 func appendNULError(errs []string, label string, record any) []string {
 	if containsNUL(reflect.ValueOf(record)) {
 		errs = append(errs, label+" contains a NUL character, which cannot be stored")

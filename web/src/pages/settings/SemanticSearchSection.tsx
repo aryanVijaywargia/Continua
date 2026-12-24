@@ -57,7 +57,7 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
         <p role="alert" className="m-0 text-xs text-err">
           The semantic search settings failed to load: {queryErrorMessage(error)}
         </p>
-      ) : data.supported ? (
+      ) : (
         <SemanticSearchForm
           projectId={projectId}
           aiSettings={aiSettings}
@@ -71,10 +71,6 @@ export function SemanticSearchSection({ projectId }: { projectId?: string }) {
           }}
           onRefresh={() => void refetch()}
         />
-      ) : (
-        <p className="m-0 text-xs text-fg-2">
-          This server stores its data in Postgres. Semantic search needs the default SQLite store.
-        </p>
       )}
     </SettingsSection>
   );

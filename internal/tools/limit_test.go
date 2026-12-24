@@ -100,9 +100,6 @@ func TestOnlyTraces(t *testing.T) {
 func TestOnlyTracesNarrowsRuns(t *testing.T) {
 	s, exec := testutil.NewStoreAndExec(t)
 	runs := testutil.Journal(s)
-	if runs == nil {
-		t.Skip("Postgres has no engine runs")
-	}
 	project := testutil.CreateProject(t, s)
 	seed := func(name string, status journal.RunStatus, created time.Time) {
 		trace := testutil.UpsertTrace(t, s, &store.UpsertTraceParams{ProjectID: project.ID, TraceID: name, StartTime: &created})

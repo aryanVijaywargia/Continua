@@ -12,7 +12,7 @@
 #    qwen3:8b. It must show no unverified citation as evidence, and each run must end with an
 #    answer; its score is a record, with no mark.
 # 3. The eval through Claude Code over MCP, signed in as it is. Its numbers are a record.
-# 4. The resource check on SQLite, and on Postgres when one runs (MEASURE_POSTGRES_URL).
+# 4. The resource check.
 #
 # Each step writes its report under bin/ai-gate/<time>/, and summary.md lists the
 # verdicts, and each step that did not run. The exit status is 0 only when every step that is
@@ -53,12 +53,12 @@ verdict() {
 	fi
 }
 
-# resources runs the resource check of one store and adds its verdict to the summary.
+# resources runs the resource check and adds its verdict to the summary.
 resources() {
-	if step env MEASURE_AI=1 MEASURE_STORE="$1" "$out/measure" > "$out/resources-$1.md"; then
-		note "- resources ($1): PASS: $out/resources-$1.md"
+	if step env MEASURE_AI=1 "$out/measure" > "$out/resources.md"; then
+		note "- resources: PASS: $out/resources.md"
 	else
-		note "- resources ($1): FAIL: $out/resources-$1.md"
+		note "- resources: FAIL: $out/resources.md"
 	fi
 }
 
@@ -111,12 +111,7 @@ else
 	status=1
 fi
 
-resources sqlite
-if [ -n "${MEASURE_POSTGRES_URL:-}" ] || pg_isready -q -h localhost 2>&1; then
-	resources postgres
-else
-	note "- resources (postgres): SKIPPED: no Postgres at localhost or MEASURE_POSTGRES_URL, which counts the idle SQL statements"
-fi
+resources
 
 echo
 echo "Summary: $summary"

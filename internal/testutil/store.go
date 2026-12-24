@@ -3,7 +3,6 @@ package testutil
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -11,13 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// NewStore returns the store that a test of store.Store runs on. By default it is a
-// SQLite store on a new file in a temp directory, which the test closes and removes.
-// CONTINUA_TEST_STORE=postgres selects the Postgres store on TEST_DATABASE_URL (#452).
+// NewStore returns a SQLite store on a new file in a temp directory, which the test
+// closes and removes.
 func NewStore(t *testing.T) store.Store {
 	t.Helper()
 	s, _ := newStore(t)
@@ -31,12 +28,6 @@ func NewStoreAndExec(t *testing.T) (s store.Store, exec func(query string, args 
 	t.Helper()
 	ctx := context.Background()
 	s, path := newStore(t)
-	if pgStore, ok := s.(*pg.Store); ok {
-		return s, func(query string, args ...any) {
-			_, err := pgStore.Pool().Exec(ctx, query, args...)
-			require.NoError(t, err)
-		}
-	}
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -46,23 +37,14 @@ func NewStoreAndExec(t *testing.T) (s store.Store, exec func(query string, args 
 	}
 }
 
-// newStore returns the store of NewStore, and the path of its file on SQLite.
+// newStore returns the store of NewStore, and the path of its file.
 func newStore(t *testing.T) (s store.Store, path string) {
 	t.Helper()
-	switch kind := os.Getenv("CONTINUA_TEST_STORE"); kind {
-	case "", "sqlite":
-		path := filepath.Join(t.TempDir(), "continua.db")
-		s, err := sqlite.Open(context.Background(), path)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, s.Close()) })
-		return s, path
-	case "postgres":
-		require.NotEmpty(t, os.Getenv("TEST_DATABASE_URL"), "CONTINUA_TEST_STORE=postgres needs TEST_DATABASE_URL")
-		return pg.New(TestDB(t)), ""
-	default:
-		t.Fatalf("CONTINUA_TEST_STORE=%q: want sqlite or postgres", kind)
-		return nil, ""
-	}
+	path = filepath.Join(t.TempDir(), "continua.db")
+	db, err := sqlite.Open(context.Background(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db, path
 }
 
 // The fixtures below write rows the way ingest does: each in its own write transaction

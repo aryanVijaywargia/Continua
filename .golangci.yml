@@ -17,10 +17,9 @@ linters:
       rules:
         # Platform code reaches the database only through the store.Store interface in
         # internal/store, which speaks in domain types (#448, #449). Only cmd/continua's
-        # wiring, the test helpers in
-        # internal/testutil and the two implementations, internal/store/pg and
-        # internal/store/sqlite (#451), know a database's types. Tests seed rows through
-        # internal/store/pg, sqlc and pgtype, so the rule skips them.
+        # wiring, the test helpers in internal/testutil and the implementation
+        # internal/store/sqlite (#451) know a database's types. Tests seed rows through
+        # them, so the rule skips tests.
         store-boundary:
           list-mode: lax
           files:
@@ -33,15 +32,10 @@ linters:
             - "**/internal/tools/**"
             - "!$test"
           deny:
-            - pkg: github.com/jackc/pgx
-              desc: use the store.Store interface and the domain types of internal/store
-            # A prefix: it also denies db/gen/go/platformsqlite.
-            - pkg: github.com/continua-ai/continua/db/gen/go/platform
+            - pkg: github.com/continua-ai/continua/db/gen/go/platformsqlite
               desc: use the store.Store interface and the domain types of internal/store
             - pkg: github.com/continua-ai/continua/db/gen/go/enginesqlite
               desc: use internal/engine/journal, the only code that reads or writes the engine_* tables
-            - pkg: github.com/continua-ai/continua/internal/store/pg
-              desc: use the store.Store interface; only cmd/continua wires the Postgres store
             - pkg: modernc.org/sqlite
               desc: use the store.Store interface and the domain types of internal/store
             - pkg: github.com/continua-ai/continua/internal/store/sqlite

@@ -13,8 +13,8 @@ import (
 )
 
 // Ingest caps one span's token count at 1e12, but a trace has no span limit, so its
-// token totals could pass the bigint maximum. Postgres then failed every later rollup
-// of the trace, and SQLite stored a REAL that no trace read could scan (#382). The
+// token totals could pass the bigint maximum. SQLite then stored a REAL that
+// no trace read could scan (#382). The
 // totals now stop at the maximum.
 func TestRollupTrace_TokenTotalsStopAtTheBigintMaximum(t *testing.T) {
 	s := testutil.NewStore(t)

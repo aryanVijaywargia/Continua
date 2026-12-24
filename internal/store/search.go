@@ -28,8 +28,7 @@ type TraceFilter struct {
 	Offset        int32
 
 	// ByRank orders the traces that match the Query equally well (see
-	// sqlite.ListTracesFiltered) by rank rather than newest first. The Postgres store
-	// always orders them by rank.
+	// sqlite.ListTracesFiltered) by rank rather than newest first.
 	ByRank bool
 	// Unranked orders the traces that match the Query as those of a filter without one, so
 	// the order does not tell where the Query matched.
@@ -126,7 +125,6 @@ type SpanMatch struct {
 	StartTime     time.Time
 	DurationMs    *int64
 	// Snippet is the text that matched the query, with each matched word between « and
-	// ». A span that only a substring matched has no marked word: SQLite gives it no
-	// snippet, and Postgres its text without marks.
+	// ». A span that only a substring matched has no marked word, and no snippet.
 	Snippet *string
 }

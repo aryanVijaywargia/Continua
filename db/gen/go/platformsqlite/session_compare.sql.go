@@ -201,7 +201,7 @@ type GetCompareValidationRow struct {
 }
 
 // Both traces must be in the session. A duration that the rollup has not written yet is
-// derived from the trace times, rounded as Postgres rounds a numeric to a bigint, in
+// derived from the trace times, rounded half away from zero in
 // integer arithmetic (a REAL quotient loses digits past 2^53 microseconds).
 func (q *Queries) GetCompareValidation(ctx context.Context, arg GetCompareValidationParams) (GetCompareValidationRow, error) {
 	row := q.queryRow(ctx, q.getCompareValidationStmt, getCompareValidation,

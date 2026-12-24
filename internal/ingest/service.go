@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -16,17 +15,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/store"
 )
-
-const (
-	conflictAttempts = 3
-	// conflictBackoff is the backoff step between conflict retries. Retry n waits n
-	// steps plus up to one step of jitter.
-	conflictBackoff = 20 * time.Millisecond
-)
-
-// ErrWriteConflict reports that a batch lost a lock conflict with concurrent
-// writers on every attempt. Nothing was written, and the client can resend the batch.
-var ErrWriteConflict = errors.New("ingest kept conflicting with concurrent writes")
 
 // ErrBatchKeyConflict reports that the batch key holds a stored batch whose records
 // differ from this one. Nothing was written: new records need a new batch key (#379).
@@ -55,10 +43,9 @@ func NewService(s store.Store, processor *Processor) *Service {
 	return &Service{store: s, processor: processor}
 }
 
-// Ingest processes a batch and returns once all writes are committed. A batch
-// whose transaction loses a deadlock or serialization conflict runs again from the
-// start, batch claim included; when every attempt loses, the error wraps
-// ErrWriteConflict.
+// Ingest processes a batch and returns once all writes are committed. It fails with a
+// *store.ConflictError when another program holds the database's write lock for too long:
+// nothing was written, and the client can resend the batch.
 //
 // A batch whose key is already stored is a duplicate, and writes nothing, when its
 // payload hash matches the stored batch's. When the hashes differ, Ingest fails with
@@ -73,13 +60,7 @@ func (s *Service) Ingest(ctx context.Context, projectID uuid.UUID, req *IngestRe
 		return nil, err
 	}
 
-	var resp *IngestResponse
-	err = retryOnConflict(ctx, projectID, req.BatchKey, func() error {
-		var err error
-		resp, err = s.ingestOnce(ctx, projectID, req, hash)
-		return err
-	})
-	return resp, err
+	return s.ingestOnce(ctx, projectID, req, hash)
 }
 
 // payloadHash returns the SHA-256, hex-encoded, of the batch's JSON encoding. The
@@ -118,9 +99,8 @@ func utcPtr(t *time.Time) *time.Time {
 	return &utc
 }
 
-// ingestOnce claims and processes a batch in one transaction. A failed attempt rolls
-// back its claim along with every other write, so the next attempt claims afresh and
-// reports a duplicate only if another request committed the same batch key meanwhile.
+// ingestOnce claims and processes a batch in one transaction. A failure rolls back the
+// claim along with every other write, so a resend claims the key afresh.
 func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *IngestRequest, hash string) (*IngestResponse, error) {
 	var resp *IngestResponse
 	err := s.store.WithTx(ctx, func(tx store.Tx) error {
@@ -171,41 +151,6 @@ func (s *Service) ingestOnce(ctx context.Context, projectID uuid.UUID, req *Inge
 		"project_id", projectID,
 	)
 	return resp, nil
-}
-
-// retryOnConflict runs op up to conflictAttempts times while it fails with a
-// *store.ConflictError, such as a deadlock. Ingest locks rows in one global order, so
-// ingest batches never deadlock each other, but other writers do not follow it: engine
-// run termination and project deletion can still close a cycle with a batch, and the
-// database then aborts one transaction. Each retry waits a short jittered backoff, so
-// the winner can commit first.
-func retryOnConflict(ctx context.Context, projectID uuid.UUID, batchKey string, op func() error) error {
-	for attempt := 1; ; attempt++ {
-		err := op()
-		var conflict *store.ConflictError
-		if !errors.As(err, &conflict) {
-			return err
-		}
-		code := conflict.Code
-		if attempt == conflictAttempts {
-			return fmt.Errorf("%w: %d attempts, last SQLSTATE %s: %w", ErrWriteConflict, attempt, code, err)
-		}
-
-		slog.Warn("ingest_conflict_retry",
-			"batch_key", batchKey,
-			"project_id", projectID,
-			"attempt", attempt,
-			"sqlstate", code,
-			"err", err,
-		)
-		backoff := time.NewTimer(time.Duration(attempt)*conflictBackoff + rand.N(conflictBackoff))
-		select {
-		case <-ctx.Done():
-			backoff.Stop()
-			return fmt.Errorf("ingest retry after SQLSTATE %s: %w", code, ctx.Err())
-		case <-backoff.C:
-		}
-	}
 }
 
 // IsValidationError reports whether err, or any error it wraps, is a

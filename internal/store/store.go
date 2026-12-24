@@ -13,9 +13,12 @@ import (
 // in the scope or project the call names.
 var ErrNotFound = errors.New("store: record not found")
 
-// Store is the platform's database. The API handlers, ingest and the maintenance timer
-// use only this interface; internal/store/pg implements it on Postgres.
+// Store is the platform's database. The API handlers and ingest use only this interface;
+// internal/store/sqlite implements it on one SQLite file.
 type Store interface {
+	VecStore
+	PayloadStore
+
 	GetProject(ctx context.Context, id uuid.UUID) (Project, error)
 	// GetProjectByName fails with ErrNotFound when no project has the name.
 	GetProjectByName(ctx context.Context, name string) (Project, error)
@@ -47,9 +50,6 @@ type Store interface {
 	// SearchSpans returns the spans that match search, best match first. It fails as
 	// search.Validate does.
 	SearchSpans(ctx context.Context, search SpanSearch) ([]SpanMatch, error)
-	// SearchesPlainWords reports that ListTracesFiltered and SearchSpans match the words of a text as
-	// punctuation, symbols and spaces split it. Postgres has its own words and stems.
-	SearchesPlainWords() bool
 	// Aggregate returns at most a.Limit groups of a, in the order of a.OrderBy. It fails as
 	// a.Validate does.
 	Aggregate(ctx context.Context, a *Aggregation) ([]AggregateGroup, error)
@@ -125,8 +125,8 @@ type Store interface {
 	AITokensOn(ctx context.Context, day string) (int64, error)
 
 	// WithTx runs fn in one write transaction. The writes commit when fn returns nil;
-	// otherwise none of them do, and WithTx returns fn's error. When the database
-	// aborts the transaction for a conflict with a concurrent one, the error is a
+	// otherwise none of them do, and WithTx returns fn's error. When another
+	// program holds the database's write lock for too long, the error is a
 	// *ConflictError.
 	WithTx(ctx context.Context, fn func(Tx) error) error
 
@@ -155,10 +155,9 @@ type Tx interface {
 	// UpsertTrace inserts a trace or merges params into the stored one, and returns the
 	// stored trace.
 	UpsertTrace(ctx context.Context, params *UpsertTraceParams) (Trace, error)
-	// LockTraceUUID returns the internal id of the trace with the external id, and
-	// keeps other writers off the trace until the transaction ends. It fails with
+	// TraceUUID returns the internal id of the trace with the external id. It fails with
 	// ErrNotFound when the project has no such trace.
-	LockTraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error)
+	TraceUUID(ctx context.Context, projectID uuid.UUID, traceID string) (uuid.UUID, error)
 	// UpsertSpan inserts a span or merges params into the stored one.
 	UpsertSpan(ctx context.Context, params *UpsertSpanParams) error
 	// InsertSpanEvent stores an event and returns its id. It returns uuid.Nil when an
@@ -168,8 +167,8 @@ type Tx interface {
 	RollupTrace(ctx context.Context, traceID uuid.UUID) error
 }
 
-// ConflictError reports that the database aborted a write transaction for a conflict
-// with a concurrent one, such as a deadlock. The transaction wrote nothing, so a new
+// ConflictError reports that a write transaction gave up waiting for another program that
+// holds the database's write lock. The transaction wrote nothing, so a new
 // attempt can succeed. Code is the database's code for the conflict.
 type ConflictError struct {
 	Code string

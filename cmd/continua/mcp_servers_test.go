@@ -66,8 +66,4 @@ func TestMCPServers(t *testing.T) {
 	assert.Contains(t, out, "Removed docs")
 	_, err = runCommand(t, strings.NewReader(""), "mcp", "remove", "docs")
 	require.ErrorContains(t, err, "no MCP server has this name")
-
-	t.Setenv("DATABASE_URL", "postgres://continua@127.0.0.1:1/continua")
-	_, err = runCommand(t, strings.NewReader(""), "mcp", "list")
-	require.ErrorContains(t, err, "DATABASE_URL is set")
 }

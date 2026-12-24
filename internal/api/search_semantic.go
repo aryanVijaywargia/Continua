@@ -129,9 +129,6 @@ var errRemoteClient = errors.New("semantic search runs only for clients on this 
 
 // embedQuery returns the vector of query, and how far the project's semantic index is.
 func (s *Server) embedQuery(ctx context.Context, projectID uuid.UUID, query string) (near []float32, coverage float64, err error) {
-	if _, ok := s.store.(store.VecStore); !ok {
-		return nil, 0, store.ErrNoVecStore
-	}
 	if s.semanticIndex == nil {
 		return nil, 0, fmt.Errorf("%w, of a server that runs without CONTINUA_AI_DISABLED", ai.ErrSemanticOff)
 	}

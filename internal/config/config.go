@@ -45,13 +45,13 @@ type ServerConfig struct {
 	AuthToken string
 }
 
-// DatabaseConfig names the platform database. Exactly one field is set.
+// DatabaseConfig names the platform database.
 type DatabaseConfig struct {
-	// URL is DATABASE_URL: the platform uses Postgres there.
-	URL string
-	// Path is the SQLite file $CONTINUA_HOME/continua.db, used when DATABASE_URL is
-	// not set. The default home is ~/.continua.
+	// Path is the SQLite file $CONTINUA_HOME/continua.db. The default home is ~/.continua.
 	Path string
+	// UnusedURL reports that DATABASE_URL is set, which named a Postgres database up to
+	// v0.2.0. The server says that it does not use it.
+	UnusedURL bool
 }
 
 // EngineConfig holds the settings of engine v2 (#578).
@@ -85,12 +85,8 @@ type AIConfig struct {
 }
 
 // MCPServersFile is $CONTINUA_HOME/mcp-servers.json, which has the MCP servers of the HTTP
-// front of engine v2 (`continua mcp add`). It is "" when the data is in Postgres, where
-// engine v2 does not run.
+// front of engine v2 (`continua mcp add`).
 func (d DatabaseConfig) MCPServersFile() string {
-	if d.Path == "" {
-		return ""
-	}
 	return filepath.Join(filepath.Dir(d.Path), "mcp-servers.json")
 }
 
@@ -114,22 +110,19 @@ func LogLevel(fallback slog.Level) (slog.Level, error) {
 	return level, nil
 }
 
-// Load loads configuration from environment variables, all optional: DATABASE_URL
-// (unset: SQLite at $CONTINUA_HOME/continua.db), CONTINUA_HOME (default ~/.continua),
+// Load loads configuration from environment variables, all optional:
+// CONTINUA_HOME (default ~/.continua), the directory of the SQLite file continua.db,
 // HOST (default 127.0.0.1), PORT (default 8080), CONTINUA_ALLOWED_HOSTS,
 // CONTINUA_AUTH_TOKEN, the engine settings, and the AI settings (loadAIConfig).
 //
 // Load does not check the bind, so commands that serve no requests, such as
-// migrate and demo, run with any HOST. The server loads with LoadServer.
+// doctor and export, run with any HOST. The server loads with LoadServer.
 func Load() (*Config, error) {
-	database := DatabaseConfig{URL: os.Getenv("DATABASE_URL")}
-	if database.URL == "" {
-		home, err := continuaHome()
-		if err != nil {
-			return nil, err
-		}
-		database.Path = filepath.Join(home, "continua.db")
+	home, err := continuaHome()
+	if err != nil {
+		return nil, err
 	}
+	database := DatabaseConfig{Path: filepath.Join(home, "continua.db"), UnusedURL: os.Getenv("DATABASE_URL") != ""}
 
 	host := os.Getenv("HOST")
 	if host == "" {
@@ -185,7 +178,7 @@ func continuaHome() (string, error) {
 	}
 	userHome, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("set CONTINUA_HOME or DATABASE_URL: %w", err)
+		return "", fmt.Errorf("set CONTINUA_HOME: %w", err)
 	}
 	return filepath.Join(userHome, ".continua"), nil
 }

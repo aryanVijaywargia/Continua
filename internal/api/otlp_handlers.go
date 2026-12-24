@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/otlp"
+	"github.com/continua-ai/continua/internal/store"
 )
 
 // OTLPTracesPath is the standard OTLP/HTTP trace ingestion path
@@ -126,9 +128,10 @@ func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
 			writeOTLPError(w, r, http.StatusBadRequest, otlpCodeInvalidArgument, err.Error())
 			return
 		}
-		if errors.Is(err, ingest.ErrWriteConflict) {
+		if errors.As(err, new(*store.ConflictError)) {
+			slog.Warn("ingest_conflict", "batch_key", req.BatchKey, "err", err)
 			writeOTLPError(w, r, http.StatusServiceUnavailable, otlpCodeUnavailable,
-				"The export conflicted with concurrent writes and was not stored; retry it")
+				"Another program holds the write lock of the data file, and the export was not stored; retry it")
 			return
 		}
 		// The batch key is the hash of the export's bytes, so an earlier server stored

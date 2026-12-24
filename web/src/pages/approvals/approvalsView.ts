@@ -29,19 +29,14 @@ export const CARD_ACTIONS: Record<GateKind, { verdicts: readonly CardVerdict[]; 
   in_doubt: { verdicts: ['reject'], more: 'Other choices…' },
 };
 
-/** True on a server that stores its data in Postgres: it has no journal and no gates. */
-export function hasNoGates(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 501;
-}
-
 /**
- * The count of the navigation badge. A server without gates, or one that refuses this console,
+ * The count of the navigation badge. A server that refuses this console
  * says so once: no poll, mount or focus asks again.
  */
 export function pendingGateCountOptions(projectId: string | undefined) {
   const canAnswer = (query: { state: { error: unknown } }) => {
     const { error } = query.state;
-    return !hasNoGates(error) && !(error instanceof ApiError && error.status === 403);
+    return !(error instanceof ApiError && error.status === 403);
   };
   return queryOptions({
     queryKey: [...JOURNAL_GATES_KEY, 'count', projectId ?? null],

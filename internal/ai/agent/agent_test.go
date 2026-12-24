@@ -932,8 +932,8 @@ func TestAnEmptyLastTurnIsNoAnswer(t *testing.T) {
 	}
 }
 
-// Postgres refuses the NUL character, which JSON can carry in a question, a title, the
-// text of a model and the arguments of a call.
+// JSON can carry a NUL character in a question, a title, the text of a model and the
+// arguments of a call.
 func TestInvalidTextIsReplaced(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

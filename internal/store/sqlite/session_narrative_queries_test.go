@@ -110,7 +110,7 @@ func TestListSessionNarrativeTraces(t *testing.T) {
 	assert.Equal(t, []platformsqlite.ListSessionNarrativeTracesRow{
 		// No end time gives a duration of -1.
 		row(noStart, t0+10, t0+7000, -1),
-		// 1.5 ms rounds half away from zero, as the Postgres bigint cast does.
+		// 1.5 ms rounds half away from zero.
 		row(ended, t0+20, t0+5000, 2),
 	}, rows)
 }

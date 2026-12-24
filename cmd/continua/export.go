@@ -21,7 +21,7 @@ func exportCmd() *cobra.Command {
 	var output string
 	cmd := &cobra.Command{
 		Use:   "export <trace>",
-		Short: "Write one trace to its own SQLite file (SQLite)",
+		Short: "Write one trace to its own SQLite file",
 		Long: `Write one trace, with its spans, their payloads and events, its session and its
 project, to a new SQLite file in Continua's schema. <trace> is the trace's id, which the
 console shows in the trace's URL, or its trace_id. The file is <trace>.continua.db in the
@@ -32,9 +32,7 @@ with CONTINUA_HOME set to that directory. export only reads the data file, in on
 transaction, so the server may keep running. (After a server was killed, SQLite first moves
 what it left in the -wal file into the data file.) After an update of continua, start it once
 before you export: only the server applies the migrations. Ctrl-C stops export, and export then
-deletes the file that it began.
-
-With DATABASE_URL export refuses: it reads the SQLite store only.`,
+deletes the file that it began.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// ExportTrace deletes its unfinished file when ctx ends.
@@ -51,10 +49,6 @@ func runExport(ctx context.Context, out io.Writer, ref, output string) (err erro
 	cfg, err := config.Load()
 	if err != nil {
 		return err
-	}
-	if cfg.Database.URL != "" {
-		return errors.New("export reads the SQLite store, and DATABASE_URL is set: " +
-			"unset DATABASE_URL to export a trace from the file in CONTINUA_HOME")
 	}
 	if _, err := os.Stat(cfg.Database.Path); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s does not exist: there is no trace to export", cfg.Database.Path)

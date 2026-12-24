@@ -47,8 +47,6 @@ type redactedSearch struct {
 	query    string
 	// words are the tokens of each word of the query.
 	words [][]string
-	// byWords reports that the store also finds a row that has each of the words.
-	byWords bool
 	// contains are the conditions on a part of a text. Each of their values is a string.
 	contains []store.Condition
 	// onSpan are all the conditions that one span must pass.
@@ -155,7 +153,6 @@ func (s *Server) searchTraces(ctx context.Context, filter *store.TraceFilter) (s
 	if !rs.checksRows() {
 		return s.store.ListTracesFiltered(ctx, *filter)
 	}
-	rs.byWords = s.store.SearchesPlainWords()
 	fetch := func(limit, offset int32) ([]store.TraceRead, error) {
 		batch := *filter
 		batch.Limit, batch.Offset, batch.Unranked = limit, offset, true
@@ -244,7 +241,6 @@ func (s *Server) searchSpans(ctx context.Context, search *store.SpanSearch) ([]s
 	if err != nil {
 		return nil, err
 	}
-	rs.byWords = s.store.SearchesPlainWords()
 	fetch := func(limit, offset int32) ([]store.SpanMatch, error) {
 		batch := *search
 		// The payload index holds redacted text only, so its rank tells nothing hidden.
@@ -360,7 +356,7 @@ func (rs *redactedSearch) queryMatches(row []string) bool {
 		}
 		tokens[i] = tokensOf(text)
 	}
-	return rs.byWords && len(rs.words) > 0 && !slices.ContainsFunc(rs.words, func(word []string) bool {
+	return len(rs.words) > 0 && !slices.ContainsFunc(rs.words, func(word []string) bool {
 		return !slices.ContainsFunc(tokens, func(tokens []token) bool { return len(findWord(tokens, word)) > 0 })
 	})
 }

@@ -211,16 +211,6 @@ func TestSearchModeErrors(t *testing.T) {
 	w.model.Answer(nil)
 	require.NoError(t, w.store.PutAISettings(context.Background(), map[string]string{"daily_token_cap": "1"}))
 	expect(http.StatusTooManyRequests, "daily_token_cap", spans, query, nil)
-
-	// A store without vectors, as the Postgres store is.
-	w.url = startAIServer(t, struct{ store.Store }{w.store})
-	expect(http.StatusNotImplemented, "semantic_unsupported", traces, query, nil)
-	expect(http.StatusOK, "traces", traces, `{"query":"charge","mode":"keyword"}`, nil)
-	status, answer := w.call(t, http.MethodGet, "/api/ai/semantic", "", nil)
-	assert.Equal(t, http.StatusOK, status)
-	assert.Contains(t, answer, `"supported":false`)
-	status, _ = w.call(t, http.MethodPut, "/api/ai/semantic", `{"enabled":false}`, nil)
-	assert.Equal(t, http.StatusNotImplemented, status)
 }
 
 // An MCP client gets redacted hits, cannot search for a secret, and needs this machine as
@@ -297,7 +287,6 @@ func TestSemanticSettings(t *testing.T) {
 		return settings
 	}
 	settings := read()
-	assert.True(t, settings.Supported)
 	assert.False(t, settings.Enabled)
 	assert.Equal(t, AISemanticIndex{RemainingDocuments: 2, RemainingTokens: 7}, settings.Index, "the estimate needs no index")
 	providers := make([]string, len(settings.Providers))

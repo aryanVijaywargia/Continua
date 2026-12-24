@@ -172,8 +172,8 @@ func status(s string) func(*platformsqlite.UpsertTraceParams) {
 	return func(p *platformsqlite.UpsertTraceParams) { p.Status = s }
 }
 
-// TestUpsertTraceMergesMetadata checks that the merge gives what Postgres gives for
-// `stored || incoming`, except for a stored NULL, which Postgres keeps (see traces.sql).
+// TestUpsertTraceMergesMetadata checks that the merge is shallow and that the
+// incoming keys win.
 func TestUpsertTraceMergesMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -254,10 +254,10 @@ func TestTraceReads(t *testing.T) {
 	byExternalID, err := q.GetTraceByExternalID(ctx, platformsqlite.GetTraceByExternalIDParams{ProjectID: projectID, TraceID: "c"})
 	require.NoError(t, err)
 	assert.Equal(t, c, byExternalID)
-	id, err := q.LockTraceUUID(ctx, platformsqlite.LockTraceUUIDParams{ProjectID: projectID, TraceID: "b"})
+	id, err := q.TraceUUID(ctx, platformsqlite.TraceUUIDParams{ProjectID: projectID, TraceID: "b"})
 	require.NoError(t, err)
 	assert.Equal(t, b.ID, id)
-	_, err = q.LockTraceUUID(ctx, platformsqlite.LockTraceUUIDParams{ProjectID: projectID, TraceID: "missing"})
+	_, err = q.TraceUUID(ctx, platformsqlite.TraceUUIDParams{ProjectID: projectID, TraceID: "missing"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 
 	desc := []platformsqlite.ListTracesRow{{Trace: c, SessionExternalID: sessionName}, {Trace: b}, {Trace: a, SessionExternalID: sessionName}}

@@ -12,13 +12,9 @@ import (
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
 
-// Journal returns the engine v2 journal on s, or nil when s is Postgres, which has none.
+// Journal returns the engine journal on s, a store of NewStore.
 func Journal(s store.Store) *journal.Store {
-	db, ok := s.(*sqlite.Store)
-	if !ok {
-		return nil
-	}
-	return journal.New(db)
+	return journal.New(s.(*sqlite.Store))
 }
 
 // CreateRun writes run, on the trace run.TraceID, and its steps, whose StepKey it sets. The

@@ -94,7 +94,7 @@ func TestCreateProject_ReturnsProjectWithoutKey(t *testing.T) {
 }
 
 // Every name the store cannot hold, or that no one could read back, is the
-// client's error: 400, never a 500 from Postgres.
+// client's error: 400, never a 500.
 func TestCreateAndUpdateProject_RejectInvalidNames(t *testing.T) {
 	server := NewServer(testutil.NewStore(t), nil)
 	project, err := server.store.CreateProject(context.Background(), testutil.UniqueID("rename-target"))

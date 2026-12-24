@@ -92,9 +92,7 @@ func (s *embedServer) embed(w http.ResponseWriter, r *http.Request) {
 
 // aiResult is what MEASURE_AI=1 adds to the report.
 type aiResult struct {
-	// semantic is false on Postgres, which has no semantic index.
-	semantic bool
-	catchUp  time.Duration
+	catchUp time.Duration
 	// before and after are the idle server with the spans of the first ingest, before
 	// and after the first AI request, so that the two differ only by AI.
 	before, after idleResult
@@ -112,7 +110,7 @@ type aiResult struct {
 // service with the first AI request, turns the semantic search on and waits for its
 // index to read every span, and measures the idle server again. Then it ingests with
 // semantic search on, and again with a semantic query each queryEvery.
-func measureAI(ctx context.Context, srv *server, db database, stub *embedServer, batches int) (*aiResult, error) {
+func measureAI(ctx context.Context, srv *server, db *sqliteDatabase, stub *embedServer, batches int) (*aiResult, error) {
 	res := &aiResult{spans: batches * spansPerBatch}
 	pid := srv.cmd.Process.Pid
 	var err error
@@ -122,7 +120,7 @@ func measureAI(ctx context.Context, srv *server, db database, stub *embedServer,
 	if res.before, err = measureIdle(ctx, pid, db, aiIdleWindow); err != nil {
 		return nil, err
 	}
-	if res.semantic, res.catchUp, err = startAI(ctx, srv.baseURL, stub); err != nil {
+	if res.catchUp, err = startAI(ctx, srv.baseURL, stub); err != nil {
 		return nil, err
 	}
 	if err := pause(ctx, gcSettle); err != nil {
@@ -130,9 +128,6 @@ func measureAI(ctx context.Context, srv *server, db database, stub *embedServer,
 	}
 	if res.after, err = measureIdle(ctx, pid, db, aiIdleWindow); err != nil {
 		return nil, err
-	}
-	if !res.semantic {
-		return res, nil
 	}
 	if res.ingest, err = ingest(ctx, srv.baseURL, "measure-semantic", batches); err != nil {
 		return nil, err
@@ -166,32 +161,26 @@ func measureAI(ctx context.Context, srv *server, db database, stub *embedServer,
 	return res, err
 }
 
-// startAI sends the first AI request, and on SQLite turns semantic search on with the stub
-// and waits until its index covers every span. It reports whether semantic search is on,
-// and the time of the catch-up.
-func startAI(ctx context.Context, baseURL string, stub *embedServer) (bool, time.Duration, error) {
+// startAI sends the first AI request, turns semantic search on with the stub, and waits
+// until its index covers every span. It reports the time of the catch-up.
+func startAI(ctx context.Context, baseURL string, stub *embedServer) (time.Duration, error) {
 	if err := call(ctx, baseURL, http.MethodGet, "/api/ai/settings", nil); err != nil {
-		return false, 0, err
+		return 0, err
 	}
 	// The index reads up to 90,000 spans, more tokens than the default daily cap: 0
 	// removes it. The stub costs nothing.
 	if err := call(ctx, baseURL, http.MethodPut, "/api/ai/settings", map[string]any{"daily_token_cap": 0}); err != nil {
-		return false, 0, err
+		return 0, err
 	}
-	err := call(ctx, baseURL, http.MethodPut, "/api/ai/semantic",
-		map[string]any{"enabled": true, "provider": "openai", "base_url": stub.URL + "/v1", "model": "stub-embed"})
-	var status *statusError
-	switch {
-	case errors.As(err, &status) && status.code == http.StatusNotImplemented:
-		return false, 0, nil
-	case err != nil:
-		return false, 0, err
+	if err := call(ctx, baseURL, http.MethodPut, "/api/ai/semantic",
+		map[string]any{"enabled": true, "provider": "openai", "base_url": stub.URL + "/v1", "model": "stub-embed"}); err != nil {
+		return 0, err
 	}
 	start := time.Now()
 	if err := waitForIndex(ctx, baseURL); err != nil {
-		return false, 0, err
+		return 0, err
 	}
-	return true, time.Since(start), nil
+	return time.Since(start), nil
 }
 
 // waitForIndex starts the index with a semantic query and waits until it covers every
@@ -267,19 +256,15 @@ func call(ctx context.Context, baseURL, method, path string, body any) error {
 	return nil
 }
 
-func (r *aiResult) print(db database) {
+func (r *aiResult) print() {
 	fmt.Printf("| Idle RSS with %d spans, before the first AI request | %.1f MB |\n", r.spans, megabytes(r.before.rss))
-	fmt.Printf("| Idle RSS with %d spans, after the first AI request%s | %.1f MB |\n", r.spans, r.label(), megabytes(r.after.rss))
+	fmt.Printf("| Idle RSS with %d spans, after the first AI request, semantic index on | %.1f MB |\n", r.spans, megabytes(r.after.rss))
 	fmt.Printf("| Idle memory with %d spans, before the first AI request | %.1f MB |\n", r.spans, megabytes(r.before.memory))
-	fmt.Printf("| Idle memory with %d spans, after the first AI request%s | %.1f MB |\n", r.spans, r.label(), megabytes(r.after.memory))
+	fmt.Printf("| Idle memory with %d spans, after the first AI request, semantic index on | %.1f MB |\n", r.spans, megabytes(r.after.memory))
 	fmt.Printf("| Idle CPU with %d spans, before the first AI request (%s) | %.2f %% of one core |\n", r.spans, aiIdleWindow, r.before.cpuPercent)
-	fmt.Printf("| Idle CPU with %d spans, after the first AI request%s (%s) | %.2f %% of one core |\n", r.spans, r.sweeper(), aiIdleWindow, r.after.cpuPercent)
-	fmt.Printf("| %s, before the first AI request | %s |\n", db.writesLabel(), r.before.writes)
-	fmt.Printf("| %s, after the first AI request | %s |\n", db.writesLabel(), r.after.writes)
-	if !r.semantic {
-		fmt.Println("| Semantic search | n/a: the Postgres store has no semantic index |")
-		return
-	}
+	fmt.Printf("| Idle CPU with %d spans, after the first AI request, the semantic sweeper on (%s) | %.2f %% of one core |\n", r.spans, aiIdleWindow, r.after.cpuPercent)
+	fmt.Printf("| Idle growth of continua.db and its WAL, before the first AI request | %d bytes |\n", r.before.growth)
+	fmt.Printf("| Idle growth of continua.db and its WAL, after the first AI request | %d bytes |\n", r.after.growth)
 	fmt.Printf("| First catch-up of the semantic index (%d spans) | %.1f s |\n", r.spans, r.catchUp.Seconds())
 	fmt.Printf("| Ingest %d more spans with semantic search on | %.2f s, %.0f spans/s |\n", r.spans, r.ingest.Seconds(), float64(r.spans)/r.ingest.Seconds())
 	fmt.Printf("| Ingest %d more spans with semantic search on, a query each %s (%d queries, %d failed) | %.2f s, %.0f spans/s |\n",
@@ -288,22 +273,6 @@ func (r *aiResult) print(db database) {
 	if r.firstQueryError != "" {
 		fmt.Printf("\nFirst failed query: %s\n", r.firstQueryError)
 	}
-}
-
-// sweeper names the semantic sweeper, which runs every 30 s once semantic search is on,
-// in the idle CPU row.
-func (r *aiResult) sweeper() string {
-	if r.semantic {
-		return ", the semantic sweeper on"
-	}
-	return ""
-}
-
-func (r *aiResult) label() string {
-	if r.semantic {
-		return ", semantic index on"
-	}
-	return ""
 }
 
 // The resource marks of the AI release gate (#625).
@@ -325,10 +294,9 @@ func idleMemory(idle idleResult, before *idleResult) string {
 
 // gate prints the resource rows of the AI release gate, and fails when one fails. Each
 // "after" row compares with the idle server that holds the same spans before the first
-// AI request. The idle SQL is on Postgres the transactions, which count each statement
-// outside a transaction; on SQLite, which has no such count, the growth of the database
-// files. The memory rows mark the memory without the clean pages of files, which the RSS
-// of the same server counts or not from run to run (privateMemory).
+// AI request. SQLite has no count of statements, so the idle SQL is the growth of the
+// database files. The memory rows mark the memory without the clean pages of files, which
+// the RSS of the same server counts or not from run to run (privateMemory).
 func (r *aiResult) gate(empty idleResult, spansPerS float64) error {
 	type row struct {
 		name, value string
@@ -336,23 +304,20 @@ func (r *aiResult) gate(empty idleResult, spansPerS float64) error {
 		pass *bool
 	}
 	mark := func(pass bool) *bool { return &pass }
+	rate, queried := float64(r.spans)/r.ingest.Seconds(), float64(r.spans)/r.queried.Seconds()
 	rows := []row{
 		{"Idle memory, empty database, before the first AI request, at most 45 MB", idleMemory(empty, nil), mark(empty.memory <= gateIdleMemory)},
 		{fmt.Sprintf("Idle memory with %d spans, before the first AI request", r.spans), idleMemory(r.before, nil), nil},
 		{fmt.Sprintf("Idle memory with %d spans, after the first AI request, at most 45 MB", r.spans),
 			idleMemory(r.after, &r.before), mark(r.after.memory <= gateIdleMemory)},
 		{"No idle AI SQL: the idle count after the first AI request is not more than before it",
-			fmt.Sprintf("%d before, %d after", r.before.delta, r.after.delta), mark(r.after.delta <= r.before.delta)},
+			fmt.Sprintf("%d before, %d after", r.before.growth, r.after.growth), mark(r.after.growth <= r.before.growth)},
 		{"Ingest, at least 10,000 spans/s", fmt.Sprintf("%.0f spans/s", spansPerS), mark(spansPerS >= gateSpansPerS)},
+		{"Ingest with semantic search on, at least 10,000 spans/s", fmt.Sprintf("%.0f spans/s", rate), mark(rate >= gateSpansPerS)},
+		{"Ingest with semantic search on and a semantic query each 100 ms: no query fails, the speed is a record",
+			fmt.Sprintf("%.0f spans/s, %d of %d queries failed", queried, r.queryErrors, r.queries), mark(r.queryErrors == 0)},
+		{"Idle CPU after the first AI request, the semantic sweeper on", fmt.Sprintf("%.2f %% of one core", r.after.cpuPercent), nil},
 	}
-	if r.semantic {
-		rate, queried := float64(r.spans)/r.ingest.Seconds(), float64(r.spans)/r.queried.Seconds()
-		rows = append(rows,
-			row{"Ingest with semantic search on, at least 10,000 spans/s", fmt.Sprintf("%.0f spans/s", rate), mark(rate >= gateSpansPerS)},
-			row{"Ingest with semantic search on and a semantic query each 100 ms: no query fails, the speed is a record",
-				fmt.Sprintf("%.0f spans/s, %d of %d queries failed", queried, r.queryErrors, r.queries), mark(r.queryErrors == 0)})
-	}
-	rows = append(rows, row{"Idle CPU after the first AI request" + r.sweeper(), fmt.Sprintf("%.2f %% of one core", r.after.cpuPercent), nil})
 	fmt.Printf("\n| AI release gate | Value | Result |\n|---|---|---|\n")
 	failed, marked := 0, 0
 	for _, row := range rows {

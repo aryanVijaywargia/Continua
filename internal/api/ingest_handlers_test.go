@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +17,6 @@ import (
 	"github.com/continua-ai/continua/internal/api/middleware"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 	"github.com/continua-ai/continua/pkg/truncation"
 )
@@ -29,14 +29,19 @@ func newIngestServer(t *testing.T) (*Server, store.Store, uuid.UUID) {
 	return server, s, testutil.CreateProject(t, s).ID
 }
 
-// newPostgresIngestServer is newIngestServer on Postgres, for the tests that make
-// Postgres fail a write with an error code.
-func newPostgresIngestServer(t *testing.T) (*Server, *pg.Store, uuid.UUID) {
+// busyStore is a store whose data file another program locks for writing.
+type busyStore struct{ store.Store }
+
+func (busyStore) WithTx(context.Context, func(store.Tx) error) error {
+	return &store.ConflictError{Code: "SQLITE_BUSY", Err: errors.New("database is locked")}
+}
+
+func newBusyIngestServer(t *testing.T) (*Server, uuid.UUID) {
 	t.Helper()
 
-	s := pg.New(testutil.TestDB(t))
-	server := NewServer(s, ingest.NewService(s, ingest.NewProcessor(s)))
-	return server, s, testutil.CreateProject(t, s).ID
+	s := testutil.NewStore(t)
+	busy := busyStore{s}
+	return NewServer(busy, ingest.NewService(busy, ingest.NewProcessor(busy))), testutil.CreateProject(t, s).ID
 }
 
 func invokeIngest(t *testing.T, server *Server, projectID uuid.UUID, body string) *httptest.ResponseRecorder {
@@ -332,11 +337,10 @@ func TestIngest_SessionContextReachesSessionRow(t *testing.T) {
 	assert.Equal(t, map[string]any{"tier": "gold"}, jsonObject(t, session.Metadata))
 }
 
-// When a batch keeps losing lock conflicts with other writers, its retries run
-// out. That is transient, so the client must get a retryable 503, not a 500.
-func TestIngest_ConflictRetryExhaustionReturnsServiceUnavailable(t *testing.T) {
-	server, s, projectID := newPostgresIngestServer(t)
-	testutil.ForceInsertSQLState(t, s.Pool(), "ingest_batches", projectID, "40P01")
+// Another program that holds the write lock of the data file for too long makes a batch
+// fail. That is transient, so the client must get a retryable 503, not a 500.
+func TestIngest_BusyDatabaseReturnsServiceUnavailable(t *testing.T) {
+	server, projectID := newBusyIngestServer(t)
 
 	rec := invokeIngest(t, server, projectID,
 		`{"batch_key":"batch-conflict","traces":[{"trace_id":"trace-conflict"}]}`)

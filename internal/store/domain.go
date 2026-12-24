@@ -13,16 +13,15 @@ import (
 // database driver type, so a store on another database returns the same structs.
 //
 //   - Ids are uuid.UUID. A uuid.UUID binds as its text form and scans from text, so
-//     it fits a TEXT id column as well as a Postgres uuid column.
+//     it fits a TEXT id column.
 //   - A nullable column is a pointer and reads as nil when NULL. A NOT NULL column is
 //     a value.
 //   - JSON columns are json.RawMessage and hold the stored document unchanged. nil
 //     means SQL NULL; the JSON literal null is the 4 bytes "null".
 //   - Costs are float64 in USD. Token counts are int64.
 
-// Trace is one row of the traces table. Two columns stay inside the store:
-// search_vector is Postgres full-text state, and name_source only steers the name
-// merge of UpsertTrace.
+// Trace is one row of the traces table. One column stays inside the store: name_source
+// only steers the name merge of UpsertTrace.
 type Trace struct {
 	ID        uuid.UUID
 	ProjectID uuid.UUID
@@ -73,7 +72,7 @@ type TraceRead struct {
 }
 
 // UpsertTraceParams is one trace record for Tx.UpsertTrace. A nil field keeps the
-// stored value; db/platform/queries/traces.sql (UpsertTrace) holds the merge rules.
+// stored value; db/platform/queries/sqlite/traces.sql (UpsertTrace) holds the merge rules.
 type UpsertTraceParams struct {
 	ProjectID uuid.UUID
 	SessionID *uuid.UUID
@@ -157,7 +156,7 @@ type SpanPayload struct {
 }
 
 // UpsertSpanParams is one span record for Tx.UpsertSpan. A nil field keeps the stored
-// value; db/platform/queries/spans.sql (UpsertSpan) holds the merge rules.
+// value; db/platform/queries/sqlite/spans.sql (UpsertSpan) holds the merge rules.
 type UpsertSpanParams struct {
 	ProjectID uuid.UUID
 	// TraceID is the internal id of the span's trace (traces.id).
@@ -264,14 +263,6 @@ type Session struct {
 type SessionWithCount struct {
 	Session
 	TraceCount int64
-}
-
-// UpdateSessionParams sets the name and metadata of the session with id ID. The
-// metadata replaces the stored metadata.
-type UpdateSessionParams struct {
-	ID       uuid.UUID
-	Name     *string
-	Metadata json.RawMessage
 }
 
 // SessionContextParams carries the session fields an ingestion adapter resolved for a

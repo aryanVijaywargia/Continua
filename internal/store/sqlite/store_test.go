@@ -467,8 +467,7 @@ func t0Time() time.Time {
 }
 
 // Tx.UpsertSpan stores the columns that no store read returns, and a later record with
-// the default level keeps the stored level. The test reads the file with SQL; the
-// Postgres twin in internal/store/pg reads them through sqlc.
+// the default level keeps the stored level. The test reads the file with SQL.
 func TestUpsertSpan_StoresTheColumnsNoReadReturns(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "continua.db")

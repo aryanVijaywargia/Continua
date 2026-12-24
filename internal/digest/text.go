@@ -63,9 +63,8 @@ var marshalEscapes = strings.NewReplacer(
 )
 
 // PayloadText renders a JSON value as text: a string as its contents, anything else
-// as indented JSON, or as compact JSON when it is deeply nested. SQLite stores the
-// output of json.Marshal and Postgres normalizes it, so PayloadText decodes the
-// escapes that only the first has.
+// as indented JSON, or as compact JSON when it is deeply nested. The store holds
+// the output of json.Marshal, so PayloadText decodes the escapes that it adds.
 func PayloadText(raw json.RawMessage) (string, error) {
 	var text string
 	if len(raw) > 0 && raw[0] == '"' {

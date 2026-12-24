@@ -436,8 +436,7 @@ func TestIngest_RejectsUnstorableValues(t *testing.T) {
 			})},
 			wantErr: "span[0] total_tokens out of range",
 		},
-		// Each id below lands in a btree-indexed column, and a Postgres btree tuple caps
-		// out at 2704 bytes: past that the write failed the whole batch with a 500.
+		// Each id below lands in an indexed column, so its length has a bound.
 		{
 			name:    "long batch_key",
 			req:     ingest.IngestRequest{BatchKey: longID},
@@ -823,8 +822,8 @@ func TestIngest_LateTraceRecordKeepsSettledStatus(t *testing.T) {
 	}
 }
 
-// A batch that a server stored before ingest kept payload hashes (SQLite schema 0002,
-// Postgres migration 000029) has no hash to compare. A resend of its batch_key stays a
+// A batch that a server stored before ingest kept payload hashes (SQLite schema 0002)
+// has no hash to compare. A resend of its batch_key stays a
 // duplicate whatever it holds, as before: nothing tells a changed batch from the same
 // one (#379).
 func TestIngest_BatchStoredBeforePayloadHashesStaysADuplicate(t *testing.T) {

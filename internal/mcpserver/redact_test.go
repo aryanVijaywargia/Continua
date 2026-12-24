@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -146,14 +145,10 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 			first := testutil.TraceByExternalID(t, s, project.ID, "a "+c.Name)
 			spans, err := s.ListSpanSummariesByTrace(ctx, store.BoundScope(project.ID), first.ID)
 			require.NoError(t, err)
-			runID := uuid.Nil
-			if runs != nil {
-				run, steps := cutRun(c)
-				run.ProjectID, run.TraceID = project.ID, first.ID
-				runID = testutil.CreateRun(t, runs, run, steps...).ID
-			}
+			engineRun, steps := cutRun(c)
+			engineRun.ProjectID, engineRun.TraceID = project.ID, first.ID
+			runID := testutil.CreateRun(t, runs, engineRun, steps...).ID
 			w := &world{
-				runs:   runs,
 				source: mcpserver.Source{Router: router, ProjectID: project.ID, Redact: true},
 				args: map[string]any{
 					"/api/traces/": first.ID, "/api/sessions/": *first.SessionID, "/v1/runs/": runID, "span_uuid": spans[0].ID,
@@ -182,7 +177,7 @@ func TestNoCutShowsAPartOfASecret(t *testing.T) {
 				}
 				return text
 			}
-			for _, served := range w.tools() {
+			for _, served := range tools.Registry {
 				tool := &served
 				args := w.argsFor(t, tool)
 				if tool.Name == "aggregate" {

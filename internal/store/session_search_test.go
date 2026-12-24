@@ -167,7 +167,7 @@ func TestListSessionsFiltered_SearchWildcardsMatchLiterally(t *testing.T) {
 	}
 }
 
-// Both stores give every row of one transaction the same created_at, so sessions
+// The store gives every row of one transaction the same created_at, so sessions
 // written together tie on trace_count and created_at. The pages then follow the s.id
 // tie-break: they neither overlap nor skip a session.
 func TestListSessionsFiltered_ProjectScopingAndStablePagination(t *testing.T) {

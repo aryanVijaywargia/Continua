@@ -273,7 +273,7 @@ func utcGroups(groups []store.AggregateGroup) []store.AggregateGroup {
 	return groups
 }
 
-// Both stores give the nearest-rank percentile: the value at place ceil(p * n).
+// Aggregate gives the nearest-rank percentile: the value at place ceil(p * n).
 func TestStores_AggregatePercentiles(t *testing.T) {
 	s := testutil.NewStore(t)
 	projectID := testutil.CreateProject(t, s).ID
@@ -338,7 +338,7 @@ func TestStores_AggregateEdges(t *testing.T) {
 	assert.Equal(t, []store.AggregateGroup{{Count: 3, SumTokens: testutil.Ptr[int64](math.MaxInt64)}}, groups)
 }
 
-// Both stores round alike, halves up, and order the groups with one value by their
+// Aggregate rounds halves up, and orders the groups with one value by their
 // dimensions: text by its bytes, and no value last.
 func TestStores_AggregateRoundsAndOrdersTies(t *testing.T) {
 	s := testutil.NewStore(t)

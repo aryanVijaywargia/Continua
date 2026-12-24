@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -13,8 +12,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// PayloadStore holds the keyword index of payload text, which SpanSearch.InPayloads
-// searches. The SQLite store implements it; the Postgres store does not.
+// PayloadStore is the part of Store that holds the keyword index of payload text, which
+// SpanSearch.InPayloads searches.
 type PayloadStore interface {
 	// IndexPayloads adds the payload text of the project's spans to the index, in batches,
 	// until the index has read every span or budget is over, and returns the coverage: the
@@ -23,9 +22,6 @@ type PayloadStore interface {
 	// other form goes first. A store that is open read-only indexes nothing.
 	IndexPayloads(ctx context.Context, projectID uuid.UUID, redacted bool, clean func(string) string, budget time.Duration) (float64, error)
 }
-
-// ErrNoPayloadStore reports a search of payload text on a store that is not a PayloadStore.
-var ErrNoPayloadStore = errors.New("searching payload text needs the default SQLite store")
 
 // MaxPayloadText is the most bytes of the input, and of the output, of a span that the
 // payload index reads.

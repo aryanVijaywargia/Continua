@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -317,10 +316,9 @@ func TestCall_RedactedAggregateOrder(t *testing.T) {
 		}
 		return names
 	}
-	if all := names(10); os.Getenv("CONTINUA_TEST_STORE") != "postgres" { // Postgres makes random ids.
-		assert.Equal(t, []any{"b", "[SECRET_1]", "a", "[EMAIL_1]", "z"}, all)
-		assert.Equal(t, all[:2], names(2))
-	}
+	all := names(10)
+	assert.Equal(t, []any{"b", "[SECRET_1]", "a", "[EMAIL_1]", "z"}, all)
+	assert.Equal(t, all[:2], names(2))
 }
 
 // With redaction, a search marks the words that it found in the redacted text, and still

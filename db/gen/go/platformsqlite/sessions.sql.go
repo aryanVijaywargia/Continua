@@ -249,8 +249,7 @@ type UpsertSessionContextParams struct {
 // is filled, and metadata merges with the stored keys winning. A stored user_name that
 // is empty, null or absent does not win, so a real name arriving later fills it.
 //
-// The merge gives what Postgres `excluded.metadata || stored` gives (../sessions.sql), a
-// shallow merge; json_patch would drop keys whose value is null and merge nested
+// The merge is shallow; json_patch would drop keys whose value is null and merge nested
 // objects. It takes each key of the two objects once, the stored one first, and copies
 // the value with ->, which keeps its JSON text (json_each's value column turns true into
 // 1 and rounds a large integer). The store writes only JSON objects. The CAST makes

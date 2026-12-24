@@ -141,7 +141,7 @@ To open an exported trace, your teammate needs only `continua` and the file. [Sh
 
 ## Your data
 
-**Where is it?** In one SQLite file on your machine, `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep it in another folder. If you'd rather use Postgres, set `DATABASE_URL`.
+**Where is it?** In one SQLite file on your machine, `~/.continua/continua.db`. Set `CONTINUA_HOME` to keep it in another folder.
 
 **Who can read it?** By default Continua listens only on your own machine, so other computers can't reach it. If you set `HOST` to open it to your network, you must also set `CONTINUA_AUTH_TOKEN`. Continua doesn't start without it, and then every request for data needs that token.
 

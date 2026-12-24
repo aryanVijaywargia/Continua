@@ -158,11 +158,7 @@ func Normalize(
 		}
 	}
 
-	// Traces are upserted in slice order, so the order decides which rows a transaction
-	// locks first. Ordering by first-span appearance means two concurrent exports over
-	// an overlapping set of traces can take those locks in opposite orders and deadlock;
-	// OTLP ingest is synchronous, so nothing retries the loser. Sort by trace id, which
-	// every concurrent export agrees on.
+	// The traces go in the order of their ids: the order of a map is random.
 	req := &ingest.IngestRequest{BatchKey: batchKey}
 	for _, traceID := range slices.Sorted(maps.Keys(traces)) {
 		trace := traces[traceID]
@@ -276,10 +272,8 @@ func scopeMetadata(scopeSpans *tracepb.ScopeSpans) (map[string]any, error) {
 	}, nil
 }
 
-// checkStorableText rejects text Postgres cannot store. A NUL byte comes back from the
-// driver as `unsupported Unicode escape sequence: ... cannot be converted to text`,
-// which is not an ingest validation error, so it used to roll the whole batch back
-// behind a 500. Invalid UTF-8 is already rejected during protobuf decoding, which
+// checkStorableText rejects text with a NUL byte, which ingest rejects in every record
+// (appendNULError), before the export becomes records. Invalid UTF-8 is already rejected during protobuf decoding, which
 // leaves NUL as the only unstorable byte an export can carry.
 func checkStorableText(label string, values ...string) error {
 	for _, value := range values {
@@ -366,9 +360,8 @@ func (t *traceContext) traceInput() (ingest.TraceInput, error) {
 	userName := cmp.Or(t.native.userName, t.standard.userName)
 
 	// These are the only attacker-controlled values materialized onto a session row.
-	// sessions.user_id and sessions.external_id are both btree-indexed, and a Postgres
-	// btree tuple caps out at 2704 bytes, so an unbounded identity failed the whole
-	// batch with `index row size ... exceeds btree version 4 maximum`.
+	// sessions.user_id and sessions.external_id are both indexed, so their length has a
+	// bound (ingest.MaxIdentityBytes).
 	for _, bound := range []struct {
 		attribute string
 		value     string

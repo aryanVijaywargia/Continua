@@ -1272,7 +1272,7 @@ export interface paths {
          *     payloads. Deleting the project `default` removes its data;
          *     the next request that names no project creates it again.
          *
-         *     The SQLite store deletes the data in batches, so that ingest continues. Until the
+         *     The server deletes the data in batches, so that ingest continues. Until the
          *     answer, the project exists with less and less data, and what it gets in that time
          *     is deleted too. If the request ends early, the project stays with the rest of its
          *     data: send the request again to delete it.
@@ -1327,10 +1327,9 @@ export interface paths {
          *     A query matches, without case, as a part of the trace's name, trace_id, user id
          *     or session external id, or of a span's name, status message or span id. A query
          *     of 8 to 36 hex digits and dashes also matches as a part of the trace's id. A
-         *     query also matches word by word, in any order. On the default SQLite store, every
-         *     word must be in those fields of the trace, or of one span; a word matches without
-         *     case and accents, but not by its stem. On a Postgres store, a word matches by its
-         *     English stem, and only in the trace's name and user id, or in a span's name.
+         *     query also matches word by word, in any order: every word must be in those fields
+         *     of the trace, or of one span. A word matches without case and accents, but not by
+         *     its stem.
          *
          *     `mode` chooses how the query matches. `keyword`, the default, is described above.
          *     `semantic` finds the traces whose text has the nearest meaning: it compares the
@@ -1363,11 +1362,9 @@ export interface paths {
          * Search spans by keyword
          * @description Finds spans by a keyword query on their name, status message and span id, best
          *     match first. The query matches as a part of one of them, or when every one of its
-         *     words is in them, without case. On the default SQLite store a word also matches
-         *     without accents, but not by its stem; on a Postgres store it matches by its
-         *     English stem, in the name and status message only. The snippet shows each matched
-         *     word between « and ». A span that matched only a part of a word has no snippet on
-         *     SQLite, and one without marks on Postgres.
+         *     words is in them, without case. A word also matches without accents, but not by its
+         *     stem. The snippet shows each matched word between « and ». A span that matched only
+         *     a part of a word has no snippet.
          *
          *     The filters test the span, except those on a field that only a trace has, such as
          *     user_id, and those with the prefix trace_, such as trace_status: they test the
@@ -2206,8 +2203,6 @@ export interface components {
             base_url?: string;
         };
         AISemanticSettings: {
-            /** @description Whether the store has a semantic index. The Postgres store has none. */
-            supported: boolean;
             enabled: boolean;
             /** @description The provider of the embedding model, one of the `providers`; empty when none is configured. */
             provider: string;
@@ -2929,7 +2924,7 @@ export interface components {
             query: string;
             mode?: components["schemas"]["SearchMode"];
             /**
-             * @description Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only, on the SQLite store. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.
+             * @description Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.
              * @default false
              */
             in_payloads: boolean;
@@ -4895,9 +4890,8 @@ export interface components {
                 "application/json": components["schemas"]["EngineConflictError"];
             };
         };
-        /** @description This server has no engine v2: it stores its data in Postgres (`DATABASE_URL` is
-         *     set), and engine v2 stores its journal in the SQLite file. Code
-         *     `engine_unavailable`. Start the server without `DATABASE_URL` to use engine v2.
+        /** @description This process only reads the data file, and has no engine. Code
+         *     `engine_unavailable`.
          *      */
         JournalUnavailable: {
             headers: {
@@ -5022,7 +5016,7 @@ export interface operations {
                     "application/json": components["schemas"]["SizeError"];
                 };
             };
-            /** @description The batch lost a lock conflict with concurrent writes on every attempt and nothing was stored; retry the same batch */
+            /** @description Another program holds the write lock of the data file, and nothing was stored; retry the same batch */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -5096,7 +5090,7 @@ export interface operations {
                     "application/json": string;
                 };
             };
-            /** @description The export lost a lock conflict with concurrent writes on every attempt and nothing was stored; body is a google.rpc.Status with code UNAVAILABLE in the request's encoding, which OTLP exporters retry */
+            /** @description Another program holds the write lock of the data file, and nothing was stored; body is a google.rpc.Status with code UNAVAILABLE in the request's encoding, which OTLP exporters retry */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -6402,7 +6396,7 @@ export interface operations {
                 offset?: number;
                 /** @description Filter by session id (the id field of a session). */
                 session_id?: string;
-                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character. */
+                /** @description Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. Each of these groups is newest first. With redaction on, all are newest first. No NUL character. */
                 q?: string;
                 /** @description Sort traces by started time. Ignored when q is present. */
                 sort_by?: "started_at";
@@ -6547,15 +6541,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A semantic or hybrid search on a Postgres store, with code `semantic_unsupported` */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description The embedding model failed, with code `provider_error` */
             502: {
                 headers: {
@@ -6640,15 +6625,6 @@ export interface operations {
             };
             /** @description The daily token cap has no room for the query of a semantic or hybrid search, with code `daily_token_cap` */
             429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description A semantic or hybrid search on a Postgres store, with code `semantic_unsupported` */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7765,15 +7741,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description A Postgres store, with code `semantic_unsupported` */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             503: components["responses"]["AIKeychain"];
         };
     };
@@ -7809,15 +7776,6 @@ export interface operations {
             };
             /** @description A request from a client that is not on this machine, on a server without a bearer token, with code `remote_change` */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description A Postgres store, with code `semantic_unsupported` */
-            501: {
                 headers: {
                     [name: string]: unknown;
                 };

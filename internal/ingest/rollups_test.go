@@ -14,7 +14,6 @@ import (
 
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/testutil"
 )
 
@@ -179,12 +178,10 @@ func TestIngest_KeepsSmallCosts(t *testing.T) {
 }
 
 // An event changes no trace total, so a batch of only events does not rewrite the
-// trace row: the batch keeps its row lock on the trace and nothing more. The test reads
-// the Postgres row version (xmin), so it runs on Postgres only.
+// trace row: an update of the row fails in this test.
 func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
-	pool := testutil.TestDB(t)
+	s, exec := testutil.NewStoreAndExec(t)
 	ctx := context.Background()
-	s := pg.New(pool)
 	svc := newTestService(s)
 	projectID := testutil.CreateProject(t, s).ID
 	traceID := "trace-" + uuid.NewString()[:8]
@@ -196,13 +193,7 @@ func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
 		Spans:    []ingest.SpanInput{{TraceID: traceID, SpanID: "a", Name: "llm", StartTime: time.Now().UTC(), PromptTokens: &in, CompletionTokens: &out}},
 	})
 	require.NoError(t, err)
-	readRowVersion := func() string {
-		var xmin string
-		require.NoError(t, pool.QueryRow(ctx,
-			"SELECT xmin::text FROM traces WHERE project_id = $1 AND trace_id = $2", projectID, traceID).Scan(&xmin))
-		return xmin
-	}
-	before := readRowVersion()
+	exec("CREATE TRIGGER trace_rewritten BEFORE UPDATE ON traces BEGIN SELECT RAISE(ABORT, 'trace rewritten'); END")
 
 	_, err = svc.Ingest(ctx, projectID, &ingest.IngestRequest{
 		BatchKey: traceID + "-events",
@@ -210,7 +201,6 @@ func TestIngest_EventOnlyBatchDoesNotRewriteTheTrace(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, before, readRowVersion())
 	assert.Equal(t, traceTotals{Spans: 1, TokensIn: 10, TokensOut: 5}, readTraceTotals(t, s, projectID, traceID))
 }
 

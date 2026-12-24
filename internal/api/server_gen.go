@@ -1003,9 +1003,6 @@ type AISemanticSettings struct {
 	// RemoteHost The host of the provider when it is not this machine; empty for a local model.
 	RemoteHost string `json:"remote_host"`
 
-	// Supported Whether the store has a semantic index. The Postgres store has none.
-	Supported bool `json:"supported"`
-
 	// TokensToday The tokens that all AI features used in this UTC day.
 	TokensToday int64 `json:"tokens_today"`
 }
@@ -3402,7 +3399,7 @@ type SpanSearchRequest struct {
 	Cursor  *string             `json:"cursor,omitempty"`
 	Filters *[]SpanSearchFilter `json:"filters,omitempty"`
 
-	// InPayloads Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only, on the SQLite store. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.
+	// InPayloads Match whole words of the query in the first 16 KiB of each span's input and output, ranked, instead of in names, status messages and ids. Keyword mode only. A search first indexes unread spans for up to 2 seconds; index_coverage gives the part read. When the project redacts secrets and personal data, the index holds the redacted text.
 	InPayloads *bool `json:"in_payloads,omitempty"`
 	Limit      *int  `json:"limit,omitempty"`
 
@@ -4224,7 +4221,7 @@ type ListTracesParams struct {
 	// SessionId Filter by session id (the id field of a session).
 	SessionId *openapi_types.UUID `form:"session_id,omitempty" json:"session_id,omitempty"`
 
-	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. On the default SQLite store each of these groups is newest first; a Postgres store orders the matches by rank. With redaction on, all are newest first. No NUL character.
+	// Q Keyword search over a trace's name, ids and user id, and the names, status messages and ids of its spans. It matches words, or a part of one of these fields. Exact matches are first, then matches in the trace, then matches in a span only. Each of these groups is newest first. With redaction on, all are newest first. No NUL character.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// SortBy Sort traces by started time. Ignored when q is present.

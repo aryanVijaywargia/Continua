@@ -162,8 +162,8 @@ func TestUpsertSessionContextFillsEmptyFields(t *testing.T) {
 	}
 }
 
-// TestUpsertSessionContextMergesMetadata checks that the merge gives what Postgres
-// gives for `incoming || stored`, with a blank stored user_name dropped first.
+// TestUpsertSessionContextMergesMetadata checks that the merge is shallow and that
+// the stored keys win, but not a blank stored user_name.
 func TestUpsertSessionContextMergesMetadata(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

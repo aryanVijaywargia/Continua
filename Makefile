@@ -11,7 +11,7 @@
 # -modfile does not work in workspace mode, so `go tool` runs with GOWORK=off, for a
 # checkout that is inside a workspace of yours.
 # sqlc output is version-stamped: another sqlc version dirties db/gen.
-# SQLC_CGO=0 (the default) makes sqlc use its WebAssembly Postgres parser: same output,
+# SQLC_CGO=0 (the default) makes sqlc use its WebAssembly parser: same output,
 # no C compiler, and no build failure against newer macOS SDKs. CI sets SQLC_CGO=1 for
 # the native parser, because the WebAssembly one crashes now and then (#542).
 # The CI lint job pins the same golangci-lint version in .github/workflows/ci.yml, and
@@ -19,7 +19,6 @@
 GO_TOOL = GOWORK=off go tool -modfile=$(CURDIR)/tools/$(1).mod $(1)
 SQLC_CGO ?= 0
 SQLC := CGO_ENABLED=$(SQLC_CGO) $(call GO_TOOL,sqlc)
-MIGRATE := $(call GO_TOOL,migrate)
 GOLANGCI_LINT = $(shell GOWORK=off go tool -n -modfile=$(CURDIR)/tools/golangci-lint.mod golangci-lint)
 GO_BUILD_CACHE ?= /tmp/continua-go-build
 # One golangci-lint cache per checkout: a cache shared by several worktrees reports
@@ -40,8 +39,8 @@ COMMIT := $(or $(shell git rev-parse HEAD),unknown)
 DATE := $(or $(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ),unknown)
 VERSION_LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: all setup generate build test test-go test-go-postgres test-js lint lint-go lint-js \
-        dev-server dev-web clean help migrate migrate-down e2e e2e-sqlite test-web-ai \
+.PHONY: all setup generate build test test-go test-js lint lint-go lint-js \
+        dev-server dev-web clean help e2e e2e-sqlite test-web-ai \
         docs docs-dev docs-check measure measure-ai ai-eval ai-eval-smoke ai-gate release-snapshot docker
 
 # Default target
@@ -127,32 +126,25 @@ docker: build-web ## Build the Docker image `continua` (deploy/docker/Dockerfile
 
 test: test-go test-js ## Run all tests
 
-test-go: ## Run Go tests (the store, ingest and API suites on SQLite; tests that need Postgres skip)
+test-go: ## Run Go tests
 	@echo "==> Running Go tests..."
 	go test -v -race -timeout 30m ./...
-
-# The local database that test-go-postgres uses. The tests apply the migrations.
-TEST_DATABASE_URL ?= postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
-
-test-go-postgres: ## Run the Go tests on Postgres at TEST_DATABASE_URL, the tests that need it included
-	@echo "==> Running Go tests on Postgres..."
-	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race -timeout 30m ./...
 
 test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."
 	pnpm test
 
-test-integration: ## Run integration tests (requires running database)
+test-integration: ## Run integration tests
 	@echo "==> Running integration tests..."
 	go test -v -tags=integration ./...
 
 test-all: test test-integration ## Run all tests including integration
 
-e2e: ## Run E2E tests (requires running server and database)
+e2e: ## Run E2E tests (requires a running server)
 	@echo "==> Running E2E tests..."
 	cd sdks/python && uv run python examples/e2e_demo.py
 
-e2e-sqlite: ## Build continua, start it with no DATABASE_URL in a temp CONTINUA_HOME, and test the Python SDK against it
+e2e-sqlite: ## Build continua, start it in a temp CONTINUA_HOME, and test the Python SDK against it
 	go build -o bin/continua ./cmd/continua
 	cd sdks/python && CONTINUA_BIN="$(CURDIR)/bin/continua" uv run pytest tests/test_local_server_e2e.py tests/test_run_e2e.py tests/test_mcp_e2e.py tests/test_model_e2e.py tests/test_quickstart_e2e.py tests/test_undo_e2e.py tests/test_approval_e2e.py -v
 
@@ -160,7 +152,7 @@ test-web-ai: build-web ## Run web/e2e-ai: the console in a real server whose AI 
 	go build -tags aifake -o bin/continua-aifake ./cmd/continua
 	CONTINUA_BIN="$(CURDIR)/bin/continua-aifake" pnpm --filter web test:e2e:ai
 
-measure: ## Measure startup, idle cost and a 5,000-span ingest (SQLite; MEASURE_STORE=postgres for Postgres, see scripts/measure)
+measure: ## Measure startup, idle cost and a 5,000-span ingest (see scripts/measure)
 	go run ./scripts/measure
 
 measure-ai: ## Measure with the AI preview on: idle memory and SQL before and after the first AI use, and ingest with semantic search on (see scripts/measure)
@@ -211,22 +203,6 @@ dev-server: ## Start Go server with hot reload
 dev-web: ## Start web UI development server
 	@echo "==> Starting web UI dev server..."
 	pnpm dev:web
-
-# ============================================================================
-# Database Migrations
-# ============================================================================
-
-migrate: ## Apply platform migrations (Postgres, DATABASE_URL; serve also applies them at start)
-	@echo "==> Running migrations..."
-	go run ./cmd/continua migrate up
-
-migrate-down: ## Rollback last migration (Postgres, DATABASE_URL)
-	@echo "==> Rolling back migration..."
-	go run ./cmd/continua migrate down 1
-
-migrate-create: ## Create a new migration (usage: make migrate-create name=add_users)
-	@echo "==> Creating migration..."
-	$(MIGRATE) create -ext sql -dir db/platform/migrations/postgres -seq $(name)
 
 # ============================================================================
 # Cleanup
