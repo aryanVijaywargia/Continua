@@ -40,7 +40,7 @@ var (
 	changeNote = regexp.MustCompile(`(?i)^([a-z]+(-[a-z]+)*-(by|id|ids|on|session|sha|link|url): .*|(refs?|closes|fixes|resolves):? #\d+\.?|.*generated with.*|https?://\S+|-+)$`)
 	changeRef  = regexp.MustCompile(`\s*\(#\d+\)$`)
 	// noTask is in the first line of a commit that no person would ask for in these words, or that needs a text from elsewhere.
-	noTask = regexp.MustCompile(`(?i)^([a-z]+(\([^)]*\))?!?: *)?(merge (branch|tag|commit) '|merge pull request|merge remote-tracking|(revert|reapply|reland) "|bump( the)?( .*)? (versions?|from|to v?\d)\b|(release|publish|prepare)( the)?( version| release)? v?\d|\[?(wip|draft)\b|(fixup|squash|amend)!|v?\d+\.\d+(\.\d+)?$)` +
+	noTask = regexp.MustCompile(`(?i)^([a-z]+(\([^)]*\))?!?: *)?(merge (branch|tag|commit) '|merge pull request|merge remote-tracking|(revert|reapply|reland) ("|the |to |commit )|bump( the)?( .*)? (versions?|from|to v?\d)\b|(release|publish|prepare)( the)?( version| release)? v?\d|\[?(wip|draft)\b|(fixup|squash|amend)!|v?\d+\.\d+(\.\d+)?$)` +
 		`|^(chore|build|fix)\(deps|\b(address|apply|fix|resolve|repair|handle)\b.*\b(review|feedback|(pr|review) comments)\b|\bfrom the (other|another) repo(sitory)?\b|^cherry-pick\b`)
 )
 
