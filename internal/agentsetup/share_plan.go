@@ -59,7 +59,12 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 		claude, shared := &in.Rules[in.at(pair.Claude)], &in.Rules[in.at(pair.Shared)]
 		switch choices.Picks[pair.ID()] {
 		case PickClaude:
-			instead[shared.inShared] = in.claudeDoc.pieces[claude.inClaude].text
+			if mine := &in.claudeDoc.pieces[claude.inClaude]; samePath(mine.path, in.sharedDoc.pieces[shared.inShared].path) {
+				instead[shared.inShared] = mine.text
+			} else { // Below another heading, it would say something else.
+				goneShared[shared.inShared] = true
+				add = append(add, mine)
+			}
 			fallthrough
 		case PickShared:
 			goneClaude[claude.inClaude] = true
@@ -123,10 +128,16 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 			keep[i] = true
 			goneClaude[i] = goneClaude[i] || !in.hasImport
 		case aComment:
-			keep[i] = in.claudeSecrets[i]
-			goneClaude[i] = goneClaude[i] || in.shared == nil && !in.claudeSecrets[i]
+			// Claude Code never reads a comment, and another agent could take a rule in it for one.
+			keep[i] = in.claudeSecrets[i] || slices.ContainsFunc(strings.Split(in.claudeDoc.pieces[i].text, "\n"), pointLine.MatchString)
+			goneClaude[i] = goneClaude[i] || in.shared == nil && !keep[i]
 		default: // They were about the whole file.
 			goneClaude[i] = goneClaude[i] || !in.hasImport
+		}
+	}
+	for i := range in.sharedDoc.pieces {
+		if in.sharedDoc.pieces[i].kind == anImport { // It sends the reader to a file that has only the import now.
+			goneShared[i] = true
 		}
 	}
 	claude, shared := in.claudeAfter(goneClaude), ""
@@ -193,7 +204,7 @@ func (in *Instructions) hasAll(claude, shared string, goneClaude, goneShared map
 }
 
 func (in *Instructions) addFile(plan *SharePlan, file string, before *string, after string) {
-	if before != nil && withoutEnd(*before) == withoutEnd(after) || before == nil && strings.TrimSpace(after) == "" {
+	if before != nil && withoutEnd(plainEnds(*before)) == withoutEnd(plainEnds(after)) || before == nil && strings.TrimSpace(after) == "" {
 		return
 	}
 	change := Replacement{File: file, Project: in.project, Before: before, After: &after}
@@ -235,7 +246,8 @@ func (in *Instructions) claudeAfter(gone map[int]bool) string {
 		return d.text(gone, nil, false)
 	}
 	text := in.importLine() + "\n"
-	if left := strings.Trim(d.text(gone, nil, true), "\n"); left != "" {
+	keepsName := in.hasOwnName && len(d.rulesAfter(gone, nil)) > 0
+	if left := strings.Trim(d.text(gone, nil, !keepsName), "\n"); left != "" {
 		text = in.importLast(text + "\n## " + OnlyClaude + "\n\n" + below(left, 3) + "\n")
 	}
 	return text
@@ -379,7 +391,7 @@ func (in *Instructions) insert(text string, path []title, pieces []*piece) strin
 		if n := len(d.titles) - 1; n >= 0 && slices.ContainsFunc(ownHeadings[1:], d.titles[n].path[0].is) {
 			line = d.titles[slices.IndexFunc(d.titles, func(t titleLine) bool { return t.is(d.titles[n].path[0].text) })].line // What is only for some agents stays last.
 		}
-		if d.name == nil && slices.ContainsFunc(d.titles, func(t titleLine) bool { return t.level == 1 }) {
+		if in.hasOwnName && missing[0].level == 1 || d.name == nil && slices.ContainsFunc(d.titles, func(t titleLine) bool { return t.level == 1 }) {
 			level = 0 // Else it would be below a heading of the first level that is about something else.
 			missing = append([]title{{1, missing[0].text}}, missing[1:]...)
 		}
@@ -418,7 +430,9 @@ func (in *Instructions) insert(text string, path []title, pieces []*piece) strin
 		above, isPoint = p.text, p.isPoint
 	}
 	before, after := strings.Join(d.lines[:line], ""), strings.Join(d.lines[line:], "")
-	if strings.TrimSpace(after) != "" {
+	if strings.TrimSpace(after) == "" {
+		after = ""
+	} else {
 		if below != "" && joins(above, below) {
 			out.WriteString("\n" + listEnd + "\n")
 		}

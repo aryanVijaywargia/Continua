@@ -183,8 +183,8 @@ const TROUBLES: Record<NonNullable<CodingSharedSetup['trouble']>, ReactNode> = {
     <>
       One of the files has something that Continua cannot take apart safely, so it leaves both
       alone. It can be a block of code or a comment that never ends, a comment in the middle of a
-      text over several lines, settings between <Code>---</Code> at the start, or lines that end in
-      two ways. A very long file is left alone too.
+      text over several lines, or settings between <Code>---</Code> at the start. A very long file
+      is left alone too.
     </>
   ),
   secret: (

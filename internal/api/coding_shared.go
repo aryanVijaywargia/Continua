@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/continua-ai/continua/internal/agentsetup"
-	"github.com/continua-ai/continua/internal/ai/redact"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
 )
@@ -64,7 +63,9 @@ func (s *Server) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, p
 		hide := func(text string) string {
 			for i := range setup.Rules.Rules {
 				if rule := &setup.Rules.Rules[i]; rule.HasSecret {
-					text = strings.ReplaceAll(text, rule.Text, ruleText(rule))
+					for _, end := range []string{"\n", "\r\n"} {
+						text = strings.ReplaceAll(text, strings.ReplaceAll(rule.Text, "\n", end), ruleText(rule))
+					}
 				}
 			}
 			return withoutSecrets(text)
@@ -181,7 +182,7 @@ func codingSharedRule(rule *agentsetup.SharedRule) CodingSharedRule {
 func ruleText(rule *agentsetup.SharedRule) string {
 	text := withoutSecrets(rule.Text)
 	if rule.HasSecret && text == rule.Text {
-		return "[A key or a password]"
+		return agentsetup.SecretText
 	}
 	return text
 }
@@ -194,4 +195,4 @@ func insideOf(project, file string) string {
 	return ""
 }
 
-func withoutSecrets(text string) string { return redact.NewSecrets().Redact(text) }
+func withoutSecrets(text string) string { return agentsetup.WithoutSecrets(text) }

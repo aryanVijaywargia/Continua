@@ -66,7 +66,7 @@ type document struct {
 	// end is what ends a line in the file.
 	end string
 	// isOdd is true for a text that nobody can take apart without a risk: a block of code or a comment that does not
-	// end, a comment in the middle of a text, a head with settings, or lines that end in two ways.
+	// end, a comment in the middle of a text, or a head with settings.
 	isOdd bool
 }
 
@@ -94,17 +94,21 @@ var (
 	isRule = regexp.MustCompile(`(?i)\b(never|always|only|must|not|no|don[’']t|avoid)\b`)
 )
 
+// boostTag is around what Laravel Boost writes, and anyGreeting the sentence at the start of many files.
+const boostTag = "laravel-boost-guidelines"
+
+var anyGreeting = regexp.MustCompile(`^This file provides (guidance|instructions|context)\b[^:]*$`)
+
 // leastInTitle is how many words a heading with nothing below it has when it is a rule itself.
 const leastInTitle = 3
 
 // readDocument takes a text apart. where is a part of the ids of its pieces.
 func readDocument(where, text string) *document {
-	d := &document{end: "\n", isOdd: strings.HasPrefix(text, "\ufeff")}
-	if n := strings.Count(text, "\r\n"); n > 0 {
+	d := &document{end: "\n"}
+	if n := strings.Count(text, "\r\n"); 2*n > strings.Count(text, "\n") {
 		d.end = "\r\n"
-		d.isOdd = d.isOdd || n != strings.Count(text, "\n")
-		text = strings.ReplaceAll(text, "\r\n", "\n")
 	}
+	text = plainEnds(text)
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
@@ -129,6 +133,11 @@ func readDocument(where, text string) *document {
 		p.id = "rule_" + hex.EncodeToString(sum[:8])
 	}
 	return d
+}
+
+// plainEnds is the text without the mark that some editors put before it, and with one kind of ends.
+func plainEnds(text string) string {
+	return strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\r\n", "\n")
 }
 
 // rawOf is a piece as it is in the file.
@@ -280,6 +289,7 @@ func (d *document) read() {
 			for end < len(d.lines) && isComment[end] && !strings.Contains(d.lines[end-1], "-->") {
 				end++
 			}
+			isAlone := bigMarker.MatchString(d.lines[i]) || slices.ContainsFunc(d.lines[i+1:end], pointLine.MatchString)
 			if to := managedEnd(d.lines, isComment, i); to > 0 {
 				add(&piece{kind: aManaged, line: i, end: to})
 				i = to
@@ -293,7 +303,7 @@ func (d *document) read() {
 			if next < len(d.lines) {
 				level, _ = headingAt(d.lines, next)
 			}
-			if next < len(d.lines) && !isBlank(next) && !isComment[next] && level == 0 && !divider.MatchString(strings.TrimSpace(d.lines[next])) {
+			if next < len(d.lines) && !isAlone && !isBlank(next) && !isComment[next] && level == 0 && !divider.MatchString(strings.TrimSpace(d.lines[next])) {
 				if above < 0 {
 					above = i // It is about what stands right below it.
 				}
@@ -314,7 +324,11 @@ func (d *document) read() {
 			continue
 		}
 		if m := tagLine.FindStringSubmatch(line); m != nil {
-			if to := slices.IndexFunc(d.lines[i:], func(l string) bool { return strings.TrimSpace(l) == "</"+m[1]+">" }); to > 0 {
+			if to := slices.IndexFunc(d.lines[i:], func(l string) bool { return strings.TrimSpace(l) == "</"+m[1]+">" }); to > 0 && m[1] == boostTag {
+				add(&piece{kind: aManaged, line: i, end: i + to + 1})
+				i += to + 1
+				continue
+			} else if to > 0 {
 				put(&piece{line: i, end: i + to + 1}, takesAll || takesText)
 				takesText = false
 				i += to + 1
@@ -384,7 +398,8 @@ func (d *document) read() {
 		put(&piece{line: i, end: end}, takesAll && !isLabel || takesText || takesList && strings.ContainsAny(line[:1], "|>"))
 		text := strings.TrimRight(strings.TrimSpace(strings.Join(d.lines[i:end], "")), "*_")
 		takesText = strings.HasSuffix(text, ":")
-		takesList = takesText || !loads && (!strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "!") && !strings.HasSuffix(text, "?") || introduces.MatchString(text))
+		takesList = takesText || !loads && !anyGreeting.MatchString(text) &&
+			(!strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "!") && !strings.HasSuffix(text, "?") || introduces.MatchString(text) || namesClaude.MatchString(text) || namesOther.MatchString(text))
 		takesAll, inList = takesAll || isLabel, false
 		i = end
 	}
@@ -402,8 +417,8 @@ func closesCode(lines []string, start, end int) bool {
 // managedEnd returns the line after a part between two comments with a start and an end of the same name, or 0.
 func managedEnd(lines []string, isComment []bool, start int) int {
 	kind, name := markerOf(lines[start])
-	if kind != "start" && kind != "begin" {
-		return 0
+	if kind != "start" && kind != "begin" || strings.Contains(strings.ToLower(lines[start]), "manual") {
+		return 0 // Between "MANUAL ADDITIONS" are the rules of the user.
 	}
 	for i := start + 1; i < len(lines); i++ {
 		if isComment[i] {
@@ -414,6 +429,9 @@ func managedEnd(lines []string, isComment []bool, start int) int {
 	}
 	return 0
 }
+
+// bigMarker is one that has to stay where it is, also when nobody finds its other end.
+var bigMarker = regexp.MustCompile(`\b(START|BEGIN|END)\b`)
 
 // markerOf returns the kind of a marker, and the first word beside it.
 func markerOf(line string) (kind, name string) {

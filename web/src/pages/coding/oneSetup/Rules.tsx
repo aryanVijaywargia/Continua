@@ -169,7 +169,7 @@ function RuleRow({
   );
 }
 
-const PICKS: ReadonlyArray<{ value: CodingRulePick; label: string }> = [
+const PICKS: ReadonlyArray<{ value: 'claude' | 'shared'; label: string }> = [
   { value: 'claude', label: 'CLAUDE.md has this one' },
   { value: 'shared', label: 'AGENTS.md has this one' },
 ];
@@ -190,7 +190,7 @@ function Pairs({
       picks: { ...choices.picks, ...Object.fromEntries(ids.map((id) => [id, value])) },
     });
   const left = pairs.filter(({ id }) => !choices.picks?.[id]).map(({ id }) => id);
-  const textOf = (id: string) => rules.find((rule) => rule.id === id)?.text ?? '';
+  const ruleOf = (id: string) => rules.find((rule) => rule.id === id);
   return (
     <Group
       all={pairs}
@@ -215,23 +215,32 @@ function Pairs({
       }
     >
       {(pair) => {
+        const both = { claude: ruleOf(pair.claude), shared: ruleOf(pair.shared) };
+        // The same words below “Don’t” say something else.
+        const isApart = both.claude?.section !== both.shared?.section;
         const picked = choices.picks?.[pair.id];
         return (
           <li key={pair.id} className="py-2.5">
             <fieldset className="m-0 min-w-0 border-0 p-0">
               <legend className="sr-only">Which rule stays?</legend>
               <div className="grid gap-1.5 md:grid-cols-2">
-                {PICKS.map(({ label, value }) => (
-                  <Choice
-                    key={value}
-                    isPicked={picked === value}
-                    name={pair.id}
-                    onPick={() => pick([pair.id], value)}
-                  >
-                    <RuleText>{textOf(value === 'claude' ? pair.claude : pair.shared)}</RuleText>
-                    <span className="block text-xs text-fg-3">{label}</span>
-                  </Choice>
-                ))}
+                {PICKS.map(({ label, value }) => {
+                  const one = both[value];
+                  return (
+                    <Choice
+                      key={value}
+                      isPicked={picked === value}
+                      name={pair.id}
+                      onPick={() => pick([pair.id], value)}
+                    >
+                      <RuleText>{one?.text ?? ''}</RuleText>
+                      <span className="block text-xs text-fg-3">
+                        {label}
+                        {isApart ? `, below “${one?.section || 'no heading'}”` : ''}
+                      </span>
+                    </Choice>
+                  );
+                })}
                 <Choice
                   className="md:col-span-2"
                   isPicked={picked === 'both'}

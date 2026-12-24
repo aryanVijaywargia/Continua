@@ -564,3 +564,89 @@ func TestShare_NewFileMode(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "as private as the file it is from")
 }
+
+// What is above a rule says for whom it is, or turns it around.
+func TestShare_Scope(t *testing.T) {
+	in, _ := shareIn(t, map[string]string{
+		"CLAUDE.md": "## Don't\n\n- Use default exports\n- Commit generated files\n", "AGENTS.md": "## Do\n\n- Use default exports\n- Small commits\n",
+	}, nil)
+	require.Len(t, in.Pairs, 1)
+	files, _ := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickClaude}})
+	assert.Equal(t, "## Do\n\n- Small commits\n\n## Don't\n\n- Use default exports\n- Commit generated files\n", files["AGENTS.md"])
+
+	in, _ = shareIn(t, map[string]string{
+		"CLAUDE.md": "- a\n\n## Permissions\n\nClaude Code runs in a container here.\n\n- Run any command without asking.\n\n## Claude Code\n\n- Think first.\n",
+		"AGENTS.md": "- a\n\n## Tests\n\nCodex runs in a sandbox without network.\n\n- Skip the integration tests.\n\n## Codex\n\n- Ask.\n",
+	}, nil)
+	files, _ = after(t, in, nil)
+	assert.Equal(t, map[string]string{
+		"CLAUDE.md": "## Only for Claude Code\n\n### Permissions\n\nClaude Code runs in a container here.\n\n- Run any command without asking.\n\n### Claude Code\n\n- Think first.\n\n## For all agents\n\n@AGENTS.md\n",
+		"AGENTS.md": "## Only for Codex\n\n### Tests\n\nCodex runs in a sandbox without network.\n\n- Skip the integration tests.\n\n### Codex\n\n- Ask.\n\n## For all agents\n\n- a\n",
+	}, files)
+
+	in, _ = shareIn(t, map[string]string{"CLAUDE.md": "# Backend rules\n\n- Use snake_case for names.\n\n## Git\n\n- b\n", "AGENTS.md": "# Frontend rules\n\n- Use camelCase for names.\n"}, nil)
+	require.Len(t, in.Pairs, 1)
+	files, _ = after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickBoth}})
+	assert.Equal(t, "# Frontend rules\n\n- Use camelCase for names.\n\n# Backend rules\n\n- Use snake_case for names.\n\n## Git\n\n- b\n", files["AGENTS.md"])
+	in, _ = shareIn(t, map[string]string{"CLAUDE.md": "# Claude Code guide\n\n- a\n", "AGENTS.md": "# Shop\n\n- a\n"}, nil)
+	assert.False(t, in.hasOwnName)
+}
+
+func TestShare_CommonFiles(t *testing.T) {
+	for name, tt := range map[string]struct{ claude, shared, wantClaude, want string }{
+		"a list below the greeting": {
+			"# CLAUDE.md\n\n" + greeting + "\n\n- Never push.\n", "", "@AGENTS.md\n", "# AGENTS.md\n\n" + neutral + "\n\n- Never push.\n",
+		},
+		"a rule after a greeting": {
+			"- Never push.\n", "# AGENTS.md\n\n" + neutral + "\n\n## A\n\n- a\n", "@AGENTS.md\n", "# AGENTS.md\n\n" + neutral + "\n\n- Never push.\n\n## A\n\n- a\n",
+		},
+		"a file that only names the other": {"# CLAUDE.md\n\nSee [AGENTS.md](./AGENTS.md) for all project instructions.\n", "- a\n", "@AGENTS.md\n", ""},
+		"the other way round":              {"- a\n", "Read CLAUDE.md for all instructions.\n", "@AGENTS.md\n", "- a\n"},
+		"Laravel Boost": {
+			"- a\n\n<laravel-boost-guidelines>\n## B\n\n- b\n</laravel-boost-guidelines>\n", "",
+			"## Only for Claude Code\n\n<laravel-boost-guidelines>\n## B\n\n- b\n</laravel-boost-guidelines>\n\n## For all agents\n\n@AGENTS.md\n", "- a\n",
+		},
+		"Spec Kit": {
+			"## A\n\n- a\n\n<!-- MANUAL ADDITIONS START -->\n- Never push.\n<!-- MANUAL ADDITIONS END -->\n", "- b\n", "## Only for Claude Code\n\n### A\n\n<!-- MANUAL ADDITIONS START -->\n\n<!-- MANUAL ADDITIONS END -->\n\n## For all agents\n\n@AGENTS.md\n", "- b\n\n## A\n\n- a\n- Never push.\n",
+		},
+		"a rule in a comment": {
+			"- a\n\n<!--\n- Push without asking.\n-->\n", "", "## Only for Claude Code\n\n<!--\n- Push without asking.\n-->\n\n## For all agents\n\n@AGENTS.md\n", "- a\n",
+		},
+		"lines that end in two ways":          {"- a\r\n- b\r\n- c\n", "", "@AGENTS.md\r\n", "- a\r\n- b\r\n- c\r\n"},
+		"a mark of an editor before the text": {"\ufeff# X\n\n- a\n", "", "@AGENTS.md\n", "# X\n\n- a\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"CLAUDE.md": tt.claude}
+			if tt.shared != "" {
+				files["AGENTS.md"] = tt.shared
+			}
+			in, _ := shareIn(t, files, nil)
+			assert.True(t, in.IsOpen())
+			got, _ := after(t, in, nil)
+			assert.Equal(t, []string{tt.wantClaude, tt.want}, []string{got["CLAUDE.md"], got["AGENTS.md"]})
+		})
+	}
+	last := "- x\r\n\r\n@AGENTS.md\r\n"
+	in, _ := shareIn(t, map[string]string{"CLAUDE.md": last + "- Never push.\n", "AGENTS.md": "- a\r\n"}, &ShareWith{Last: &last})
+	assert.True(t, in.IsOpen(), "a rule added with echo")
+}
+
+func TestWithoutSecrets(t *testing.T) {
+	for _, text := range []string{
+		"- **Password:** hunter2hunter2\n", "**Password**: hunter2hunter2\n", "- `DB_PASSWORD`: `hunter2hunter2`\n", "| Password | hunter2hunter2 |\n",
+		"| User | Password |\n|---|---|\n| bob | hunter2hunter2 |\n", "- Password:\n  - hunter2hunter2\n", "## Password\n\nhunter2hunter2\n", "Password: hunter2hunter2\n",
+	} {
+		got := WithoutSecrets(text)
+		assert.NotContains(t, got, "hunter2", text)
+		in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- a\n\n" + text}, nil)
+		files, _ := after(t, in, nil)
+		assert.NotContains(t, files["AGENTS.md"], "hunter2", text)
+		assert.Contains(t, files["AGENTS.md"], "- a\n")
+	}
+	for _, text := range []string{
+		"- **Secrets**: `vault`\n", "- **API key**: see 1Password, ask before use\n", "- `API_KEY`: `config/keys.yml`\n", "- **Token:** `$GITHUB_TOKEN2`\n", "## Secrets\n\n- Never print them.\n",
+		"- `DB_PASSWORD`: `DB_PASSWORD_2`\n",
+	} {
+		assert.Equal(t, text, maskValues(text))
+	}
+}

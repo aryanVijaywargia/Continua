@@ -3,6 +3,7 @@ package agentsetup
 import (
 	"cmp"
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -128,8 +129,10 @@ type Instructions struct {
 	claudeDoc      *document
 	sharedDoc      *document
 	hasImport      bool
-	claudeSecrets  map[int]bool
-	sharedSecrets  map[int]bool
+	// hasOwnName is true when the title of CLAUDE.md is a heading in the shared file.
+	hasOwnName    bool
+	claudeSecrets map[int]bool
+	sharedSecrets map[int]bool
 }
 
 // ShareWith is what ReadInstructions needs to know beside the files.
@@ -278,10 +281,55 @@ func (in *Instructions) findImport() {
 			}
 		}
 	}
+	if in.claude != nil && in.shared != nil && !in.hasImport { // The import takes the place of what only names the other file.
+		for i := range in.claudeDoc.pieces {
+			if p := &in.claudeDoc.pieces[i]; p.kind == aRule && namesShared.MatchString(p.same) {
+				p.kind = anImport
+			}
+		}
+		for i := range in.sharedDoc.pieces {
+			if p := &in.sharedDoc.pieces[i]; p.kind == aRule && namesClaudeFile.MatchString(p.same) {
+				p.kind = anImport
+			}
+		}
+	}
+	in.keepName()
 	for _, d := range []*document{in.claudeDoc, in.sharedDoc} {
 		for i := range d.pieces {
 			d.pieces[i].path = withoutTitles(d.pieces[i].path, forAll)
 		}
+	}
+}
+
+// keepName puts the title of CLAUDE.md into its paths when the other file has one about something else, such as
+// "Backend rules" and "Frontend rules". A rule would lose what it is about.
+func (in *Instructions) keepName() {
+	mine, other := in.claudeDoc.name, in.sharedDoc.name
+	if in.claude == nil || in.shared == nil || mine == nil || other == nil {
+		return
+	}
+	project := wordsOf(strings.ToLower(filepath.Base(in.project)))
+	left := func(text string) map[string]bool {
+		words := wordsOf(strings.ToLower(text))
+		maps.DeleteFunc(words, func(word string, _ bool) bool { return project[word] || noScope.MatchString(word) })
+		return words
+	}
+	a, b := left(mine.text), left(other.text)
+	isIn := func(a, b map[string]bool) bool {
+		for word := range a {
+			if !b[word] {
+				return false
+			}
+		}
+		return true
+	}
+	if isIn(a, b) || isIn(b, a) {
+		return
+	}
+	in.hasOwnName = true
+	for i := range in.claudeDoc.pieces {
+		p := &in.claudeDoc.pieces[i]
+		p.path = append([]title{mine.title}, p.path...)
 	}
 }
 
@@ -397,7 +445,8 @@ func (in *Instructions) findRules(with *ShareWith) {
 			rule.IsFixed, rule.Because, rule.InClaude = true, BecauseManaged, in.hasImport
 		case in.hasImport: // Claude Code reads it already.
 			rule.InClaude = true
-		case isShort(p) && namesOther.MatchString(p.text) && !namesClaude.MatchString(p.text):
+		case slices.ContainsFunc(p.path, func(t title) bool { return onlyForOthers.MatchString(t.text) }),
+			isShort(p) && namesOther.MatchString(p.text) && !namesClaude.MatchString(p.text):
 			rule.Place, rule.Because = PlaceOthers, BecauseOther
 		}
 		in.Rules = append(in.Rules, rule)
@@ -417,7 +466,8 @@ func ruleOf(p *piece) SharedRule {
 var (
 	learned = strings.TrimPrefix(AdviceHeading, "## ")
 	// onlyForClaude is a heading above rules that are only for Claude Code, also one of the user.
-	onlyForClaude = regexp.MustCompile(`(?i)\b(only|specific|just)\b.*\bclaude\b|\bclaude\b.*\b(only|specific)\b`)
+	onlyForClaude = regexp.MustCompile(`(?i)\b(only|specific|just)\b.*\bclaude\b|\bclaude\b.*\b(only|specific)\b|^\W*claude( code)?\W*$`)
+	onlyForOthers = regexp.MustCompile(`(?i)^\W*(codex|opencode|antigravity)( cli)?\W*$|\b(codex|opencode|antigravity)[ -](only|specific)\b`)
 	// ownHeadings are those that say who follows the rules below them. All but the first are in AGENTS.md. Which one
 	// depends on the agents of that time.
 	ownHeadings = func() []string {
@@ -433,6 +483,14 @@ func isBelow(p *piece, heading string) bool {
 	return slices.ContainsFunc(p.path, func(t title) bool { return strings.EqualFold(t.text, heading) })
 }
 
+var (
+	// namesShared and namesClaudeFile are a line that only sends the reader to the other file.
+	namesShared     = regexp.MustCompile(`(?i)^(please )?(see|read|follow|use|check|refer to|consult)\b[^.;]{0,60}\bAGENTS\.md\b[^;]{0,80}$`)
+	namesClaudeFile = regexp.MustCompile(`(?i)^(please )?(see|read|follow|use|check|refer to|consult)\b[^.;]{0,60}\bCLAUDE\.md\b[^;]{0,80}$`)
+	// noScope is a word of a title that says nothing about which part of the project it is about.
+	noScope = regexp.MustCompile(`^(claude|claude\.md|code|agents?|agents\.md|md|codex|ai|coding|rules?|guides?|guidelines?|guidance|instructions?|project|repo|repository|notes?|docs?|documentation|overview|conventions?|development|developer|contributing|memory|context|readme|main|general|my|our|the)$`)
+)
+
 // aTitle stands for all headings in the numbers of secretsIn.
 const aTitle = -1
 
@@ -442,16 +500,26 @@ func secretsIn(d *document) map[int]bool {
 	found := map[int]bool{}
 	secrets := redact.NewSecrets()
 	masked := secrets.Redact(strings.Join(d.lines, ""))
-	if secrets.Count() == 0 {
+	values := secretValues(d.lines)
+	if secrets.Count()+len(values) == 0 {
 		return found
 	}
+	hasSecret := func(from, to int) bool {
+		for i := from; i < to; i++ {
+			if _, has := values[i]; has {
+				return true
+			}
+		}
+		raw := strings.Join(d.lines[from:to], "")
+		return !strings.Contains(masked, raw) || countSecrets(raw) > 0
+	}
 	for i := range d.pieces {
-		if raw := d.rawOf(&d.pieces[i]); !strings.Contains(masked, raw) || countSecrets(raw) > 0 {
+		if hasSecret(d.pieces[i].line, d.pieces[i].end) {
 			found[i] = true
 		}
 	}
 	for i := range d.titles {
-		if line := strings.Join(d.lines[d.titles[i].line:d.titles[i].end], ""); !strings.Contains(masked, line) || countSecrets(line) > 0 {
+		if hasSecret(d.titles[i].line, d.titles[i].end) {
 			found[aTitle] = true
 		}
 	}
@@ -461,7 +529,7 @@ func secretsIn(d *document) map[int]bool {
 func countSecrets(text string) int {
 	secrets := redact.NewSecrets()
 	secrets.Redact(text)
-	return secrets.Count()
+	return secrets.Count() + len(secretValues(strings.SplitAfter(text, "\n")))
 }
 
 // loadsFile reports whether Claude Code loads another file for this text.

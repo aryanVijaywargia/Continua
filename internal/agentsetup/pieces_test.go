@@ -124,13 +124,13 @@ func TestReadDocument_Managed(t *testing.T) {
 	}
 	assert.Equal(t, []pieceKind{aManaged}, kinds("<!-- nx configuration start-->\n- a\n<!-- nx configuration end-->\n"))
 	assert.Equal(t, []pieceKind{aManaged}, kinds("<!-- BEGIN:x-rules -->\n- a\n<!-- END:x-rules -->\n"))
-	assert.Equal(t, []pieceKind{aRule, aComment}, kinds("<!-- START A -->\n- a\n<!-- END B -->\n"))
+	assert.Equal(t, []pieceKind{aComment, aRule, aComment}, kinds("<!-- START A -->\n- a\n<!-- END B -->\n"))
 	assert.Equal(t, []pieceKind{aRule, aRule}, kinds("<!-- Getting started -->\n- a\n\n<!-- Send it at the end -->\n- b\n"))
 }
 
 func TestReadDocument_Odd(t *testing.T) {
 	for _, text := range []string{
-		"\ufeff# A\n", "a\r\nb\n", "---\nname: x\n---\n\n- a\n", "```sh\nmake\n", "<!-- x\n- a\n", "- a <!-- x\ny -->\n- b\n", "<!-- x\ny --> - b\n",
+		"---\nname: x\n---\n\n- a\n", "```sh\nmake\n", "<!-- x\n- a\n", "- a <!-- x\ny -->\n- b\n", "<!-- x\ny --> - b\n",
 	} {
 		assert.True(t, readDocument("", text).isOdd, "%q", text)
 	}
