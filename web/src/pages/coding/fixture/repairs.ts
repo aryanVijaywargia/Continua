@@ -67,6 +67,7 @@ description: Starts the services of this project and brings the database up to d
 };
 
 const SAYS: Record<CodingRepairRequest['kind'], (count: number) => string> = {
+  compare_rules: () => 'I found two pairs.',
   new_skill: () =>
     'The skill starts the services, installs the packages and brings the database up to date. I am not sure if each task needs all three services.',
   line: () =>
@@ -136,6 +137,11 @@ export class SampleRepairs {
     );
   }
 
+  /** Whether the agent compared the rules of a project. */
+  hasCompared(project: string): boolean {
+    return this.repairs.some((one) => one.project === project && one.state === 'ready');
+  }
+
   /** The line that waits for the person, by the claim that asks for it. */
   lineFor(claim: string): string | undefined {
     const repair = this.repairs.find((one) => one.claim === claim);
@@ -158,6 +164,7 @@ export class SampleRepairs {
       kind: body.kind,
       skills: body.skills ?? [],
       ...(body.claim ? { claim: body.claim } : {}),
+      ...(body.project ? { project: body.project } : {}),
       agent: 'claude_code',
       state: 'working',
       started_at: new Date().toISOString(),

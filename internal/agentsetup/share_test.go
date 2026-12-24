@@ -311,7 +311,7 @@ func check(t *testing.T, random *rand.Rand, claude, shared string, n int) bool {
 	in.claudeDoc, in.sharedDoc = readDocument("claude", claude), readDocument("shared", shared)
 	in.findImport()
 	in.findRules(&ShareWith{Agents: twoAgents})
-	in.findPairs()
+	in.findPairs(nil)
 	in.State = TwoFiles
 	choices := &Choices{Places: map[string]Place{}, Picks: map[string]Pick{}}
 	for i := range in.Rules {
@@ -380,7 +380,7 @@ func check(t *testing.T, random *rand.Rand, claude, shared string, n int) bool {
 	next.claudeDoc, next.sharedDoc = readDocument("claude", claudeAfter), readDocument("shared", sharedAfter)
 	next.findImport()
 	next.findRules(&ShareWith{Agents: twoAgents, Last: &claudeAfter})
-	next.findPairs()
+	next.findPairs(nil)
 	next.State = SharedAlready
 	files, _ = after(t, next, &Choices{})
 	require.Empty(t, files, "%d\n%s\nagain: %v", n, says, files)

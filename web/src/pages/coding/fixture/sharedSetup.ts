@@ -32,6 +32,8 @@ interface PlannedProject {
   sessions: { claude_code: number; codex: number };
   rules: readonly Planned[];
   pairs?: NonNullable<CodingSharedSetup['pairs']>;
+  /** What an agent finds besides them. */
+  found?: NonNullable<CodingSharedSetup['pairs']>;
   nearby?: Partial<NonNullable<CodingSharedSetup['nearby']>>;
   skills?: readonly CodingSharedSkill[];
 }
@@ -90,11 +92,29 @@ const PROJECTS: readonly PlannedProject[] = [
       rule('deps-x', 'others', 'Code', 'Add a new small dependency before you ask.'),
       rule('width-x', 'others', 'Code', 'A line has at most 120 characters.'),
       rule('rg', 'others', 'Code', 'Search with `rg` and not with `grep`.'),
+      rule('direct', 'others', 'Git', 'Commit a small fix straight to the main branch.'),
+      rule('check', 'others', 'Tests', 'After you change a command, let `go vet` look at it.'),
       rule('net', 'others', 'Code', 'In Codex, leave the sandbox only to download.', 'names_other'),
     ],
     pairs: [
       { id: 'deps-deps-x', claude: 'deps', shared: 'deps-x' },
       { id: 'width-width-x', claude: 'width', shared: 'width-x' },
+    ],
+    found: [
+      {
+        id: 'push-direct',
+        claude: 'push',
+        shared: 'direct',
+        found: 'against',
+        why: 'One wants a pull request each time, the other one not for a small fix.',
+      },
+      {
+        id: 'vet-check',
+        claude: 'vet',
+        shared: 'check',
+        found: 'same',
+        why: 'Both run go vet after a change of a command.',
+      },
     ],
     nearby: {
       has_local: true,
@@ -213,8 +233,13 @@ export class SampleSharedSetups {
 
   constructor(
     private readonly now: number,
-    private readonly isOn: boolean
+    private readonly isOn: boolean,
+    private readonly hasCompared: (id: string) => boolean
   ) {}
+
+  private pairsOf({ found = [], key, pairs = [] }: PlannedProject) {
+    return this.hasCompared(REPOSITORIES[key].id) ? [...found, ...pairs] : pairs;
+  }
 
   private find(id: string): PlannedProject {
     const project = PROJECTS.find(({ key }) => this.isOn && REPOSITORIES[key].id === id);
@@ -234,8 +259,9 @@ export class SampleSharedSetups {
     }));
   }
 
-  private rulesAfter({ pairs = [], rules }: PlannedProject, choices: CodingSharedChoices) {
-    return rules.flatMap((one) => {
+  private rulesAfter(project: PlannedProject, choices: CodingSharedChoices) {
+    const pairs = this.pairsOf(project);
+    return project.rules.flatMap((one) => {
       const pair = pairs.find(({ claude, shared }) => [claude, shared].includes(one.id));
       const pick = pair ? (choices.picks?.[pair.id] ?? 'both') : 'both';
       if (pair && pick !== 'both' && pair[pick] !== one.id) return [];
@@ -267,6 +293,7 @@ export class SampleSharedSetups {
         .map((setup) => ({
           ...setup,
           nearby: undefined,
+          compared: undefined,
           pairs: undefined,
           rules: undefined,
           skills: undefined,
@@ -277,7 +304,7 @@ export class SampleSharedSetups {
 
   get(id: string): CodingSharedSetup {
     const project = this.find(id);
-    const { nearby, pairs = [], sessions, tool } = project;
+    const { nearby, sessions, tool } = project;
     const saved = this.saved.get(id);
     const isShared = saved !== undefined && !saved.kept;
     const state = isShared ? 'shared' : project.state;
@@ -318,7 +345,12 @@ export class SampleSharedSetups {
       ...(isShared ? { saved: { change: CHANGE + id, at: saved.at } } : {}),
       ...(saved?.kept ? { kept: CHANGE + id } : {}),
       rules,
-      pairs: isShared ? [] : pairs,
+      pairs: isShared ? [] : this.pairsOf(project),
+      compared: {
+        can_start: state === 'two_files',
+        is_done: this.hasCompared(id),
+        is_old: false,
+      },
       nearby: {
         has_local: false,
         has_second: false,
@@ -354,7 +386,7 @@ export class SampleSharedSetups {
     ].filter((file) => file.before !== file.after);
     return {
       files: files.map((file) => (file.before === undefined ? file : { ...file, in_git: true })),
-      open: (project.pairs ?? []).flatMap((pair) => (choices.picks?.[pair.id] ? [] : [pair.id])),
+      open: this.pairsOf(project).flatMap((pair) => (choices.picks?.[pair.id] ? [] : [pair.id])),
       all: at('all').length,
       only_claude: at('claude').length,
       only_others: at('others').length,

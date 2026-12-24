@@ -207,6 +207,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.describeSourceStmt, err = db.PrepareContext(ctx, describeSource); err != nil {
 		return nil, fmt.Errorf("error preparing query DescribeSource: %w", err)
 	}
+	if q.discardOlderComparedStmt, err = db.PrepareContext(ctx, discardOlderCompared); err != nil {
+		return nil, fmt.Errorf("error preparing query DiscardOlderCompared: %w", err)
+	}
 	if q.endRepairStmt, err = db.PrepareContext(ctx, endRepair); err != nil {
 		return nil, fmt.Errorf("error preparing query EndRepair: %w", err)
 	}
@@ -1088,6 +1091,11 @@ func (q *Queries) Close() error {
 	if q.describeSourceStmt != nil {
 		if cerr := q.describeSourceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing describeSourceStmt: %w", cerr)
+		}
+	}
+	if q.discardOlderComparedStmt != nil {
+		if cerr := q.discardOlderComparedStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing discardOlderComparedStmt: %w", cerr)
 		}
 	}
 	if q.endRepairStmt != nil {
@@ -2145,6 +2153,7 @@ type Queries struct {
 	deleteUnusedRepositoriesStmt  *sql.Stmt
 	describeSessionStmt           *sql.Stmt
 	describeSourceStmt            *sql.Stmt
+	discardOlderComparedStmt      *sql.Stmt
 	endRepairStmt                 *sql.Stmt
 	endSetupChangeStmt            *sql.Stmt
 	endSetupChangesStmt           *sql.Stmt
@@ -2403,6 +2412,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteUnusedRepositoriesStmt:  q.deleteUnusedRepositoriesStmt,
 		describeSessionStmt:           q.describeSessionStmt,
 		describeSourceStmt:            q.describeSourceStmt,
+		discardOlderComparedStmt:      q.discardOlderComparedStmt,
 		endRepairStmt:                 q.endRepairStmt,
 		endSetupChangeStmt:            q.endSetupChangeStmt,
 		endSetupChangesStmt:           q.endSetupChangesStmt,

@@ -96,7 +96,21 @@ type SharedRule struct {
 }
 
 // RulePair is two rules of different files that are about the same thing.
-type RulePair struct{ Claude, Shared string }
+type RulePair struct {
+	Claude, Shared string
+	// Kind and Why are what the user's agent says about them. Without it, they are alike.
+	Kind PairKind
+	Why  string
+}
+
+// PairKind is how two rules stand to each other.
+type PairKind string
+
+// The kinds. No agent can follow both rules of PairAgainst, and one of PairSame is enough.
+const (
+	PairAgainst PairKind = "against"
+	PairSame    PairKind = "same"
+)
 
 // ID is what a choice knows it by.
 func (p *RulePair) ID() string { return p.Claude + "-" + p.Shared }
@@ -147,6 +161,8 @@ type ShareWith struct {
 	Last *string
 	// Advice are the lines that Continua added to CLAUDE.md after a suggestion.
 	Advice []string
+	// Found are the pairs that the user's agent found. Those with a rule that is another one now do not count.
+	Found []RulePair
 }
 
 var (
@@ -192,7 +208,7 @@ func ReadInstructions(places *Places, project string, with *ShareWith) *Instruct
 	}
 	in.findImport()
 	in.findRules(with)
-	in.findPairs()
+	in.findPairs(with.Found)
 	in.settle(project, with)
 	return in
 }
@@ -573,8 +589,8 @@ func wordsOf(same string) map[string]bool {
 }
 
 // findPairs finds the rules of the two files that share most of their words: they say the same, or contradict each
-// other, and only a person can tell.
-func (in *Instructions) findPairs() {
+// other, and only a person can tell. The pairs that an agent found come first.
+func (in *Instructions) findPairs(found []RulePair) {
 	if in.hasImport || in.claude == nil || in.shared == nil {
 		return
 	}
@@ -590,12 +606,12 @@ func (in *Instructions) findPairs() {
 	}
 	for i := range in.Rules {
 		mine := &in.Rules[i]
-		if mine.InShared || mine.IsFixed || in.claudeDoc.pieces[mine.inClaude].isTitle {
+		if !in.isOnlyIn(true, mine) {
 			continue
 		}
 		for j := range in.Rules {
 			other := &in.Rules[j]
-			if other.InClaude || other.IsFixed || in.sharedDoc.pieces[other.inShared].isTitle {
+			if !in.isOnlyIn(false, other) {
 				continue
 			}
 			if same[i] == same[j] && mine.Section == other.Section { // Only the signs in it are others, which can matter.
@@ -615,6 +631,14 @@ func (in *Instructions) findPairs() {
 	}
 	slices.SortStableFunc(all, func(a, b candidate) int { return cmp.Compare(b.score, a.score) })
 	used := map[int]bool{}
+	for _, pair := range found {
+		i, j := in.at(pair.Claude), in.at(pair.Shared)
+		if i < 0 || j < 0 || used[i] || used[j] || !in.isOnlyIn(true, &in.Rules[i]) || !in.isOnlyIn(false, &in.Rules[j]) {
+			continue
+		}
+		used[i], used[j] = true, true
+		in.Pairs = append(in.Pairs, pair)
+	}
 	for _, one := range all {
 		if used[one.claude] || used[one.shared] {
 			continue
@@ -622,7 +646,53 @@ func (in *Instructions) findPairs() {
 		used[one.claude], used[one.shared] = true, true
 		in.Pairs = append(in.Pairs, RulePair{Claude: in.Rules[one.claude].ID, Shared: in.Rules[one.shared].ID})
 	}
-	slices.SortStableFunc(in.Pairs, func(a, b RulePair) int { return cmp.Compare(in.at(a.Claude), in.at(b.Claude)) })
+	slices.SortStableFunc(in.Pairs, func(a, b RulePair) int {
+		return cmp.Or(-cmpBool(a.Kind == PairAgainst, b.Kind == PairAgainst), cmp.Compare(in.at(a.Claude), in.at(b.Claude)))
+	})
+}
+
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	default:
+		return -1
+	}
+}
+
+// isOnlyIn reports whether a rule is only in CLAUDE.md, or only in the shared file, and can go to the other one.
+func (in *Instructions) isOnlyIn(claude bool, rule *SharedRule) bool {
+	if rule.IsFixed || rule.InClaude != claude || rule.InShared == claude {
+		return false
+	}
+	if claude {
+		return !in.claudeDoc.pieces[rule.inClaude].isTitle
+	}
+	return !in.sharedDoc.pieces[rule.inShared].isTitle
+}
+
+// ToCompare returns the rules of each of the two files that all agents will follow and that the other file does not
+// have. An agent can find out which of them do not fit together. There are none when only one file has such rules.
+func (in *Instructions) ToCompare() (claude, shared []SharedRule) {
+	if in.State != TwoFiles || in.Trouble != "" {
+		return nil, nil
+	}
+	for i := range in.Rules {
+		rule := &in.Rules[i]
+		switch {
+		case rule.Place != PlaceAll || rule.HasSecret:
+		case in.isOnlyIn(true, rule):
+			claude = append(claude, *rule)
+		case in.isOnlyIn(false, rule):
+			shared = append(shared, *rule)
+		}
+	}
+	if len(claude) == 0 || len(shared) == 0 {
+		return nil, nil
+	}
+	return claude, shared
 }
 
 func (in *Instructions) at(id string) int {

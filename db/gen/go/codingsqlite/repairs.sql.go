@@ -87,6 +87,22 @@ func (q *Queries) DeleteRepairFiles(ctx context.Context, repair int64) error {
 	return err
 }
 
+const discardOlderCompared = `-- name: DiscardOlderCompared :exec
+UPDATE repairs SET state = 'discarded', line = NULL, says = NULL, decided_at = ?1
+WHERE kind = 'compare_rules' AND state = 'ready' AND repairs.id < ?2
+  AND subject = (SELECT newer.subject FROM repairs AS newer WHERE newer.id = ?2 AND newer.kind = 'compare_rules')
+`
+
+type DiscardOlderComparedParams struct {
+	Now *int64
+	ID  int64
+}
+
+func (q *Queries) DiscardOlderCompared(ctx context.Context, arg DiscardOlderComparedParams) error {
+	_, err := q.exec(ctx, q.discardOlderComparedStmt, discardOlderCompared, arg.Now, arg.ID)
+	return err
+}
+
 const endRepair = `-- name: EndRepair :execrows
 UPDATE repairs SET state = ?1, skills = coalesce(?2, skills), says = ?3, line = ?4, problem = ?5, quote = ?6, ended_at = ?7
 WHERE id = ?8 AND state = 'working'

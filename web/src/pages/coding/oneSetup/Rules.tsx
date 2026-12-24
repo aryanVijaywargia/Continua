@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import type {
+  CodingRulePair,
   CodingRulePick,
   CodingRulePlace,
   CodingSharedChoices,
@@ -11,6 +12,7 @@ import type {
 import { Card, Segmented } from '../kit';
 import { Fold } from '../simple';
 import { AGENT_NAMES, plural } from '../words';
+import { Compare } from './Compare';
 import { Group, LINK, RuleText } from './parts';
 import { agentWords } from './useOpenSetups';
 
@@ -88,6 +90,7 @@ export function Rules({
 
   return (
     <Card label="Who follows which rule">
+      <Compare setup={setup} />
       <Pairs choices={choices} onChoose={onChoose} setup={setup} />
       <Group
         all={claudeOnly}
@@ -169,6 +172,12 @@ function RuleRow({
   );
 }
 
+/** What the agent says about a pair. */
+const FOUND: Record<NonNullable<CodingRulePair['found']>, string> = {
+  against: 'They contradict each other.',
+  same: 'They say the same.',
+};
+
 const PICKS: ReadonlyArray<{ value: 'claude' | 'shared'; label: string }> = [
   { value: 'claude', label: 'CLAUDE.md has this one' },
   { value: 'shared', label: 'AGENTS.md has this one' },
@@ -223,6 +232,11 @@ function Pairs({
           <li key={pair.id} className="py-2.5">
             <fieldset className="m-0 min-w-0 border-0 p-0">
               <legend className="sr-only">Which rule stays?</legend>
+              {pair.found ? (
+                <p className="m-0 mb-1.5 leading-[1.45] text-fg-2 [overflow-wrap:anywhere]">
+                  <b className="font-medium text-fg">{FOUND[pair.found]}</b> {pair.why}
+                </p>
+              ) : null}
               <div className="grid gap-1.5 md:grid-cols-2">
                 {PICKS.map(({ label, value }) => {
                   const one = both[value];

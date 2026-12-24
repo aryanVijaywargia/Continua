@@ -404,6 +404,7 @@ const (
 // Defines values for CodingRepairKind.
 const (
 	CodingRepairKindCommandFails  CodingRepairKind = "command_fails"
+	CodingRepairKindCompareRules  CodingRepairKind = "compare_rules"
 	CodingRepairKindGone          CodingRepairKind = "gone"
 	CodingRepairKindLine          CodingRepairKind = "line"
 	CodingRepairKindNewSkill      CodingRepairKind = "new_skill"
@@ -432,6 +433,7 @@ const (
 // Defines values for CodingRepairRequestKind.
 const (
 	CodingRepairRequestKindCommandFails  CodingRepairRequestKind = "command_fails"
+	CodingRepairRequestKindCompareRules  CodingRepairRequestKind = "compare_rules"
 	CodingRepairRequestKindGone          CodingRepairRequestKind = "gone"
 	CodingRepairRequestKindLine          CodingRepairRequestKind = "line"
 	CodingRepairRequestKindNewSkill      CodingRepairRequestKind = "new_skill"
@@ -449,6 +451,12 @@ const (
 	CodingReviewRequestVerdictNone  CodingReviewRequestVerdict = "none"
 	CodingReviewRequestVerdictRight CodingReviewRequestVerdict = "right"
 	CodingReviewRequestVerdictWrong CodingReviewRequestVerdict = "wrong"
+)
+
+// Defines values for CodingRulePairFound.
+const (
+	Against CodingRulePairFound = "against"
+	Same    CodingRulePairFound = "same"
 )
 
 // Defines values for CodingRulePick.
@@ -2461,6 +2469,16 @@ type CodingCleanUp struct {
 	Reading bool `json:"reading"`
 }
 
+// CodingComparedRules Whether an agent looked for rules that do not fit together
+type CodingComparedRules struct {
+	// CanStart True when each of the two files has rules that the other one does not have
+	CanStart bool `json:"can_start"`
+	IsDone   bool `json:"is_done"`
+
+	// IsOld True when the rules are other ones since then
+	IsOld bool `json:"is_old"`
+}
+
 // CodingComparison The check before and after the user applied the change, for the same repository, agent,
 // check and detector version. Only `unmarked_failures` has it.
 type CodingComparison struct {
@@ -3382,6 +3400,9 @@ type CodingRepair struct {
 	// Problem Why it failed
 	Problem *string `json:"problem,omitempty"`
 
+	// Project The id of the project whose rules the agent compares. The setup of that project has the result.
+	Project *string `json:"project,omitempty"`
+
 	// Says What the agent says about its work
 	Says      *string   `json:"says,omitempty"`
 	Skills    []string  `json:"skills"`
@@ -3471,8 +3492,12 @@ type CodingRepairRequest struct {
 
 	// Kind The fault that the user saw. The agent repairs the other faults of the skills too. With
 	// `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
-	// that came back.
+	// that came back. With `compare_rules`, it finds the rules in the two instruction files of a
+	// project that do not fit together. They are the `pairs` of its shared setup then.
 	Kind CodingRepairRequestKind `json:"kind"`
+
+	// Project The id of the project, only for `compare_rules`
+	Project *string `json:"project,omitempty"`
 
 	// Skills The names of the skills, for the other kinds
 	Skills *[]string `json:"skills,omitempty"`
@@ -3480,7 +3505,8 @@ type CodingRepairRequest struct {
 
 // CodingRepairRequestKind The fault that the user saw. The agent repairs the other faults of the skills too. With
 // `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
-// that came back.
+// that came back. With `compare_rules`, it finds the rules in the two instruction files of a
+// project that do not fit together. They are the `pairs` of its shared setup then.
 type CodingRepairRequestKind string
 
 // CodingRepeated Has either `commands` or `request`
@@ -3586,11 +3612,22 @@ type CodingReviewRequestVerdict string
 type CodingRulePair struct {
 	// Claude The id of the rule in CLAUDE.md
 	Claude string `json:"claude"`
-	Id     string `json:"id"`
+
+	// Found What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
+	// Continua found them, because they have nearly the same words.
+	Found *CodingRulePairFound `json:"found,omitempty"`
+	Id    string               `json:"id"`
 
 	// Shared The id of the rule in AGENTS.md
 	Shared string `json:"shared"`
+
+	// Why The words of the agent about it
+	Why *string `json:"why,omitempty"`
 }
+
+// CodingRulePairFound What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
+// Continua found them, because they have nearly the same words.
+type CodingRulePairFound string
 
 // CodingRulePick Whose words stay of two rules
 type CodingRulePick string
@@ -4046,6 +4083,9 @@ type CodingSharedSetup struct {
 	// ClaudeFile The file of Claude Code, from the folder of the project
 	ClaudeFile string `json:"claude_file"`
 
+	// Compared Whether an agent looked for rules that do not fit together
+	Compared *CodingComparedRules `json:"compared,omitempty"`
+
 	// HasOpenRules True when Continua suggests to share the rules
 	HasOpenRules bool `json:"has_open_rules"`
 
@@ -4066,7 +4106,8 @@ type CodingSharedSetup struct {
 	// OthersName The heading for rules that are not for Claude Code
 	OthersName string `json:"others_name"`
 
-	// Pairs Rules of the two files with nearly the same words. They say the same or contradict each other, so the user picks.
+	// Pairs Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the
+	// same or contradict each other, so the user picks.
 	Pairs *[]CodingRulePair `json:"pairs,omitempty"`
 
 	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a

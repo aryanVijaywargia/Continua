@@ -51,6 +51,11 @@ UPDATE repair_files SET saved = sqlc.arg(saved) WHERE repair = sqlc.arg(repair) 
 UPDATE repairs SET state = sqlc.arg(state), skills = coalesce(sqlc.narg(skills), skills), says = sqlc.arg(says), line = sqlc.arg(line), problem = sqlc.arg(problem), quote = sqlc.arg(quote), ended_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND state = 'working';
 
+-- name: DiscardOlderCompared :exec
+UPDATE repairs SET state = 'discarded', line = NULL, says = NULL, decided_at = sqlc.arg(now)
+WHERE kind = 'compare_rules' AND state = 'ready' AND repairs.id < sqlc.arg(id)
+  AND subject = (SELECT newer.subject FROM repairs AS newer WHERE newer.id = sqlc.arg(id) AND newer.kind = 'compare_rules');
+
 -- name: DecideRepair :exec
 UPDATE repairs SET state = sqlc.arg(state), decided_at = sqlc.arg(now), ended_at = coalesce(ended_at, sqlc.arg(now))
 WHERE id = sqlc.arg(id);

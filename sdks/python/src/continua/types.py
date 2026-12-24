@@ -3765,7 +3765,8 @@ class Kind10(Enum):
     """
     The fault that the user saw. The agent repairs the other faults of the skills too. With
     `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
-    that came back.
+    that came back. With `compare_rules`, it finds the rules in the two instruction files of a
+    project that do not fit together. They are the `pairs` of its shared setup then.
 
     """
 
@@ -3774,16 +3775,20 @@ class Kind10(Enum):
     no_description = "no_description"
     line = "line"
     new_skill = "new_skill"
+    compare_rules = "compare_rules"
 
 
 class CodingRepairRequest(BaseModel):
     kind: Kind10 = Field(
         ...,
-        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back.\n",
+        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back. With `compare_rules`, it finds the rules in the two instruction files of a\nproject that do not fit together. They are the `pairs` of its shared setup then.\n",
     )
     claim: str | None = Field(
         None,
         description="The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`\nis for the kind `repeated`, and `line` for the others.\n",
+    )
+    project: str | None = Field(
+        None, description="The id of the project, only for `compare_rules`"
     )
     skills: list[str] | None = Field(
         None,
@@ -3815,6 +3820,7 @@ class Kind11(Enum):
     no_description = "no_description"
     line = "line"
     new_skill = "new_skill"
+    compare_rules = "compare_rules"
 
 
 class State7(Enum):
@@ -4005,10 +4011,41 @@ class CodingRulePick(Enum):
     both = "both"
 
 
+class CodingComparedRules(BaseModel):
+    """
+    Whether an agent looked for rules that do not fit together
+    """
+
+    can_start: bool = Field(
+        ...,
+        description="True when each of the two files has rules that the other one does not have",
+    )
+    is_done: bool
+    is_old: bool = Field(
+        ..., description="True when the rules are other ones since then"
+    )
+
+
+class Found(Enum):
+    """
+    What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
+    Continua found them, because they have nearly the same words.
+
+    """
+
+    against = "against"
+    same = "same"
+
+
 class CodingRulePair(BaseModel):
     id: str
     claude: str = Field(..., description="The id of the rule in CLAUDE.md")
     shared: str = Field(..., description="The id of the rule in AGENTS.md")
+    found: Found | None = Field(
+        None,
+        description="What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when\nContinua found them, because they have nearly the same words.\n",
+    )
+    why: str | None = Field(None, description="The words of the agent about it")
 
 
 class CodingSharedNearby(BaseModel):
@@ -5604,6 +5641,10 @@ class CodingRepair(BaseModel):
     claim: str | None = Field(
         None, description="The id of the claim that asks for a line or a new skill"
     )
+    project: str | None = Field(
+        None,
+        description="The id of the project whose rules the agent compares. The setup of that project has the result.",
+    )
     line: str | None = Field(
         None,
         description="The line that the agent wrote. It is the `change` of the claim until the user discards\nit, and `add_advice` writes it into the file.\n",
@@ -6505,8 +6546,9 @@ class CodingSharedSetup(BaseModel):
     rules: list[CodingSharedRule] | None = None
     pairs: list[CodingRulePair] | None = Field(
         None,
-        description="Rules of the two files with nearly the same words. They say the same or contradict each other, so the user picks.\n",
+        description="Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the\nsame or contradict each other, so the user picks.\n",
     )
+    compared: CodingComparedRules | None = None
     nearby: CodingSharedNearby | None = None
     skills: CodingSharedSkills | None = None
 

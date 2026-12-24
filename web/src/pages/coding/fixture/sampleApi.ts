@@ -171,7 +171,7 @@ class SampleApi implements CodingApi {
     repairMs = 6000,
   }: SampleApiOptions) {
     this.repairs = new SampleRepairs(helper, repairMs);
-    this.shared = new SampleSharedSetups(now, twoSetups);
+    this.shared = new SampleSharedSetups(now, twoSetups, (id) => this.repairs.hasCompared(id));
     this.now = now;
     this.importTickMs = importTickMs;
     this.withCopy = withCopy;

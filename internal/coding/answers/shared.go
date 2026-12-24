@@ -34,6 +34,8 @@ type SharedSetup struct {
 	SavedSkills, KeptSkills *coding.SetupChange
 
 	places *agentsetup.Places
+	// compared is what an agent said about the rules, or nil.
+	compared *ComparedRules
 }
 
 // IsOpen reports whether Continua suggests to share something.
@@ -96,13 +98,17 @@ func SharedSetups(ctx context.Context, db *coding.DB, scope *SetupScope) ([]Shar
 	if err != nil {
 		return nil, err
 	}
+	lines, err := db.WrittenLines(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var setups []SharedSetup
 	for i := range scope.Projects {
 		project := &scope.Projects[i]
 		if coding.IsChats(project.Path) || project.Temporary {
 			continue
 		}
-		setup := SharedSetup{Project: *project, places: scope.Places}
+		setup := SharedSetup{Project: *project, places: scope.Places, compared: comparedIn(lines[coding.CompareSubject(project.ID)])}
 		for _, use := range uses[project.ID] {
 			if use.Sessions >= sharedSessions && (use.Agent == agentlog.ClaudeCode || slices.Contains(agentsetup.ReadsShared, use.Agent)) {
 				setup.Agents = append(setup.Agents, use)
@@ -112,7 +118,7 @@ func SharedSetups(ctx context.Context, db *coding.DB, scope *SetupScope) ([]Shar
 		if claude < 0 || len(setup.Agents) < 2 {
 			continue
 		}
-		with := &agentsetup.ShareWith{Agents: setup.AgentIDs(), ClaudeReadsShared: setup.Agents[claude].IsFrom(readsShared)}
+		with := &agentsetup.ShareWith{Agents: setup.AgentIDs(), ClaudeReadsShared: setup.Agents[claude].IsFrom(readsShared), Found: setup.compared.pairs()}
 		setup.findChanges(changes)
 		if setup.Saved != nil {
 			with.Last = lastClaude(setup.Saved.Edit)
