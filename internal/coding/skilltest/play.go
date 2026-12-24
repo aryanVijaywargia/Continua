@@ -54,9 +54,10 @@ type Result struct {
 	// Others is Attempt.Others.
 	Others []string `json:"others,omitempty"`
 	// These are for the test of a change. Unclear is true when nobody can say if the run did its work, CameUp when the
-	// problem of the change did, and Read are the tokens that the agent read.
+	// problem of the change did, Could when it had the chance to, and Read are the tokens that the agent read.
 	Unclear bool  `json:"unclear,omitempty"`
 	CameUp  bool  `json:"came_up,omitempty"`
+	Could   bool  `json:"could,omitempty"`
 	Read    int64 `json:"read,omitempty"`
 }
 

@@ -29,6 +29,7 @@ export function TestChange({
   item: CodingSetupItem;
 }) {
   const [isOpen, setIsOpen] = useState(isLinked);
+  const action = test ? (isOpen ? 'Hide the test' : 'Show the test') : 'Test it';
   if (no_test && !test) {
     return (
       <p className="m-0 mt-1 max-w-[76ch] text-xs leading-[1.5] text-fg-3">
@@ -53,11 +54,11 @@ export function TestChange({
         <button
           type="button"
           aria-expanded={isOpen}
-          aria-label={`${test ? 'Show the test' : 'Test it'}: ${name}`}
+          aria-label={`${action}: ${name}`}
           className={`-mx-2 ${QUIET_ACTION}`}
           onClick={() => setIsOpen(!isOpen)}
         >
-          {test ? (isOpen ? 'Hide the test' : 'Show the test') : 'Test it'}
+          {action}
         </button>
       </div>
       {isOpen ? <Opened id={id} /> : null}

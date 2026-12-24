@@ -525,6 +525,20 @@ func (l *Line) LooksForFailures() bool {
 	})
 }
 
+// Ran looks for a check by its name, that of Check.Tool. hides is true when the shell can return a good result although the
+// check failed, as in `go test ./... | tail`, `go test ./...; date` and `go test ./... || true`.
+func (l *Line) Ran(tool, output string) (ran, hides bool) {
+	output = colors.ReplaceAllString(output, "")
+	linted := linterOutput.MatchString(output) || slices.ContainsFunc(l.Commands, func(c Command) bool { return c.lints() })
+	for i := range l.Commands {
+		command := &l.Commands[i]
+		if known, _ := toolOf(command, l.withoutNumbered(command, output), linted); known != nil && known.name == tool {
+			ran, hides = true, hides || !command.decides && !command.hasToFail
+		}
+	}
+	return ran, hides
+}
+
 // decidesAlone is true when no other command can be why the line failed.
 func (l *Line) decidesAlone(check *Command) bool {
 	for i := range l.Commands {

@@ -102,7 +102,7 @@ func TestRunsTests(t *testing.T) {
 }
 
 func TestEditsFiles(t *testing.T) {
-	for _, line := range []string{"go test ./... > /tmp/out", "cat a.go", "echo a > /dev/null", "echo a > /tmp/b", "git diff", "go test ./... | tee out.txt", ""} {
+	for _, line := range []string{"go test ./... > /tmp/out", "cat a.go", "echo a > /dev/null", "echo a > /tmp/b", "echo a > /private/tmp/b", "echo a > $TMPDIR/b", `echo a > "${TMPDIR}/b"`, "git diff", "go test ./... | tee out.txt", ""} {
 		assert.False(t, Parse(line).EditsFiles(), line)
 	}
 	for _, line := range []string{"sed -i s/a/b/ a.go", "echo a > b", "cd shop && printf x >> a.go", "cat > a.go <<'EOF'\npackage a\nEOF"} {

@@ -80,7 +80,7 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (*Report, error) {
 	if err := skilltest.TakeAway(t.Runs); err != nil { // Copies from a test that was killed.
 		return nil, err
 	}
-	if err := t.goOn(ctx); err != nil {
+	if err := t.goOn(ctx, isAgain); err != nil {
 		return nil, err
 	}
 	return nil, t.supply(ctx) //nolint:nilnil // There is no report yet.
@@ -132,8 +132,9 @@ func endOf(started string) (report *Report, why string, err error) {
 	return nil, string(data), err
 }
 
-// goOn takes the requests and the copies of a start that has runs, or makes new ones.
-func (t *Test) goOn(ctx context.Context) error {
+// goOn takes the requests, the model and the copies of a start that has runs, or makes new ones. With isAgain another model
+// starts a new test.
+func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 	now := plan{Model: t.Model, Line: t.line(), Requests: t.Requests, Faults: t.Faults}
 	data, err := os.ReadFile(filepath.Join(t.started, planName)) //nolint:gosec // G304: in the folder of Continua.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -145,20 +146,35 @@ func (t *Test) goOn(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if done > 0 && json.Unmarshal(data, &was) == nil {
-			if was.Model != now.Model || was.Line != now.Line {
-				return t.over("the model or the line is another one than at its start")
+		isPlan := done > 0 && json.Unmarshal(data, &was) == nil
+		if isPlan && was.Model != now.Model && isAgain {
+			if err := t.end("you asked for another model"); err != nil {
+				return err
+			}
+			number, err := strconv.Atoi(filepath.Base(t.started))
+			if err != nil {
+				return err
+			}
+			t.started, isPlan = filepath.Join(t.Folder, strconv.Itoa(number+1)), false
+		}
+		if isPlan {
+			if was.Line != now.Line {
+				return t.over("it was for another line")
 			}
 			for i := range was.Requests {
 				r := &was.Requests[i]
-				at := slices.IndexFunc(t.Requests, func(is Request) bool { return is.Session == r.Session && is.Commit == r.Commit })
+				at := slices.IndexFunc(t.Requests, func(is Request) bool { return is.Session == r.Session })
 				if at < 0 {
 					return t.over("the text of one of its requests is not stored any more, or there are newer ones in its place")
 				}
 				r.prompt = t.Requests[at].prompt
 			}
-			t.Requests, t.Faults = was.Requests, was.Faults
-			t.Say(fmt.Sprintf("This goes on with the test from before: %d runs are done.", done))
+			t.Requests, t.Faults, t.Model = was.Requests, was.Faults, was.Model
+			text := fmt.Sprintf("This goes on with the test from before: %d runs are done.", done)
+			if was.Model != now.Model {
+				text += fmt.Sprintf(" It stays with %s, because it began with that.", was.Model)
+			}
+			t.Say(text)
 			return nil
 		}
 	}
@@ -182,7 +198,11 @@ func (t *Test) goOn(ctx context.Context) error {
 
 // over notes that a start can't go on.
 func (t *Test) over(why string) error {
-	return errors.Join(fmt.Errorf("%w: %s", skilltest.ErrOver, why), os.WriteFile(filepath.Join(t.started, overName), []byte(why), 0o600), t.forget())
+	return errors.Join(fmt.Errorf("%w: %s", skilltest.ErrOver, why), t.end(why))
+}
+
+func (t *Test) end(why string) error {
+	return errors.Join(os.WriteFile(filepath.Join(t.started, overName), []byte(why), 0o600), t.forget())
 }
 
 // forget takes away the copies that the runs start from.
@@ -233,7 +253,21 @@ func (t *Test) copyProject(ctx context.Context, request int) error {
 	if err := agentsetup.Advice(with, filepath.Join(with, name), t.Change.Name).Apply(); err != nil {
 		return fmt.Errorf("put the line into the copy: %w", err)
 	}
-	return nil
+	// Git can ignore the file, and then it would not be in the copies of this copy.
+	return skilltest.Commit(ctx, with)
+}
+
+// isAsPlanned reports whether the line is in a copy when it has to be, and only then.
+func (t *Test) isAsPlanned(folder string, with bool) (bool, error) {
+	name, err := filepath.Rel(t.Change.Project, t.Change.Edit.File)
+	if err != nil {
+		return false, err
+	}
+	text, err := os.ReadFile(filepath.Join(folder, name)) //nolint:gosec // G304: in the copy.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("look for the line in the copy: %w", err)
+	}
+	return strings.Contains(string(text), t.line()) == with, nil
 }
 
 // supply finds the packages for each request, because an older project can need others.
@@ -372,7 +406,7 @@ func pairsOf(requests int, results []skilltest.Result) []verdict.ChangePair {
 		if r.With {
 			side = &pairs[at-1].With
 		}
-		*side = append(*side, verdict.ChangeRun{Right: r.Passed, Wrong: !r.Passed && !r.Unclear, CameUp: r.CameUp})
+		*side = append(*side, verdict.ChangeRun{Right: r.Passed, Wrong: !r.Passed && !r.Unclear, CameUp: r.CameUp, Could: r.Could})
 	}
 	return pairs
 }
@@ -389,6 +423,9 @@ func (t *Test) one(ctx context.Context, spec skilltest.Spec) (*skilltest.Result,
 	run := filepath.Join(folder, "copy")
 	if _, err := skilltest.Copy(ctx, t.base(at, spec.With), run, ""); err != nil {
 		return nil, err
+	}
+	if isIt, err := t.isAsPlanned(run, spec.With); err != nil || !isIt {
+		return nil, errors.Join(err, errors.New("the copy of the project does not have the instructions that this run needs, so no run was started"))
 	}
 	if err := t.supplies[at].Fill(ctx, run); err != nil {
 		return nil, err
@@ -411,13 +448,13 @@ func (t *Test) one(ctx context.Context, spec skilltest.Spec) (*skilltest.Result,
 
 // grade says from the calls of a run how it went.
 func (t *Test) grade(r *skilltest.Result, a *skilltest.Attempt, run string) {
-	work := &coding.Work{}
+	work, couldShow := &coding.Work{}, false
 	for _, call := range a.Calls {
 		output, code := exitCode(call)
-		if slices.ContainsFunc(t.Faults, func(f coding.Fault) bool {
-			return f.CameUp(&coding.FaultCall{Tool: call.Tool, Line: call.Line, File: call.File, Output: output, Failed: call.Failed, ExitCode: code}, t.Change.Project, run)
-		}) {
-			r.CameUp = true
+		one := &coding.FaultCall{Tool: call.Tool, Line: call.Line, File: call.File, Output: output, Failed: call.Failed, ExitCode: code}
+		for i := range t.Faults {
+			r.CameUp = r.CameUp || t.Faults[i].CameUp(one, t.Change.Project, run)
+			couldShow = couldShow || t.Faults[i].CouldShow(one)
 		}
 		var check shell.Verdict
 		if call.Line != "" {
@@ -427,6 +464,7 @@ func (t *Test) grade(r *skilltest.Result, a *skilltest.Attempt, run string) {
 		}
 		work.Did(call.Tool, call.Line, !call.Failed, check)
 	}
+	r.Could = couldShow && a.End == skilltest.EndDone && a.Broken == ""
 	r.Passed = a.End == skilltest.EndDone && work.Changed && work.Check == shell.Passed
 	switch {
 	case r.Broken == skilltest.Stopped, r.Broken == skilltest.Refused:

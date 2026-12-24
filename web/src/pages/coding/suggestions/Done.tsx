@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { CodingEffect, CodingFinding, CodingSetupItem } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
@@ -101,7 +101,10 @@ function TakeBack({
   );
   const { hash } = useLocation();
   const added = items.filter(({ kind }) => kind === 'advice');
-  const linked = added.find(({ id }) => `#${id}` === hash)?.id;
+  const found = added.find(({ id }) => `#${id}` === hash)?.id;
+  // It stays after an undo, so that what is open does not close.
+  const [linked, setLinked] = useState(found);
+  if (found && found !== linked) setLinked(found);
   const off = items.filter(({ kind, state }) => state === 'off' && kind !== 'advice');
   const kept = items.filter(({ state }) => state === 'kept');
   if (groups.length + items.length === 0) return null;

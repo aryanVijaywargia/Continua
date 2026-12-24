@@ -66,6 +66,12 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offe
 	if err := CanTest(change); err != nil {
 		return nil, err
 	}
+	if !skilltest.IsRoot(ctx, change.Project) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: the folder of this project is not there, or it is not the top folder of a Git repository", ErrNoTest)
+	}
 	offer := &Offer{}
 	faults, err := db.EarlierRequests(ctx, change, func(r *coding.EarlierRequest) (enough bool, err error) {
 		commit, err := skilltest.CommitBefore(ctx, change.Project, r.Branch, r.At)
@@ -73,7 +79,7 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offe
 			return false, nil
 		}
 		if err != nil {
-			return false, fmt.Errorf("%w: the project needs Git: %w", ErrNoTest, err)
+			return false, err
 		}
 		offer.Requests = append(offer.Requests, Request{Session: r.SessionID, At: r.At, Commit: commit, HadProblem: r.HadProblem, prompt: r.Prompt})
 		return len(offer.Requests) == verdict.MostRequests, nil
@@ -100,12 +106,14 @@ func CanTest(change *coding.SetupChange) error {
 	switch {
 	case change.Kind != answers.KindAdvice:
 		return fmt.Errorf("%w: only a line that Continua added to CLAUDE.md can be tested so far", ErrNoTest)
-	case change.State != coding.SetupOff || change.Edit == nil: // SetupOff is for each change that is still there.
+	case change.State != coding.SetupOff || change.Edit == nil: // SetupOff is for each change that Continua made and did not undo.
 		return fmt.Errorf("%w: you took it back", ErrNoTest)
 	case change.Agent != agentlog.ClaudeCode:
 		return fmt.Errorf("%w: this line is for %s, and Continua can run only Claude Code in a test so far", ErrNoTest, change.Agent.Name())
 	case change.Project == "":
 		return fmt.Errorf("%w: this line is for all your projects, and a test can only leave out a line of one project", ErrNoTest)
+	case change.Edit.IsUndone(): // Somebody took it out in the file, or wrote it anew.
+		return fmt.Errorf("%w: the line is not in %s any more, or somebody changed it there", ErrNoTest, filepath.Base(change.Edit.File))
 	}
 	return nil
 }

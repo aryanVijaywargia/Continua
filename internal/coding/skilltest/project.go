@@ -134,6 +134,7 @@ func checkGone(project, folder string, places []string) error {
 
 // filesIn are the files in one place of the project, by their names in it.
 func filesIn(project, place string) (names []string, err error) {
+	place = behindLink(project, place)
 	err = filepath.WalkDir(filepath.Join(project, place), func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -155,6 +156,28 @@ func filesIn(project, place string) (names []string, err error) {
 		return nil, fmt.Errorf("read %s: %w", place, err)
 	}
 	return names, nil
+}
+
+// behindLink is the place under its own name when its folder is a link to another one of the project, such as from
+// .claude to .agents. By the name of the link its files would come twice.
+func behindLink(project, place string) string {
+	parent := filepath.Dir(filepath.FromSlash(place))
+	if info, err := os.Lstat(filepath.Join(project, parent)); parent == "." || err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		return place
+	}
+	root, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		return place
+	}
+	folder, err := filepath.EvalSymlinks(filepath.Join(project, parent))
+	if err != nil || !isIn(root, folder) {
+		return place
+	}
+	name, err := filepath.Rel(root, folder)
+	if err != nil {
+		return place
+	}
+	return filepath.ToSlash(filepath.Join(name, filepath.Base(place)))
 }
 
 // isOfSkill says if a file belongs to the skill, also to its copy for another agent, such as

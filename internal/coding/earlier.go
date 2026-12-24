@@ -75,6 +75,19 @@ func nameIn(folder, name string) string {
 	return rel
 }
 
+// CouldShow reports whether the problem could come up in the call. Of a check that hides its error, a run without that
+// check says nothing. For the other kinds each call will do.
+func (p *Fault) CouldShow(call *FaultCall) bool {
+	if p.Kind != string(FindingUnmarked) {
+		return true
+	}
+	if call.Line == "" {
+		return false
+	}
+	ran, _ := shell.Parse(call.Line).Ran(p.Key, call.Output)
+	return ran
+}
+
 // CameUp reports whether the call has the problem. project is the folder of the sessions, and run that of the run.
 func (p *Fault) CameUp(call *FaultCall, project, run string) bool {
 	if p.Kind == string(HabitLargeOutput) {
@@ -85,7 +98,7 @@ func (p *Fault) CameUp(call *FaultCall, project, run string) bool {
 			read := nameIn(run, call.File)
 			return call.Tool+" " == fileTool && read != "" && read == nameIn(project, name)
 		}
-		return call.Line != "" && workOf(ParseCommand(call.Line)) == p.Key
+		return call.Line != "" && workOf(ParseCommand(strings.ReplaceAll(call.Line, run, project))) == p.Key
 	}
 	if call.Line == "" {
 		return false
@@ -94,8 +107,12 @@ func (p *Fault) CameUp(call *FaultCall, project, run string) bool {
 	result := shell.Result{Output: call.Output, Marked: call.Failed, ExitCode: call.ExitCode}
 	switch p.Kind {
 	case string(FindingUnmarked): // The run can have no failed check. What counts is that one could hide.
+		if line.LooksForFailures() {
+			return false
+		}
+		_, hides := line.Ran(p.Key, call.Output)
 		check := line.Check(result)
-		return check != nil && check.Tool == p.Key && check.FeedsPipe && !line.LooksForFailures()
+		return hides || !call.Failed && check != nil && check.Tool == p.Key && check.Verdict == shell.Failed
 	case string(FindingWorkedInstead):
 		main := line.Main()
 		return main != nil && strings.TrimSpace(main.Program+" "+main.Subcommand)+" "+string(line.ErrorClass(result)) == p.Key
@@ -232,7 +249,7 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 	for i := range all {
 		s := &all[i]
 		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.Live && !s.inTemporary &&
-			s.StartedAt.Before(change.At) {
+			s.StartedAt.Before(change.At) && s.startedAtTop() {
 			sessions[s.row.ID] = s
 			ids = append(ids, s.row.ID)
 		}
@@ -269,6 +286,12 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 		}
 	}
 	return faults, nil
+}
+
+// startedAtTop is false for a session that began in a folder inside of the project, because a run begins at its top.
+func (s *Session) startedAtTop() bool {
+	inside, err := filepath.Rel(s.Repository.Path, s.folder)
+	return err != nil || inside == "." || !filepath.IsLocal(inside)
 }
 
 func compareInt(a, b int64) int {

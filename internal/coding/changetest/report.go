@@ -119,8 +119,8 @@ const (
 
 // Headline says the result in one line.
 func (r *Report) Headline() (string, Tone) {
-	v, n := r.Verdict, len(r.Requests)
-	works := v.Kept >= verdict.FewestRequests
+	v := r.Verdict
+	works := v.Kept >= verdict.FewestRequests && v.OnceWorse == 0
 	switch {
 	case len(v.Worse) == 1:
 		return "With this line, one of your earlier requests does not work any more", Bad
@@ -131,13 +131,13 @@ func (r *Report) Headline() (string, Tone) {
 	case v.Problem == verdict.Gone:
 		return "The problem was gone with the line. It is not clear if your earlier requests still work", NotYet
 	case v.Problem == verdict.NoFewer:
-		return "The line made no difference to the problem in these runs", NotYet
+		return "The problem did not get smaller with the line in these runs", NotYet
 	case works && v.Problem == verdict.NotAsked:
 		return "Your earlier requests still work with the line", Good
 	case works:
 		return "Your earlier requests still work. It is not clear yet if the line helps", NotYet
 	}
-	return fmt.Sprintf("Not sure: %d runs do not say enough", 2*n), NotYet
+	return fmt.Sprintf("Not sure: %d runs do not say enough", r.Runs), NotYet
 }
 
 // problemNames say what came up, for the kinds that a run can show.
@@ -158,12 +158,17 @@ func (r *Report) Says() []string {
 		if len(r.Kinds) == 1 && problemNames[r.Kinds[0]] != "" {
 			name = problemNames[r.Kinds[0]]
 		}
-		text := fmt.Sprintf("%s in %d of %d requests without the line, and in %d with it.", name, v.Without, n, v.With)
-		switch v.Problem {
-		case verdict.Fewer:
+		text := fmt.Sprintf("%s in %d of %d requests without the line, and in %d with it.", name, v.Without, v.Seen, v.With)
+		switch {
+		case v.Seen == 0:
+			text = "No request had runs that could show the problem on both sides."
+		case v.Problem == verdict.Fewer:
 			text += " With so few runs that can be chance."
-		case verdict.NotSeen:
+		case v.Problem == verdict.NotSeen:
 			text += " So nobody can say if the line helps."
+		}
+		if left := n - v.Seen; left > 0 && v.Seen > 0 {
+			text += fmt.Sprintf(" The runs of the other %d could not show it.", left)
 		}
 		says = append(says, text)
 	}
@@ -174,6 +179,13 @@ func (r *Report) Says() []string {
 		text += " One was right without the line and wrong with it, 3 times in a row."
 	default:
 		text += fmt.Sprintf(" %d were right without the line and wrong with it, 3 times in a row.", len(v.Worse))
+	}
+	switch v.OnceWorse {
+	case 0:
+	case 1:
+		text += " One went wrong only with the line at first, but not each time it ran again, so that can be chance."
+	default:
+		text += fmt.Sprintf(" %d went wrong only with the line at first, but not each time they ran again, so that can be chance.", v.OnceWorse)
 	}
 	says = append(says, text)
 	if r.ReadWithout > 0 && r.ReadWith > 0 {

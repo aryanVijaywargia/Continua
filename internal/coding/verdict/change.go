@@ -24,9 +24,12 @@ const (
 type ChangeRun struct {
 	// Right is a run that did its work, and Wrong one that did not. A run is neither when nobody can say it.
 	Right, Wrong bool
-	// CameUp is true when the problem did.
-	CameUp bool
+	// CameUp is true when the problem did. Could is true when it had the chance to: the run came to its end, and did that in
+	// which the problem would show.
+	CameUp, Could bool
 }
+
+func (r ChangeRun) shows() bool { return r.CameUp || r.Could }
 
 // ChangePair has the runs of one request in their order.
 type ChangePair struct{ Without, With []ChangeRun }
@@ -51,12 +54,16 @@ const (
 // ChangeVerdict is what the runs of a test show.
 type ChangeVerdict struct {
 	Problem ProblemWord `json:"problem"`
-	// Without and With are the requests in which the problem came up, in the first run of each side.
+	// Seen are the requests of which the first run on each side could show the problem, and Without and With those of them
+	// in which it came up. Without the others a run that was stopped early would count as one without the problem.
+	Seen    int `json:"seen"`
 	Without int `json:"without"`
 	With    int `json:"with"`
 	// Kept came right on both sides, and Worse are the places of those that went wrong with the change each time.
 	Kept  int   `json:"kept"`
 	Worse []int `json:"worse"`
+	// OnceWorse went wrong only with the change in the first run, and not each time after it.
+	OnceWorse int `json:"once_worse"`
 	// Better went wrong without the change and came right with it, in the first run. It can be chance.
 	Better int `json:"better"`
 }
@@ -68,6 +75,9 @@ func Change(pairs []ChangePair, canCount bool) (v *ChangeVerdict, next []Next) {
 	for i := range pairs {
 		pair := &pairs[i]
 		isWorse := true
+		if len(pair.Without) > 0 && len(pair.With) > 0 && pair.Without[0].Right && pair.With[0].Wrong {
+			v.OnceWorse++
+		}
 		for n := 0; n < timesWorse && isWorse; n++ {
 			if len(pair.Without) > n && len(pair.With) > n {
 				isWorse = pair.Without[n].Right && pair.With[n].Wrong
@@ -83,13 +93,17 @@ func Change(pairs []ChangePair, canCount bool) (v *ChangeVerdict, next []Next) {
 		}
 		if isWorse {
 			v.Worse = append(v.Worse, i)
+			v.OnceWorse--
 		}
 		if len(pair.Without) == 0 || len(pair.With) == 0 {
 			continue
 		}
 		without, with := pair.Without[0], pair.With[0]
-		v.Without += one(without.CameUp)
-		v.With += one(with.CameUp)
+		if without.shows() && with.shows() {
+			v.Seen++
+			v.Without += one(without.CameUp)
+			v.With += one(with.CameUp)
+		}
 		v.Kept += one(without.Right && with.Right)
 		v.Better += one(without.Wrong && with.Right)
 	}

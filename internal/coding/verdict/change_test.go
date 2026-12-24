@@ -9,7 +9,7 @@ import (
 
 func TestChange(t *testing.T) {
 	t.Parallel()
-	right, wrong, unclear := ChangeRun{Right: true}, ChangeRun{Wrong: true}, ChangeRun{}
+	right, wrong, unclear := ChangeRun{Right: true, Could: true}, ChangeRun{Wrong: true, Could: true}, ChangeRun{}
 	hit := func(r ChangeRun) ChangeRun { r.CameUp = true; return r }
 	pair := func(without, with ChangeRun) ChangePair {
 		return ChangePair{Without: []ChangeRun{without}, With: []ChangeRun{with}}
@@ -26,6 +26,7 @@ func TestChange(t *testing.T) {
 		both := pair(hit(right), hit(right))
 		gone, not := pair(hit(right), right), pair(right, right)
 		came := pair(right, hit(right))
+		stopped, never := pair(hit(right), unclear), pair(hit(right), hit(unclear))
 		for name, tt := range map[string]struct {
 			pairs []ChangePair
 			want  ProblemWord
@@ -38,6 +39,10 @@ func TestChange(t *testing.T) {
 			"more":                 {[]ChangePair{came, not, not}, NoFewer},
 			"it did not come up":   {[]ChangePair{not, not, not}, NotSeen},
 			"three requests, gone": {[]ChangePair{gone, gone, gone}, Gone},
+			"stopped too early":    {[]ChangePair{stopped, stopped, stopped, stopped}, NotSeen},
+			"one was stopped":      {[]ChangePair{gone, gone, gone, stopped}, Gone},
+			"two that say it":      {[]ChangePair{gone, gone, stopped, stopped}, Fewer},
+			"it came up before":    {[]ChangePair{gone, gone, gone, never}, Fewer},
 		} {
 			v, next := Change(tt.pairs, true)
 			assert.Empty(t, next, name)
@@ -54,6 +59,7 @@ func TestChange(t *testing.T) {
 		v, next := again()
 		assert.Equal(t, []Next{{Number: 2}, {With: true, Number: 2}}, next)
 		assert.Empty(t, v.Worse)
+		assert.Equal(t, 1, v.OnceWorse)
 		assert.Equal(t, 1, v.Kept)
 		assert.Equal(t, 1, v.Better)
 		one.Without, one.With = append(one.Without, right), append(one.With, wrong)
@@ -66,10 +72,12 @@ func TestChange(t *testing.T) {
 		v, next = again()
 		assert.Empty(t, next)
 		assert.Equal(t, []int{0}, v.Worse)
+		assert.Zero(t, v.OnceWorse)
 		one.With[1] = right
 		v, next = again()
 		assert.Empty(t, next, "once it came right, it was chance")
 		assert.Empty(t, v.Worse)
+		assert.Equal(t, 1, v.OnceWorse)
 	})
 }
 

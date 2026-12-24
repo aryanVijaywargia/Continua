@@ -95,10 +95,19 @@ func TestFault(t *testing.T) {
 		"a check in a pipe":           {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./... | tail -3", Output: passOutput}, true},
 		"a check on its own":          {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./...", Output: passOutput}, false},
 		"the shell sees the failure":  {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "set -o pipefail; go test ./... | tail -3", Output: passOutput}, false},
+		"another command returns":     {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./... ; echo done", Output: passOutput}, true},
+		"the error is thrown away":    {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./... || true", Output: passOutput}, true},
+		"a file has the output":       {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./... > out.txt 2>&1; tail out.txt", Output: passOutput}, true},
+		"the first of two checks":     {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./...; go vet ./...", Output: passOutput}, true},
+		"both have to pass":           {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./... && go vet ./...", Output: passOutput}, false},
+		"a failure without a mark":    {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./...", Output: failOutput}, true},
+		"a failure with one":          {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./...", Output: failOutput, Failed: true}, false},
+		"a search for failures":       {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "go test ./... | grep FAIL", Output: failOutput}, false},
 		"another check":               {Fault{"unmarked_failures", "go test"}, FaultCall{Tool: "Bash", Line: "npx eslint . | tail -3"}, false},
 		"the command fails again":     {Fault{"worked_instead", "yarn test not_found"}, FaultCall{Tool: "Bash", Line: "yarn test", Output: "sh: yarn: command not found", Failed: true, ExitCode: &code}, true},
 		"it works now":                {Fault{"worked_instead", "yarn test not_found"}, FaultCall{Tool: "Bash", Line: "yarn test", Output: "ok"}, false},
 		"a large result":              {Fault{"large_output", workOf(shell.Parse("cat data.json"))}, FaultCall{Tool: "Bash", Line: "cat data.json", Output: large}, true},
+		"by its whole path":           {Fault{"large_output", workOf(shell.Parse("cat /p/data.json"))}, FaultCall{Tool: "Bash", Line: "cat /run/data.json", Output: large}, true},
 		"a small one":                 {Fault{"large_output", workOf(shell.Parse("cat data.json"))}, FaultCall{Tool: "Bash", Line: "cat data.json", Output: "x"}, false},
 		"a large one of another file": {Fault{"large_output", workOf(shell.Parse("cat data.json"))}, FaultCall{Tool: "Bash", Line: "cat b.json", Output: large}, false},
 		"a large file":                {Fault{"large_output", "Read /p/a/data.json"}, FaultCall{Tool: "Read", File: "/run/a/data.json", Output: large}, true},
@@ -107,6 +116,11 @@ func TestFault(t *testing.T) {
 	} {
 		assert.Equal(t, tt.want, tt.fault.CameUp(&tt.call, "/p", "/run"), name)
 	}
+	test := Fault{"unmarked_failures", "go test"}
+	assert.True(t, test.CouldShow(&FaultCall{Tool: "Bash", Line: "go vet ./... && go test ./...", Output: passOutput}))
+	assert.False(t, test.CouldShow(&FaultCall{Tool: "Bash", Line: "go vet ./...", Output: ""}), "a run without that check says nothing")
+	assert.False(t, test.CouldShow(&FaultCall{Tool: "Edit"}))
+	assert.True(t, (&Fault{"large_output", "cat data.json"}).CouldShow(&FaultCall{Tool: "Edit"}))
 	for _, tt := range []struct {
 		fault Fault
 		want  bool

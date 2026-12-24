@@ -17,7 +17,7 @@ import (
 var ErrNoCommit = errors.New("the project has no commit from before that time")
 
 // instructions are the files with which the person tells the agent what to do. An old copy has those of today.
-var instructions = append([]string{"CLAUDE.md", "AGENTS.md", ".agents/skills"}, setup...)
+var instructions = append([]string{"CLAUDE.md", "AGENTS.md", ".agents/skills", ".claude/settings.json"}, setup...)
 
 // CommitBefore is the last commit of the project before a time: on this branch when it is still there, or else on the
 // one that is checked out.
@@ -38,7 +38,7 @@ func CommitBefore(ctx context.Context, project, branch string, at time.Time) (st
 	return strings.TrimSpace(string(commit)), nil
 }
 
-// CopyOld is Copy of the project as it was at a commit, with the instructions and skills that the agent gets in it now.
+// CopyOld is Copy of the project as it was at a commit, with the instructions, skills and settings that the agent gets in it now.
 // It changes nothing in the project. The folder must not exist.
 func CopyOld(ctx context.Context, project, commitID, folder string) (copied *Copied, err error) {
 	old := folder + ".old"
@@ -73,14 +73,29 @@ func TakeAway(folder string) error { return takeAway(folder) }
 // todaysInstructions puts the files of the setup as they are now in the place of the old ones.
 func todaysInstructions(project, old string) error {
 	names := []string{}
-	// A folder that is a link would lead out of the copy.
-	if info, err := os.Lstat(filepath.Join(old, ".claude")); err == nil && !info.IsDir() {
-		if err := os.Remove(filepath.Join(old, ".claude")); err != nil {
-			return fmt.Errorf("take out the old instructions: %w", err)
+	copied, err := os.OpenRoot(old) // Nothing that is deleted through it can be outside of the copy.
+	if err != nil {
+		return fmt.Errorf("take out the old instructions: %w", err)
+	}
+	defer func() { _ = copied.Close() }()
+	for _, place := range instructions {
+		folder := filepath.Dir(filepath.FromSlash(place))
+		if folder == "." {
+			continue
+		}
+		// What stands behind a link is not the copy's, or it has a name of its own.
+		wasLink, isLink := isLink(filepath.Join(old, folder)), isLink(filepath.Join(project, folder))
+		if wasLink || isLink {
+			if err := copied.RemoveAll(folder); err != nil {
+				return fmt.Errorf("take out the old instructions: %w", err)
+			}
+		}
+		if isLink {
+			names = append(names, filepath.ToSlash(folder))
 		}
 	}
 	for _, place := range instructions {
-		if err := os.RemoveAll(filepath.Join(old, filepath.FromSlash(place))); err != nil {
+		if err := copied.RemoveAll(filepath.FromSlash(place)); err != nil {
 			return fmt.Errorf("take out the old instructions: %w", err)
 		}
 		more, err := filesIn(project, place)
@@ -96,4 +111,18 @@ func todaysInstructions(project, old string) error {
 		}
 	}
 	return nil
+}
+
+func isLink(name string) bool {
+	info, err := os.Lstat(name)
+	return err == nil && info.Mode()&fs.ModeSymlink != 0
+}
+
+// Commit adds all that is in a copy to its repository, also a file that Git would ignore, so that a copy of it has that too.
+func Commit(ctx context.Context, folder string) error { return commit(ctx, folder) }
+
+// IsRoot reports whether a folder is the top folder of a repository, and not one inside of it.
+func IsRoot(ctx context.Context, project string) bool {
+	inside, err := git(ctx, project, "rev-parse", "--show-prefix")
+	return err == nil && strings.TrimSpace(string(inside)) == ""
 }

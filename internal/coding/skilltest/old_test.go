@@ -31,6 +31,7 @@ func TestCopyOld(t *testing.T) {
 	put(t, project, ".env", "PASSWORD=x")
 	put(t, project, "CLAUDE.md", "Old rules.")
 	put(t, project, ".agents/skills/tide/SKILL.md", "Old.")
+	put(t, project, ".agents/settings.json", `{"a":"old"}`)
 	put(t, project, ".gitattributes", "*.bin filter=lfs\n")
 	put(t, project, "a.bin", "the note of Git LFS")
 	require.NoError(t, os.Symlink(".agents", filepath.Join(project, ".claude")))
@@ -47,6 +48,7 @@ func TestCopyOld(t *testing.T) {
 	put(t, project, "main.go", "new")
 	put(t, project, "answer.go", "new")
 	put(t, project, ".claude/skills/harbor/SKILL.md", skillText)
+	put(t, project, ".claude/settings.json", `{"a":"new"}`)
 	second := save(now)
 	put(t, project, "CLAUDE.md", "New rules, not in a commit.")
 	before := gitIn(t, project, "status", "--short")
@@ -74,7 +76,7 @@ func TestCopyOld(t *testing.T) {
 	require.NoError(t, err)
 	for name, want := range map[string]string{
 		"main.go": "old", "gone.go": "old",
-		"CLAUDE.md": "New rules, not in a commit.", ".claude/skills/harbor/SKILL.md": skillText,
+		"CLAUDE.md": "New rules, not in a commit.", ".claude/skills/harbor/SKILL.md": skillText, ".claude/settings.json": `{"a":"new"}`,
 	} {
 		text, err := os.ReadFile(filepath.Join(folder, name))
 		require.NoError(t, err, name)
@@ -90,6 +92,55 @@ func TestCopyOld(t *testing.T) {
 	left, err := os.ReadDir(filepath.Dir(folder))
 	require.NoError(t, err)
 	assert.Len(t, left, 1, "nothing but the copy")
+}
+
+// TestCopyOld_Links has folders of the setup that are links, then or now. What they lead to must not be deleted.
+func TestCopyOld_Links(t *testing.T) {
+	t.Parallel()
+	home := realDir(t)
+	mine := filepath.Join(home, "mine")
+	put(t, mine, "skills/tide/SKILL.md", "Mine.")
+	for name, tt := range map[string]struct {
+		was, is map[string]string // Each link and where it leads.
+		want    []string
+	}{
+		"out of the project":      {map[string]string{".agents": mine, ".claude": mine}, nil, nil},
+		"still out of it":         {map[string]string{".agents": mine}, map[string]string{".agents": mine}, []string{".agents/skills/tide/SKILL.md"}},
+		"one to the other":        {map[string]string{".agents": ".claude"}, map[string]string{".agents": ".claude"}, []string{".claude/skills/harbor/SKILL.md", ".agents/skills/harbor/SKILL.md"}},
+		"and the other way":       {map[string]string{".claude": ".agents"}, map[string]string{".claude": ".agents"}, []string{".claude/skills/harbor/SKILL.md", ".agents/skills/harbor/SKILL.md"}},
+		"a folder that is a link": {nil, map[string]string{".agents": ".claude"}, []string{".agents/skills/harbor/SKILL.md"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := filepath.Join(realDir(t), "ships")
+			links := func(links map[string]string) {
+				for _, folder := range []string{".claude", ".agents"} {
+					require.NoError(t, os.RemoveAll(filepath.Join(project, folder)))
+				}
+				if links[".claude"] == "" {
+					put(t, project, ".claude/skills/harbor/SKILL.md", skillText)
+				}
+				if links[".claude"] == ".agents" {
+					put(t, project, ".agents/skills/harbor/SKILL.md", skillText)
+				}
+				for from, to := range links {
+					require.NoError(t, os.Symlink(to, filepath.Join(project, from)))
+				}
+			}
+			put(t, project, "main.go", "old")
+			links(tt.was)
+			gitIn(t, project, "init", "-q")
+			gitIn(t, project, "add", "--all")
+			gitIn(t, project, "-c", "user.name=dev", "-c", "user.email=dev@example.com", "commit", "-q", "-m", "Work")
+			links(tt.is)
+			folder := filepath.Join(filepath.Dir(project), "copies", "one")
+			_, err := CopyOld(t.Context(), project, strings.TrimSpace(gitIn(t, project, "rev-parse", "HEAD")), folder)
+			require.NoError(t, err)
+			for _, name := range tt.want {
+				assert.FileExists(t, filepath.Join(folder, name))
+			}
+			assert.FileExists(t, filepath.Join(mine, "skills/tide/SKILL.md"), "it is not the copy's")
+		})
+	}
 }
 
 func TestRead_Calls(t *testing.T) {

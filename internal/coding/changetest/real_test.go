@@ -44,7 +44,7 @@ func TestRealClaude(t *testing.T) {
 	test.Say = func(line string) { t.Log(line) }
 	r := play(t, test)
 	t.Log(r.Text())
-	assert.Equal(t, &verdict.ChangeVerdict{Problem: verdict.Gone, Without: 3, Kept: 3, Worse: []int{}}, r.Verdict)
+	assert.Equal(t, &verdict.ChangeVerdict{Problem: verdict.Gone, Seen: 3, Without: 3, Kept: 3, Worse: []int{}}, r.Verdict)
 	assert.Equal(t, 6, r.Runs)
 	text, err := os.ReadFile(filepath.Join(w.Project, "cart.go"))
 	require.NoError(t, err)

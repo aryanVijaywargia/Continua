@@ -43,7 +43,8 @@ The test asks two things: did the problem that the line is for get smaller, and 
 requests still work? It takes 3 or 4 requests that changed files and ended with a passed test, build
 or lint, and that need only the files of the project. Each one runs once with the line and once
 without it, so 8 runs for 4 requests. A request that works without the line and not with it runs
-again on both sides, up to 3 times. So 24 runs are the most.
+again on both sides, up to 3 times. So 24 runs are the most, not counting a run that Claude Code broke
+off and that is done again.
 
 Each run starts from your project as it was before the request, with the instructions, skills and
 settings of today. It works in a copy, behind the sandbox and the permission rules of Claude Code: it
@@ -70,10 +71,10 @@ result, and --again starts a new test.`,
 			return runChangeTest(ctx, cmd, t, yes, again)
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model")
+	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model; a test that goes on keeps its own")
 	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
-	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on")
+	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on, or with another --model")
 	return cmd
 }
 
