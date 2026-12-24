@@ -5,6 +5,7 @@ import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useCodingActivity } from '../activity';
 import { Card, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, TEXT_LINK, Waiting } from '../kit';
 import { useCodingOverview } from '../queries';
+import { PartHead, Purpose } from '../simple';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useAllTime, useCodingView } from '../view';
 import { AGENT_NAMES, LIST, PATHS } from '../words';
@@ -62,6 +63,12 @@ export function HomePage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Home</PageTitle>
+      <Purpose
+        of="home"
+        more="What went wrong in the chosen time, what you can do about it, and how much your agents worked and cost."
+      >
+        How is it going with your coding agents?
+      </Purpose>
       {notRead.length > 0 ? (
         <p className="m-0 text-xs">
           <Link to={PATHS.settings} className={TEXT_LINK}>
@@ -85,6 +92,9 @@ export function HomePage() {
       <DoNext newest={view.advanced ? newModels(days.data).at(-1) : undefined} />
       {isEmpty ? null : (
         <>
+          <div className="-mb-3 mt-4">
+            <PartHead note="Click a number to see it in the chart.">What your agents did</PartHead>
+          </div>
           {overviewQuery.isError && !overview ? (
             <LoadError
               title="Could not count your sessions."

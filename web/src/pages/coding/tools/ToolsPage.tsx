@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Power, Wrench } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
@@ -16,7 +17,7 @@ import {
 } from '../kit';
 import { focusPage } from '../focusPage';
 import { useCodingClaims, useCodingCleanUp, useCodingExtensions, useCodingTools } from '../queries';
-import { Answer, Block, CopyForAgent, Fold, Item } from '../simple';
+import { Answer, Block, CopyForAgent, Fold, Item, LookUp, Purpose } from '../simple';
 import { useAllTime, useCodingView } from '../view';
 import { hasNoName, PATHS, plural, serverName } from '../words';
 import { BuiltInTools } from './BuiltInTools';
@@ -80,6 +81,7 @@ export function ToolsPage() {
     return (
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Tools and MCP</PageTitle>
+        <ForWhat />
         {serversQuery.isError ? (
           <LoadError
             title="Could not load the servers."
@@ -138,6 +140,7 @@ export function ToolsPage() {
   return (
     <div className={PAGE}>
       <PageTitle>Tools and MCP</PageTitle>
+      <ForWhat />
       {/* The same box with and without a picked server, so that what is open stays open. */}
       <div
         className={
@@ -154,12 +157,9 @@ export function ToolsPage() {
           ) : (
             <Answer
               more={
-                <>
-                  An MCP server gives your agent more tools, such as a calendar or a database.
-                  {advanced
-                    ? ' This is about all time, and the charts below about the chosen period.'
-                    : null}
-                </>
+                advanced
+                  ? 'This is about all time, and the charts below about the chosen period.'
+                  : undefined
               }
             >
               {faultsIn(failing.length, others.length) ??
@@ -193,8 +193,12 @@ export function ToolsPage() {
               {`${serverName(wanted)} is in no session that you are looking at.`}
             </p>
           ) : null}
-          {failing.length + others.length > 0 ? (
-            <Block title="What you can do">
+          {failing.length > 0 ? (
+            <Block
+              icon={Wrench}
+              title="Repair"
+              note="These fail often. Copy a prompt and paste it to your agent, which then looks for the reason."
+            >
               {failing.map((server) => (
                 <Item
                   key={server.row.name}
@@ -218,6 +222,14 @@ export function ToolsPage() {
                   }
                 />
               ))}
+            </Block>
+          ) : null}
+          {idle.length > 0 ? (
+            <Block
+              icon={Power}
+              title="Consider switching off"
+              note="One of your agents loads these, but never used them."
+            >
               {idle.map((group) => (
                 <Item
                   key={group[0].row.name}
@@ -231,7 +243,7 @@ export function ToolsPage() {
                   }
                   why={
                     <>
-                      {`${idleText(group[0], group.length === 1 ? 'it' : 'them')}. Your agent loads ${group.length === 1 ? 'it' : 'them'} all the same.`}
+                      {`${idleText(group[0], group.length === 1 ? 'it' : 'them')}.`}
                       {group.length === 1 ? <OffFor off={group[0].off} /> : null}
                     </>
                   }
@@ -248,34 +260,41 @@ export function ToolsPage() {
               ))}
             </Block>
           ) : null}
-          {ORIGINS.map(({ has, note, title }) => (
-            <Group
-              key={title}
-              title={title}
-              note={note}
-              servers={named.filter((server) => has(server.row.origin))}
-              hasOpened={hasOpened}
+          {servers.length > 0 ? (
+            <LookUp
+              title={`All your MCP servers (${servers.length})`}
+              note="Who added each one, and how often your agents used it. Click a name to see more."
             >
-              {row}
-            </Group>
-          ))}
-          {nameless.length > 0 ? (
-            <Fold
-              isOpen={hasOpened(nameless)}
-              title={`${plural(nameless.length, 'connector')} without a name`}
-              note="The sessions have only an id of them"
-            >
-              <ul className={LIST}>{nameless.map(row)}</ul>
-            </Fold>
-          ) : null}
-          {temporary.length > 0 ? (
-            <Fold
-              isOpen={hasOpened(temporary)}
-              title={`${plural(temporary.length, 'server')} of temporary folders`}
-              note="Only sessions in temporary folders had them"
-            >
-              <ul className={LIST}>{temporary.map(row)}</ul>
-            </Fold>
+              {ORIGINS.map(({ has, note, title }) => (
+                <Group
+                  key={title}
+                  title={title}
+                  note={note}
+                  servers={named.filter((server) => has(server.row.origin))}
+                  hasOpened={hasOpened}
+                >
+                  {row}
+                </Group>
+              ))}
+              {nameless.length > 0 ? (
+                <Fold
+                  isOpen={hasOpened(nameless)}
+                  title={`${plural(nameless.length, 'connector')} without a name`}
+                  note="The sessions have only an id of them"
+                >
+                  <ul className={LIST}>{nameless.map(row)}</ul>
+                </Fold>
+              ) : null}
+              {temporary.length > 0 ? (
+                <Fold
+                  isOpen={hasOpened(temporary)}
+                  title={`${plural(temporary.length, 'server')} of temporary folders`}
+                  note="Only sessions in temporary folders had them"
+                >
+                  <ul className={LIST}>{temporary.map(row)}</ul>
+                </Fold>
+              ) : null}
+            </LookUp>
           ) : null}
           <OtherTools />
           {advanced ? <ServerCharts failing={failing.length} toOf={toOf} /> : null}
@@ -285,6 +304,15 @@ export function ToolsPage() {
     </div>
   );
 }
+
+const ForWhat = () => (
+  <Purpose
+    of="tools"
+    more="An MCP server gives your agent more tools, such as a calendar or a database. Here you see which ones fail, which ones nobody uses, and who added each one."
+  >
+    Do your agent’s tools work, and does it need them all?
+  </Purpose>
+);
 
 const ServerLink = ({
   id,
@@ -355,21 +383,22 @@ function OtherTools() {
       <Waiting className="h-[96px]" />
     );
   }
+  if (data.commands.length + data.built_in.length === 0) return null;
   return (
-    <>
+    <LookUp
+      title="Tools without a server"
+      note="What your agents have on their own: the terminal, and tools such as Read and Edit."
+    >
       {data.commands.length > 0 ? (
-        <Fold title="Commands that fail most" note="What your agent runs in the terminal">
+        <Fold title="Commands that fail most" note="In the terminal">
           <FailingCommands commands={data.commands} />
         </Fold>
       ) : null}
       {data.built_in.length > 0 ? (
-        <Fold
-          title="Built-in tools"
-          note="What your agents have on their own, such as Read and Edit"
-        >
+        <Fold title="Built-in tools" note="How often each one is used, and how often it fails">
           <BuiltInTools tools={data.built_in} />
         </Fold>
       ) : null}
-    </>
+    </LookUp>
   );
 }

@@ -19,6 +19,7 @@ import {
 import { FilterSelect } from './parts';
 import { useCodingSessions } from './queries';
 import { SearchBox } from './SearchBox';
+import { Purpose } from './simple';
 import { DayStrip } from './sessions/DayStrip';
 import { SessionList } from './sessions/SessionList';
 import { SessionPeek } from './sessions/SessionPeek';
@@ -90,6 +91,12 @@ export function CodingSessionsPage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Sessions</PageTitle>
+      <Purpose
+        of="sessions"
+        more="A session is one chat with a coding agent. Search in all of them, or open one to see what the agent did and what went wrong."
+      >
+        What did your agents do?
+      </Purpose>
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
         <div className="min-w-0 flex-[1_1_260px] max-md:basis-full">
           <SearchBox

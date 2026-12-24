@@ -1,19 +1,8 @@
 import type { ReactNode } from 'react';
-import {
-  Activity,
-  BookOpen,
-  FlaskConical,
-  Home,
-  Lightbulb,
-  Link2,
-  List,
-  Monitor,
-  Plug,
-  SlidersHorizontal,
-  type LucideIcon,
-} from 'lucide-react';
+import { Activity, Monitor, type LucideIcon } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { Switch } from '../kit';
+import { SECTION_ICONS } from '../sections';
 import { problemsOf } from '../suggestions/kinds';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useCodingView } from '../view';
@@ -31,25 +20,29 @@ export function SideMenu() {
     <div className="flex flex-1 flex-col gap-3 max-[1103px]:pt-3">
       <ProjectPicker />
       <nav aria-label="Sections" className="flex flex-col gap-px">
-        <Section to={PATHS.home} icon={Home} end>
+        <Section to={PATHS.home} icon={SECTION_ICONS.home} end>
           Home
         </Section>
-        <Section to={PATHS.sessions} icon={List}>
+        <Section to={PATHS.sessions} icon={SECTION_ICONS.sessions}>
           Sessions
         </Section>
-        <Section to={PATHS.skills} icon={BookOpen}>
+        <Section to={PATHS.skills} icon={SECTION_ICONS.skills}>
           Skills
         </Section>
-        <Section to={PATHS.tools} icon={Plug}>
+        <Section to={PATHS.tools} icon={SECTION_ICONS.tools}>
           Tools and MCP
         </Section>
-        <Section to={PATHS.evals} icon={FlaskConical}>
+        <Section to={PATHS.evals} icon={SECTION_ICONS.evals}>
           Evals
         </Section>
-        <Section to={PATHS.suggestions} icon={Lightbulb} count={problemsOf(open).length}>
+        <Section
+          to={PATHS.suggestions}
+          icon={SECTION_ICONS.suggestions}
+          count={problemsOf(open).length}
+        >
           Suggestions
         </Section>
-        <Section to={PATHS.connect} icon={Link2}>
+        <Section to={PATHS.connect} icon={SECTION_ICONS.connect}>
           Connect an agent
         </Section>
       </nav>
@@ -59,7 +52,7 @@ export function SideMenu() {
           <span className="flex-1">Advanced view</span>
           <Switch label="Advanced view" on={advanced} onChange={setAdvanced} />
         </div>
-        <Section to={PATHS.settings} icon={SlidersHorizontal}>
+        <Section to={PATHS.settings} icon={SECTION_ICONS.settings}>
           Settings
         </Section>
         <Section to="/traces" icon={Activity}>

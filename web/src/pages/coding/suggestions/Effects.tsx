@@ -50,6 +50,7 @@ export function Effects({ changes }: { changes: readonly CodingEffect[] }) {
       ) : null}
       {unclear.length > 0 ? (
         <Fold
+          isPlain
           title={`${plural(unclear.length, 'change')} without a clear answer`}
           note="Too few sessions so far, or too much changed at once"
         >

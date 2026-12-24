@@ -1,7 +1,7 @@
 import { chartSlots } from '../home/chartData';
 import { useHomeChart } from '../home/useHomeChart';
 import { nameStep } from '../charts/scale';
-import { Card, Waiting } from '../kit';
+import { Card, Dot, Waiting } from '../kit';
 import { plural } from '../words';
 
 /** When the sessions were, with those that had a problem. A click shows only that day. */
@@ -27,6 +27,13 @@ export function DayStrip({
     !from || (slot.from >= from && (!to || slot.to <= to));
   return (
     <Card label="Sessions over time" className="!pb-2">
+      <p className="m-0 mb-2 flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-fg-3">
+        <span className="font-medium text-fg-2">Sessions over time</span>
+        <span className="inline-flex items-center gap-1.5">
+          <Dot /> With a problem
+        </span>
+        <span>Click a bar to see only its sessions</span>
+      </p>
       <div
         role="group"
         aria-label="Sessions over time"

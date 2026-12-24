@@ -8,7 +8,7 @@ import { zoomOf } from '../../../utils/zoomOf';
 import { ROOMY } from '../findings/look';
 import { Card, Dot, HERO, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, Waiting } from '../kit';
 import { useDecideCoding } from '../queries';
-import { Answer } from '../simple';
+import { Answer, Purpose } from '../simple';
 import { PATHS, plainSentence, plural, shortText } from '../words';
 import { Noted } from './Decided';
 import { Done } from './Done';
@@ -55,6 +55,12 @@ export function SuggestionsPage() {
     >
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Suggestions</PageTitle>
+        <Purpose
+          of="suggestions"
+          more="Continua looks for problems that happen in several of your sessions, and suggests a change for each. Under “Done” you see if your changes helped."
+        >
+          What can you change, so that your agents work better?
+        </Purpose>
         <nav aria-label="Suggestions" className="flex gap-1">
           <Tab to={PATHS.suggestions}>To do</Tab>
           <Tab to={PATHS.done}>Done</Tab>
@@ -164,8 +170,8 @@ function ToDo({
         more={
           <>
             {problems.length === 1
-              ? 'This happened in several sessions.'
-              : 'Each of these happened in several sessions. Start with the first one.'}{' '}
+              ? 'It happened in several sessions.'
+              : 'Start with the first one.'}{' '}
             {outdated ? <Updating /> : null}
           </>
         }
