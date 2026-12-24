@@ -6,6 +6,8 @@ export interface Notice {
   changes?: readonly string[];
   /** Or the id of a saved repair to undo. */
   repair?: string;
+  /** The id of a change that a test can try. */
+  test?: string;
 }
 
 export const NoticeContext = createContext<(notice: Notice) => void>(() => undefined);

@@ -36,6 +36,7 @@ import type {
   CodingSetupRequest,
   CodingSkillAdvice,
   CodingSkillList,
+  CodingChangeTest,
   CodingSkillTestList,
   CodingStatus,
   CodingStep,
@@ -721,6 +722,25 @@ class SampleApi implements CodingApi {
     };
   }
 
+  async getChangeTest(change: string): Promise<CodingChangeTest> {
+    this.requireConsent();
+    const at = this.advice.get(change)?.at;
+    if (!at) throw new Error('There is no such change.');
+    const day = 86_400_000;
+    return {
+      command: 'continua changes test change_12',
+      usual_runs: 8,
+      most_runs: 24,
+      shows_problem: true,
+      requests: this.visible()
+        .slice(0, 4)
+        .map(({ session }, index) => ({
+          session_id: session.id,
+          at: new Date(Date.parse(at) - (index + 1) * day).toISOString(),
+        })),
+    };
+  }
+
   async getCleanUp({ agent, project }: CodingFilter) {
     this.requireConsent();
     const list = this.setup.list(
@@ -760,11 +780,18 @@ class SampleApi implements CodingApi {
         name: claim?.change ?? change?.text ?? '',
         says: `Continua added it to ${claim?.where ?? change?.put_in ?? 'CLAUDE.md'}.`,
         answers: body.ids.map((id) => id.replace(/^claim_/, '')),
+        ...(claim && claim.agent !== 'claude_code'
+          ? {
+              no_test:
+                'This line is for Codex, and Continua can run only Claude Code in a test so far.',
+            }
+          : {}),
         state: 'off',
         at: new Date().toISOString(),
       });
       await this.decide({ ids: body.ids, state: 'applied' });
-      return { results: body.ids.map((id) => ({ id, done: true, change: change_id })) };
+      const can_test = (claim?.agent ?? 'claude_code') === 'claude_code';
+      return { results: body.ids.map((id) => ({ id, done: true, change: change_id, can_test })) };
     }
     const [id] = body.ids;
     const advice = this.advice.get(id);

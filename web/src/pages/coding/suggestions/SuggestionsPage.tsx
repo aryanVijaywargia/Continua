@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import type { CodingDecisionRequest } from '../../../api/coding';
@@ -13,7 +13,7 @@ import { PATHS, plainSentence, plural, shortText } from '../words';
 import { Noted } from './Decided';
 import { Done } from './Done';
 import { placesOf, problemsOf, type Problem } from './kinds';
-import { Updating } from './parts';
+import { BELOW_BAR, Linked, Updating } from './parts';
 import { SavedContext } from './saved';
 import { SetupResult } from './SetupResult';
 import { SuggestionDetail } from './SuggestionDetail';
@@ -25,8 +25,6 @@ import { placeOf, useSuggestions, type Suggestion } from './useSuggestions';
 const WIDE = '(min-width: 1417px)';
 const LIST_AND_ONE =
   'grid items-start gap-3 min-[1417px]:grid-cols-[minmax(280px,1fr)_minmax(0,1.6fr)]';
-/** For what is scrolled to, below the bar. */
-const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
 
 /** What the person can change, and what came of what they changed. */
 export function SuggestionsPage() {
@@ -100,25 +98,6 @@ const Tab = ({ children, to }: { children: string; to: string }) => (
     {children}
   </NavLink>
 );
-
-/** Comes into view, once it is there, when a link leads to it. */
-function Linked({ children, isHere }: { children: ReactNode; isHere: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!isHere) return;
-    box.current?.scrollIntoView();
-    box.current?.focus({ preventScroll: true });
-  }, [isHere]);
-  return (
-    <div
-      ref={box}
-      tabIndex={-1}
-      className={`empty:hidden ${BELOW_BAR} focus-visible:!outline-none`}
-    >
-      {children}
-    </div>
-  );
-}
 
 function ToDo({
   cleanUp,

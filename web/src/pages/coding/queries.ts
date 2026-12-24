@@ -563,6 +563,17 @@ export function useCodingMissed(skill: string, filter: CodingFilter) {
   });
 }
 
+/** The test of a line that Continua added. A terminal does it, so its result can come at any time. */
+export function useCodingChangeTest(change: string) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'change-test', change],
+    queryFn: ({ signal }) => api.getChangeTest(change, signal),
+    staleTime: FRESH_MS,
+    refetchOnWindowFocus: true,
+  });
+}
+
 /** What can go from the setup. The server reads the files each time, so it is not asked again on its own. */
 export function useCodingCleanUp(filter: CodingFilter, enabled = true) {
   const api = useCodingApi();

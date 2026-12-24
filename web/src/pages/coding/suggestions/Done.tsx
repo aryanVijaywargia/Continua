@@ -1,3 +1,5 @@
+import { useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import type { CodingEffect, CodingFinding, CodingSetupItem } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
 import { Label, LoadError, QUIET_ACTION, Sentence, Waiting } from '../kit';
@@ -8,6 +10,8 @@ import { plural } from '../words';
 import { DecidedGroups, NotSeenAgain } from './Decided';
 import { useDecidedGroups } from './decidedGroups';
 import { Effects } from './Effects';
+import { BELOW_BAR, Linked } from './parts';
+import { TestChange } from './TestChange';
 import { setupName, setupPlace, type SetupChange } from './useSetupChange';
 
 function headlineOf(changes: readonly CodingEffect[]): string {
@@ -15,7 +19,8 @@ function headlineOf(changes: readonly CodingEffect[]): string {
     changes.filter(({ verdict }) => wanted.includes(verdict)).length;
   const better = count('better');
   const worse = count('worse', 'mixed');
-  if (count('unknown') === changes.length) return 'Nobody can say yet if your changes helped';
+  if (count('unknown') === changes.length)
+    return 'Your sessions can’t say yet if your changes helped';
   if (better + worse === 0) return 'No change made a big difference so far';
   const looks = (number: number, how: string) =>
     `${number} of ${plural(changes.length, 'change')} ${number === 1 ? 'looks' : 'look'} ${how}`;
@@ -94,15 +99,33 @@ function TakeBack({
     findings,
     items.flatMap(({ answers = [], state }) => (state === 'off' ? answers : []))
   );
+  const { hash } = useLocation();
   const added = items.filter(({ kind }) => kind === 'advice');
+  const found = added.find(({ id }) => `#${id}` === hash)?.id;
+  // It stays after an undo, so that what is open does not close.
+  const [linked, setLinked] = useState(found);
+  if (found && found !== linked) setLinked(found);
   const off = items.filter(({ kind, state }) => state === 'off' && kind !== 'advice');
   const kept = items.filter(({ state }) => state === 'kept');
   if (groups.length + items.length === 0) return null;
   const bringBack = (id: string) => save('bring_back', [id]);
   return (
-    <Fold isPlain title="What you decided" note="Take something back, or bring it back">
+    <Fold
+      isPlain
+      // A link can be known only after the list is there.
+      key={linked}
+      isOpen={linked !== undefined}
+      title="What you decided"
+      note="Take something back, or bring it back"
+    >
       <div className="space-y-5">
-        <Items action="Undo" items={added} title="Added to your instructions" onUndo={bringBack} />
+        <Items action="Undo" items={added} title="Added to your instructions" onUndo={bringBack}>
+          {(item) => (
+            <Linked isHere={item.id === linked}>
+              <TestChange isLinked={item.id === linked} item={item} />
+            </Linked>
+          )}
+        </Items>
         <Items action="Bring back" items={off} title="Switched off" onUndo={bringBack} />
         <Items action="Suggest it again" items={kept} title="You keep these" onUndo={bringBack} />
         <DecidedGroups groups={groups} />
@@ -113,11 +136,14 @@ function TakeBack({
 
 function Items({
   action,
+  children,
   items,
   onUndo,
   title,
 }: {
   action: string;
+  /** What stands below each of them. */
+  children?: (item: CodingSetupItem) => ReactNode;
   items: readonly CodingSetupItem[];
   onUndo: (id: string) => void;
   title: string;
@@ -129,7 +155,7 @@ function Items({
         {items.map((item) => (
           <li
             key={item.id}
-            className="flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line py-2"
+            className={`flex flex-wrap items-start gap-x-4 gap-y-0.5 border-t border-line py-2 ${BELOW_BAR}`}
           >
             <div className="min-w-0 flex-[1_1_280px] leading-[1.45]">
               <span className="block font-medium [overflow-wrap:anywhere]">
@@ -141,6 +167,7 @@ function Items({
               <span className="block text-xs text-fg-3">
                 {setupPlace(item)} · <DateTime relative value={item.at} />
               </span>
+              {children?.(item)}
             </div>
             <button
               type="button"

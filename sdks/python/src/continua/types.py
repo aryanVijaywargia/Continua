@@ -3649,36 +3649,31 @@ class State5(Enum):
     kept = "kept"
 
 
-class CodingSetupItem(BaseModel):
-    """
-    A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
-    when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
-    `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
+class Tone(Enum):
+    good = "good"
+    bad = "bad"
+    not_sure = "not_sure"
 
+
+class CodingChangeTestAnswer(BaseModel):
+    """
+    The answer of the last test of an `advice`
     """
 
-    id: str
-    kind: Kind9
-    reason: Reason3 | None = Field(
-        None,
-        description="- `unused`: no session used it\n- `double`: the same server or the same rule is there two times\n- `missing`: the program of the server is not there any more\n- `old_rule`: the rule names a command or a file that the project does not have any\n  more. It can be better to correct it than to take it out\n",
-    )
-    agent: CodingAgentId
-    name: str = Field(..., description="The name, or the text of a rule")
-    repository: CodingRepository | None = None
-    says: str = Field(
-        ..., description="Why it can go, or what was done, in plain sentences"
-    )
-    change: str | None = Field(None, description="What Continua changes after a yes")
-    by_hand: str | None = Field(
-        None, description="What the user can do when Continua does not change it"
-    )
-    state: State5 | None = None
-    answers: list[str] | None = Field(
-        None,
-        description="The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the\nchange they are open again\n",
-    )
-    at: AwareDatetime | None = Field(None, description="When the user decided")
+    headline: str
+    tone: Tone
+    finished_at: AwareDatetime
+
+
+class CodingChangeTestRequest(BaseModel):
+    session_id: str
+    at: AwareDatetime
+
+
+class CodingChangeTestWord(Enum):
+    right = "right"
+    wrong = "wrong"
+    unclear = "unclear"
 
 
 class State6(Enum):
@@ -3897,6 +3892,10 @@ class CodingSetupResult(BaseModel):
     problem: str | None = Field(None, description="Why it is not done")
     change: str | None = Field(
         None, description="The id to bring it back, after `switch_off` and `keep`"
+    )
+    can_test: bool | None = Field(
+        None,
+        description="True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test`",
     )
 
 
@@ -5294,16 +5293,52 @@ class CodingMissedList(BaseModel):
     requests: list[CodingMissedRequest]
 
 
-class CodingCleanUp(BaseModel):
-    reading: bool = Field(
-        ...,
-        description="True while Continua has not read all sessions. It does not say what is unused then.\n",
+class CodingSetupItem(BaseModel):
+    """
+    A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
+    when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
+    `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
+
+    """
+
+    id: str
+    kind: Kind9
+    reason: Reason3 | None = Field(
+        None,
+        description="- `unused`: no session used it\n- `double`: the same server or the same rule is there two times\n- `missing`: the program of the server is not there any more\n- `old_rule`: the rule names a command or a file that the project does not have any\n  more. It can be better to correct it than to take it out\n",
     )
-    items: list[CodingSetupItem] = Field(..., description="What can go")
-    done: list[CodingSetupItem] = Field(
-        ...,
-        description="What the user switched off with Continua or keeps, the last first. It also has what they\nswitched off in a project that Continua may not read any more.\n",
+    agent: CodingAgentId
+    name: str = Field(..., description="The name, or the text of a rule")
+    repository: CodingRepository | None = None
+    says: str = Field(
+        ..., description="Why it can go, or what was done, in plain sentences"
     )
+    change: str | None = Field(None, description="What Continua changes after a yes")
+    by_hand: str | None = Field(
+        None, description="What the user can do when Continua does not change it"
+    )
+    state: State5 | None = None
+    answers: list[str] | None = Field(
+        None,
+        description="The ids of the suggestions that this change of Continua answered, without `claim_` in front. With an undo of the\nchange they are open again\n",
+    )
+    at: AwareDatetime | None = Field(None, description="When the user decided")
+    test: CodingChangeTestAnswer | None = None
+    no_test: str | None = Field(
+        None,
+        description="Why no test can try this `advice`. Absent when `GET /api/coding/changes/{id}/test` says more",
+    )
+
+
+class CodingChangeTestRow(BaseModel):
+    """
+    The first run of a request on each side
+    """
+
+    session_id: str
+    at: AwareDatetime
+    without: CodingChangeTestWord
+    with_: CodingChangeTestWord = Field(..., alias="with")
 
 
 class CodingHelperList(BaseModel):
@@ -5923,6 +5958,27 @@ class CodingSkillTestResult(BaseModel):
     opening: CodingSkillOpening | None = None
 
 
+class CodingCleanUp(BaseModel):
+    reading: bool = Field(
+        ...,
+        description="True while Continua has not read all sessions. It does not say what is unused then.\n",
+    )
+    items: list[CodingSetupItem] = Field(..., description="What can go")
+    done: list[CodingSetupItem] = Field(
+        ...,
+        description="What the user switched off with Continua or keeps, the last first. It also has what they\nswitched off in a project that Continua may not read any more.\n",
+    )
+
+
+class CodingChangeTestResult(BaseModel):
+    answer: CodingChangeTestAnswer
+    says: list[str] = Field(..., description="The sentences below the headline")
+    right_means: str
+    model: str
+    runs: int
+    requests: list[CodingChangeTestRow]
+
+
 class CodingRepairList(BaseModel):
     repairs: list[CodingRepair]
 
@@ -6042,6 +6098,30 @@ class CodingSkillTest(BaseModel):
         ...,
         description="The last result of each model, the newest first. One about the skill and the test as they are now goes before\na newer one from before a change. A model can have three: one of a small test, one of a long test, which is\nthe surer one, and one of a check that only looked if the agent opens the skill.\n",
     )
+
+
+class CodingChangeTest(BaseModel):
+    """
+    Has a `command` and `requests`, or else `why_not`. A `result` can be there with both.
+    """
+
+    why_not: str | None = Field(None, description="Why no test is possible now")
+    command: str | None = Field(
+        None,
+        description="Starts the test in a terminal, or goes on with it. After a `result` it starts a new one",
+    )
+    usual_runs: int | None = Field(
+        None,
+        description="How often the test starts the agent, when no request has to run again",
+    )
+    most_runs: int | None = None
+    shows_problem: bool = Field(
+        ..., description="False when no run can show the problem that the line is for"
+    )
+    requests: list[CodingChangeTestRequest] = Field(
+        ..., description="The earlier requests that would run again"
+    )
+    result: CodingChangeTestResult | None = None
 
 
 class CodingSkillTestList(BaseModel):

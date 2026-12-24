@@ -309,6 +309,9 @@ export function matchName({ in: place, name }: CodingMatch): string {
   return place === 'output' ? `${name}, output` : (name ?? 'Tool');
 }
 
+/** The place where a line that Continua added can be tested. */
+export const testPath = (change: string) => `${PATHS.done}#${change}`;
+
 export const sessionPath = (id: string) => `${PATHS.sessions}/${encodeURIComponent(id)}`;
 export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent(name)}`;
 export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;

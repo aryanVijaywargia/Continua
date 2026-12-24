@@ -18,12 +18,13 @@ import (
 
 // Expect is what must be true in a run for its result to count.
 type Expect struct {
+	// Skill is "" in the test of a change that is no skill.
 	Skill string
-	// With is true on the side that has the skill.
+	// With is true on the side that has the skill or the change.
 	With bool
 	// Model is the one that was asked for. A program between Claude Code and the maker can give another one.
 	Model string
-	// Lines are lines that only the skill has. When one comes up on the side without it, the run saw the skill
+	// Lines are lines that only the skill or the change has. When one comes up on the side without it, the run saw it
 	// all the same.
 	Lines []string
 }
@@ -97,6 +98,8 @@ type Attempt struct {
 	Work   float64
 	Answer string
 	Took   time.Duration
+	// Calls are the calls of all tools that came back, in the order in which they began.
+	Calls []*Call
 	// Limit says which limit of the plan is reached or near. "" is none.
 	Limit string
 	// KnowsLimit is true when the API said how much of the plan is used. A program between Claude Code and the API can
@@ -110,6 +113,19 @@ type Attempt struct {
 	costsMoney bool
 	// isWaiting is true while Claude Code asks the API again after an error of it.
 	isWaiting bool
+}
+
+// Call is one call of a tool.
+type Call struct {
+	Tool string
+	// Line is the command of the shell, and File the file that another tool was for.
+	Line, File string
+	// Output is what the agent got.
+	Output string
+	Failed bool
+
+	id     string
+	isBack bool
 }
 
 type event struct {
@@ -253,6 +269,7 @@ func Read(from io.Reader, expect *Expect) (*Attempt, error) {
 		r.broken = append(r.broken, Refused)
 	}
 	r.choose()
+	r.Calls = slices.DeleteFunc(r.Calls, func(c *Call) bool { return !c.isBack })
 	if r.cold >= 0 && r.begun[""] {
 		r.Work = max(0, r.Dollars-r.cold)
 	}
@@ -407,6 +424,7 @@ func (r *reading) start(e *event) {
 	}
 	isListed := slices.ContainsFunc(append(e.Skills, e.Commands...), r.isSkill)
 	switch {
+	case r.expect.Skill == "":
 	case r.expect.With && !isListed:
 		r.broken = append(r.broken, NotListed)
 	case !r.expect.With && isListed:
@@ -467,8 +485,10 @@ func (r *reading) blocks(content json.RawMessage, parent string) {
 			if b.Name == "Bash" {
 				r.commands[b.ID] = true
 			}
+			r.began(b)
 		case "tool_result":
 			text := textOf(b.Content)
+			r.cameBack(b, text)
 			if strings.Contains(text, noSandbox) {
 				r.broken = append(r.broken, NotLocked)
 			}
@@ -493,6 +513,21 @@ func (r *reading) blocks(content json.RawMessage, parent string) {
 				r.broken = append(r.broken, Leaked)
 			}
 		}
+	}
+}
+
+func (r *reading) began(b *block) {
+	var input struct {
+		Command string `json:"command"`
+		File    string `json:"file_path"`
+	}
+	_ = json.Unmarshal(b.Input, &input) // Other tools have other arguments.
+	r.Calls = append(r.Calls, &Call{Tool: b.Name, Line: input.Command, File: input.File, id: b.ID})
+}
+
+func (r *reading) cameBack(b *block, output string) {
+	if i := slices.IndexFunc(r.Calls, func(c *Call) bool { return c.id == b.ToolUse }); i >= 0 {
+		r.Calls[i].Output, r.Calls[i].Failed, r.Calls[i].isBack = output, b.IsError, true
 	}
 }
 

@@ -402,6 +402,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listFilesOfOldFoldersStmt, err = db.PrepareContext(ctx, listFilesOfOldFolders); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFilesOfOldFolders: %w", err)
 	}
+	if q.listFirstRequestsStmt, err = db.PrepareContext(ctx, listFirstRequests); err != nil {
+		return nil, fmt.Errorf("error preparing query ListFirstRequests: %w", err)
+	}
 	if q.listFirstUsesStmt, err = db.PrepareContext(ctx, listFirstUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFirstUses: %w", err)
 	}
@@ -536,6 +539,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listStepsStmt, err = db.PrepareContext(ctx, listSteps); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSteps: %w", err)
+	}
+	if q.listStepsOfFirstRequestStmt, err = db.PrepareContext(ctx, listStepsOfFirstRequest); err != nil {
+		return nil, fmt.Errorf("error preparing query ListStepsOfFirstRequest: %w", err)
 	}
 	if q.listSubagentRowsStmt, err = db.PrepareContext(ctx, listSubagentRows); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentRows: %w", err)
@@ -1406,6 +1412,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listFilesOfOldFoldersStmt: %w", cerr)
 		}
 	}
+	if q.listFirstRequestsStmt != nil {
+		if cerr := q.listFirstRequestsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listFirstRequestsStmt: %w", cerr)
+		}
+	}
 	if q.listFirstUsesStmt != nil {
 		if cerr := q.listFirstUsesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listFirstUsesStmt: %w", cerr)
@@ -1629,6 +1640,11 @@ func (q *Queries) Close() error {
 	if q.listStepsStmt != nil {
 		if cerr := q.listStepsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listStepsStmt: %w", cerr)
+		}
+	}
+	if q.listStepsOfFirstRequestStmt != nil {
+		if cerr := q.listStepsOfFirstRequestStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listStepsOfFirstRequestStmt: %w", cerr)
 		}
 	}
 	if q.listSubagentRowsStmt != nil {
@@ -2186,6 +2202,7 @@ type Queries struct {
 	listFailedExtensionCallsStmt  *sql.Stmt
 	listFailedOftenStmt           *sql.Stmt
 	listFilesOfOldFoldersStmt     *sql.Stmt
+	listFirstRequestsStmt         *sql.Stmt
 	listFirstUsesStmt             *sql.Stmt
 	listFoldersStmt               *sql.Stmt
 	listFormerFoldersStmt         *sql.Stmt
@@ -2231,6 +2248,7 @@ type Queries struct {
 	listSkippedLinesStmt          *sql.Stmt
 	listSourcesStmt               *sql.Stmt
 	listStepsStmt                 *sql.Stmt
+	listStepsOfFirstRequestStmt   *sql.Stmt
 	listSubagentRowsStmt          *sql.Stmt
 	listSubagentStartsStmt        *sql.Stmt
 	listSubagentsOfStmt           *sql.Stmt
@@ -2441,6 +2459,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listFailedExtensionCallsStmt:  q.listFailedExtensionCallsStmt,
 		listFailedOftenStmt:           q.listFailedOftenStmt,
 		listFilesOfOldFoldersStmt:     q.listFilesOfOldFoldersStmt,
+		listFirstRequestsStmt:         q.listFirstRequestsStmt,
 		listFirstUsesStmt:             q.listFirstUsesStmt,
 		listFoldersStmt:               q.listFoldersStmt,
 		listFormerFoldersStmt:         q.listFormerFoldersStmt,
@@ -2486,6 +2505,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSkippedLinesStmt:          q.listSkippedLinesStmt,
 		listSourcesStmt:               q.listSourcesStmt,
 		listStepsStmt:                 q.listStepsStmt,
+		listStepsOfFirstRequestStmt:   q.listStepsOfFirstRequestStmt,
 		listSubagentRowsStmt:          q.listSubagentRowsStmt,
 		listSubagentStartsStmt:        q.listSubagentStartsStmt,
 		listSubagentsOfStmt:           q.listSubagentsOfStmt,

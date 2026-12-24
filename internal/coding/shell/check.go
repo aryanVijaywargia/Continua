@@ -525,6 +525,36 @@ func (l *Line) LooksForFailures() bool {
 	})
 }
 
+// Ran looks for a check by its name, that of Check.Tool. hides is true when the shell can return a good result although the
+// check failed, as in `go test ./... | tail`, `go test ./...; date` and `go test ./... || true`.
+func (l *Line) Ran(tool, output string) (ran, hides bool) {
+	output = colors.ReplaceAllString(output, "")
+	linted := linterOutput.MatchString(output) || slices.ContainsFunc(l.Commands, func(c Command) bool { return c.lints() })
+	for i := range l.Commands {
+		command := &l.Commands[i]
+		if known, _ := toolOf(command, l.withoutNumbered(command, output), linted); known != nil && known.name == tool {
+			ran, hides = true, hides || (!command.decides || command.repeats) && !command.hasToFail && !l.passesOn(i)
+		}
+	}
+	return ran, hides
+}
+
+// passesOn is true when a later command gives the error of a check to the shell, as in `go test ./... | tail; exit
+// ${PIPESTATUS[0]}`, `go test ./... || exit 1` and `go test ./... & wait $!`.
+func (l *Line) passesOn(check int) bool {
+	return slices.ContainsFunc(l.Commands[check+1:], func(c Command) bool {
+		switch c.Program {
+		case "exit", "return":
+			return !slices.Equal(c.Args, []string{"0"})
+		case "false":
+			return c.decides
+		case "test", "[", "wait":
+			return c.decides && slices.ContainsFunc(c.Args, func(arg string) bool { return strings.Contains(arg, "$") })
+		}
+		return false
+	})
+}
+
 // decidesAlone is true when no other command can be why the line failed.
 func (l *Line) decidesAlone(check *Command) bool {
 	for i := range l.Commands {

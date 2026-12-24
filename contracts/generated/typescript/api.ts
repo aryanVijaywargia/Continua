@@ -2340,7 +2340,7 @@ export interface paths {
          * @description Stops the reader, deletes the section's file with its side files, and withdraws the
          *     consent. The agents' own history files stay as they are. While another program has the
          *     file open, it answers `409` with the code `coding_file_in_use`: nothing is deleted, and
-         *     the consent is gone. While a skill test runs, it answers the same and changes nothing.
+         *     the consent is gone. While a test of a skill or of a change runs, it answers the same and changes nothing.
          *
          */
         delete: operations["deleteCodingData"];
@@ -2758,6 +2758,30 @@ export interface paths {
          *
          */
         get: operations["listCodingEffects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/changes/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Say how a line in the instructions can be tested, and what the test showed
+         * @description A test runs some earlier requests of the user in the same project again, with the line that
+         *     Continua added and without it. The user starts it in a terminal with `command`. This request
+         *     starts nothing. It looks for the requests in the stored sessions and in the Git history of
+         *     the project.
+         *
+         */
+        get: operations["getCodingChangeTest"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7194,7 +7218,57 @@ export interface components {
              * @description When the user decided
              */
             at?: string;
+            test?: components["schemas"]["CodingChangeTestAnswer"];
+            /** @description Why no test can try this `advice`. Absent when `GET /api/coding/changes/{id}/test` says more */
+            no_test?: string;
         };
+        /** @description The answer of the last test of an `advice` */
+        CodingChangeTestAnswer: {
+            headline: string;
+            /** @enum {string} */
+            tone: "good" | "bad" | "not_sure";
+            /** Format: date-time */
+            finished_at: string;
+        };
+        /** @description Has a `command` and `requests`, or else `why_not`. A `result` can be there with both. */
+        CodingChangeTest: {
+            /** @description Why no test is possible now */
+            why_not?: string;
+            /** @description Starts the test in a terminal, or goes on with it. After a `result` it starts a new one */
+            command?: string;
+            /** @description How often the test starts the agent, when no request has to run again */
+            usual_runs?: number;
+            most_runs?: number;
+            /** @description False when no run can show the problem that the line is for */
+            shows_problem: boolean;
+            /** @description The earlier requests that would run again */
+            requests: components["schemas"]["CodingChangeTestRequest"][];
+            result?: components["schemas"]["CodingChangeTestResult"];
+        };
+        CodingChangeTestRequest: {
+            session_id: string;
+            /** Format: date-time */
+            at: string;
+        };
+        CodingChangeTestResult: {
+            answer: components["schemas"]["CodingChangeTestAnswer"];
+            /** @description The sentences below the headline */
+            says: string[];
+            right_means: string;
+            model: string;
+            runs: number;
+            requests: components["schemas"]["CodingChangeTestRow"][];
+        };
+        /** @description The first run of a request on each side */
+        CodingChangeTestRow: {
+            session_id: string;
+            /** Format: date-time */
+            at: string;
+            without: components["schemas"]["CodingChangeTestWord"];
+            with: components["schemas"]["CodingChangeTestWord"];
+        };
+        /** @enum {string} */
+        CodingChangeTestWord: "right" | "wrong" | "unclear";
         CodingHelperList: {
             helpers: components["schemas"]["CodingHelper"][];
         };
@@ -7359,6 +7433,8 @@ export interface components {
             problem?: string;
             /** @description The id to bring it back, after `switch_off` and `keep` */
             change?: string;
+            /** @description True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test` */
+            can_test?: boolean;
         };
         /** @description A part of what was spent. For `long_conversations` it is all of the answers of main agents
          *     that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.
@@ -8008,7 +8084,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Another program has the file of the section open, or a skill test runs. Code: `coding_file_in_use`.
+        /** @description Another program has the file of the section open, or a test of a skill or of a change runs. Code: `coding_file_in_use`.
          *      */
         CodingInUse: {
             headers: {
@@ -12946,6 +13022,33 @@ export interface operations {
             };
             400: components["responses"]["InvalidRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingChangeTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of a change, from `done` of `GET /api/coding/clean-up` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingChangeTest"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
             409: components["responses"]["CodingNoConsent"];
             501: components["responses"]["CodingNotImplemented"];
         };

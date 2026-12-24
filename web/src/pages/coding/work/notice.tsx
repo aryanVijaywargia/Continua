@@ -1,8 +1,9 @@
 /** Says what Continua changed and offers to undo it, after the place of the button is gone. */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useChangeCodingSetup, useChangeRepair } from '../queries';
+import { testPath } from '../words';
 import { NoticeContext, type Notice } from './useNotice';
 
 export function NoticeProvider({ children }: { children: ReactNode }) {
@@ -27,7 +28,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 const LINK = 'underline underline-offset-[3px] max-md:min-h-[40px]';
 
 function Shown({
-  notice: { changes = [], repair = '', text },
+  notice: { changes = [], repair = '', test, text },
   onClose,
 }: {
   notice: Notice;
@@ -67,6 +68,11 @@ function Shown({
           Undo
         </button>
       )}
+      {test && !isUndone ? (
+        <Link to={testPath(test)} className={`${LINK} inline-flex items-center`}>
+          Test it
+        </Link>
+      ) : null}
       <button type="button" className={LINK} onClick={onClose}>
         Close
       </button>
