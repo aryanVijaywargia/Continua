@@ -83,6 +83,7 @@ func SharedSetups(ctx context.Context, db *coding.DB, scope *SetupScope) ([]Shar
 		setup.findChanges(changes)
 		if setup.Saved != nil {
 			with.Last = lastClaude(setup.Saved.Edit)
+			with.Advice = adviceIn(changes, project.Path)
 		}
 		if setup.Rules = agentsetup.ReadInstructions(scope.Places, project.Path, with); setup.Rules != nil {
 			setups = append(setups, setup)
@@ -138,6 +139,16 @@ func lastClaude(edit *agentsetup.Edit) *string {
 		}
 	}
 	return nil
+}
+
+// adviceIn returns the lines that Continua added to the CLAUDE.md of a project.
+func adviceIn(changes []coding.SetupChange, project string) (lines []string) {
+	for i := range changes {
+		if c := &changes[i]; c.Kind == KindAdvice && c.Agent == agentlog.ClaudeCode && c.Project == project {
+			lines = append(lines, c.Name)
+		}
+	}
+	return lines
 }
 
 // SharedSetupOf is SharedSetups for one project.

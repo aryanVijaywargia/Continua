@@ -141,11 +141,26 @@ func TestCodingSharedSetup(t *testing.T) {
 	assert.Contains(t, done[0].Says, "into AGENTS.md on ")
 	assert.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodGet, "/api/coding/changes", "").Code)
 
+	// The first one has the same files, so it has to wait. Without AGENTS.md, both can still be undone.
+	rec := codingRequestTo(router, http.MethodPut, "/api/coding/clean-up", `{"action":"bring_back","ids":["`+*saved.Change+`"]}`)
+	assert.Contains(t, rec.Body.String(), "Undo that one first.")
+	shared := read("AGENTS.md")
+	require.NoError(t, os.Remove(file("AGENTS.md")))
+	setup = getCoding[CodingSharedSetup](t, router, target1)
+	assert.Equal(t, []any{Gone, true, *again.Change}, []any{setup.State, setup.IsOpen, setup.Saved.Change})
+	require.NoError(t, os.WriteFile(file("AGENTS.md"), []byte(shared), 0o600))
+
 	bringBack(*again.Change)
 	require.NoError(t, os.WriteFile(file("CLAUDE.md"), []byte(read("CLAUDE.md")[len(now2):]), 0o600))
 	bringBack(*saved.Change)
 	assert.Equal(t, before, read("CLAUDE.md"))
 	assert.NoFileExists(t, file("AGENTS.md"))
+
+	// The value stands below its name, and neither is shown nor moved.
+	require.NoError(t, os.WriteFile(file("CLAUDE.md"), []byte("- a rule\n\nPassword:\n\n    hunter2hunter2\n"), 0o600))
+	assert.NotContains(t, codingRequestTo(router, http.MethodGet, target1, "").Body.String(), "hunter2")
+	assert.NotContains(t, codingRequestTo(router, http.MethodPost, target1+"/plan", "{}").Body.String(), "hunter2")
+	require.NoError(t, os.WriteFile(file("CLAUDE.md"), []byte(before), 0o600))
 
 	// Another tool has these files.
 	require.NoError(t, os.MkdirAll(file(".agents"), 0o700))

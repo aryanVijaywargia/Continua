@@ -26,7 +26,7 @@ import { LookUp } from '../simple';
 import { AGENT_NAMES, LIST, oneSetupPath, PATHS, plural } from '../words';
 import { SetupButton } from '../work/SetupButton';
 import { FilesAfter } from './FilesAfter';
-import { TWO } from './parts';
+import { RuleText, TWO } from './parts';
 import { Rules } from './Rules';
 import { agentWords } from './useOpenSetups';
 
@@ -65,7 +65,7 @@ export function OneSetupPage() {
 
 const CLAUDE = AGENT_NAMES.claude_code;
 const hasNothingToDo = ({ state, trouble }: CodingSharedSetup) =>
-  trouble !== undefined || state === 'tool' || state === 'shared';
+  trouble !== undefined || state === 'tool' || state === 'shared' || state === 'gone';
 
 function Setup({ setup }: { setup: CodingSharedSetup }) {
   const [choices, setChoices] = useState<CodingSharedChoices>({});
@@ -121,7 +121,12 @@ function titleOf(setup: CodingSharedSetup): string {
   const name = fullName(repository);
   const { isOne, others } = agentWords(setup);
   if (state === 'tool') return `${name} already has one setup`;
-  if (state === 'shared') return `Your agents follow the same rules in ${name}`;
+  if (state === 'shared') {
+    return setup.only_claude + setup.only_others === 0
+      ? `Your agents follow the same rules in ${name}`
+      : `Your agents share one file with rules in ${name}`;
+  }
+  if (state === 'gone') return `The shared rules of ${name} are gone`;
   if (trouble) return `Continua can’t share the rules in ${name}`;
   if (state === 'only_claude') return `${others} ${isOne ? 'gets' : 'get'} no rules in ${name}`;
   if (state === 'only_shared') return `${CLAUDE} gets no rules in ${name}`;
@@ -138,6 +143,9 @@ function whyOf(setup: CodingSharedSetup): string {
   const { all, claude_file, only_claude, only_others, state, trouble } = setup;
   const { isOne, others } = agentWords(setup);
   if (state === 'tool') return `${setup.tool} shares the files between them.`;
+  if (state === 'gone') {
+    return `${claude_file} loads AGENTS.md, and that file is not there. So none of your agents gets its rules.`;
+  }
   if (trouble) return '';
   switch (state) {
     case 'only_claude':
@@ -173,8 +181,17 @@ const TROUBLES: Record<NonNullable<CodingSharedSetup['trouble']>, ReactNode> = {
   ),
   form: (
     <>
-      One of the files is no plain text, is very long, or has a code block that never ends. So
-      Continua leaves it alone.
+      One of the files has something that Continua cannot take apart safely, so it leaves both
+      alone. It can be a block of code or a comment that never ends, a comment in the middle of a
+      text over several lines, settings between <Code>---</Code> at the start, or lines that end in
+      two ways. A very long file is left alone too.
+    </>
+  ),
+  secret: (
+    <>
+      A heading in <Code>CLAUDE.md</Code> has a key or a password in it. A heading goes where its
+      rules go, so Continua leaves the file alone. Take the key out of it, then come back to this
+      page.
     </>
   ),
 };
@@ -193,14 +210,36 @@ function Resting({ setup }: { setup: CodingSharedSetup }) {
       </Card>
     );
   }
-  if (trouble) {
+  if (state === 'gone') {
+    return (
+      <Card label="What to do">
+        <SectionTitle>
+          {saved ? 'Get your rules back' : 'Put the file back, or stop loading it'}
+        </SectionTitle>
+        <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-fg-2">
+          {saved ? (
+            'Continua still has the files from before it shared the rules, and can put them back. Or put AGENTS.md back yourself, for example from Git.'
+          ) : (
+            <>
+              Put <Code>AGENTS.md</Code> back, for example from Git, or take the line that loads it
+              out of <Code>{claude_file}</Code>.
+            </>
+          )}
+        </p>
+        <Undo saved={saved} />
+      </Card>
+    );
+  }
+  if (trouble && state !== 'shared') {
     return (
       <Card label="Why not">
         <SectionTitle>Why Continua leaves these files alone</SectionTitle>
         <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-fg-2">{TROUBLES[trouble]}</p>
+        <Undo saved={saved} />
       </Card>
     );
   }
+  const alone = (setup.rules ?? []).filter(({ place }) => place === 'claude');
   return (
     <Card label="How it is now">
       <CardHead
@@ -228,19 +267,36 @@ function Resting({ setup }: { setup: CodingSharedSetup }) {
           </>
         ) : null}
       </ul>
-      {saved ? (
-        <div className="mt-4 flex flex-wrap gap-2">
-          <SetupButton
-            action="bring_back"
-            ids={[saved.change]}
-            label="Undo"
-            done="Undone. The files are as they were before."
-          />
-        </div>
+      {alone.length > 0 ? (
+        <details className="mt-3">
+          <summary className="cursor-pointer font-medium text-fg-2 hover:text-fg max-md:py-2">
+            {plural(alone.length, 'rule')} only for {CLAUDE}
+          </summary>
+          <ul className="m-0 mt-1 list-none divide-y divide-line p-0">
+            {alone.map(({ id, text }) => (
+              <li key={id} className="py-2 leading-[1.45]">
+                <RuleText>{text}</RuleText>
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
+      <Undo saved={saved} />
     </Card>
   );
 }
+
+const Undo = ({ saved }: Pick<CodingSharedSetup, 'saved'>) =>
+  saved ? (
+    <div className="mt-4 flex flex-wrap gap-2">
+      <SetupButton
+        action="bring_back"
+        ids={[saved.change]}
+        label="Undo"
+        done="Undone. The files are as they were before."
+      />
+    </div>
+  ) : null;
 
 const Point = ({ children }: { children: ReactNode }) => (
   <li className="flex gap-2.5">

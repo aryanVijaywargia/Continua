@@ -7482,18 +7482,20 @@ export interface components {
              *     - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
              *     - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
              *     - `two_files`: both files are there, and nothing connects them
+             *     - `gone`: CLAUDE.md loads an AGENTS.md that is not there
              *
              * @enum {string}
              */
-            state: "tool" | "shared" | "drifted" | "only_claude" | "only_shared" | "two_files";
+            state: "tool" | "shared" | "drifted" | "only_claude" | "only_shared" | "two_files" | "gone";
             tool?: string;
             /**
              * @description Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
-             *     (`override`), a file is a link (`link`), or no plain text or has a code block without an end (`form`)
+             *     (`override`), a file is a link (`link`), has a form that Continua cannot take apart safely (`form`), or has a key
+             *     or a password in a heading (`secret`)
              *
              * @enum {string}
              */
-            trouble?: "override" | "link" | "form";
+            trouble?: "override" | "link" | "form" | "secret";
             /** @description True when Continua suggests to share the rules */
             is_open: boolean;
             /** @description The file of Claude Code, from the folder of the project */

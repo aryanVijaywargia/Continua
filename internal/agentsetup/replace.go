@@ -19,6 +19,8 @@ type Replacement struct {
 	// which is only for one that a Replacement made.
 	Before *string `json:"before"`
 	After  *string `json:"after"`
+	// Like is a file with the rights that a new one gets.
+	Like string `json:"like,omitempty"`
 }
 
 // Back is the replacement that undoes this one.
@@ -134,6 +136,9 @@ func (r *Replacement) write() (err error) {
 	if r.Before == nil {
 		if err := os.MkdirAll(filepath.Dir(r.File), 0o755); err != nil { //nolint:gosec // G301: as above.
 			return err
+		}
+		if info, err := os.Stat(r.Like); err == nil {
+			mode = info.Mode().Perm()
 		}
 	} else if info, err := os.Stat(r.File); err == nil {
 		mode = info.Mode().Perm()

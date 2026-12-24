@@ -99,13 +99,13 @@ describe('one setup for all agents', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByRole('heading', {
-        name: 'Your agents follow the same rules in quill-parser',
+        name: 'Your agents share one file with rules in quill-parser',
       })
     ).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect((await api.getSharedSetup(quill.id)).state).toBe('shared');
 
-    const notice = screen.getByText('Saved. Both agents follow the same rules now.').parentElement!;
+    const notice = screen.getByText('Saved. Both agents get these rules from their next session on.').parentElement!;
     await user.click(within(notice).getByRole('button', { name: 'Undo' }));
     await screen.findByRole('heading', {
       name: 'Your agents follow different rules in quill-parser',
@@ -169,6 +169,31 @@ describe('one setup for all agents', () => {
     open(oneSetupPath(quill.id), await withSetup({ trouble: 'override', is_open: false }));
     await screen.findByRole('heading', { name: 'Continua can’t share the rules in quill-parser' });
     expect(screen.queryByRole('button', { name: 'Use one file' })).toBeNull();
+  });
+
+  it('gives the rules back when the shared file is gone', async () => {
+    const saved = { change: 'change_1', at: '2026-12-20T10:00:00Z' };
+    open(oneSetupPath(quill.id), await withSetup({ state: 'gone', saved }));
+    expect(
+      await screen.findByRole('heading', { name: 'The shared rules of quill-parser are gone' })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use one file' })).toBeNull();
+  });
+
+  it('names the rules that only Claude Code has', async () => {
+    const { rules = [] } = await sample().getSharedSetup(quill.id);
+    const alone = rules.filter(({ place }) => place === 'claude');
+    open(
+      oneSetupPath(quill.id),
+      await withSetup({ state: 'shared', only_claude: alone.length, only_others: 0 })
+    );
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Your agents share one file with rules in quill-parser',
+      })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^\d+ rules? only for Claude Code$/)).toBeInTheDocument();
   });
 
   it('says when the files changed in the meantime', async () => {

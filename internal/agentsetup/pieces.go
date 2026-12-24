@@ -1,8 +1,10 @@
 package agentsetup
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,6 +49,8 @@ type piece struct {
 	line, end int
 	text      string
 	isPoint   bool
+	// isTitle is true for a heading that is a rule. Its text is not as it is in the file.
+	isTitle bool
 	// same is what two pieces share that say the same.
 	same string
 	id   string
@@ -61,6 +65,9 @@ type document struct {
 	name *titleLine
 	// end is what ends a line in the file.
 	end string
+	// isOdd is true for a text that nobody can take apart without a risk: a block of code or a comment that does not
+	// end, a comment in the middle of a text, a head with settings, or lines that end in two ways.
+	isOdd bool
 }
 
 // greeting is what `/init` of Claude Code writes, and neutral the same for all agents.
@@ -69,11 +76,33 @@ const (
 	neutral  = "This file provides guidance to coding agents when working with code in this repository."
 )
 
+var (
+	// loadsOnly is a line that does nothing but load a file.
+	loadsOnly = regexp.MustCompile(`^@\S+$`)
+	// label is a line that stands above rules in the place of a heading, such as "**Never**".
+	label = regexp.MustCompile(`^(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_)[:.]?$`)
+	// introduces has the words of a sentence without which a list below it could mean something else.
+	introduces = regexp.MustCompile(`(?i)\b(following|below|these|this|never|always|not|no|don[’']t|avoid|forbidden|only|must|unless|when|if|before|after|except)\b`)
+	tagLine    = regexp.MustCompile(`^<([A-Za-z][\w-]*)(\s[^>]*)?>$`)
+	closed     = regexp.MustCompile(`^(\s*<!--.*?-->)+\s*$`)
+	// marker is a comment with which a program finds its part of a file.
+	marker = regexp.MustCompile(`(?i)^(.*[^a-z])?(start|begin|end)([^a-z].*)?$`)
+	word   = regexp.MustCompile(`[\pL\pN]+`)
+	// closing is what can stand at the end of a heading.
+	closing = regexp.MustCompile(`(^|\s)#+\s*$`)
+	// isRule is a title that says something to an agent, so it is no name of a file.
+	isRule = regexp.MustCompile(`(?i)\b(never|always|only|must|not|no|don[’']t|avoid)\b`)
+)
+
+// leastInTitle is how many words a heading with nothing below it has when it is a rule itself.
+const leastInTitle = 3
+
 // readDocument takes a text apart. where is a part of the ids of its pieces.
 func readDocument(where, text string) *document {
-	d := &document{end: "\n"}
-	if strings.Contains(text, "\r\n") {
+	d := &document{end: "\n", isOdd: strings.HasPrefix(text, "\ufeff")}
+	if n := strings.Count(text, "\r\n"); n > 0 {
 		d.end = "\r\n"
+		d.isOdd = d.isOdd || n != strings.Count(text, "\n")
 		text = strings.ReplaceAll(text, "\r\n", "\n")
 	}
 	if text != "" && !strings.HasSuffix(text, "\n") {
@@ -81,19 +110,114 @@ func readDocument(where, text string) *document {
 	}
 	d.lines = strings.SplitAfter(text, "\n")
 	d.lines = d.lines[:len(d.lines)-1] // What is after the last end of a line is empty.
+	if len(d.lines) > 0 && strings.TrimSpace(d.lines[0]) == "---" && slices.ContainsFunc(d.lines[1:], func(l string) bool { return strings.TrimSpace(l) == "---" }) {
+		d.isOdd = true
+	}
 	d.read()
 	d.nameIt()
+	d.findTitleRules()
 	counts := map[string]int{}
 	for i := range d.pieces {
 		p := &d.pieces[i]
-		p.text = strings.Join(d.lines[p.line:p.end], "")
-		p.same = sameWords(withoutSign(p.text))
+		if p.text == "" {
+			p.text = d.rawOf(p)
+		}
+		p.same = sameText(p.text)
 		key := strings.Join([]string{where, sectionOf(p.path), p.same}, "\x00")
 		sum := sha256.Sum256([]byte(key + "\x00" + strconv.Itoa(counts[key])))
 		counts[key]++
 		p.id = "rule_" + hex.EncodeToString(sum[:8])
 	}
 	return d
+}
+
+// rawOf is a piece as it is in the file.
+func (d *document) rawOf(p *piece) string { return strings.Join(d.lines[p.line:p.end], "") }
+
+// sameText is the text without what an editor changes. In code, each space can matter.
+func sameText(text string) string {
+	_, text = remarkOf(text)
+	text = withoutSign(text)
+	if strings.Contains(text, "```") || strings.Contains(text, "~~~") {
+		return strings.TrimRight(text, " \t\n")
+	}
+	return strings.Join(strings.Fields(text), " ")
+}
+
+// remarkOf takes the remarks above a rule from its text.
+func remarkOf(text string) (remark, rule string) {
+	rule = text
+	for strings.HasPrefix(strings.TrimSpace(rule), "<!--") {
+		_, rest, isClosed := strings.Cut(rule, "-->")
+		if !isClosed || strings.TrimSpace(rest) == "" {
+			break
+		}
+		rule = strings.TrimLeft(rest, "\n")
+	}
+	return text[:len(text)-len(rule)], rule
+}
+
+// findTitleRules makes a rule of each heading that says something and has nothing below it.
+func (d *document) findTitleRules() {
+	for i := range d.titles {
+		one := &d.titles[i]
+		if d.name != nil && i == 0 || len(strings.Fields(one.text)) < leastInTitle || strings.EqualFold(one.text, forAll) || slices.ContainsFunc(ownHeadings, one.is) {
+			continue
+		}
+		if i+1 < len(d.titles) && d.titles[i+1].level > one.level ||
+			slices.ContainsFunc(d.pieces, func(p piece) bool { return p.kind != aDivider && d.isBelow(&p, i) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+			continue
+		}
+		d.pieces = append(d.pieces, piece{path: one.path[:len(one.path)-1], line: one.line, end: one.end, text: "- " + one.text + "\n", isPoint: true, isTitle: true})
+	}
+	slices.SortStableFunc(d.pieces, func(a, b piece) int { return a.line - b.line }) //nolint:gocritic // hugeParam: slices.SortStableFunc takes it by value.
+}
+
+func (t *title) is(heading string) bool { return strings.EqualFold(t.text, heading) }
+
+// scan says which lines are in a block of code or in a comment.
+func (d *document) scan() (hidden, isComment []bool) {
+	hidden, isComment = make([]bool, len(d.lines)), make([]bool, len(d.lines))
+	open := ""
+	for i := 0; i < len(d.lines); i++ {
+		line := d.lines[i]
+		m := fence.FindStringSubmatch(line)
+		if open != "" {
+			hidden[i] = true
+			if len(m) > 0 && strings.HasPrefix(m[1], open) && strings.TrimSpace(m[2]) == "" {
+				open = ""
+			}
+			continue
+		}
+		if m != nil {
+			hidden[i], open = true, m[1]
+			continue
+		}
+		text := inCode.ReplaceAllString(line, "")
+		at := strings.LastIndex(text, "<!--")
+		if at < 0 {
+			continue
+		}
+		if strings.Contains(text[at:], "-->") {
+			hidden[i] = closed.MatchString(line) // Else it is a remark in a rule.
+			isComment[i] = hidden[i]
+			continue
+		}
+		end := i + 1
+		for end < len(d.lines) && !strings.Contains(d.lines[end], "-->") {
+			end++
+		}
+		if end == len(d.lines) || !strings.HasPrefix(strings.TrimSpace(line), "<!--") || !strings.HasSuffix(strings.TrimSpace(d.lines[end]), "-->") {
+			d.isOdd = true
+			continue
+		}
+		for ; i < end; i++ {
+			hidden[i], isComment[i] = true, true
+		}
+		hidden[end], isComment[end] = true, true
+	}
+	d.isOdd = d.isOdd || open != ""
+	return hidden, isComment
 }
 
 func withoutSign(text string) string {
@@ -113,13 +237,19 @@ func sectionOf(path []title) string {
 }
 
 func (d *document) read() {
-	hidden, isComment := hiddenBy(d.lines)
+	hidden, isComment := d.scan()
 	var path []title
 	isBlank := func(i int) bool { return strings.TrimSpace(d.lines[i]) == "" }
-	// asks is true after a text such as "Run these:", to which the next list, table or code belongs.
-	asks, inAsked := false, false
+	// What the last piece takes in: all until the next heading, a list and code, also a text, or more points.
+	var takesAll, takesList, takesText, inList bool
+	forget := func() { takesAll, takesList, takesText, inList = false, false, false, false }
+	above := -1 // The first line of a comment right above the next piece.
 	add := func(p *piece) {
+		forget()
 		p.path = path
+		if above >= 0 {
+			p.line, above = above, -1
+		}
 		d.pieces = append(d.pieces, *p)
 	}
 	last := func() *piece {
@@ -130,6 +260,14 @@ func (d *document) read() {
 			return p
 		}
 		return nil
+	}
+	// put makes a new piece, or a part of the last one.
+	put := func(p *piece, isPart bool) {
+		if before := last(); before != nil && isPart {
+			before.end, above = p.end, -1
+			return
+		}
+		add(p)
 	}
 	for i := 0; i < len(d.lines); {
 		if isBlank(i) {
@@ -142,12 +280,27 @@ func (d *document) read() {
 			for end < len(d.lines) && isComment[end] && !strings.Contains(d.lines[end-1], "-->") {
 				end++
 			}
-			kind := aComment
 			if to := managedEnd(d.lines, isComment, i); to > 0 {
-				kind, end = aManaged, to
+				add(&piece{kind: aManaged, line: i, end: to})
+				i = to
+				continue
 			}
-			add(&piece{kind: kind, line: i, end: end})
-			i, asks, inAsked = end, false, false
+			next := end
+			for next < len(d.lines) && isComment[next] && managedEnd(d.lines, isComment, next) == 0 {
+				next++
+			}
+			level := 0
+			if next < len(d.lines) {
+				level, _ = headingAt(d.lines, next)
+			}
+			if next < len(d.lines) && !isBlank(next) && !isComment[next] && level == 0 && !divider.MatchString(strings.TrimSpace(d.lines[next])) {
+				if above < 0 {
+					above = i // It is about what stands right below it.
+				}
+			} else {
+				add(&piece{kind: aComment, line: i, end: end})
+			}
+			i = end
 			continue
 		}
 		if hidden[i] { // A block of code, which is nothing without the text above it.
@@ -155,63 +308,90 @@ func (d *document) read() {
 			for end < len(d.lines) && hidden[end] && !isComment[end] && !closesCode(d.lines, i, end-1) {
 				end++
 			}
-			if before := last(); before != nil {
-				before.end = end
-			} else {
-				add(&piece{line: i, end: end})
-			}
-			i, asks = end, false
+			put(&piece{line: i, end: end}, true)
+			takesText = false
+			i = end
 			continue
 		}
-		if level, text := headingAt(d.lines, i); level > 0 {
+		if m := tagLine.FindStringSubmatch(line); m != nil {
+			if to := slices.IndexFunc(d.lines[i:], func(l string) bool { return strings.TrimSpace(l) == "</"+m[1]+">" }); to > 0 {
+				put(&piece{line: i, end: i + to + 1}, takesAll || takesText)
+				takesText = false
+				i += to + 1
+				continue
+			}
+		}
+		loads := loadsOnly.MatchString(line)
+		if level, text := headingAt(d.lines, i); level > 0 && !loads {
 			end := i + 1
 			if !strings.HasPrefix(line, "#") {
 				end++
 			}
 			path = slices.Clone(path)
 			path = slices.DeleteFunc(path, func(t title) bool { return t.level >= level })
-			path = append(path, title{level, strings.TrimSpace(strings.TrimRight(text, "#"))})
+			path = append(path, title{level, strings.TrimSpace(closing.ReplaceAllString(text, ""))})
 			d.titles = append(d.titles, titleLine{title: path[len(path)-1], line: i, end: end, path: path})
-			i, asks, inAsked = end, false, false
+			forget()
+			i = end
 			continue
 		}
 		if divider.MatchString(line) {
 			add(&piece{kind: aDivider, line: i, end: i + 1})
-			i, asks, inAsked = i+1, false, false
+			i++
 			continue
 		}
-		if m := pointLine.FindStringSubmatch(d.lines[i]); m != nil {
+		m := pointLine.FindStringSubmatch(d.lines[i])
+		if widthOf(indentOf(d.lines[i])) >= codeWidth && (i == 0 || isBlank(i-1) || m != nil) { // Code without a sign above it.
+			end := i + 1
+			for end < len(d.lines) && !hidden[end] && (isBlank(end) || widthOf(indentOf(d.lines[end])) >= codeWidth) {
+				end++
+			}
+			for isBlank(end - 1) {
+				end--
+			}
+			put(&piece{line: i, end: end}, true)
+			takesText = false
+			i = end
+			continue
+		}
+		if m != nil {
 			end := min(pointEnd(d.lines, i, widthOf(m[1])), len(d.lines))
 			for end > i+1 && isBlank(end-1) {
 				end--
 			}
-			before := last()
 			isStep := m[2][0] >= '0' && m[2][0] <= '9'
-			isNext := before != nil && isStep && before.isPoint && !strings.ContainsAny(strings.TrimSpace(d.lines[before.line])[:1], "-*+")
-			if before != nil && (asks || inAsked || isNext) { // A step of a procedure means nothing alone.
-				inAsked = inAsked || asks
-				before.end = end
+			before := last()
+			isNext := before != nil && isStep && before.isPoint && inList
+			if before != nil && (takesAll || takesList || inList && !before.isPoint || isNext) { // A step of a procedure means nothing alone.
+				inList, takesList, takesText = true, false, false
+				before.end, above = end, -1
 			} else {
 				add(&piece{line: i, end: end, isPoint: true})
+				inList = isStep
 			}
-			i, asks = end, false
+			i = end
 			continue
 		}
 		end := i + 1
-		for end < len(d.lines) && !isBlank(end) && !hidden[end] && !pointLine.MatchString(d.lines[end]) && !divider.MatchString(strings.TrimSpace(d.lines[end])) {
+		for !loads && end < len(d.lines) && !isBlank(end) && !hidden[end] && !pointLine.MatchString(d.lines[end]) && !divider.MatchString(strings.TrimSpace(d.lines[end])) &&
+			!loadsOnly.MatchString(strings.TrimSpace(d.lines[end])) && !tagLine.MatchString(strings.TrimSpace(d.lines[end])) {
 			if level, _ := headingAt(d.lines, end); level > 0 {
 				break
 			}
 			end++
 		}
-		if before := last(); before != nil && asks && strings.HasPrefix(line, "|") {
-			before.end = end
-		} else {
-			add(&piece{line: i, end: end})
-		}
-		i, asks, inAsked = end, strings.HasSuffix(strings.TrimRight(strings.TrimSpace(d.lines[end-1]), "*_"), ":"), false
+		isLabel := end == i+1 && label.MatchString(line)
+		put(&piece{line: i, end: end}, takesAll && !isLabel || takesText || takesList && strings.ContainsAny(line[:1], "|>"))
+		text := strings.TrimRight(strings.TrimSpace(strings.Join(d.lines[i:end], "")), "*_")
+		takesText = strings.HasSuffix(text, ":")
+		takesList = takesText || !loads && (!strings.HasSuffix(text, ".") && !strings.HasSuffix(text, "!") && !strings.HasSuffix(text, "?") || introduces.MatchString(text))
+		takesAll, inList = takesAll || isLabel, false
+		i = end
 	}
 }
+
+// codeWidth is how far a line without a list above it is indented when it is code.
+const codeWidth = 4
 
 // closesCode reports whether the line at end closes the block of code that starts at start.
 func closesCode(lines []string, start, end int) bool {
@@ -219,18 +399,30 @@ func closesCode(lines []string, start, end int) bool {
 	return end > start && open != nil && closing != nil && strings.HasPrefix(closing[1], open[1]) && strings.TrimSpace(closing[2]) == ""
 }
 
-// managedEnd returns the line after a part between two comments with a start and an end, or 0.
+// managedEnd returns the line after a part between two comments with a start and an end of the same name, or 0.
 func managedEnd(lines []string, isComment []bool, start int) int {
-	upper := strings.ToUpper(lines[start])
-	if !strings.Contains(upper, "START") && !strings.Contains(upper, "BEGIN") {
+	kind, name := markerOf(lines[start])
+	if kind != "start" && kind != "begin" {
 		return 0
 	}
 	for i := start + 1; i < len(lines); i++ {
-		if isComment[i] && strings.Contains(strings.ToUpper(lines[i]), "END") {
-			return i + 1
+		if isComment[i] {
+			if kind, other := markerOf(lines[i]); kind == "end" && other == name {
+				return i + 1
+			}
 		}
 	}
 	return 0
+}
+
+// markerOf returns the kind of a marker, and the first word beside it.
+func markerOf(line string) (kind, name string) {
+	inner := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "<!--"), "-->")
+	m := marker.FindStringSubmatch(inner)
+	if m == nil {
+		return "", ""
+	}
+	return strings.ToLower(m[2]), strings.ToLower(word.FindString(m[1] + " " + m[3]))
 }
 
 // nameIt finds the name of the file and what is no rule, and takes the name out of the paths.
@@ -241,7 +433,7 @@ func (d *document) nameIt() {
 			tops++
 		}
 	}
-	if tops == 1 && d.titles[0].level == 1 && !slices.ContainsFunc(d.pieces, func(p piece) bool { return p.line < d.titles[0].line && p.kind == aRule }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+	if tops == 1 && d.titles[0].level == 1 && !isRule.MatchString(d.titles[0].text) && !slices.ContainsFunc(d.pieces, func(p piece) bool { return p.line < d.titles[0].line && p.kind == aRule }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 		d.name = &d.titles[0]
 		without := func(path []title) []title {
 			return slices.DeleteFunc(slices.Clone(path), func(t title) bool { return t.level == 1 })
@@ -261,11 +453,50 @@ func (d *document) nameIt() {
 	}
 }
 
+// listEnd stands between a list and what would become a part of it without what was between them. It is no comment,
+// because Claude Code takes those out before it reads a file.
+const listEnd = "---"
+
+// joins reports whether a text would become a part of the one above it, or change what that says.
+func joins(above, text string) bool {
+	return !slices.Equal(rulesIn(above+"\n"+text), append(rulesIn(above), rulesIn(text)...))
+}
+
+// rulesIn has the text of each rule.
+func rulesIn(text string) (rules []string) { return readDocument("", text).rulesAfter(nil, nil) }
+
+func (d *document) rulesAfter(gone map[int]bool, instead map[int]string) (rules []string) {
+	for i := range d.pieces {
+		switch p := &d.pieces[i]; {
+		case p.kind != aRule && p.kind != anImport:
+		case instead[i] != "":
+			rules = append(rules, rulesIn(instead[i])...)
+		case !gone[i]:
+			rules = append(rules, p.same)
+		}
+	}
+	return rules
+}
+
 // text is the file without the pieces that are in gone, and with others in the place of some. A heading that has
 // nothing below it any more goes too.
 func (d *document) text(gone map[int]bool, instead map[int]string, withoutName bool) string {
 	drop := make([]bool, len(d.lines))
 	at := map[int]string{}
+	ends := map[int]bool{}
+	textOf := func(i int) string { return cmp.Or(instead[i], d.rawOf(&d.pieces[i])) }
+	before, isNew := -1, false
+	for i := range d.pieces {
+		p := &d.pieces[i]
+		isNew = isNew || gone[i] || instead[i] != ""
+		if gone[i] && instead[i] == "" || p.kind == aComment {
+			continue
+		}
+		if before >= 0 && isNew && p.kind != aManaged && samePath(d.pieces[before].path, p.path) && joins(textOf(before), textOf(i)) {
+			ends[p.line] = true
+		}
+		before, isNew = i, instead[i] != ""
+	}
 	for i := range d.pieces {
 		if p := &d.pieces[i]; gone[i] || instead[i] != "" {
 			for n := p.line; n < p.end; n++ {
@@ -293,6 +524,13 @@ func (d *document) text(gone map[int]bool, instead map[int]string, withoutName b
 	// After something went, two empty lines are one.
 	cut, blank := false, true
 	for i, line := range d.lines {
+		if ends[i] {
+			if !blank {
+				out.WriteString("\n")
+			}
+			out.WriteString(listEnd + "\n\n")
+			blank, cut = true, false
+		}
 		if text := at[i]; text != "" {
 			if !blank && !pointLine.MatchString(text) {
 				out.WriteString("\n")
@@ -309,7 +547,7 @@ func (d *document) text(gone map[int]bool, instead map[int]string, withoutName b
 			continue
 		case !isBlank:
 			// Without what was between them, two texts would be one, and one above a divider a heading.
-			if level, _ := headingAt(d.lines, i); cut && !blank && level == 0 && !pointLine.MatchString(line) {
+			if cut && !blank && !heading.MatchString(line) && !pointLine.MatchString(line) {
 				out.WriteString("\n")
 			}
 			cut = false

@@ -53,7 +53,10 @@ export function FilesAfter({
           if (!done) return;
           onSaved();
           notify({
-            text: `Saved. ${words.all} agents follow the same rules now.`,
+            text:
+              plan.moved > 0
+                ? `Saved. ${words.all} agents get these rules from their next session on.`
+                : 'Saved.',
             ...(id ? { changes: [id] } : {}),
           });
         },

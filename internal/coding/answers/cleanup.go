@@ -758,6 +758,8 @@ func whyNot(err error) string {
 		return "It is a part of another rule that is switched off too. Bring back that one first."
 	case errors.Is(err, agentsetup.ErrAlready):
 		return "It is off already."
+	case errors.Is(err, agentsetup.ErrLater):
+		return "A later change is in the same files. Undo that one first."
 	case errors.Is(err, agentsetup.ErrChanged):
 		return "The file has other text there now, so Continua changed nothing."
 	case errors.Is(err, agentsetup.ErrOutside):

@@ -521,17 +521,18 @@ const (
 
 // Defines values for CodingSharedRuleBecause.
 const (
-	Import      CodingSharedRuleBecause = "import"
-	Learned     CodingSharedRuleBecause = "learned"
-	Managed     CodingSharedRuleBecause = "managed"
-	NamesClaude CodingSharedRuleBecause = "names_claude"
-	NamesOther  CodingSharedRuleBecause = "names_other"
-	Secret      CodingSharedRuleBecause = "secret"
+	CodingSharedRuleBecauseImport      CodingSharedRuleBecause = "import"
+	CodingSharedRuleBecauseLearned     CodingSharedRuleBecause = "learned"
+	CodingSharedRuleBecauseManaged     CodingSharedRuleBecause = "managed"
+	CodingSharedRuleBecauseNamesClaude CodingSharedRuleBecause = "names_claude"
+	CodingSharedRuleBecauseNamesOther  CodingSharedRuleBecause = "names_other"
+	CodingSharedRuleBecauseSecret      CodingSharedRuleBecause = "secret"
 )
 
 // Defines values for CodingSharedSetupState.
 const (
 	Drifted    CodingSharedSetupState = "drifted"
+	Gone       CodingSharedSetupState = "gone"
 	OnlyClaude CodingSharedSetupState = "only_claude"
 	OnlyShared CodingSharedSetupState = "only_shared"
 	Shared     CodingSharedSetupState = "shared"
@@ -541,9 +542,10 @@ const (
 
 // Defines values for CodingSharedSetupTrouble.
 const (
-	Form     CodingSharedSetupTrouble = "form"
-	Link     CodingSharedSetupTrouble = "link"
-	Override CodingSharedSetupTrouble = "override"
+	CodingSharedSetupTroubleForm     CodingSharedSetupTrouble = "form"
+	CodingSharedSetupTroubleLink     CodingSharedSetupTrouble = "link"
+	CodingSharedSetupTroubleOverride CodingSharedSetupTrouble = "override"
+	CodingSharedSetupTroubleSecret   CodingSharedSetupTrouble = "secret"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -3999,11 +4001,13 @@ type CodingSharedSetup struct {
 	// - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
 	// - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
 	// - `two_files`: both files are there, and nothing connects them
+	// - `gone`: CLAUDE.md loads an AGENTS.md that is not there
 	State CodingSharedSetupState `json:"state"`
 	Tool  *string                `json:"tool,omitempty"`
 
 	// Trouble Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
-	// (`override`), a file is a link (`link`), or no plain text or has a code block without an end (`form`)
+	// (`override`), a file is a link (`link`), has a form that Continua cannot take apart safely (`form`), or has a key
+	// or a password in a heading (`secret`)
 	Trouble *CodingSharedSetupTrouble `json:"trouble,omitempty"`
 }
 
@@ -4013,10 +4017,12 @@ type CodingSharedSetup struct {
 // - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
 // - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
 // - `two_files`: both files are there, and nothing connects them
+// - `gone`: CLAUDE.md loads an AGENTS.md that is not there
 type CodingSharedSetupState string
 
 // CodingSharedSetupTrouble Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
-// (`override`), a file is a link (`link`), or no plain text or has a code block without an end (`form`)
+// (`override`), a file is a link (`link`), has a form that Continua cannot take apart safely (`form`), or has a key
+// or a password in a heading (`secret`)
 type CodingSharedSetupTrouble string
 
 // CodingSharedSetupList defines model for CodingSharedSetupList.

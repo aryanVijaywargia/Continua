@@ -27,6 +27,8 @@ import (
 var (
 	// ErrChanged reports that the file is not any more as it was, so the change does not fit.
 	ErrChanged = errors.New("the file was changed since")
+	// ErrLater reports that a later change of the same files has to be undone first.
+	ErrLater = errors.New("a later change has the same files")
 	// ErrUnknownForm reports a file that this package cannot change safely.
 	ErrUnknownForm = errors.New("the file has a form that Continua does not change")
 	// ErrAlready reports that it is switched off already.
@@ -245,9 +247,15 @@ func (e *Edit) placeOf(text string) int {
 // entry is not there any more.
 func (e *Edit) Undo(later ...*Edit) error {
 	if e.Form == ReplaceFiles {
+		if slices.ContainsFunc(later, func(other *Edit) bool { return other.Form == ReplaceFiles }) {
+			return ErrLater
+		}
 		back := make([]Replacement, len(e.Files))
 		for i := range e.Files {
 			back[i] = e.Files[i].Back()
+			if _, err := os.Lstat(back[i].File); errors.Is(err, fs.ErrNotExist) {
+				back[i].Before = nil // The user deleted it, so its old text overwrites nothing.
+			}
 		}
 		return ReplaceAll(back)
 	}
@@ -309,6 +317,12 @@ func (e *Edit) undoBelow(data []byte, later []*Edit) []byte {
 // IsUndone is true when the file is as if the change was not there: the user took it back in the file.
 func (e *Edit) IsUndone() bool {
 	now := *e
+	if e.Form == ReplaceFiles {
+		return !slices.ContainsFunc(e.Files, func(file Replacement) bool { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+			back := file.Back()
+			return !back.IsDone()
+		})
+	}
 	if e.Form != CutLines {
 		return now.Try() == nil
 	}

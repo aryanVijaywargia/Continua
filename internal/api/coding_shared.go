@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"path/filepath"
+	"strings"
 
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/ai/redact"
@@ -60,14 +61,22 @@ func (s *Server) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, p
 		if err != nil {
 			return nil, err
 		}
+		hide := func(text string) string {
+			for i := range setup.Rules.Rules {
+				if rule := &setup.Rules.Rules[i]; rule.HasSecret {
+					text = strings.ReplaceAll(text, rule.Text, ruleText(rule))
+				}
+			}
+			return withoutSecrets(text)
+		}
 		inGit := agentsetup.InGit(r.Context(), mapAll(plan.Files, func(file *agentsetup.Replacement) string { return file.File }))
 		return CodingSharedPlan{
 			All: plan.All, OnlyClaude: plan.Claude, OnlyOthers: plan.Others, Moved: plan.Moved, TooLong: plan.TooLong, Token: plan.Token,
 			Open: append([]string{}, plan.Open...),
 			Files: mapAll(plan.Files, func(file *agentsetup.Replacement) CodingSharedFile {
-				mapped := CodingSharedFile{Path: insideOf(setup.Project.Path, file.File), After: withoutSecrets(*file.After)}
+				mapped := CodingSharedFile{Path: insideOf(setup.Project.Path, file.File), After: hide(*file.After)}
 				if file.Before != nil {
-					before, has := withoutSecrets(*file.Before), inGit[file.File]
+					before, has := hide(*file.Before), inGit[file.File]
 					mapped.Before, mapped.InGit = &before, &has
 				}
 				return mapped
@@ -162,9 +171,19 @@ func codingSharedSetup(setup *answers.SharedSetup) CodingSharedSetup {
 
 func codingSharedRule(rule *agentsetup.SharedRule) CodingSharedRule {
 	return CodingSharedRule{
-		Id: rule.ID, Section: rule.Section, Text: withoutSecrets(rule.Text), InClaude: rule.InClaude, InShared: rule.InShared,
+		Id: rule.ID, Section: withoutSecrets(rule.Section), Text: ruleText(rule), InClaude: rule.InClaude, InShared: rule.InShared,
 		Place: CodingRulePlace(rule.Place), Because: present(CodingSharedRuleBecause(rule.Because)), IsFixed: rule.IsFixed,
 	}
+}
+
+// ruleText is a rule without a key or a password. One that is only a part of one, such as the lines below "Password:",
+// has another text in its place.
+func ruleText(rule *agentsetup.SharedRule) string {
+	text := withoutSecrets(rule.Text)
+	if rule.HasSecret && text == rule.Text {
+		return "[A key or a password]"
+	}
+	return text
 }
 
 // insideOf is a path from the folder of a project.

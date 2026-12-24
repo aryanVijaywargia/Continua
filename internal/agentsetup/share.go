@@ -21,6 +21,8 @@ const (
 	OnlyClaude = "Only for Claude Code"
 	// forAll is above that import, at the end of the file.
 	forAll = "For all agents"
+	// notClaude is above the rules that Claude Code leaves out, when there are several others.
+	notClaude = "Not for Claude Code"
 	// maxInstructions is how long a file can be that Continua takes apart. Longer ones are no rules for an agent.
 	maxInstructions = 1 << 20
 	// codexReads is how much of all AGENTS.md files together Codex reads without another setting.
@@ -45,6 +47,8 @@ const (
 	OnlyClaudeFile SharedState = "only_claude"
 	OnlySharedFile SharedState = "only_shared"
 	TwoFiles       SharedState = "two_files"
+	// SharedGone is for a CLAUDE.md that loads an AGENTS.md that is not there.
+	SharedGone SharedState = "gone"
 )
 
 // Place says which agents follow a rule.
@@ -82,6 +86,8 @@ type SharedRule struct {
 	Place   Place
 	Because Because
 	IsFixed bool
+	// HasSecret is true for one with a key or a password in it, or a part of one.
+	HasSecret bool
 
 	inClaude, inShared int
 }
@@ -101,6 +107,8 @@ const (
 	TroubleOverride Trouble = "override"
 	TroubleLink     Trouble = "link"
 	TroubleForm     Trouble = "form"
+	// TroubleSecret is for a key in a heading, which goes where the rules below it go.
+	TroubleSecret Trouble = "secret"
 )
 
 // Instructions are the rules of a project, for all its agents.
@@ -120,6 +128,8 @@ type Instructions struct {
 	claudeDoc      *document
 	sharedDoc      *document
 	hasImport      bool
+	claudeSecrets  map[int]bool
+	sharedSecrets  map[int]bool
 }
 
 // ShareWith is what ReadInstructions needs to know beside the files.
@@ -130,6 +140,8 @@ type ShareWith struct {
 	ClaudeReadsShared bool
 	// Last is the CLAUDE.md that Continua wrote, or nil. A rule that came later may be meant for all.
 	Last *string
+	// Advice are the lines that Continua added to CLAUDE.md after a suggestion.
+	Advice []string
 }
 
 var (
@@ -170,6 +182,9 @@ func ReadInstructions(places *Places, project string, with *ShareWith) *Instruct
 		}
 	}
 	in.claudeDoc, in.sharedDoc = readDocument("claude", valueOf(in.claude)), readDocument("shared", valueOf(in.shared))
+	if in.State != SharedAlready && (in.claudeDoc.isOdd || in.sharedDoc.isOdd) {
+		in.Trouble = TroubleForm
+	}
 	in.findImport()
 	in.findRules(with)
 	in.findPairs()
@@ -213,10 +228,6 @@ func (in *Instructions) read(file string) *string {
 		return nil
 	}
 	text := string(data)
-	lines := strings.SplitAfter(strings.TrimRight(text, "\r\n")+"\nx", "\n")
-	if hiddenIn(lines)[len(lines)-1] { // A block of code or a comment does not end, so nothing could stand below it.
-		in.Trouble = TroubleForm
-	}
 	return &text
 }
 
@@ -253,27 +264,44 @@ func nameOfOthers(agents []agentlog.Agent) string {
 	if len(names) == 1 {
 		return "Only for " + names[0]
 	}
-	return "Not for Claude Code"
+	return notClaude
 }
 
 // findImport marks the lines of CLAUDE.md that load AGENTS.md.
 func (in *Instructions) findImport() {
 	for i := range in.claudeDoc.pieces {
 		p := &in.claudeDoc.pieces[i]
-		if p.kind != aRule {
-			continue
-		}
-		for _, m := range imports.FindAllStringSubmatch(inCode.ReplaceAllString(withoutCode(p.text), ""), -1) {
-			if filepath.Join(filepath.Dir(in.ClaudeFile), filepath.FromSlash(m[1])) == in.SharedFile {
-				p.kind, in.hasImport = anImport, true
+		if p.kind == aRule && in.loadsShared(p.text) {
+			in.hasImport = true
+			if loadsOnly.MatchString(p.same) {
+				p.kind = anImport // Else it says something beside it.
 			}
 		}
 	}
-	for i := range in.claudeDoc.pieces { // That heading is no part of the shared file.
-		if p := &in.claudeDoc.pieces[i]; in.hasImport {
-			p.path = slices.DeleteFunc(slices.Clone(p.path), func(t title) bool { return strings.EqualFold(t.text, forAll) })
+	for _, d := range []*document{in.claudeDoc, in.sharedDoc} {
+		for i := range d.pieces {
+			d.pieces[i].path = withoutTitles(d.pieces[i].path, forAll)
 		}
 	}
+}
+
+func (in *Instructions) loadsShared(text string) bool {
+	return slices.ContainsFunc(imports.FindAllStringSubmatch(inCode.ReplaceAllString(withoutCode(text), ""), -1), func(m []string) bool {
+		return filepath.Join(filepath.Dir(in.ClaudeFile), filepath.FromSlash(strings.TrimRight(m[1], ".,;:!?)"))) == in.SharedFile
+	})
+}
+
+// withoutTitles takes headings that only say who follows the rules out of a path. Those below them move up.
+func withoutTitles(path []title, names ...string) []title {
+	left, up := make([]title, 0, len(path)), 0
+	for _, one := range path {
+		if slices.ContainsFunc(names, one.is) {
+			up++
+			continue
+		}
+		left = append(left, title{max(one.level-up, 1), one.text})
+	}
+	return left
 }
 
 // withoutCode is a text without its blocks of code.
@@ -304,12 +332,21 @@ func (in *Instructions) findRules(with *ShareWith) {
 		}
 	}
 	taken := map[int]bool{}
+	in.claudeSecrets, in.sharedSecrets = secretsIn(in.claudeDoc), secretsIn(in.sharedDoc)
+	if in.claudeSecrets[aTitle] {
+		in.Trouble = TroubleSecret
+	}
+	advice := map[string]bool{}
+	for _, line := range with.Advice {
+		advice[sameText(line)] = true
+	}
 	for i := range in.claudeDoc.pieces {
 		p := &in.claudeDoc.pieces[i]
 		if p.kind != aRule && p.kind != aManaged {
 			continue
 		}
 		rule := ruleOf(p)
+		rule.HasSecret = in.claudeSecrets[i]
 		rule.InClaude, rule.inClaude, rule.inShared = true, i, -1
 		if at := inShared[of(p)]; len(at) > 0 {
 			rule.InShared, rule.inShared, inShared[of(p)] = true, at[0], at[1:]
@@ -326,16 +363,21 @@ func (in *Instructions) findRules(with *ShareWith) {
 		switch {
 		case p.kind == aManaged:
 			rule.Place, rule.IsFixed, rule.Because = PlaceClaude, true, BecauseManaged
-		case hasSecret(p.text):
+		case in.claudeSecrets[i]:
 			rule.Place, rule.IsFixed, rule.Because = PlaceClaude, true, BecauseSecret
 		case imports.MatchString(inCode.ReplaceAllString(text, "")) && loadsFile(filepath.Dir(in.ClaudeFile), text):
 			rule.Place, rule.Because = PlaceClaude, BecauseImport
-			rule.IsFixed = filepath.Dir(in.ClaudeFile) != in.project // The path in it begins at another folder.
+			rule.IsFixed = filepath.Dir(in.ClaudeFile) != in.project || in.loadsShared(p.text) // The path in it begins at another folder.
 		case isShort(p) && namesClaude.MatchString(p.text):
 			rule.Place, rule.Because = PlaceClaude, BecauseClaude
-		case isBelow(p, learned):
+		case slices.ContainsFunc(p.path, func(t title) bool { return onlyForClaude.MatchString(t.text) }):
+			rule.Place = PlaceClaude // Somebody decided this already.
+			if !in.hasImport {
+				rule.Because = BecauseClaude
+			}
+		case isBelow(p, learned) && (with.Last == nil || known[p.same] || advice[p.same]):
 			rule.Place, rule.Because = PlaceClaude, BecauseLearned
-		case in.hasImport && (with.Last == nil || known[p.same] || isBelow(p, OnlyClaude)):
+		case in.hasImport && (with.Last == nil || known[p.same]):
 			rule.Place = PlaceClaude // Somebody decided this already.
 		}
 		in.Rules = append(in.Rules, rule)
@@ -346,9 +388,10 @@ func (in *Instructions) findRules(with *ShareWith) {
 			continue
 		}
 		rule := ruleOf(p)
+		rule.HasSecret = in.sharedSecrets[i]
 		rule.InShared, rule.inClaude, rule.inShared, rule.Place = true, -1, i, PlaceAll
 		switch {
-		case isBelow(p, in.others):
+		case slices.ContainsFunc(ownHeadings[1:], func(name string) bool { return isBelow(p, name) }):
 			rule.Place, rule.IsFixed = PlaceOthers, true
 		case p.kind == aManaged:
 			rule.IsFixed, rule.Because, rule.InClaude = true, BecauseManaged, in.hasImport
@@ -371,16 +414,54 @@ func ruleOf(p *piece) SharedRule {
 	return SharedRule{ID: p.id, Section: sectionOf(p.path), Text: strings.TrimRight(p.text, "\n")}
 }
 
-var learned = strings.TrimPrefix(AdviceHeading, "## ")
+var (
+	learned = strings.TrimPrefix(AdviceHeading, "## ")
+	// onlyForClaude is a heading above rules that are only for Claude Code, also one of the user.
+	onlyForClaude = regexp.MustCompile(`(?i)\b(only|specific|just)\b.*\bclaude\b|\bclaude\b.*\b(only|specific)\b`)
+	// ownHeadings are those that say who follows the rules below them. All but the first are in AGENTS.md. Which one
+	// depends on the agents of that time.
+	ownHeadings = func() []string {
+		names := append(make([]string, 0, 2+len(ReadsShared)), OnlyClaude, notClaude)
+		for _, agent := range ReadsShared {
+			names = append(names, "Only for "+agent.Name())
+		}
+		return names
+	}()
+)
 
 func isBelow(p *piece, heading string) bool {
 	return slices.ContainsFunc(p.path, func(t title) bool { return strings.EqualFold(t.text, heading) })
 }
 
-func hasSecret(text string) bool {
+// aTitle stands for all headings in the numbers of secretsIn.
+const aTitle = -1
+
+// secretsIn returns the numbers of the pieces with a key or a password in them. It looks at the whole text, because a
+// value can stand below its name.
+func secretsIn(d *document) map[int]bool {
+	found := map[int]bool{}
+	secrets := redact.NewSecrets()
+	masked := secrets.Redact(strings.Join(d.lines, ""))
+	if secrets.Count() == 0 {
+		return found
+	}
+	for i := range d.pieces {
+		if raw := d.rawOf(&d.pieces[i]); !strings.Contains(masked, raw) || countSecrets(raw) > 0 {
+			found[i] = true
+		}
+	}
+	for i := range d.titles {
+		if line := strings.Join(d.lines[d.titles[i].line:d.titles[i].end], ""); !strings.Contains(masked, line) || countSecrets(line) > 0 {
+			found[aTitle] = true
+		}
+	}
+	return found
+}
+
+func countSecrets(text string) int {
 	secrets := redact.NewSecrets()
 	secrets.Redact(text)
-	return secrets.Count() > 0
+	return secrets.Count()
 }
 
 // loadsFile reports whether Claude Code loads another file for this text.
@@ -432,18 +513,23 @@ func (in *Instructions) findPairs() {
 		score          float64
 	}
 	var all []candidate
-	words := make([]map[string]bool, len(in.Rules))
+	words, same := make([]map[string]bool, len(in.Rules)), make([]string, len(in.Rules))
 	for i := range in.Rules {
-		words[i] = wordsOf(sameWords(withoutSign(in.Rules[i].Text)))
+		same[i] = sameWords(withoutSign(in.Rules[i].Text))
+		words[i] = wordsOf(same[i])
 	}
 	for i := range in.Rules {
 		mine := &in.Rules[i]
-		if mine.InShared || mine.IsFixed || len(words[i]) < leastAlike {
+		if mine.InShared || mine.IsFixed || in.claudeDoc.pieces[mine.inClaude].isTitle {
 			continue
 		}
 		for j := range in.Rules {
 			other := &in.Rules[j]
-			if other.InClaude || other.IsFixed || len(words[j]) < leastAlike {
+			if other.InClaude || other.IsFixed || in.sharedDoc.pieces[other.inShared].isTitle {
+				continue
+			}
+			if same[i] == same[j] && mine.Section == other.Section { // Only the signs in it are others, which can matter.
+				all = append(all, candidate{i, j, 1})
 				continue
 			}
 			common := 0
@@ -478,7 +564,9 @@ func (in *Instructions) settle(project string, with *ShareWith) {
 	isNew := func(rule SharedRule) bool { return !rule.InShared && rule.Place == PlaceAll } //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 	switch {
 	case in.State != "":
-	case in.hasImport && in.shared != nil:
+	case in.hasImport && in.shared == nil:
+		in.State = SharedGone
+	case in.hasImport:
 		in.State = SharedAlready
 		if with.Last != nil && slices.ContainsFunc(in.Rules, isNew) {
 			in.State = SharedOnce
@@ -520,6 +608,8 @@ func hasClaudeFileNear(project string) bool {
 // IsOpen reports whether a rule does not reach all agents that it is for, and Continua can change that.
 func (in *Instructions) IsOpen() bool {
 	switch in.State {
+	case SharedGone:
+		return true
 	case SharedOnce, OnlyClaudeFile, OnlySharedFile, TwoFiles:
 		return in.Trouble == "" && slices.ContainsFunc(in.Rules, func(rule SharedRule) bool { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 			return rule.Place == PlaceAll && (!rule.InClaude || !rule.InShared)

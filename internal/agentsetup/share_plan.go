@@ -47,7 +47,7 @@ type SharePlan struct {
 
 // Plan says what the files become with these choices, and changes nothing.
 func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *Choices) (*SharePlan, error) {
-	if in.State == SharedByTool || in.Trouble != "" || in.claudeDoc == nil || in.claude == nil && in.shared == nil || in.State == SharedAlready && !in.hasImport {
+	if in.State == SharedByTool || in.State == SharedGone || in.Trouble != "" || in.claudeDoc == nil || in.claude == nil && in.shared == nil || in.State == SharedAlready && !in.hasImport {
 		return nil, ErrCantShare
 	}
 	plan := &SharePlan{}
@@ -100,10 +100,33 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 			}
 			if rule.inClaude >= 0 {
 				goneClaude[rule.inClaude] = true
+				mine := &in.claudeDoc.pieces[rule.inClaude]
 				if rule.inShared < 0 {
-					add = append(add, &in.claudeDoc.pieces[rule.inClaude])
+					add = append(add, mine)
+				} else if remark, _ := remarkOf(mine.text); remark != "" && !in.claudeSecrets[rule.inClaude] {
+					if other := in.sharedDoc.pieces[rule.inShared].text; !strings.Contains(other, strings.TrimSpace(remark)) {
+						instead[rule.inShared] = remark + other
+					}
 				}
 			}
+		}
+	}
+	if in.shared == nil && plan.All == 0 {
+		return plan, nil // Nothing would be in the shared file.
+	}
+	keep := map[int]bool{} // For a new shared file, what stays out of it.
+	for i := range in.claudeDoc.pieces {
+		switch in.claudeDoc.pieces[i].kind {
+		case aRule, aManaged:
+			keep[i] = !goneClaude[i]
+		case anImport:
+			keep[i] = true
+			goneClaude[i] = goneClaude[i] || !in.hasImport
+		case aComment:
+			keep[i] = in.claudeSecrets[i]
+			goneClaude[i] = goneClaude[i] || in.shared == nil && !in.claudeSecrets[i]
+		default: // They were about the whole file.
+			goneClaude[i] = goneClaude[i] || !in.hasImport
 		}
 	}
 	claude, shared := in.claudeAfter(goneClaude), ""
@@ -112,18 +135,23 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 	}
 	if in.shared == nil {
 		// Nearly all of the file is for all agents, so it keeps its form.
-		keep := map[int]bool{}
-		for i := range in.claudeDoc.pieces {
-			p := &in.claudeDoc.pieces[i]
-			keep[i] = !goneClaude[i] && (p.kind == aRule || p.kind == aManaged) || p.kind == anImport
-		}
 		shared = in.claudeDoc.text(keep, nil, false)
 		if name := in.claudeDoc.name; name != nil && strings.EqualFold(name.text, claudeName) {
 			shared = strings.Replace(shared, name.text, sharedName, 1)
 		}
 		shared = strings.TrimLeft(strings.Replace(shared, greeting, neutral, 1), "\n")
+		d := readDocument("", shared)
+		for i := range d.titles {
+			if one := &d.titles[i]; one.is(OnlyClaude) { // The user decided something else.
+				d.lines[one.line] = strings.Replace(d.lines[one.line], one.text, forAll, 1)
+			}
+		}
+		shared = strings.Join(d.lines, "")
 	} else {
 		shared = in.sharedAfter(goneShared, instead, add, others)
+	}
+	if !in.hasAll(claude, shared, goneClaude, goneShared, instead, stay, add, others, keep) || countSecrets(shared) > countSecrets(valueOf(in.shared)) {
+		return nil, ErrCantShare
 	}
 	ends := in.sharedDoc
 	if in.shared == nil {
@@ -143,11 +171,39 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 	return plan, nil
 }
 
+// hasAll checks the new files against the old ones: each rule is there, alone or with what it belongs to.
+func (in *Instructions) hasAll(claude, shared string, goneClaude, goneShared map[int]bool, instead map[int]string, stay, add, others []*piece, keep map[int]bool) bool {
+	without := func(all []string) []string {
+		all = slices.DeleteFunc(all, func(rule string) bool { return loadsOnly.MatchString(rule) && in.loadsShared(rule) })
+		slices.Sort(all)
+		return all
+	}
+	more := func(all []string, pieces ...*piece) []string {
+		for _, p := range pieces {
+			all = append(all, p.same)
+		}
+		return all
+	}
+	wantShared := in.claudeDoc.rulesAfter(keep, nil)
+	if in.shared != nil {
+		wantShared = more(more(in.sharedDoc.rulesAfter(goneShared, instead), add...), others...)
+	}
+	return slices.Equal(without(rulesIn(claude)), without(more(in.claudeDoc.rulesAfter(goneClaude, nil), stay...))) &&
+		slices.Equal(without(rulesIn(shared)), without(wantShared))
+}
+
 func (in *Instructions) addFile(plan *SharePlan, file string, before *string, after string) {
 	if before != nil && withoutEnd(*before) == withoutEnd(after) || before == nil && strings.TrimSpace(after) == "" {
 		return
 	}
-	plan.Files = append(plan.Files, Replacement{File: file, Project: in.project, Before: before, After: &after})
+	change := Replacement{File: file, Project: in.project, Before: before, After: &after}
+	if before == nil { // Who can read the rules stays the same.
+		change.Like = in.ClaudeFile
+		if file == in.ClaudeFile {
+			change.Like = in.SharedFile
+		}
+	}
+	plan.Files = append(plan.Files, change)
 }
 
 // withoutEnd leaves out what the last line of a file ends with.
@@ -177,11 +233,6 @@ func (in *Instructions) claudeAfter(gone map[int]bool) string {
 	d := in.claudeDoc
 	if in.hasImport {
 		return d.text(gone, nil, false)
-	}
-	for i := range d.pieces {
-		if kind := d.pieces[i].kind; kind != aRule && kind != aManaged { // They were about the whole file.
-			gone[i] = true
-		}
 	}
 	text := in.importLine() + "\n"
 	if left := strings.Trim(d.text(gone, nil, true), "\n"); left != "" {
@@ -243,23 +294,45 @@ func below(text string, level int) string {
 
 // sharedAfter is the AGENTS.md with the new rules, each below the heading that it had.
 func (in *Instructions) sharedAfter(gone map[int]bool, instead map[int]string, add, others []*piece) string {
-	for i := range instead {
-		gone[i] = true
-	}
-	kept := map[int]bool{}
-	for i := range gone {
-		kept[i] = gone[i] && instead[i] == ""
-	}
-	text := in.sharedDoc.text(kept, instead, false)
+	text := in.sharedDoc.text(gone, instead, false)
 	for len(add) > 0 { // Those below the same heading go together.
 		path, n := add[0].path, 1
 		for n < len(add) && samePath(add[n].path, path) {
 			n++
 		}
-		text = in.insert(text, path, add[:n])
+		text = in.insert(text, withoutTitles(path, OnlyClaude, learned), add[:n])
 		add = add[n:]
 	}
-	return in.under(text, in.others, others)
+	if len(others) == 0 {
+		return text
+	}
+	if d := readDocument("", text); slices.ContainsFunc(d.titles, func(t titleLine) bool { return t.is(in.others) }) {
+		return in.under(text, in.others, others)
+	}
+	return othersFirst(text, in.under("", in.others, others))
+}
+
+// othersFirst puts a part that is not for all agents before the first section of a file. A new rule comes at the end, so
+// that has to be a place for all.
+func othersFirst(text, part string) string {
+	d := readDocument("", text)
+	line, titles := 0, d.titles
+	if d.name != nil {
+		line, titles = d.name.end, titles[1:]
+	}
+	if len(d.pieces) > 0 && d.pieces[0].kind == aGreeting {
+		line = d.pieces[0].end
+	}
+	isSection := len(titles) > 0 && titles[0].level <= 2
+	if isSection {
+		line = titles[0].line
+	}
+	head, tail := strings.TrimRight(strings.Join(d.lines[:line], ""), "\n"), strings.Trim(strings.Join(d.lines[line:], ""), "\n")
+	if tail != "" && !isSection {
+		tail = "## " + forAll + "\n\n" + tail
+	}
+	all := slices.DeleteFunc([]string{head, strings.Trim(part, "\n"), tail}, func(text string) bool { return text == "" })
+	return strings.Join(all, "\n\n") + "\n"
 }
 
 // under puts pieces below a heading of their own, each still below the last one that it had.
@@ -269,9 +342,10 @@ func (in *Instructions) under(text, heading string, pieces []*piece) string {
 		for n < len(pieces) && samePath(pieces[n].path, path) {
 			n++
 		}
-		all := []title{{2, heading}}
-		if len(path) > 0 {
-			all = append(all, title{3, path[len(path)-1].text})
+		below := withoutTitles(path, ownHeadings...)
+		all := append(make([]title, 0, 1+len(below)), title{2, heading})
+		for _, one := range below {
+			all = append(all, title{0, one.text}) // One level below the last one.
 		}
 		text = in.insert(text, all, pieces[:n])
 		pieces = pieces[n:]
@@ -293,47 +367,89 @@ func (in *Instructions) insert(text string, path []title, pieces []*piece) strin
 			missing = path[n:]
 		}
 	}
+	if len(path) == 0 {
+		at = slices.IndexFunc(d.titles, func(t titleLine) bool { return t.is(forAll) })
+	}
 	line := d.partEnd(at, len(missing) > 0)
-	if at < 0 && len(missing) > 0 {
-		if own := slices.IndexFunc(d.titles, func(t titleLine) bool { return strings.EqualFold(t.text, in.others) }); own >= 0 {
-			line = d.titles[own].line // What is only for some agents stays last.
-			for line > 0 && strings.TrimSpace(d.lines[line-1]) == "" {
-				line--
-			}
+	level := 1
+	switch {
+	case at >= 0:
+		level = d.titles[at].level
+	case len(missing) > 0:
+		if n := len(d.titles) - 1; n >= 0 && slices.ContainsFunc(ownHeadings[1:], d.titles[n].path[0].is) {
+			line = d.titles[slices.IndexFunc(d.titles, func(t titleLine) bool { return t.is(d.titles[n].path[0].text) })].line // What is only for some agents stays last.
+		}
+		if d.name == nil && slices.ContainsFunc(d.titles, func(t titleLine) bool { return t.level == 1 }) {
+			level = 0 // Else it would be below a heading of the first level that is about something else.
+			missing = append([]title{{1, missing[0].text}}, missing[1:]...)
 		}
 	}
-	var out strings.Builder
-	level := 1
-	if at >= 0 {
-		level = d.titles[at].level
+	if len(missing) == 0 {
+		line = d.beforeLists(at, line, pieces[0].text)
 	}
+	for line > 0 && strings.TrimSpace(d.lines[line-1]) == "" {
+		line--
+	}
+	var out strings.Builder
 	for _, one := range missing {
 		level = min(max(one.level, level+1), 6)
 		out.WriteString("\n" + strings.Repeat("#", level) + " " + one.text + "\n")
 	}
-	isFirst, afterPoint := len(missing) > 0, false
-	if !isFirst && line > 0 {
-		for i := range d.pieces {
-			if p := &d.pieces[i]; p.end == line {
-				afterPoint = p.isPoint
-			}
+	above, isPoint := "", false
+	below := ""
+	for i := range d.pieces {
+		p := &d.pieces[i]
+		if len(missing) == 0 && p.end == line {
+			above, isPoint = d.rawOf(p), p.isPoint
+		}
+		if p.line >= line && below == "" && !slices.ContainsFunc(d.titles, func(t titleLine) bool { return t.line >= line && t.line <= p.line }) {
+			below = d.rawOf(p)
 		}
 	}
 	for _, p := range pieces {
-		if line > 0 && (isFirst || !afterPoint || !p.isPoint) || line == 0 && out.Len() > 0 {
+		if above != "" && joins(above, p.text) {
+			out.WriteString("\n" + listEnd + "\n")
+			isPoint = false
+		}
+		if !isPoint || !p.isPoint {
 			out.WriteString("\n")
 		}
 		out.WriteString(p.text)
-		isFirst, afterPoint = false, p.isPoint
+		above, isPoint = p.text, p.isPoint
 	}
 	before, after := strings.Join(d.lines[:line], ""), strings.Join(d.lines[line:], "")
-	if strings.TrimSpace(after) != "" && !strings.HasPrefix(after, "\n") {
-		out.WriteString("\n")
+	if strings.TrimSpace(after) != "" {
+		if below != "" && joins(above, below) {
+			out.WriteString("\n" + listEnd + "\n")
+		}
+		if !strings.HasPrefix(after, "\n") {
+			out.WriteString("\n")
+		}
 	}
-	if before == "" {
-		return strings.TrimLeft(out.String(), "\n") + after
+	return strings.TrimLeft(before+out.String()+after, "\n")
+}
+
+// beforeLists returns the line for a new rule in the part of the title at: its end, or the line before the texts that
+// would take it in, such as "Never do these:" with a list.
+func (d *document) beforeLists(at, end int, text string) int {
+	start := 0
+	switch {
+	case at >= 0:
+		start = d.titles[at].end
+	case d.name != nil:
+		start = d.name.end
 	}
-	return before + out.String() + after
+	for i := range slices.Backward(d.pieces) {
+		p := &d.pieces[i]
+		if p.end > end {
+			continue
+		}
+		if p.line < start || p.kind == aManaged || !joins(d.rawOf(p), text) {
+			break
+		}
+		end = p.line
+	}
+	return end
 }
 
 // Edit is the change of the plan, with its way back.

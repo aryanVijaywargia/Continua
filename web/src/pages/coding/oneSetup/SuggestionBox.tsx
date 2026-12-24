@@ -19,9 +19,13 @@ export function OneSetupSuggestion() {
     <Block title="You use several agents in the same project">
       <Item
         mark="repair"
-        title={`Your agents follow different rules in ${
-          names.length === 1 ? names[0] : plural(names.length, 'project')
-        }`}
+        title={
+          names.length === 1 && open[0].state === 'gone'
+            ? `The shared rules of ${names[0]} are gone`
+            : `Your agents follow different rules in ${
+                names.length === 1 ? names[0] : plural(names.length, 'project')
+              }`
+        }
         why={`${
           names.length === 1 ? '' : `${LIST.format(listed)}. `
         }A rule that you give to only one agent never reaches the others. You can keep the rules in one file for all of them.`}
