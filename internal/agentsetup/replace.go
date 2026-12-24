@@ -10,14 +10,15 @@ import (
 	"unicode/utf8"
 )
 
-// Replacement is a file of a skill with another text.
+// Replacement is a file with another text.
 type Replacement struct {
-	File string
+	File string `json:"file"`
 	// Project is the folder that the file has to be in, or "" for a file of the user.
-	Project string
+	Project string `json:"project,omitempty"`
 	// Before is the text that the file has now, or nil when it is not there. After is nil to take a file away,
 	// which is only for one that a Replacement made.
-	Before, After *string
+	Before *string `json:"before"`
+	After  *string `json:"after"`
 }
 
 // Back is the replacement that undoes this one.

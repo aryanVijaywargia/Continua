@@ -423,10 +423,10 @@ const (
 
 // Defines values for CodingRepairChangeAction.
 const (
-	Discard CodingRepairChangeAction = "discard"
-	Save    CodingRepairChangeAction = "save"
-	Stop    CodingRepairChangeAction = "stop"
-	Undo    CodingRepairChangeAction = "undo"
+	CodingRepairChangeActionDiscard CodingRepairChangeAction = "discard"
+	CodingRepairChangeActionSave    CodingRepairChangeAction = "save"
+	CodingRepairChangeActionStop    CodingRepairChangeAction = "stop"
+	CodingRepairChangeActionUndo    CodingRepairChangeAction = "undo"
 )
 
 // Defines values for CodingRepairRequestKind.
@@ -451,6 +451,20 @@ const (
 	CodingReviewRequestVerdictWrong CodingReviewRequestVerdict = "wrong"
 )
 
+// Defines values for CodingRulePick.
+const (
+	CodingRulePickBoth   CodingRulePick = "both"
+	CodingRulePickClaude CodingRulePick = "claude"
+	CodingRulePickShared CodingRulePick = "shared"
+)
+
+// Defines values for CodingRulePlace.
+const (
+	CodingRulePlaceAll    CodingRulePlace = "all"
+	CodingRulePlaceClaude CodingRulePlace = "claude"
+	CodingRulePlaceOthers CodingRulePlace = "others"
+)
+
 // Defines values for CodingSettingsKeepTextDays.
 const (
 	CodingSettingsKeepTextDaysN0  CodingSettingsKeepTextDays = 0
@@ -467,11 +481,12 @@ const (
 
 // Defines values for CodingSetupItemKind.
 const (
-	CodingSetupItemKindAdvice    CodingSetupItemKind = "advice"
-	CodingSetupItemKindMcpServer CodingSetupItemKind = "mcp_server"
-	CodingSetupItemKindPlugin    CodingSetupItemKind = "plugin"
-	CodingSetupItemKindRule      CodingSetupItemKind = "rule"
-	CodingSetupItemKindSkill     CodingSetupItemKind = "skill"
+	CodingSetupItemKindAdvice      CodingSetupItemKind = "advice"
+	CodingSetupItemKindMcpServer   CodingSetupItemKind = "mcp_server"
+	CodingSetupItemKindPlugin      CodingSetupItemKind = "plugin"
+	CodingSetupItemKindRule        CodingSetupItemKind = "rule"
+	CodingSetupItemKindSharedRules CodingSetupItemKind = "shared_rules"
+	CodingSetupItemKindSkill       CodingSetupItemKind = "skill"
 )
 
 // Defines values for CodingSetupItemReason.
@@ -496,6 +511,39 @@ const (
 	SwitchOff        CodingSetupRequestAction = "switch_off"
 	SwitchOffServers CodingSetupRequestAction = "switch_off_servers"
 	SwitchOffSkills  CodingSetupRequestAction = "switch_off_skills"
+)
+
+// Defines values for CodingSharedChangeAction.
+const (
+	CodingSharedChangeActionKeep CodingSharedChangeAction = "keep"
+	CodingSharedChangeActionSave CodingSharedChangeAction = "save"
+)
+
+// Defines values for CodingSharedRuleBecause.
+const (
+	Import      CodingSharedRuleBecause = "import"
+	Learned     CodingSharedRuleBecause = "learned"
+	Managed     CodingSharedRuleBecause = "managed"
+	NamesClaude CodingSharedRuleBecause = "names_claude"
+	NamesOther  CodingSharedRuleBecause = "names_other"
+	Secret      CodingSharedRuleBecause = "secret"
+)
+
+// Defines values for CodingSharedSetupState.
+const (
+	Drifted    CodingSharedSetupState = "drifted"
+	OnlyClaude CodingSharedSetupState = "only_claude"
+	OnlyShared CodingSharedSetupState = "only_shared"
+	Shared     CodingSharedSetupState = "shared"
+	Tool       CodingSharedSetupState = "tool"
+	TwoFiles   CodingSharedSetupState = "two_files"
+)
+
+// Defines values for CodingSharedSetupTrouble.
+const (
+	Form     CodingSharedSetupTrouble = "form"
+	Link     CodingSharedSetupTrouble = "link"
+	Override CodingSharedSetupTrouble = "override"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -3475,6 +3523,22 @@ type CodingReviewRequest struct {
 // CodingReviewRequestVerdict `none` takes the last review back
 type CodingReviewRequestVerdict string
 
+// CodingRulePair defines model for CodingRulePair.
+type CodingRulePair struct {
+	// Claude The id of the rule in CLAUDE.md
+	Claude string `json:"claude"`
+	Id     string `json:"id"`
+
+	// Shared The id of the rule in AGENTS.md
+	Shared string `json:"shared"`
+}
+
+// CodingRulePick Whose words stay of two rules
+type CodingRulePick string
+
+// CodingRulePlace Who follows a rule
+type CodingRulePlace string
+
 // CodingSameChange defines model for CodingSameChange.
 type CodingSameChange struct {
 	// About The command or the name of the extension. It can have private text.
@@ -3674,7 +3738,8 @@ type CodingSettingsUpdateKeepTextDays int
 
 // CodingSetupItem A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
 // when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
-// `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
+// `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` are the
+// rules of a project that it shared between the agents. Both are only in `done`.
 type CodingSetupItem struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
@@ -3767,6 +3832,196 @@ type CodingSetupResult struct {
 // CodingSetupResults defines model for CodingSetupResults.
 type CodingSetupResults struct {
 	Results []CodingSetupResult `json:"results"`
+}
+
+// CodingSharedAgent defines model for CodingSharedAgent.
+type CodingSharedAgent struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent      CodingAgentId `json:"agent"`
+	LastUsedAt time.Time     `json:"last_used_at"`
+	Sessions   int           `json:"sessions"`
+}
+
+// CodingSharedChange defines model for CodingSharedChange.
+type CodingSharedChange struct {
+	Action CodingSharedChangeAction `json:"action"`
+
+	// Choices What the user chose. The rest stays as Continua suggests.
+	Choices *CodingSharedChoices `json:"choices,omitempty"`
+
+	// Token The one of the plan, for `save`
+	Token *string `json:"token,omitempty"`
+}
+
+// CodingSharedChangeAction defines model for CodingSharedChange.Action.
+type CodingSharedChangeAction string
+
+// CodingSharedChoices What the user chose. The rest stays as Continua suggests.
+type CodingSharedChoices struct {
+	// Picks By the id of a pair
+	Picks *map[string]CodingRulePick `json:"picks,omitempty"`
+
+	// Places By the id of a rule
+	Places *map[string]CodingRulePlace `json:"places,omitempty"`
+}
+
+// CodingSharedFile defines model for CodingSharedFile.
+type CodingSharedFile struct {
+	After string `json:"after"`
+
+	// Before Absent for a new file
+	Before *string `json:"before,omitempty"`
+
+	// InGit Whether Git has the text of `before`. Absent for a new file.
+	InGit *bool `json:"in_git,omitempty"`
+
+	// Path From the folder of the project
+	Path string `json:"path"`
+}
+
+// CodingSharedNearby More rules that Continua does not share, and what to know before
+type CodingSharedNearby struct {
+	// Folders The folders below the project with a CLAUDE.md and no AGENTS.md
+	Folders []string `json:"folders"`
+
+	// HasLocal True with a CLAUDE.local.md, which is only for one person
+	HasLocal bool `json:"has_local"`
+
+	// HasSecond True with a .claude/CLAUDE.md beside the CLAUDE.md
+	HasSecond bool `json:"has_second"`
+
+	// OnlyHere True when Git ignores CLAUDE.md and not AGENTS.md, so that others would see what moves
+	OnlyHere bool `json:"only_here"`
+
+	// RuleFiles How many files .claude/rules has
+	RuleFiles int `json:"rule_files"`
+}
+
+// CodingSharedPlan defines model for CodingSharedPlan.
+type CodingSharedPlan struct {
+	All int `json:"all"`
+
+	// Files Those that change, or none
+	Files []CodingSharedFile `json:"files"`
+
+	// Moved How many rules reach an agent that did not get them
+	Moved      int `json:"moved"`
+	OnlyClaude int `json:"only_claude"`
+	OnlyOthers int `json:"only_others"`
+
+	// Open The ids of the pairs of which the user has to pick one first
+	Open  []string `json:"open"`
+	Token string   `json:"token"`
+
+	// TooLong True when Codex would not read all of AGENTS.md
+	TooLong bool `json:"too_long"`
+}
+
+// CodingSharedRule defines model for CodingSharedRule.
+type CodingSharedRule struct {
+	// Because Why it has its place: it has a key in it (`secret`), a program keeps it up to date (`managed`), it loads another
+	// file (`import`), it names something of Claude Code (`names_claude`) or of another agent (`names_other`), or
+	// Continua added it after a suggestion about Claude Code (`learned`)
+	Because *CodingSharedRuleBecause `json:"because,omitempty"`
+	Id      string                   `json:"id"`
+
+	// InClaude True when Claude Code gets it
+	InClaude bool `json:"in_claude"`
+
+	// InShared True when AGENTS.md has it
+	InShared bool `json:"in_shared"`
+
+	// IsFixed True when it can't have another place
+	IsFixed bool `json:"is_fixed"`
+
+	// Place Who follows a rule
+	Place CodingRulePlace `json:"place"`
+
+	// Section The headings above it
+	Section string `json:"section"`
+
+	// Text Its lines, in Markdown. Keys and passwords are masked.
+	Text string `json:"text"`
+}
+
+// CodingSharedRuleBecause Why it has its place: it has a key in it (`secret`), a program keeps it up to date (`managed`), it loads another
+// file (`import`), it names something of Claude Code (`names_claude`) or of another agent (`names_other`), or
+// Continua added it after a suggestion about Claude Code (`learned`)
+type CodingSharedRuleBecause string
+
+// CodingSharedSaved The last time that Continua shared the rules
+type CodingSharedSaved struct {
+	At time.Time `json:"at"`
+
+	// Change The id for `bring_back`
+	Change string `json:"change"`
+}
+
+// CodingSharedSetup defines model for CodingSharedSetup.
+type CodingSharedSetup struct {
+	// Agents The agents that work there, the one with the most sessions first
+	Agents []CodingSharedAgent `json:"agents"`
+
+	// All How many rules reach all agents
+	All int `json:"all"`
+
+	// ClaudeFile The file of Claude Code, from the folder of the project
+	ClaudeFile string `json:"claude_file"`
+
+	// IsOpen True when Continua suggests to share the rules
+	IsOpen bool `json:"is_open"`
+
+	// Kept The id of the change with which the user left the files as they are
+	Kept *string `json:"kept,omitempty"`
+
+	// Nearby More rules that Continua does not share, and what to know before
+	Nearby     *CodingSharedNearby `json:"nearby,omitempty"`
+	OnlyClaude int                 `json:"only_claude"`
+	OnlyOthers int                 `json:"only_others"`
+
+	// OthersName The heading for rules that are not for Claude Code
+	OthersName string `json:"others_name"`
+
+	// Pairs Rules of the two files with nearly the same words. They say the same or contradict each other, so the user picks.
+	Pairs *[]CodingRulePair `json:"pairs,omitempty"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository    `json:"repository"`
+	Rules      *[]CodingSharedRule `json:"rules,omitempty"`
+
+	// Saved The last time that Continua shared the rules
+	Saved *CodingSharedSaved `json:"saved,omitempty"`
+
+	// State - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
+	// - `shared`: all agents read the same rules, except for those that are only for Claude Code
+	// - `drifted`: Continua shared the rules, and new ones reach only Claude Code since
+	// - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
+	// - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
+	// - `two_files`: both files are there, and nothing connects them
+	State CodingSharedSetupState `json:"state"`
+	Tool  *string                `json:"tool,omitempty"`
+
+	// Trouble Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
+	// (`override`), a file is a link (`link`), or no plain text or has a code block without an end (`form`)
+	Trouble *CodingSharedSetupTrouble `json:"trouble,omitempty"`
+}
+
+// CodingSharedSetupState - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
+// - `shared`: all agents read the same rules, except for those that are only for Claude Code
+// - `drifted`: Continua shared the rules, and new ones reach only Claude Code since
+// - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
+// - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
+// - `two_files`: both files are there, and nothing connects them
+type CodingSharedSetupState string
+
+// CodingSharedSetupTrouble Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
+// (`override`), a file is a link (`link`), or no plain text or has a code block without an end (`form`)
+type CodingSharedSetupTrouble string
+
+// CodingSharedSetupList defines model for CodingSharedSetupList.
+type CodingSharedSetupList struct {
+	Projects []CodingSharedSetup `json:"projects"`
 }
 
 // CodingSinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
@@ -8022,6 +8277,12 @@ type ChangeCodingRepairJSONRequestBody = CodingRepairChange
 // UpdateCodingSettingsJSONRequestBody defines body for UpdateCodingSettings for application/json ContentType.
 type UpdateCodingSettingsJSONRequestBody = CodingSettingsUpdate
 
+// ChangeCodingSharedSetupJSONRequestBody defines body for ChangeCodingSharedSetup for application/json ContentType.
+type ChangeCodingSharedSetupJSONRequestBody = CodingSharedChange
+
+// PlanCodingSharedSetupJSONRequestBody defines body for PlanCodingSharedSetup for application/json ContentType.
+type PlanCodingSharedSetupJSONRequestBody = CodingSharedChoices
+
 // CreateProjectJSONRequestBody defines body for CreateProject for application/json ContentType.
 type CreateProjectJSONRequestBody = CreateProjectRequest
 
@@ -8443,6 +8704,18 @@ type ServerInterface interface {
 	// Change the privacy settings of the section
 	// (PUT /api/coding/settings)
 	UpdateCodingSettings(w http.ResponseWriter, r *http.Request)
+	// Show what the agents of a project have in common
+	// (GET /api/coding/shared-setup)
+	ListCodingSharedSetups(w http.ResponseWriter, r *http.Request)
+	// Show the rules of a project and which agents get them
+	// (GET /api/coding/shared-setup/{project})
+	GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string)
+	// Save one file with rules for all agents, or leave the files as they are
+	// (PUT /api/coding/shared-setup/{project})
+	ChangeCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string)
+	// Show what the files become
+	// (POST /api/coding/shared-setup/{project}/plan)
+	PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string)
 	// List the tests of skills and what they showed
 	// (GET /api/coding/skill-tests)
 	ListCodingSkillTests(w http.ResponseWriter, r *http.Request)
@@ -9010,6 +9283,30 @@ func (_ Unimplemented) ListCodingSteps(w http.ResponseWriter, r *http.Request, i
 // Change the privacy settings of the section
 // (PUT /api/coding/settings)
 func (_ Unimplemented) UpdateCodingSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show what the agents of a project have in common
+// (GET /api/coding/shared-setup)
+func (_ Unimplemented) ListCodingSharedSetups(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show the rules of a project and which agents get them
+// (GET /api/coding/shared-setup/{project})
+func (_ Unimplemented) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Save one file with rules for all agents, or leave the files as they are
+// (PUT /api/coding/shared-setup/{project})
+func (_ Unimplemented) ChangeCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Show what the files become
+// (POST /api/coding/shared-setup/{project}/plan)
+func (_ Unimplemented) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -11767,6 +12064,119 @@ func (siw *ServerInterfaceWrapper) UpdateCodingSettings(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateCodingSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingSharedSetups operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingSharedSetups(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingSharedSetups(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingSharedSetup operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", chi.URLParam(r, "project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingSharedSetup(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ChangeCodingSharedSetup operation middleware
+func (siw *ServerInterfaceWrapper) ChangeCodingSharedSetup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", chi.URLParam(r, "project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChangeCodingSharedSetup(w, r, project)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PlanCodingSharedSetup operation middleware
+func (siw *ServerInterfaceWrapper) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "project" -------------
+	var project string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "project", chi.URLParam(r, "project"), &project, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PlanCodingSharedSetup(w, r, project)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -15079,6 +15489,18 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/coding/settings", wrapper.UpdateCodingSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/shared-setup", wrapper.ListCodingSharedSetups)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/shared-setup/{project}", wrapper.GetCodingSharedSetup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/coding/shared-setup/{project}", wrapper.ChangeCodingSharedSetup)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/coding/shared-setup/{project}/plan", wrapper.PlanCodingSharedSetup)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/skill-tests", wrapper.ListCodingSkillTests)

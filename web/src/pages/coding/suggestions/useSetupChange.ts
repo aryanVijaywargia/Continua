@@ -17,15 +17,24 @@ export const SETUP_KINDS: Record<CodingSetupItem['kind'], string> = {
   mcp_server: 'MCP server',
   plugin: 'Plugin',
   rule: 'Rule',
+  shared_rules: 'Rules for all agents',
   skill: 'Skill',
 };
 
 export const setupName = ({ kind, name }: CodingSetupItem) =>
-  kind === 'mcp_server' ? serverName(name) : name;
+  kind === 'mcp_server'
+    ? serverName(name)
+    : kind === 'shared_rules'
+      ? 'One file with the rules for all agents'
+      : name;
 
 /** What it is, for which projects it is there, and whose setup it is in. */
 export const setupPlace = ({ agent, kind, repository }: CodingSetupItem) =>
-  `${SETUP_KINDS[kind]} · ${repository ? fullName(repository) : WHOLE_SETUP} · ${AGENT_NAMES[agent]}`;
+  [
+    SETUP_KINDS[kind],
+    repository ? fullName(repository) : WHOLE_SETUP,
+    ...(kind === 'shared_rules' ? [] : [AGENT_NAMES[agent]]),
+  ].join(' · ');
 
 /** What can go from the setup of the person, and the way to switch it off and to bring it back. */
 export function useSetupChange() {

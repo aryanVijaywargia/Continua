@@ -52,6 +52,8 @@ const (
 	CutLines Form = "cut_lines"
 	// AddLines writes an advice into an instruction file.
 	AddLines Form = "add_lines"
+	// ReplaceFiles writes several files, or none.
+	ReplaceFiles Form = "replace_files"
 )
 
 // Edit is one change of a file, with all that it takes to undo it.
@@ -72,6 +74,9 @@ type Edit struct {
 	// Copies is how many times the same lines were still in the file after the change.
 	Copies int `json:"copies,omitempty"`
 
+	// Files are those of ReplaceFiles. File is then the one to name.
+	Files []Replacement `json:"files,omitempty"`
+
 	// Old is what the entry had, Known how many keys of the path were there, and IsNew is true when
 	// there was no file. Apply sets them.
 	Old   json.RawMessage `json:"old,omitempty"`
@@ -86,6 +91,12 @@ const (
 
 // Apply makes the change, and keeps in e what it takes to undo it.
 func (e *Edit) Apply() error {
+	if e.Form == ReplaceFiles {
+		if err := e.Try(); err != nil {
+			return err
+		}
+		return ReplaceAll(e.Files)
+	}
 	return e.rewrite(func(data []byte, isNew bool) (changed []byte, err error) {
 		e.IsNew = isNew
 		return e.do(data)
@@ -94,6 +105,9 @@ func (e *Edit) Apply() error {
 
 // Try is Apply that writes nothing.
 func (e *Edit) Try() error {
+	if e.Form == ReplaceFiles {
+		return e.tryFiles()
+	}
 	data, isNew, _, err := e.read()
 	if err != nil {
 		return err
@@ -101,6 +115,24 @@ func (e *Edit) Try() error {
 	e.IsNew = isNew
 	_, err = e.do(data)
 	return err
+}
+
+func (e *Edit) tryFiles() error {
+	isDone := true
+	for i := range e.Files {
+		file := &e.Files[i]
+		if file.IsDone() {
+			continue
+		}
+		isDone = false
+		if err := file.Try(); err != nil {
+			return err
+		}
+	}
+	if isDone {
+		return ErrAlready
+	}
+	return nil
 }
 
 func (e *Edit) do(data []byte) (changed []byte, err error) {
@@ -212,6 +244,13 @@ func (e *Edit) placeOf(text string) int {
 // It works too when the user changed something else in the file since, and changes nothing when the
 // entry is not there any more.
 func (e *Edit) Undo(later ...*Edit) error {
+	if e.Form == ReplaceFiles {
+		back := make([]Replacement, len(e.Files))
+		for i := range e.Files {
+			back[i] = e.Files[i].Back()
+		}
+		return ReplaceAll(back)
+	}
 	if _, err := os.Lstat(e.File); errors.Is(err, fs.ErrNotExist) && e.Form != CutLines {
 		return nil // Without the file, nothing is switched off in it.
 	}

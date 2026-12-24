@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Activity, Monitor, type LucideIcon } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { Switch } from '../kit';
-import { useOpenProjects } from '../oneSetup/store';
+import { useOpenSetups } from '../oneSetup/useOpenSetups';
 import { SECTION_ICONS } from '../sections';
 import { problemsOf } from '../suggestions/kinds';
 import { useSuggestions } from '../suggestions/useSuggestions';
@@ -16,7 +16,7 @@ const ROW =
 export function SideMenu() {
   const { advanced, setAdvanced } = useCodingView();
   const { open } = useSuggestions();
-  const isTwoSetups = useOpenProjects().length > 0;
+  const isTwoSetups = useOpenSetups().length > 0;
 
   return (
     <div className="flex flex-1 flex-col gap-3 max-[1103px]:pt-3">

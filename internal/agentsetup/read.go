@@ -526,6 +526,9 @@ func (s codexServer) starts() string {
 }
 
 type codexConfig struct {
+	// Fallbacks are the names of files to read in a folder without an AGENTS.md, and MaxBytes is how much of all.
+	Fallbacks  []string               `toml:"project_doc_fallback_filenames"`
+	MaxBytes   int                    `toml:"project_doc_max_bytes"`
 	McpServers map[string]codexServer `toml:"mcp_servers"`
 	Skills     struct {
 		Config []struct {

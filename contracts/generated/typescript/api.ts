@@ -3009,6 +3009,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/shared-setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show what the agents of a project have in common
+         * @description The projects in which Claude Code and an agent that reads AGENTS.md worked at least two times in the last 60
+         *     days, and whether their rules reach all of them. Those with something to share come first. The files are read at
+         *     each request and are not stored. Without `rules`, `pairs` and `nearby`.
+         *
+         */
+        get: operations["listCodingSharedSetups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/shared-setup/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        /** Show the rules of a project and which agents get them */
+        get: operations["getCodingSharedSetup"];
+        /**
+         * Save one file with rules for all agents, or leave the files as they are
+         * @description `save` writes the files of a plan with the same choices, all or none, and keeps the text that was there before. It
+         *     changes nothing when the `token` is not the one of the plan, because a file or the plan changed since. `keep`
+         *     changes no file and takes the project out of the suggestions. `bring_back` in `PUT /api/coding/clean-up` undoes
+         *     both, with the `change` of the answer.
+         *
+         */
+        put: operations["changeCodingSharedSetup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/coding/shared-setup/{project}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show what the files become
+         * @description Changes nothing. The text of a key or a password is masked in the answer, and not in the files.
+         */
+        post: operations["planCodingSharedSetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/skill-tests": {
         parameters: {
             query?: never;
@@ -7181,12 +7255,13 @@ export interface components {
         };
         /** @description A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
          *     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
-         *     `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
+         *     `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` are the
+         *     rules of a project that it shared between the agents. Both are only in `done`.
          *      */
         CodingSetupItem: {
             id: string;
             /** @enum {string} */
-            kind: "skill" | "mcp_server" | "plugin" | "rule" | "advice";
+            kind: "skill" | "mcp_server" | "plugin" | "rule" | "advice" | "shared_rules";
             /**
              * @description - `unused`: no session used it
              *     - `double`: the same server or the same rule is there two times
@@ -7391,6 +7466,157 @@ export interface components {
              *     back. Only for a repair that is `ready`, not in the answer of a change, and not for a
              *     new file.
              *      */
+            in_git?: boolean;
+        };
+        CodingSharedSetupList: {
+            projects: components["schemas"]["CodingSharedSetup"][];
+        };
+        CodingSharedSetup: {
+            repository: components["schemas"]["CodingRepository"];
+            /** @description The agents that work there, the one with the most sessions first */
+            agents: components["schemas"]["CodingSharedAgent"][];
+            /**
+             * @description - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
+             *     - `shared`: all agents read the same rules, except for those that are only for Claude Code
+             *     - `drifted`: Continua shared the rules, and new ones reach only Claude Code since
+             *     - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
+             *     - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
+             *     - `two_files`: both files are there, and nothing connects them
+             *
+             * @enum {string}
+             */
+            state: "tool" | "shared" | "drifted" | "only_claude" | "only_shared" | "two_files";
+            tool?: string;
+            /**
+             * @description Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
+             *     (`override`), a file is a link (`link`), or no plain text or has a code block without an end (`form`)
+             *
+             * @enum {string}
+             */
+            trouble?: "override" | "link" | "form";
+            /** @description True when Continua suggests to share the rules */
+            is_open: boolean;
+            /** @description The file of Claude Code, from the folder of the project */
+            claude_file: string;
+            /** @description How many rules reach all agents */
+            all: number;
+            only_claude: number;
+            only_others: number;
+            /** @description The heading for rules that are not for Claude Code */
+            others_name: string;
+            saved?: components["schemas"]["CodingSharedSaved"];
+            /** @description The id of the change with which the user left the files as they are */
+            kept?: string;
+            rules?: components["schemas"]["CodingSharedRule"][];
+            /** @description Rules of the two files with nearly the same words. They say the same or contradict each other, so the user picks.
+             *      */
+            pairs?: components["schemas"]["CodingRulePair"][];
+            nearby?: components["schemas"]["CodingSharedNearby"];
+        };
+        CodingSharedAgent: {
+            agent: components["schemas"]["CodingAgentId"];
+            sessions: number;
+            /** Format: date-time */
+            last_used_at: string;
+        };
+        /** @description The last time that Continua shared the rules */
+        CodingSharedSaved: {
+            /** @description The id for `bring_back` */
+            change: string;
+            /** Format: date-time */
+            at: string;
+        };
+        CodingSharedRule: {
+            id: string;
+            /** @description The headings above it */
+            section: string;
+            /** @description Its lines, in Markdown. Keys and passwords are masked. */
+            text: string;
+            /** @description True when Claude Code gets it */
+            in_claude: boolean;
+            /** @description True when AGENTS.md has it */
+            in_shared: boolean;
+            place: components["schemas"]["CodingRulePlace"];
+            /**
+             * @description Why it has its place: it has a key in it (`secret`), a program keeps it up to date (`managed`), it loads another
+             *     file (`import`), it names something of Claude Code (`names_claude`) or of another agent (`names_other`), or
+             *     Continua added it after a suggestion about Claude Code (`learned`)
+             *
+             * @enum {string}
+             */
+            because?: "secret" | "managed" | "import" | "names_claude" | "names_other" | "learned";
+            /** @description True when it can't have another place */
+            is_fixed: boolean;
+        };
+        /**
+         * @description Who follows a rule
+         * @enum {string}
+         */
+        CodingRulePlace: "all" | "claude" | "others";
+        /**
+         * @description Whose words stay of two rules
+         * @enum {string}
+         */
+        CodingRulePick: "claude" | "shared" | "both";
+        CodingRulePair: {
+            id: string;
+            /** @description The id of the rule in CLAUDE.md */
+            claude: string;
+            /** @description The id of the rule in AGENTS.md */
+            shared: string;
+        };
+        /** @description More rules that Continua does not share, and what to know before */
+        CodingSharedNearby: {
+            /** @description True with a CLAUDE.local.md, which is only for one person */
+            has_local: boolean;
+            /** @description True with a .claude/CLAUDE.md beside the CLAUDE.md */
+            has_second: boolean;
+            /** @description How many files .claude/rules has */
+            rule_files: number;
+            /** @description The folders below the project with a CLAUDE.md and no AGENTS.md */
+            folders: string[];
+            /** @description True when Git ignores CLAUDE.md and not AGENTS.md, so that others would see what moves */
+            only_here: boolean;
+        };
+        /** @description What the user chose. The rest stays as Continua suggests. */
+        CodingSharedChoices: {
+            /** @description By the id of a rule */
+            places?: {
+                [key: string]: components["schemas"]["CodingRulePlace"];
+            };
+            /** @description By the id of a pair */
+            picks?: {
+                [key: string]: components["schemas"]["CodingRulePick"];
+            };
+        };
+        CodingSharedChange: {
+            /** @enum {string} */
+            action: "save" | "keep";
+            choices?: components["schemas"]["CodingSharedChoices"];
+            /** @description The one of the plan, for `save` */
+            token?: string;
+        };
+        CodingSharedPlan: {
+            /** @description Those that change, or none */
+            files: components["schemas"]["CodingSharedFile"][];
+            /** @description The ids of the pairs of which the user has to pick one first */
+            open: string[];
+            all: number;
+            only_claude: number;
+            only_others: number;
+            /** @description How many rules reach an agent that did not get them */
+            moved: number;
+            /** @description True when Codex would not read all of AGENTS.md */
+            too_long: boolean;
+            token: string;
+        };
+        CodingSharedFile: {
+            /** @description From the folder of the project */
+            path: string;
+            /** @description Absent for a new file */
+            before?: string;
+            after: string;
+            /** @description Whether Git has the text of `before`. Absent for a new file. */
             in_git?: boolean;
         };
         CodingRepairPlace: {
@@ -13394,6 +13620,130 @@ export interface operations {
             /** @description The repair is in another state (code `coding_repair_state`), a file was changed since
              *     (code `coding_file_changed`), or the user has not allowed to read sessions (code
              *     `coding_consent_needed`)
+             *      */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingSharedSetups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The projects */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSharedSetupList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    getCodingSharedSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project with its rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSharedSetup"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    changeCodingSharedSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingSharedChange"];
+            };
+        };
+        responses: {
+            /** @description What became of it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSetupResult"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    planCodingSharedSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of the project */
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodingSharedChoices"];
+            };
+        };
+        responses: {
+            /** @description The files */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSharedPlan"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["CodingNotFound"];
+            /** @description Continua does not change these files (code `coding_cant_share`), or the user has not allowed to read sessions
+             *     (code `coding_consent_needed`)
              *      */
             409: {
                 headers: {

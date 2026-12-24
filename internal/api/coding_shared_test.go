@@ -1,0 +1,160 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/madeup"
+)
+
+// storeWork stores a session of an agent in a folder.
+func storeWork(t *testing.T, section *coding.Service, agent agentlog.Agent, folder, id string, at time.Time) {
+	t.Helper()
+	source := &agentlog.Source{Agent: agent, Key: "key-" + id, SessionID: id, MainKey: "key-" + id}
+	batch := &agentlog.Batch{
+		Folder: folder, Version: "2.0.0", Versions: []string{"2.0.0"}, Records: 2, KnownRecords: 2,
+		Requests: []agentlog.Request{{Number: 1, RecordID: "p" + id, CopyKey: "p" + id, Typed: true, Start: at, End: at.Add(time.Second), FirstSeq: 1}},
+		Steps:    []agentlog.Step{{Seq: 1, Request: 1, SourceID: "a" + id, Kind: agentlog.Answer, Name: "a-model", Message: "a" + id, Start: at, End: at.Add(time.Second)}},
+		Texts:    []agentlog.Text{{Role: agentlog.Prompt, N: 1, At: at, Text: "Work"}},
+	}
+	require.NoError(t, section.View(func(db *coding.DB) error {
+		return db.Import(t.Context(), source, func(update *coding.Update) error {
+			return update.Apply(batch, 0, &coding.Position{Offset: 1, Size: 1, ModTime: at, ReaderVersion: 1})
+		})
+	}))
+}
+
+func TestCodingSharedSetup(t *testing.T) {
+	const target = "/api/coding/shared-setup"
+	router, section := newCodingRouter(t)
+	home := madeup.Home(t, ".") // A project in the folder for temporary files is none.
+	t.Setenv("HOME", home)
+	section.SetPlaces(&agentsetup.Places{ClaudeFolder: filepath.Join(home, ".claude"), CodexFolder: filepath.Join(home, ".codex")})
+	assert.Equal(t, http.StatusConflict, codingRequestTo(router, http.MethodGet, target, "").Code)
+	require.NoError(t, section.Consent(t.Context(), []agentlog.Agent{agentlog.ClaudeCode, agentlog.Codex}, coding.SettingsChange{}))
+
+	project := filepath.Join(home, "shop")
+	file := func(name string) string { return filepath.Join(project, name) }
+	read := func(name string) string {
+		data, err := os.ReadFile(file(name))
+		require.NoError(t, err)
+		return string(data)
+	}
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	const before = "# Shop\n\n- Run the tests before each commit.\n- Ask a subagent to look at it.\n- The key is ghp_abcdefghijklmnopqrstuvwxyz0123456789.\n"
+	require.NoError(t, os.WriteFile(file("CLAUDE.md"), []byte(before), 0o600))
+	now := time.Now().UTC()
+	storeWork(t, section, agentlog.ClaudeCode, project, "c1", now.Add(-3*time.Hour))
+	storeWork(t, section, agentlog.ClaudeCode, project, "c2", now.Add(-2*time.Hour))
+	storeWork(t, section, agentlog.Codex, project, "x1", now.Add(-time.Hour))
+	assert.Empty(t, getCoding[CodingSharedSetupList](t, router, target).Projects, "one session is no use of an agent")
+	storeWork(t, section, agentlog.Codex, project, "x2", now.Add(-time.Hour))
+
+	list := getCoding[CodingSharedSetupList](t, router, target).Projects
+	require.Len(t, list, 1)
+	one := list[0]
+	assert.Equal(t, []any{OnlyClaude, true, "CLAUDE.md", 0, 3, 0}, []any{one.State, one.IsOpen, one.ClaudeFile, one.All, one.OnlyClaude, one.OnlyOthers})
+	assert.Len(t, one.Agents, 2)
+	assert.Nil(t, one.Rules)
+
+	target1 := target + "/" + one.Repository.Id
+	setup := getCoding[CodingSharedSetup](t, router, target1)
+	require.Len(t, *setup.Rules, 3)
+	rules := *setup.Rules
+	assert.Equal(t, []CodingRulePlace{CodingRulePlaceAll, CodingRulePlaceClaude, CodingRulePlaceClaude}, []CodingRulePlace{rules[0].Place, rules[1].Place, rules[2].Place})
+	assert.NotContains(t, rules[2].Text, "ghp_")
+	assert.True(t, rules[2].IsFixed)
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, target+"/none", "").Code)
+
+	plan := func(choices string) CodingSharedPlan {
+		rec := codingRequestTo(router, http.MethodPost, target1+"/plan", choices)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), "ghp_")
+		return decodeJSONBody[CodingSharedPlan](t, rec)
+	}
+	change := func(body string) CodingSetupResult {
+		rec := codingRequestTo(router, http.MethodPut, target1, body)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decodeJSONBody[CodingSetupResult](t, rec)
+	}
+	bringBack := func(id string) {
+		rec := codingRequestTo(router, http.MethodPut, "/api/coding/clean-up", `{"action":"bring_back","ids":["`+id+`"]}`)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.True(t, decodeJSONBody[CodingSetupResults](t, rec).Results[0].Done, rec.Body.String())
+	}
+
+	kept := change(`{"action":"keep"}`)
+	require.True(t, kept.Done)
+	one = getCoding[CodingSharedSetupList](t, router, target).Projects[0]
+	assert.False(t, one.IsOpen)
+	assert.Equal(t, kept.Change, one.Kept)
+
+	planned := plan(`{}`)
+	require.Len(t, planned.Files, 2)
+	assert.Equal(t, []any{1, 2, 1, false}, []any{planned.All, planned.OnlyClaude, planned.Moved, planned.TooLong})
+	assert.Equal(t, "AGENTS.md", planned.Files[0].Path)
+	assert.Nil(t, planned.Files[0].Before)
+	assert.False(t, *planned.Files[1].InGit)
+	choices, err := json.Marshal(map[string]any{"places": map[string]string{rules[1].Id: "all"}})
+	require.NoError(t, err)
+	assert.NotEqual(t, planned.Token, plan(string(choices)).Token)
+
+	// Another choice, or another file, is not what the user saw.
+	assert.False(t, change(`{"action":"save","token":"`+planned.Token+`","choices":`+string(choices)+`}`).Done)
+	assert.Equal(t, before, read("CLAUDE.md"))
+	saved := change(`{"action":"save","token":"` + planned.Token + `"}`)
+	require.True(t, saved.Done, saved.Problem)
+	assert.Equal(t, "# Shop\n\n- Run the tests before each commit.\n", read("AGENTS.md"))
+	assert.Equal(t, "## Only for Claude Code\n\n- Ask a subagent to look at it.\n- The key is ghp_abcdefghijklmnopqrstuvwxyz0123456789.\n\n## For all agents\n\n@AGENTS.md\n", read("CLAUDE.md"))
+	setup = getCoding[CodingSharedSetup](t, router, target1)
+	assert.Equal(t, []any{Shared, false, 1, 2}, []any{setup.State, setup.IsOpen, setup.All, setup.OnlyClaude})
+	assert.Nil(t, setup.Kept)
+	require.NotNil(t, setup.Saved)
+	assert.Equal(t, *saved.Change, setup.Saved.Change)
+	assert.Empty(t, plan(`{}`).Files)
+	assert.False(t, change(`{"action":"save","token":"`+plan(`{}`).Token+`"}`).Done, "there is nothing to change")
+
+	// An agent writes a rule into the wrong file, and the page says so.
+	now2 := "- Never push to main.\n\n"
+	require.NoError(t, os.WriteFile(file("CLAUDE.md"), []byte(now2+read("CLAUDE.md")), 0o600))
+	setup = getCoding[CodingSharedSetup](t, router, target1)
+	assert.Equal(t, []any{Drifted, true}, []any{setup.State, setup.IsOpen})
+	again := change(`{"action":"save","token":"` + plan(`{}`).Token + `"}`)
+	require.True(t, again.Done, again.Problem)
+	assert.Contains(t, read("AGENTS.md"), "- Never push to main.\n")
+	assert.NotContains(t, read("CLAUDE.md"), "Never push")
+
+	done := getCoding[CodingCleanUp](t, router, "/api/coding/clean-up").Done
+	require.Len(t, done, 2)
+	assert.Equal(t, CodingSetupItemKindSharedRules, done[0].Kind)
+	assert.Contains(t, done[0].Says, "into AGENTS.md on ")
+	assert.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodGet, "/api/coding/changes", "").Code)
+
+	bringBack(*again.Change)
+	require.NoError(t, os.WriteFile(file("CLAUDE.md"), []byte(read("CLAUDE.md")[len(now2):]), 0o600))
+	bringBack(*saved.Change)
+	assert.Equal(t, before, read("CLAUDE.md"))
+	assert.NoFileExists(t, file("AGENTS.md"))
+
+	// Another tool has these files.
+	require.NoError(t, os.MkdirAll(file(".agents"), 0o700))
+	require.NoError(t, os.WriteFile(file(".agents/agentsync.toml"), nil, 0o600))
+	setup = getCoding[CodingSharedSetup](t, router, target1)
+	assert.Equal(t, []any{Tool, false}, []any{setup.State, setup.IsOpen})
+	assert.Equal(t, http.StatusConflict, codingRequestTo(router, http.MethodPost, target1+"/plan", `{}`).Code)
+	assert.False(t, change(`{"action":"save","token":"x"}`).Done)
+	for _, body := range []string{`{"action":"delete"}`, `{"action":"save"}`, `{"action":"keep","choices":{"places":{"a":"b"}}}`, `{"action":"keep","choices":{"picks":{"a":"b"}}}`} {
+		assert.Equal(t, http.StatusBadRequest, codingRequestTo(router, http.MethodPut, target1, body).Code, body)
+	}
+}

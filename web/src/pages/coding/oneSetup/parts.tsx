@@ -1,39 +1,95 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Dialog } from '../../../components/ui/Dialog';
-import { Action, Card, HERO, SECOND_ACTION, SectionTitle } from '../kit';
+import { Action, HERO, SECOND_ACTION, SectionTitle, Sentence } from '../kit';
 
 /** What to decide on the left, and beside it what comes of it. */
 export const TWO =
   'grid items-start gap-3 min-[1240px]:grid-cols-[minmax(0,1.35fr)_minmax(320px,1fr)]';
 
-export const LINK = 'underline underline-offset-[3px] max-md:min-h-[40px]';
+export const LINK =
+  'text-xs font-medium text-fg-2 underline underline-offset-[3px] hover:text-fg max-md:min-h-[40px]';
 
-/** Several things that ask for the same, below one title. */
-export function Group({
+/** So many of a long list are in view before the person asks for more. */
+const FIRST = 6;
+
+/** Several rules that ask for the same, below one title. */
+export function Group<T>({
+  all,
   children,
+  extra,
   note,
   title,
 }: {
-  children: ReactNode;
+  all: readonly T[];
+  children: (one: T) => ReactNode;
+  /** Stands above the list, such as one button for all of it. */
+  extra?: ReactNode;
   note?: ReactNode;
   title: string;
 }) {
+  const [isAll, setIsAll] = useState(false);
+  if (all.length === 0) return null;
+  // One more line is as good as a button for it.
+  const shown = isAll || all.length <= FIRST + 1 ? all : all.slice(0, FIRST);
   return (
-    <section className="border-t border-line pt-3 first:border-t-0 first:pt-0 [&+&]:mt-3">
+    <section
+      aria-label={title}
+      className="border-t border-line pt-3 first:border-t-0 first:pt-0 [&+&]:mt-3"
+    >
       <SectionTitle as="h3">{title}</SectionTitle>
       {note ? <p className="m-0 max-w-[76ch] text-xs leading-[1.5] text-fg-3">{note}</p> : null}
-      <ul className="m-0 mt-1 list-none divide-y divide-line p-0">{children}</ul>
+      {extra}
+      <ul className="m-0 mt-1 list-none divide-y divide-line p-0">{shown.map(children)}</ul>
+      {shown.length < all.length ? (
+        <button type="button" className={`mb-1 mt-1 ${LINK}`} onClick={() => setIsAll(true)}>
+          Show {all.length - shown.length} more
+        </button>
+      ) : null}
     </section>
   );
 }
 
-/** The text of a file or a list of folders, on its own ground. */
+const LONG = 220;
+const LONG_LINES = 3;
+
+/** A rule as it is in the file, without the sign of its list. A long one opens with a click. */
+export function RuleText({ children }: { children: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const text = children.replace(/^[-*+] /, '');
+  const isLong = text.length > LONG || text.split('\n').length > LONG_LINES;
+  return (
+    <>
+      <span
+        className={`whitespace-pre-wrap [overflow-wrap:anywhere] ${
+          isLong && !isOpen ? 'line-clamp-3' : 'block'
+        }`}
+      >
+        <Sentence>{text}</Sentence>
+      </span>
+      {isLong ? (
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          className={LINK}
+          onClick={(event) => {
+            event.preventDefault(); // It can stand in the label of a choice.
+            setIsOpen(!isOpen);
+          }}
+        >
+          {isOpen ? 'Show less' : 'Show all of it'}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** The text of a file, on its own ground. */
 export function FileText({ children, label }: { children: string; label: string }) {
   return (
     <pre
       tabIndex={0}
       aria-label={label}
-      className="m-0 mt-2.5 max-h-[420px] min-[1240px]:max-h-[max(230px,calc(100*var(--vh)-510px))] overflow-auto whitespace-pre-wrap rounded-[8px] bg-code px-3 py-2.5 font-mono text-xs leading-[1.7] text-fg [overflow-wrap:anywhere]"
+      className="m-0 mt-2.5 max-h-[420px] min-[1240px]:max-h-[max(230px,calc(100*var(--vh)-430px))] overflow-auto whitespace-pre-wrap rounded-[8px] bg-code px-3 py-2.5 font-mono text-xs leading-[1.7] text-fg [overflow-wrap:anywhere]"
     >
       {children}
     </pre>
@@ -42,14 +98,14 @@ export function FileText({ children, label }: { children: string; label: string 
 
 /** Shows the exact change once more, before anything is saved. */
 export function SaveDialog({
-  action,
   children,
+  isSaving,
   onClose,
   onSave,
   title,
 }: {
-  action: string;
   children: ReactNode;
+  isSaving: boolean;
   onClose: () => void;
   onSave: () => void;
   title: string;
@@ -68,50 +124,10 @@ export function SaveDialog({
         <button type="button" autoFocus className={SECOND_ACTION} onClick={onClose}>
           Cancel
         </button>
-        <Action main onClick={onSave}>
-          {action}
+        <Action main busy={isSaving} onClick={onSave}>
+          Save
         </Action>
       </div>
     </Dialog>
   );
 }
-
-/** Says what was saved, with the way back. It takes the focus from the button that is gone. */
-export function SavedNotice({
-  children,
-  onClose,
-  onUndo,
-}: {
-  children: ReactNode;
-  onClose: () => void;
-  onUndo?: () => void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.focus({ preventScroll: true }), []);
-  return (
-    <div
-      ref={box}
-      tabIndex={-1}
-      role="status"
-      className="fixed bottom-4 max-md:bottom-12 left-1/2 z-40 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-wrap items-center gap-x-4 gap-y-1 rounded-[8px] border border-line-strong bg-tip px-3.5 py-2 font-medium text-tip-on shadow-lg focus-visible:!outline-none"
-    >
-      <span>{children}</span>
-      {onUndo ? (
-        <button type="button" className={LINK} onClick={onUndo}>
-          Undo
-        </button>
-      ) : null}
-      <button type="button" className={LINK} onClick={onClose}>
-        Close
-      </button>
-    </div>
-  );
-}
-
-/** A part that asks for nothing, with one sentence that says why. */
-export const Nothing = ({ children, title }: { children: ReactNode; title: string }) => (
-  <Card label={title}>
-    <SectionTitle>{title}</SectionTitle>
-    <p className="m-0 mt-1 max-w-[76ch] text-fg-2">{children}</p>
-  </Card>
-);

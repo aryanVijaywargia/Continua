@@ -1,0 +1,188 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {
+  createMemoryRouter,
+  createRoutesFromElements,
+  Route,
+  RouterProvider,
+} from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CodingApi, CodingSharedSetup } from '../../../api/coding';
+import { ThemeProvider } from '../../../hooks/ThemeProvider';
+import { CodingApiContext } from '../CodingApiContext';
+import { codingRoutes } from '../codingRoutes';
+import { REPOSITORIES } from '../fixture/plans';
+import { createSampleApi } from '../fixture/sampleApi';
+import { oneSetupPath, PATHS } from '../words';
+
+Element.prototype.scrollIntoView = vi.fn();
+window.scrollTo = vi.fn();
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+const { ferry, harbor, quill, tidepool } = REPOSITORIES;
+const sample = () => createSampleApi({ twoSetups: true });
+
+function open(path: string, api: CodingApi = sample()) {
+  const router = createMemoryRouter(
+    createRoutesFromElements(<Route path="/agents">{codingRoutes}</Route>),
+    { initialEntries: [path] }
+  );
+  render(
+    <ThemeProvider>
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <CodingApiContext.Provider value={api}>
+          <RouterProvider router={router} />
+        </CodingApiContext.Provider>
+      </QueryClientProvider>
+    </ThemeProvider>
+  );
+  return { api, router, user: userEvent.setup() };
+}
+
+/** The sample with a part of one setup changed. */
+async function withSetup(part: Partial<CodingSharedSetup>) {
+  const api = sample();
+  const setup = { ...(await api.getSharedSetup(quill.id)), ...part };
+  api.getSharedSetup = async () => setup;
+  return api;
+}
+
+describe('one setup for all agents', () => {
+  it('starts at the suggestions', async () => {
+    const { router, user } = open(PATHS.suggestions);
+    const box = await screen.findByRole('region', {
+      name: 'You use several agents in the same project',
+    });
+    expect(box).toHaveTextContent('Your agents follow different rules in 3 projects');
+    await user.click(within(box).getByRole('link', { name: 'See the differences' }));
+    expect(router.state.location.pathname).toBe(oneSetupPath(quill.id));
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Your agents follow different rules in quill-parser',
+      })
+    ).toBeInTheDocument();
+  });
+
+  it('suggests nothing for a project that is not chosen', async () => {
+    sessionStorage.setItem('continua_coding_scope', JSON.stringify({ projects: [ferry.id] }));
+    const api = sample();
+    const list = vi.spyOn(api, 'listSharedSetups');
+    open(PATHS.suggestions, api);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    expect(await screen.findByText(/to improve|No repeated problem/)).toBeInTheDocument();
+    expect(screen.queryByText('You use several agents in the same project')).toBeNull();
+  });
+
+  it('waits for a decision about rules that are not the same, then saves and takes it back', async () => {
+    const { api, user } = open(oneSetupPath(quill.id));
+    const button = await screen.findByRole('button', { name: 'Use one file' });
+    expect(button).toBeDisabled();
+    expect(screen.getByText('First pick one of the two rules in 2 places.')).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /Ask before you add a new dependency/ }));
+    await screen.findByText('First pick one of the two rules in 1 place.');
+    await user.click(screen.getByRole('radio', { name: /at most 120 characters/ }));
+    await waitFor(() => expect(button).toBeEnabled());
+    const shared = screen.getByLabelText('AGENTS.md');
+    expect(shared).toHaveTextContent('Ask before you add a new dependency.');
+    expect(shared).not.toHaveTextContent('Add a new small dependency');
+    expect(shared).not.toHaveTextContent('at most 100 characters');
+
+    await user.click(button);
+    const dialog = screen.getByRole('dialog', { name: 'Save this change in quill-parser?' });
+    expect(dialog).toHaveTextContent('CLAUDE.md');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Your agents follow the same rules in quill-parser',
+      })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((await api.getSharedSetup(quill.id)).state).toBe('shared');
+
+    const notice = screen.getByText('Saved. Both agents follow the same rules now.').parentElement!;
+    await user.click(within(notice).getByRole('button', { name: 'Undo' }));
+    await screen.findByRole('heading', {
+      name: 'Your agents follow different rules in quill-parser',
+    });
+  });
+
+  it('takes the words of one file for all rules that are left', async () => {
+    const { user } = open(oneSetupPath(quill.id));
+    await user.click(await screen.findByRole('radio', { name: /at most 100 characters/ }));
+    // Only one is left, so there is nothing to do for several.
+    expect(screen.queryByRole('button', { name: 'Take those of AGENTS.md' })).toBeNull();
+    const [both] = screen.getAllByRole('radio', { name: /Keep both/ });
+    await user.click(both);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Use one file' })).toBeEnabled());
+  });
+
+  it('lets a rule stay with one agent, but never moves a key', async () => {
+    const { user } = open(oneSetupPath(harbor.id));
+    await screen.findByRole('heading', { name: 'Codex gets no rules in harbor-api' });
+    await user.click(
+      within(screen.getByRole('group', { name: /Store each time in UTC/ })).getByRole('button', {
+        name: 'Only Claude Code',
+      })
+    );
+    const shared = await screen.findByLabelText('AGENTS.md');
+    await waitFor(() => expect(shared).not.toHaveTextContent('UTC'));
+    expect(shared).toHaveTextContent('type hints');
+    expect(shared).not.toHaveTextContent('test server');
+    expect(screen.queryByRole('group', { name: /key of the test server/ })).toBeNull();
+    expect(screen.getByText(/has a key or a password in it/)).toBeInTheDocument();
+    expect(screen.getByText(/Git ignores your CLAUDE.md/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'CLAUDE.md' }));
+    expect(screen.getByLabelText('CLAUDE.md')).toHaveTextContent('Store each time in UTC.');
+  });
+
+  it('shares new rules that somebody wrote into the wrong file', async () => {
+    open(oneSetupPath(tidepool.id));
+    await screen.findByRole('heading', {
+      name: '2 new rules reach only Claude Code in tidepool-shop',
+    });
+    expect(await screen.findByRole('button', { name: 'Share 2 rules' })).toBeEnabled();
+  });
+
+  it('leaves the files as they are when the person wants that, until they change their mind', async () => {
+    const { user } = open(oneSetupPath(harbor.id));
+    await user.click(await screen.findByRole('button', { name: 'Leave the files as they are' }));
+    await user.click(await screen.findByRole('button', { name: 'Suggest it again' }));
+    expect(
+      await screen.findByRole('button', { name: 'Leave the files as they are' })
+    ).toBeInTheDocument();
+  });
+
+  it('leaves the files of another tool alone', async () => {
+    open(oneSetupPath(ferry.id));
+    await screen.findByRole('heading', { name: 'ferry-maps already has one setup' });
+    expect(screen.getByText('Continua leaves these files alone')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use one file' })).toBeNull();
+  });
+
+  it('says why it cannot change some files', async () => {
+    open(oneSetupPath(quill.id), await withSetup({ trouble: 'override', is_open: false }));
+    await screen.findByRole('heading', { name: 'Continua can’t share the rules in quill-parser' });
+    expect(screen.queryByRole('button', { name: 'Use one file' })).toBeNull();
+  });
+
+  it('says when the files changed in the meantime', async () => {
+    const api = sample();
+    api.changeSharedSetup = async (id) => ({ id, done: false, problem: 'Look at them again.' });
+    const { user } = open(oneSetupPath(harbor.id), api);
+    const button = await screen.findByRole('button', { name: 'Use one file' });
+    await user.click(button);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Look at them again.');
+  });
+
+  it('has no page for a project with one agent', async () => {
+    open(oneSetupPath('nothing'));
+    expect(await screen.findByText('Nothing to share here')).toBeInTheDocument();
+  });
+});

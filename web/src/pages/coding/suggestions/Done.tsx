@@ -105,7 +105,10 @@ function TakeBack({
   // It stays after an undo, so that what is open does not close.
   const [linked, setLinked] = useState(found);
   if (found && found !== linked) setLinked(found);
-  const off = items.filter(({ kind, state }) => state === 'off' && kind !== 'advice');
+  const off = items.filter(
+    ({ kind, state }) => state === 'off' && kind !== 'advice' && kind !== 'shared_rules'
+  );
+  const shared = items.filter(({ kind, state }) => state === 'off' && kind === 'shared_rules');
   const kept = items.filter(({ state }) => state === 'kept');
   if (groups.length + items.length === 0) return null;
   const bringBack = (id: string) => save('bring_back', [id]);
@@ -126,6 +129,7 @@ function TakeBack({
             </Linked>
           )}
         </Items>
+        <Items action="Undo" items={shared} title="Shared between your agents" onUndo={bringBack} />
         <Items action="Bring back" items={off} title="Switched off" onUndo={bringBack} />
         <Items action="Suggest it again" items={kept} title="You keep these" onUndo={bringBack} />
         <DecidedGroups groups={groups} />

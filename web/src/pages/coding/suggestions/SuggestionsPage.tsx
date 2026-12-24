@@ -8,7 +8,7 @@ import { zoomOf } from '../../../utils/zoomOf';
 import { ROOMY } from '../findings/look';
 import { Card, Dot, HERO, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, Waiting } from '../kit';
 import { OneSetupSuggestion } from '../oneSetup/SuggestionBox';
-import { useOpenProjects } from '../oneSetup/store';
+import { useOpenSetups } from '../oneSetup/useOpenSetups';
 import { useDecideCoding } from '../queries';
 import { Answer, Purpose } from '../simple';
 import { PATHS, plainSentence, plural, shortText } from '../words';
@@ -110,7 +110,7 @@ function ToDo({
 }) {
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const problems = problemsOf(open);
-  const isTwoSetups = useOpenProjects().length > 0;
+  const isTwoSetups = useOpenSetups().length > 0;
   if (failed?.error) {
     return (
       <LoadError
@@ -126,6 +126,14 @@ function ToDo({
         <Waiting className="h-[430px]" />
         <Waiting className="h-[360px]" />
       </div>
+    );
+  }
+  if (problems.length === 0 && isTwoSetups) {
+    return (
+      <>
+        <Answer>1 thing to improve</Answer>
+        <OneSetupSuggestion />
+      </>
     );
   }
   if (problems.length === 0) {

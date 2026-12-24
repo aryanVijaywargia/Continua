@@ -324,13 +324,13 @@ func (s *Server) ChangeCodingRepair(w http.ResponseWriter, r *http.Request, id s
 	ctx := r.Context()
 	var change func(db *coding.DB) error
 	switch body.Action {
-	case Save:
+	case CodingRepairChangeActionSave:
 		change = func(db *coding.DB) error { return db.SaveRepair(ctx, id, skills) }
-	case Undo:
+	case CodingRepairChangeActionUndo:
 		change = func(db *coding.DB) error { return db.UndoRepair(ctx, id) }
-	case Discard:
+	case CodingRepairChangeActionDiscard:
 		change = func(db *coding.DB) error { return db.DiscardRepair(ctx, id) }
-	case Stop:
+	case CodingRepairChangeActionStop:
 	default:
 		writeError(w, http.StatusBadRequest, "invalid_request", "action is save, discard, stop or undo.")
 		return

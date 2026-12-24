@@ -515,6 +515,10 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 			}
 			done.Says, done.Answers = wasOff(change), strings.Fields(change.Subject)
 		case coding.SetupKept:
+			if change.Kind == coding.KindSharedRules {
+				done.Says = "Each agent keeps its own rules in this project, as you wanted."
+				break
+			}
 			isIt := func(item SetupItem) bool { return item.same == change.Item }
 			at := slices.IndexFunc(c.Items, isIt)
 			if at < 0 {
@@ -536,6 +540,8 @@ func wasOff(change *coding.SetupChange) string {
 		return fmt.Sprintf("Continua took it out of %s on %s.", file, day(change.At))
 	case KindAdvice:
 		return fmt.Sprintf("Continua added it to %s on %s.", file, day(change.At))
+	case coding.KindSharedRules:
+		return fmt.Sprintf("Continua wrote the rules for all agents of the project into %s on %s.", file, day(change.At))
 	}
 	return fmt.Sprintf("Continua switched it off in %s on %s.", file, day(change.At))
 }

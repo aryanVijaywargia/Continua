@@ -1,0 +1,366 @@
+package agentsetup
+
+import (
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentlog"
+)
+
+var twoAgents = []agentlog.Agent{agentlog.ClaudeCode, agentlog.Codex}
+
+// shareIn makes a project with these files and reads its rules.
+func shareIn(t testing.TB, files map[string]string, with *ShareWith) (*Instructions, string) {
+	t.Helper()
+	project := t.TempDir()
+	for name, text := range files {
+		path := filepath.Join(project, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+	}
+	if with == nil {
+		with = &ShareWith{}
+	}
+	if with.Agents == nil {
+		with.Agents = twoAgents
+	}
+	return ReadInstructions(&Places{}, project, with), project
+}
+
+// after is what the files of a plan have, by their names.
+func after(t testing.TB, in *Instructions, choices *Choices) (files map[string]string, plan *SharePlan) {
+	t.Helper()
+	if choices == nil {
+		choices = &Choices{}
+	}
+	plan, err := in.Plan(&Places{}, twoAgents, choices)
+	require.NoError(t, err)
+	files = map[string]string{}
+	for i := range plan.Files {
+		name, err := filepath.Rel(in.project, plan.Files[i].File)
+		require.NoError(t, err)
+		files[filepath.ToSlash(name)] = *plan.Files[i].After
+	}
+	return files, plan
+}
+
+func ruleWith(t testing.TB, in *Instructions, text string) *SharedRule {
+	t.Helper()
+	at := slices.IndexFunc(in.Rules, func(r SharedRule) bool { return strings.Contains(r.Text, text) })
+	require.GreaterOrEqual(t, at, 0, text)
+	return &in.Rules[at]
+}
+
+func TestShare_OneFile(t *testing.T) {
+	in, _ := shareIn(t, map[string]string{"CLAUDE.md": `# CLAUDE.md
+
+` + greeting + `
+
+## Tests
+
+- Run ` + "`make test`" + ` before you say that something works.
+- Use the slash command ` + "`/check`" + `.
+
+## Notes
+
+@docs/notes.md
+
+- Deploy with token ghp_abcdefghijklmnopqrstuvwxyz0123456789.
+`, "docs/notes.md": "notes\n"}, nil)
+	assert.Equal(t, OnlyClaudeFile, in.State)
+	assert.True(t, in.IsOpen())
+	require.Len(t, in.Rules, 4)
+	assert.Equal(t, BecauseClaude, ruleWith(t, in, "/check").Because)
+	assert.Equal(t, BecauseImport, ruleWith(t, in, "@docs").Because)
+	assert.Equal(t, []any{BecauseSecret, true}, []any{ruleWith(t, in, "ghp_").Because, ruleWith(t, in, "ghp_").IsFixed})
+
+	files, plan := after(t, in, nil)
+	assert.Equal(t, map[string]string{
+		"AGENTS.md": "# AGENTS.md\n\n" + neutral + "\n\n## Tests\n\n- Run `make test` before you say that something works.\n",
+		"CLAUDE.md": "## Only for Claude Code\n\n### Tests\n\n- Use the slash command `/check`.\n\n### Notes\n\n@docs/notes.md\n\n- Deploy with token ghp_abcdefghijklmnopqrstuvwxyz0123456789.\n\n## For all agents\n\n@AGENTS.md\n",
+	}, files)
+	assert.Equal(t, []int{1, 3, 0, 1}, []int{plan.All, plan.Claude, plan.Others, plan.Moved})
+
+	files, _ = after(t, in, &Choices{Places: map[string]Place{ruleWith(t, in, "/check").ID: PlaceAll, ruleWith(t, in, "ghp_").ID: PlaceAll, ruleWith(t, in, "make test").ID: PlaceClaude}})
+	assert.NotContains(t, files["AGENTS.md"], "ghp_", "a key never moves")
+	assert.Contains(t, files["AGENTS.md"], "/check")
+	assert.Contains(t, files["CLAUDE.md"], "make test")
+}
+
+func TestShare_TwoFiles(t *testing.T) {
+	in, _ := shareIn(t, map[string]string{
+		"CLAUDE.md": "# Quill\n\n## Tests\n\n- Write table tests.\n- Run `go vet ./...` after each change in `cmd/`.\n\n## Git\n\n- Never push to `main`. Open a pull request.\n- Use pnpm to install packages.\n",
+		"AGENTS.md": "# Quill\n\nA parser.\n\n## Tests\n\n- Write table tests.\n\n## Git\n\n- Use npm to install packages.\n- In Codex, ask before you leave the sandbox.\n\n## Style\n\n- Short names.\n",
+	}, nil)
+	assert.Equal(t, TwoFiles, in.State)
+	require.Len(t, in.Pairs, 1)
+	pair := in.Pairs[0]
+	_, plan := after(t, in, nil)
+	assert.Equal(t, []string{pair.ID()}, plan.Open)
+
+	files, plan := after(t, in, &Choices{Picks: map[string]Pick{pair.ID(): PickClaude}})
+	assert.Empty(t, plan.Open)
+	assert.Equal(t, map[string]string{
+		"CLAUDE.md": "@AGENTS.md\n",
+		"AGENTS.md": "# Quill\n\nA parser.\n\n## Tests\n\n- Write table tests.\n- Run `go vet ./...` after each change in `cmd/`.\n\n## Git\n\n- Use pnpm to install packages.\n- Never push to `main`. Open a pull request.\n\n## Style\n\n- Short names.\n\n## Only for Codex\n\n### Git\n\n- In Codex, ask before you leave the sandbox.\n",
+	}, files)
+
+	files, _ = after(t, in, &Choices{Picks: map[string]Pick{pair.ID(): PickShared}, Places: map[string]Place{ruleWith(t, in, "sandbox").ID: PlaceAll, ruleWith(t, in, "go vet").ID: PlaceClaude}})
+	assert.Equal(t, "# Quill\n\nA parser.\n\n## Tests\n\n- Write table tests.\n\n## Git\n\n- Use npm to install packages.\n- In Codex, ask before you leave the sandbox.\n- Never push to `main`. Open a pull request.\n\n## Style\n\n- Short names.\n", files["AGENTS.md"])
+	assert.Equal(t, "## Only for Claude Code\n\n### Tests\n\n- Run `go vet ./...` after each change in `cmd/`.\n\n## For all agents\n\n@AGENTS.md\n", files["CLAUDE.md"])
+
+	files, _ = after(t, in, &Choices{Picks: map[string]Pick{pair.ID(): PickBoth}})
+	assert.Contains(t, files["AGENTS.md"], "- Use npm to install packages.\n")
+	assert.Contains(t, files["AGENTS.md"], "- Use pnpm to install packages.\n")
+}
+
+func TestShare_NewPart(t *testing.T) {
+	in, _ := shareIn(t, map[string]string{
+		"CLAUDE.md": "Be brief.\n\n# Web\n\n## Style\n\n- Two spaces.\n\n# Data\n\nNever drop a table.\n",
+		"AGENTS.md": "# Web\n- Use React.\n\n## Not here\n\n- x\n\n## Only for Codex\n- Ask.",
+	}, nil)
+	files, _ := after(t, in, nil)
+	assert.Equal(t, "# Web\n- Use React.\n\nBe brief.\n\n## Not here\n\n- x\n\n## Web\n\n### Style\n\n- Two spaces.\n\n## Data\n\nNever drop a table.\n\n## Only for Codex\n- Ask.\n", files["AGENTS.md"])
+}
+
+func TestShare_States(t *testing.T) {
+	const rule = "- Run the tests before each commit.\n"
+	imported := "@AGENTS.md\n\n## Only for Claude Code\n\n- Use the plan mode.\n"
+	for name, tt := range map[string]struct {
+		files   map[string]string
+		with    ShareWith
+		want    SharedState
+		trouble Trouble
+		isOpen  bool
+	}{
+		"only AGENTS.md":                         {files: map[string]string{"AGENTS.md": rule}, want: OnlySharedFile, isOpen: true},
+		"only AGENTS.md with a new version":      {files: map[string]string{"AGENTS.md": rule}, with: ShareWith{ClaudeReadsShared: true}, want: SharedAlready},
+		"with a CLAUDE.local.md":                 {files: map[string]string{"AGENTS.md": rule, "CLAUDE.local.md": "x"}, with: ShareWith{ClaudeReadsShared: true}, want: OnlySharedFile, isOpen: true},
+		"OpenCode reads CLAUDE.md":               {files: map[string]string{"CLAUDE.md": rule}, with: ShareWith{Agents: []agentlog.Agent{agentlog.ClaudeCode, agentlog.OpenCode}}, want: SharedAlready},
+		"Codex is told to read it":               {files: map[string]string{"CLAUDE.md": rule, ".codex/config.toml": "project_doc_fallback_filenames = [\"CLAUDE.md\"]\n"}, want: SharedAlready},
+		"an import":                              {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": imported + "- New.\n"}, want: SharedAlready},
+		"an import in code":                      {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": "`@AGENTS.md`\n"}, want: TwoFiles, isOpen: true},
+		"an import in .claude":                   {files: map[string]string{"AGENTS.md": rule, ".claude/CLAUDE.md": "@../AGENTS.md\n"}, want: SharedAlready},
+		"a new rule since":                       {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": "- Never push.\n\n" + imported}, with: ShareWith{Last: &imported}, want: SharedOnce, isOpen: true},
+		"a new rule only for Claude Code":        {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": imported + "- New.\n"}, with: ShareWith{Last: &imported}, want: SharedAlready},
+		"an advice of Continua":                  {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": imported + "\n" + AdviceHeading + "\n\n- New.\n"}, with: ShareWith{Last: &imported}, want: SharedAlready},
+		"agentsync":                              {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": rule, ".agents/agentsync.toml": ""}, want: SharedByTool},
+		"a file in the place of AGENTS.md":       {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": rule, "AGENTS.override.md": "x"}, want: TwoFiles, trouble: TroubleOverride},
+		"code that does not end":                 {files: map[string]string{"CLAUDE.md": "- a\n\n```sh\nmake\n"}, want: OnlyClaudeFile, trouble: TroubleForm},
+		"no text":                                {files: map[string]string{"CLAUDE.md": "a\x00b"}, want: TwoFiles, trouble: TroubleForm},
+		"the import is there, but not AGENTS.md": {files: map[string]string{"CLAUDE.md": imported}, want: OnlyClaudeFile},
+		"the same rules in both files":           {files: map[string]string{"AGENTS.md": rule, "CLAUDE.md": rule}, want: TwoFiles},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in, _ := shareIn(t, tt.files, &tt.with)
+			require.NotNil(t, in)
+			assert.Equal(t, []any{tt.want, tt.trouble, tt.isOpen}, []any{in.State, in.Trouble, in.IsOpen()})
+		})
+	}
+	none, _ := shareIn(t, nil, nil)
+	assert.Nil(t, none)
+}
+
+func TestShare_Links(t *testing.T) {
+	in, project := shareIn(t, map[string]string{"AGENTS.md": "- a\n"}, nil)
+	require.NoError(t, os.Symlink("AGENTS.md", in.ClaudeFile))
+	in = ReadInstructions(&Places{}, project, &ShareWith{Agents: twoAgents})
+	assert.Equal(t, SharedAlready, in.State)
+	assert.Empty(t, in.Trouble)
+	assert.False(t, in.IsOpen())
+
+	outside := fileWith(t, "CLAUDE.md", "- private\n")
+	require.NoError(t, os.Remove(in.ClaudeFile))
+	require.NoError(t, os.Symlink(outside, in.ClaudeFile))
+	in = ReadInstructions(&Places{}, project, &ShareWith{Agents: twoAgents})
+	assert.Equal(t, TroubleLink, in.Trouble)
+	assert.NotContains(t, fmt.Sprint(in.Rules), "private")
+	_, err := in.Plan(&Places{}, twoAgents, &Choices{})
+	require.ErrorIs(t, err, ErrCantShare)
+}
+
+func TestShare_Drift(t *testing.T) {
+	last := "@AGENTS.md\n"
+	in, _ := shareIn(t, map[string]string{"AGENTS.md": "# Shop\n\n## Git\n- a\n", "CLAUDE.md": "@AGENTS.md\n\n## Git\n- Never push.\n"}, &ShareWith{Last: &last})
+	files, plan := after(t, in, nil)
+	assert.Equal(t, map[string]string{"AGENTS.md": "# Shop\n\n## Git\n- a\n- Never push.\n", "CLAUDE.md": "@AGENTS.md\n"}, files)
+	assert.Equal(t, 1, plan.Moved)
+
+	// It stays with Claude Code, and nobody takes it for a new one again.
+	files, _ = after(t, in, &Choices{Places: map[string]Place{ruleWith(t, in, "push").ID: PlaceClaude}})
+	assert.Equal(t, map[string]string{"CLAUDE.md": "## Only for Claude Code\n\n### Git\n\n- Never push.\n\n## For all agents\n\n@AGENTS.md\n"}, files)
+	in, _ = shareIn(t, map[string]string{"AGENTS.md": "# Shop\n", "CLAUDE.md": files["CLAUDE.md"]}, &ShareWith{Last: &last})
+	assert.Equal(t, SharedAlready, in.State)
+
+	// People and agents add a rule at the end.
+	last = files["CLAUDE.md"]
+	in, _ = shareIn(t, map[string]string{"AGENTS.md": "# Shop\n\nA shop.\n\n<!-- X:START -->\n- x\n<!-- X:END -->\n", "CLAUDE.md": last + "\n- Never delete an order.\n"}, &ShareWith{Last: &last})
+	assert.Equal(t, SharedOnce, in.State)
+	files, plan = after(t, in, nil)
+	assert.Equal(t, map[string]string{"AGENTS.md": "# Shop\n\nA shop.\n\n<!-- X:START -->\n- x\n<!-- X:END -->\n\n- Never delete an order.\n", "CLAUDE.md": last}, files)
+	assert.Equal(t, 1, plan.Moved)
+}
+
+func TestShare_Edit(t *testing.T) {
+	in, project := shareIn(t, map[string]string{"CLAUDE.md": "# Shop\r\n\r\n- One rule.\r\n- Ask a subagent.\r\n"}, nil)
+	files, plan := after(t, in, nil)
+	assert.Equal(t, "# Shop\r\n\r\n- One rule.\r\n", files["AGENTS.md"])
+	edit := plan.Edit(in)
+	require.NoError(t, edit.Try())
+	require.NoError(t, edit.Apply())
+	require.ErrorIs(t, edit.Try(), ErrAlready)
+	assert.Equal(t, files["CLAUDE.md"], textOf(t, in.ClaudeFile))
+	assert.False(t, edit.IsUndone())
+
+	again := ReadInstructions(&Places{}, project, &ShareWith{Agents: twoAgents, Last: plan.Files[1].After})
+	assert.Equal(t, SharedAlready, again.State)
+	files, _ = after(t, again, nil)
+	assert.Empty(t, files, "nothing is left to do")
+
+	back := kept(t, edit)
+	require.NoError(t, os.WriteFile(in.SharedFile, []byte("other"), 0o600))
+	require.ErrorIs(t, back.Undo(), ErrChanged)
+	assert.Equal(t, "other", textOf(t, in.SharedFile))
+	require.NoError(t, os.WriteFile(in.SharedFile, []byte(*plan.Files[0].After), 0o600))
+	require.NoError(t, back.Undo())
+	assert.Equal(t, "# Shop\r\n\r\n- One rule.\r\n- Ask a subagent.\r\n", textOf(t, in.ClaudeFile))
+	assert.NoFileExists(t, in.SharedFile)
+	assert.True(t, back.IsUndone())
+}
+
+func TestShare_TooLong(t *testing.T) {
+	in, project := shareIn(t, map[string]string{"CLAUDE.md": strings.Repeat("A rule with some words.\n\n", 1500)}, nil)
+	_, plan := after(t, in, nil)
+	assert.True(t, plan.TooLong)
+	require.NoError(t, os.MkdirAll(filepath.Join(project, ".codex"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(project, ".codex", "config.toml"), []byte("project_doc_max_bytes = 100000\n"), 0o600))
+	_, plan = after(t, in, nil)
+	assert.False(t, plan.TooLong)
+}
+
+func TestShare_Nearby(t *testing.T) {
+	in, project := shareIn(t, map[string]string{
+		"CLAUDE.md": "- a\n", ".claude/CLAUDE.md": "- b\n", "CLAUDE.local.md": "- c\n", ".claude/rules/go.md": "- d\n",
+		"web/CLAUDE.md": "- e\n", "api/CLAUDE.md": "- f\n", "api/AGENTS.md": "- f\n", ".gitignore": "/CLAUDE.md\n",
+	}, nil)
+	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
+	assert.Equal(t, Nearby{HasLocal: true, HasSecond: true, Rules: 1, Folders: []string{"web"}, OnlyHere: true}, in.Nearby(t.Context()))
+}
+
+// Whatever the user chooses, each rule still reaches the agents that had it, and the files are the same after a
+// second time.
+func TestShare_LosesNothing(t *testing.T) {
+	parts := []string{
+		"# Title\n", "\n", "\n", "## Git\n", "## Tests\n", "### Part\n", "- Never push to main.\n", "- Never push to a branch.\n", "* Write table tests.\n  - and names\n",
+		"1. First step\n2. Second step\n", "Some words about it.\n", "Run these:\n", "```sh\n# make\nmake all\n```\n", "| a | b |\n|---|---|\n", "---\n", "<!-- a note -->\n",
+		"<!-- X:START -->\n- kept\n<!-- X:END -->\n", "- Ask a subagent.\n", "- In Codex, ask first.\n", "Text\nof two lines\n", "Name\n====\n", "    - deep\n", "- `@AGENTS.md`\n",
+	}
+	random := rand.New(rand.NewPCG(1, 2)) //nolint:gosec // G404: a test.
+	text := func() string {
+		var out strings.Builder
+		for range random.IntN(14) {
+			out.WriteString(parts[random.IntN(len(parts))])
+		}
+		return out.String()
+	}
+	for n := range 4000 {
+		check(t, random, text(), text(), n)
+	}
+}
+
+// The files of this repository are long, real ones.
+func TestShare_LosesNothingOfOurs(t *testing.T) {
+	random := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // G404: a test.
+	claude, shared := textOf(t, "../../CLAUDE.md"), textOf(t, "../../AGENTS.md")
+	for n := range 3 {
+		check(t, random, claude, shared, n)
+		check(t, random, shared, claude, n)
+	}
+}
+
+func check(t *testing.T, random *rand.Rand, claude, shared string, n int) {
+	t.Helper()
+	in := &Instructions{project: "/p", SharedFile: "/p/AGENTS.md", ClaudeFile: "/p/CLAUDE.md", others: "Only for Codex", claude: &claude, shared: &shared}
+	if n%4 == 0 {
+		in.shared = nil
+		shared = ""
+	}
+	in.claudeDoc, in.sharedDoc = readDocument("claude", claude), readDocument("shared", shared)
+	in.findImport()
+	in.findRules(&ShareWith{Agents: twoAgents})
+	in.findPairs()
+	in.State = TwoFiles
+	choices := &Choices{Places: map[string]Place{}, Picks: map[string]Pick{}}
+	for i := range in.Rules {
+		choices.Places[in.Rules[i].ID] = []Place{"", PlaceAll, PlaceClaude, PlaceOthers}[random.IntN(4)]
+	}
+	gone := map[string]bool{}
+	for i := range in.Pairs {
+		pair := &in.Pairs[i]
+		pick := []Pick{PickClaude, PickShared, PickBoth}[random.IntN(3)]
+		choices.Picks[pair.ID()] = pick
+		gone[pair.Claude], gone[pair.Shared] = pick == PickShared, pick == PickClaude
+	}
+	files, _ := after(t, in, choices)
+	claudeAfter, isThere := files["CLAUDE.md"]
+	if !isThere {
+		claudeAfter = claude
+	}
+	sharedAfter, isThere := files["AGENTS.md"]
+	if !isThere {
+		sharedAfter = shared
+	}
+	says := fmt.Sprintf("CLAUDE.md:\n%s\nAGENTS.md:\n%s\nchoices: %v\nCLAUDE.md after:\n%s\nAGENTS.md after:\n%s", claude, shared, choices, claudeAfter, sharedAfter)
+	have := func(text string) map[string]int {
+		d, all := readDocument("", text), map[string]int{}
+		for i := range d.pieces {
+			for line := range strings.SplitSeq(strings.TrimSpace(d.pieces[i].text), "\n") {
+				all[strings.TrimSpace(line)]++
+			}
+		}
+		return all
+	}
+	inClaude, inShared := have(claudeAfter), have(sharedAfter)
+	both := maps.Clone(inShared)
+	for line, n := range inClaude {
+		both[line] += n
+	}
+	for i := range in.Rules {
+		rule := &in.Rules[i]
+		if gone[rule.ID] {
+			continue
+		}
+		for line := range strings.SplitSeq(strings.TrimSpace(rule.Text), "\n") {
+			if line = strings.TrimSpace(line); line == "" {
+				continue
+			}
+			if rule.InClaude {
+				require.Positive(t, both[line], "%d: Claude Code lost %q\n%s", n, line, says)
+			}
+			if rule.InShared {
+				require.Positive(t, inShared[line], "%d: Codex lost %q\n%s", n, line, says)
+			}
+		}
+	}
+	require.True(t, strings.HasSuffix(claudeAfter, "@AGENTS.md\n") || in.hasImport, says)
+
+	// Sharing again changes nothing.
+	next := &Instructions{project: "/p", SharedFile: "/p/AGENTS.md", ClaudeFile: "/p/CLAUDE.md", others: "Only for Codex", claude: &claudeAfter, shared: &sharedAfter}
+	next.claudeDoc, next.sharedDoc = readDocument("claude", claudeAfter), readDocument("shared", sharedAfter)
+	next.findImport()
+	next.findRules(&ShareWith{Agents: twoAgents, Last: &claudeAfter})
+	next.findPairs()
+	next.State = SharedAlready
+	files, _ = after(t, next, &Choices{})
+	require.Empty(t, files, "%d\n%s\nagain: %v", n, says, files)
+}
