@@ -39,7 +39,7 @@ func texts(requests []Request) (texts []string) {
 func TestLook_Commits(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, 2, nil)
-	_, err := Look(t.Context(), w.DB, w.Change)
+	_, err := Look(t.Context(), w.DB, placeOf(t, w), w.Change)
 	require.ErrorIs(t, err, ErrNoTest)
 	require.ErrorContains(t, err, "Continua found only 2")
 
@@ -47,7 +47,7 @@ func TestLook_Commits(t *testing.T) {
 	w.Write(t, "more.go", "package cart\n")
 	w.Write(t, "more_test.go", "package cart\n")
 	w.Commit(t, 0, "Test the end of the cart")
-	offer, err := Look(t.Context(), w.DB, w.Change)
+	offer, err := Look(t.Context(), w.DB, placeOf(t, w), w.Change)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Add part 2 to the cart", "Add part 1 to the cart", "Test the end of the cart", "Round the price of the cart"}, texts(offer.Requests),
 		"a request first, then a commit with a test, then the newest, and none twice")
@@ -59,12 +59,12 @@ func TestLook_Commits(t *testing.T) {
 	assert.Equal(t, "Too few earlier sessions tell how often the problem comes up, so these runs may not show it. They say if earlier work still succeeds with the line."+
 		" If the line helps, only your next sessions can show, and that takes no extra runs.", offer.Unseen)
 
-	offer, err = Look(t.Context(), w.DB, w.Change, strings.ToUpper(one.Change[:7]))
+	offer, err = Look(t.Context(), w.DB, placeOf(t, w), w.Change, strings.ToUpper(one.Change[:7]))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Add part 2 to the cart", "Add part 1 to the cart", "Round the price of the cart", "Show the tax in the cart"}, texts(offer.Requests))
-	_, err = Look(t.Context(), w.DB, w.Change, "0123456")
+	_, err = Look(t.Context(), w.DB, placeOf(t, w), w.Change, "0123456")
 	require.ErrorContains(t, err, "--skip 0123456: no request")
-	_, err = Look(t.Context(), w.DB, w.Change, one.ID(), offer.Requests[2].ID(), offer.Requests[3].ID())
+	_, err = Look(t.Context(), w.DB, placeOf(t, w), w.Change, one.ID(), offer.Requests[2].ID(), offer.Requests[3].ID())
 	require.NoError(t, err)
 }
 
@@ -112,7 +112,7 @@ func TestOffer_AddCommits(t *testing.T) {
 	}
 	past := &coding.Past{With: []coding.SessionTime{{From: at(3), To: at(4)}}}
 	offer := &Offer{Requests: []Request{{Session: "a", At: at(12)}}, skip: []string{"skipped"}, skipped: []Request{{Session: "skipped", At: at(8)}}}
-	offer.addCommits(changes, past)
+	offer.addCommits(changes, past, &skilltest.Hard{})
 	ids := make([]string, 0, len(offer.Requests))
 	for i := range offer.Requests {
 		ids = append(ids, offer.Requests[i].Change)
@@ -120,6 +120,30 @@ func TestOffer_AddCommits(t *testing.T) {
 	assert.Equal(t, []string{"", "with it", "tested", "newest"}, ids, "from the time of the problem, with a test, then the newest, and no work twice")
 	require.Len(t, offer.spare, 2)
 	assert.Equal(t, "later", offer.spare[0].Change)
+}
+
+// TestOffer_AddCommits_Last has commits whose check most likely can't pass in a copy.
+func TestOffer_AddCommits_Last(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 0, nil)
+	w.Write(t, "server/a_test.go", "package server\n\nfunc a() { httptest.NewServer(nil) }\n")
+	w.Commit(t, 0, "Work")
+	changes := make([]skilltest.SmallChange, 0, 5)
+	for i, one := range [][2]string{
+		{"Serve the cart to the shop", "server/a.go"}, {"Fix the tests of the cart", "cart/a.go"}, {"test(cart): repair the price", "cart/b.go"},
+		{"Fix the price\n\nThe tests stay.", "price/a.go"}, {"Show the tax in the cart", "tax/a.go"},
+	} {
+		at := time.Date(2026, 12, 20-i, 12, 0, 0, 0, time.UTC)
+		changes = append(changes, skilltest.SmallChange{ID: one[1], Parent: "p", At: at, Text: one[0], HasTest: true, Files: []string{one[1]}})
+	}
+	offer := &Offer{}
+	offer.addCommits(changes, &coding.Past{}, skilltest.FindHard(t.Context(), w.Project))
+	ids := make([]string, 0, len(changes))
+	for _, r := range append(append([]Request{}, offer.Requests...), offer.spare...) {
+		ids = append(ids, r.Change)
+	}
+	assert.Equal(t, []string{"price/a.go", "tax/a.go"}, ids[:2])
+	assert.ElementsMatch(t, []string{"server/a.go", "cart/a.go", "cart/b.go"}, ids[2:])
 }
 
 // TestOffer_AddCommits_Spread has much work on one day in one part of the project.
@@ -137,7 +161,7 @@ func TestOffer_AddCommits_Spread(t *testing.T) {
 	add("web", 9, "web/src/pages/a.ts")
 	add("older", 8, "internal/cart/a.go")
 	add("oldest", 7, "main.go")
-	offer.addCommits(changes, &coding.Past{})
+	offer.addCommits(changes, &coding.Past{}, &skilltest.Hard{})
 	ids := make([]string, 0, len(changes))
 	for _, r := range append(append([]Request{}, offer.Requests...), offer.spare...) {
 		ids = append(ids, r.Change)
@@ -158,7 +182,7 @@ func TestPlay_Skipped(t *testing.T) {
 		return careful(ctx, job)
 	})
 	var err error
-	first.Offer, err = Look(t.Context(), w.DB, w.Change, "s4")
+	first.Offer, err = Look(t.Context(), w.DB, placeOf(t, w), w.Change, "s4")
 	require.NoError(t, err)
 	first.AtOnce = 1
 	_, err = first.Prepare(t.Context(), false)
@@ -194,7 +218,7 @@ func TestPlay_Commits(t *testing.T) {
 	assert.NotContains(t, string(plan), "the cart")
 
 	commits(t, w, "Sell more than one cart", "Give the cart another color", "Close the cart at night", "Open the cart in the morning")
-	skipping, err := Look(t.Context(), w.DB, w.Change, first.Requests[2].ID())
+	skipping, err := Look(t.Context(), w.DB, placeOf(t, w), w.Change, first.Requests[2].ID())
 	require.NoError(t, err)
 	second := newTest(t, w, careful)
 	second.Offer = skipping

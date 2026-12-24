@@ -63,8 +63,8 @@ func TestChanges(t *testing.T) {
 	require.ErrorContains(t, err, "--yes starts it without asking")
 	assert.Contains(t, out, madeup.Line)
 	assert.Contains(t, out, "Add part 2 to the cart\n")
-	assert.Contains(t, out, "That is 8 runs, each one starts Claude Code once")
-	assert.Contains(t, out, "so 24 runs are the most")
+	assert.Contains(t, out, "That is 8 runs: every task with the line and without it.")
+	assert.Contains(t, out, "So 24 runs are the most.")
 	assert.NotContains(t, out, "most likely not show")
 	assert.NoFileExists(t, filepath.Join(home, "started"), "no run starts without a yes")
 	assert.NoFileExists(t, filepath.Join(home, "tried"), "nobody can say yes, so no check is tried")
@@ -77,7 +77,7 @@ func TestChanges(t *testing.T) {
 	tried, err := os.ReadFile(filepath.Join(home, "tried"))
 	require.NoError(t, err)
 	assert.Regexp(t, `^(http://127\.0\.0\.1:\d+\n){4}$`, string(tried), "only the script was asked")
-	assert.Contains(t, out, "was not tried, and stays: Claude Code did not run them (failed).")
+	assert.Contains(t, out, "could not be tried: Claude Code did not run them (failed).")
 
 	// What a test came to can still be read when its requests are gone.
 	db, err := coding.Open(t.Context(), filepath.Join(w.Data, "coding.db"))

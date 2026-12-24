@@ -109,6 +109,14 @@ func TestCodingChangeTest_Commits(t *testing.T) {
 	assert.False(t, test.ShowsProblem)
 	assert.Contains(t, *test.Unseen, "Too few earlier sessions tell how often the problem comes up")
 
+	// What the command would refuse is no offer of the page.
+	w.Write(t, ".claude/settings.json", `{"permissions": {"additionalDirectories": ["/"]}}`)
+	test = getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+w.Change.ID()+"/test")
+	assert.Nil(t, test.Command)
+	assert.Contains(t, *test.WhyNot, "The test can't be locked in: permissions.additionalDirectories in ~/shop/.claude/settings.json")
+	assert.Equal(t, test.WhyNot, getCoding[CodingCleanUp](t, router, "/api/coding/clean-up").Done[0].NoTest)
+	require.NoError(t, os.RemoveAll(filepath.Join(w.Project, ".claude")))
+
 	change := func(action, id string) CodingSetupResult {
 		rec := codingRequestTo(router, http.MethodPut, "/api/coding/clean-up", `{"action":"`+action+`","ids":["`+id+`"]}`)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

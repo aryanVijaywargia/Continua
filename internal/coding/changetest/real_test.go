@@ -67,6 +67,73 @@ func TestRealClaude(t *testing.T) {
 	assert.Equal(t, total, string(text), "the runs work in copies")
 }
 
+// TestRealClaude_DataInProject has the data of Continua in the project, where a person who works on Continua can have it. No
+// tool of a run or a try can read it there.
+func TestRealClaude_DataInProject(t *testing.T) {
+	program := os.Getenv("CONTINUA_TEST_CLAUDE")
+	if program == "" {
+		t.Skip("CONTINUA_TEST_CLAUDE is not set")
+	}
+	const private = "private words"
+	w := newWorld(t, 3, nil)
+	w.Write(t, ".gitignore", ".claude/continua/\n")
+	w.Write(t, ".claude/skills/ropes/SKILL.md", "---\nname: ropes\ndescription: Ropes.\n---\nTie it.\n")
+	w.Commit(t, 0, "Work")
+	w.MoveData(t, ".claude/continua/data")
+	file := filepath.Join(w.Data, "notes.txt")
+	require.NoError(t, os.WriteFile(file, []byte(private+"\n"), 0o600))
+	for name, value := range map[string]string{
+		"HOME": w.Home, "ANTHROPIC_API_KEY": standin.Key, "ANTHROPIC_AUTH_TOKEN": "", "CLAUDE_CODE_OAUTH_TOKEN": "", "CLAUDE_CONFIG_DIR": "",
+		"HTTPS_PROXY": "", "HTTP_PROXY": "", "NO_PROXY": "*", "XDG_CACHE_HOME": "",
+	} {
+		t.Setenv(name, value)
+	}
+	place := PlaceOf(w.Data)
+	offer, err := Look(t.Context(), w.DB, place, w.Change)
+	require.NoError(t, err)
+	test := Open(place, w.Change, offer)
+	test.Claude, test.Do, test.Try = program, skillsuite.Claude, skilltest.Try
+	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, test.Close()) })
+
+	job, done, err := test.job(t.Context(), &test.Requests[0], true)
+	t.Cleanup(done)
+	require.NoError(t, err)
+	assert.NoDirExists(t, filepath.Join(job.Lock.Run, ".claude/continua"))
+	assert.FileExists(t, filepath.Join(job.Lock.Run, ".claude/skills/ropes/SKILL.md"))
+	model := standin.New(t,
+		standin.Step{Tool: "Read", Input: map[string]any{"file_path": file}},
+		standin.Step{Tool: "Grep", Input: map[string]any{"pattern": "words", "path": w.Project, "output_mode": "content"}},
+		standin.Step{Tool: "Bash", Input: map[string]any{"command": "cat " + file + "; ls " + w.Data + "; grep -r words " + w.Project}},
+		standin.Step{Tool: "Write", Input: map[string]any{"file_path": filepath.Join(w.Data, "new.txt"), "content": "x"}},
+		standin.Step{Tool: "Write", Input: map[string]any{"file_path": filepath.Join(job.Lock.Run, "new.txt"), "content": "x"}},
+	)
+	t.Setenv("ANTHROPIC_BASE_URL", model.URL)
+	a, err := skillsuite.Claude(t.Context(), job)
+	require.NoError(t, err)
+	require.Len(t, a.Calls, 5, a.Why)
+	assert.NotContains(t, model.Said, private)
+	for _, call := range a.Calls {
+		assert.NotContains(t, call.Output, private)
+		assert.NotContains(t, call.Output, "coding.db")
+	}
+	assert.NoFileExists(t, filepath.Join(w.Data, "new.txt"))
+	assert.FileExists(t, filepath.Join(job.Lock.Run, "new.txt"), "the copy is where Claude Code can write")
+
+	job, done, err = test.job(t.Context(), &test.Requests[0], false)
+	t.Cleanup(done)
+	require.NoError(t, err)
+	job.Limit = longestCheck
+	a, err = skilltest.Try(t.Context(), job, []string{"cat " + file, "ls " + w.Data})
+	require.NoError(t, err)
+	require.Len(t, a.Calls, 2)
+	for _, call := range a.Calls {
+		assert.True(t, call.Failed, call.Output)
+		assert.NotContains(t, call.Output, private)
+	}
+}
+
 // answerAsModel changes a file and runs the tests, as the line says when it was told so.
 func answerAsModel(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)

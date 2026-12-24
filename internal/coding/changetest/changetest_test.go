@@ -47,14 +47,19 @@ func newWorld(t *testing.T, sessions int, change func(*coding.SetupChange)) *mad
 	return madeup.New(t, madeup.Home(t, "../skilltest/testdata"), sessions, change)
 }
 
-func newTest(t *testing.T, w *madeup.World, do Agent) *Test {
+func placeOf(t *testing.T, w *madeup.World) *Place {
 	t.Helper()
-	offer, err := Look(t.Context(), w.DB, w.Change)
-	require.NoError(t, err)
 	person, err := skilltest.ReadPerson(nil, w.Home)
 	require.NoError(t, err)
+	return &Place{Home: w.Home, Person: person, Data: w.Data}
+}
+
+func newTest(t *testing.T, w *madeup.World, do Agent) *Test {
+	t.Helper()
+	offer, err := Look(t.Context(), w.DB, placeOf(t, w), w.Change)
+	require.NoError(t, err)
 	return &Test{
-		Change: w.Change, Offer: offer, Model: "claude-opus-5-6", Home: w.Home, Person: person, Data: w.Data, Folder: folderOf(w.Data, w.Change),
+		Change: w.Change, Offer: offer, Place: placeOf(t, w), Model: "claude-opus-5-6", Folder: folderOf(w.Data, w.Change),
 		Runs: filepath.Join(w.Home, ".cache", "1234"), AtOnce: 3, Say: func(string) {}, Do: do,
 	}
 }
@@ -408,7 +413,7 @@ func TestLook_NoTest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, tt.sessions, tt.change)
-			_, err := Look(t.Context(), w.DB, w.Change)
+			_, err := Look(t.Context(), w.DB, placeOf(t, w), w.Change)
 			require.ErrorIs(t, err, ErrNoTest)
 			assert.ErrorContains(t, err, tt.says)
 		})
@@ -419,14 +424,14 @@ func TestLook_NoTest(t *testing.T) {
 		require.NoError(t, w.DB.BringBack(t.Context(), w.Change.ID()))
 		change, err := w.DB.SetupChange(t.Context(), w.Change.ID())
 		require.NoError(t, err)
-		_, err = Look(t.Context(), w.DB, change)
+		_, err = Look(t.Context(), w.DB, placeOf(t, w), change)
 		require.ErrorIs(t, err, ErrNoTest)
 	})
 	t.Run("taken out by hand", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, 3, nil)
 		w.Write(t, "CLAUDE.md", "Rules of today.\n")
-		_, err := Look(t.Context(), w.DB, w.Change)
+		_, err := Look(t.Context(), w.DB, placeOf(t, w), w.Change)
 		require.ErrorIs(t, err, ErrNoTest)
 		assert.Equal(t, "The line is not in CLAUDE.md any more, or somebody changed it there.", WhyNot(err))
 	})
@@ -435,11 +440,11 @@ func TestLook_NoTest(t *testing.T) {
 		w := newWorld(t, 3, nil)
 		stopped, stop := context.WithCancel(t.Context())
 		stop()
-		_, err := Look(stopped, w.DB, w.Change)
+		_, err := Look(stopped, w.DB, placeOf(t, w), w.Change)
 		require.NotErrorIs(t, err, ErrNoTest, "a page that was closed says nothing about the line")
 		require.Error(t, err)
 		require.NoError(t, os.Rename(filepath.Join(w.Project, ".git"), filepath.Join(w.Home, "git")))
-		_, err = Look(t.Context(), w.DB, w.Change)
+		_, err = Look(t.Context(), w.DB, placeOf(t, w), w.Change)
 		require.ErrorIs(t, err, ErrNoTest)
 	})
 	t.Run("the same line for another agent", func(t *testing.T) {
@@ -456,8 +461,8 @@ func TestLook_NoTest(t *testing.T) {
 	t.Run("the line is there twice", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, 3, nil)
-		w.Write(t, "AGENTS.md", "Rules: "+line+"\n")
 		test := newTest(t, w, careful)
+		w.Write(t, "AGENTS.md", "Rules: "+line+"\n") // After the page offered the test.
 		_, err := test.Prepare(t.Context(), false)
 		require.ErrorIs(t, err, ErrNoTest)
 		require.NoError(t, test.Close())

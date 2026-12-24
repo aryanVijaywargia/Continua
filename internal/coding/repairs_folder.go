@@ -6,17 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
+
+	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
 // repairsFolder has the copies in which agents work, beside coding.db. Each is gone after its repair, except after a
 // crash.
 const repairsFolder = "repairs"
-
-// closedForAgents are folders below which Claude Code writes nothing, whatever its rules allow: the "protected paths"
-// of https://code.claude.com/docs/en/permission-modes, checked with 2.1.358.
-var closedForAgents = []string{".git", ".config/git", ".claude", ".vscode", ".idea", ".husky", ".cargo", ".devcontainer", ".yarn", ".mvn"}
 
 // ErrNoRepairsFolder is for data and a cache that are both in a folder where agents can't write.
 var ErrNoRepairsFolder = errors.New("agents can't write in the folder of Continua")
@@ -32,7 +28,7 @@ func MakeRepairsFolder(data string) (string, error) {
 		// Before the folder itself is made, or it stays without a use.
 		if parent, err := withoutLinks(filepath.Dir(folder)); err != nil {
 			return "", err
-		} else if isClosedForAgents(parent) {
+		} else if skilltest.IsClosedForAgents(parent) {
 			continue
 		}
 		if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -42,7 +38,7 @@ func MakeRepairsFolder(data string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !isClosedForAgents(place) {
+		if !skilltest.IsClosedForAgents(place) {
 			return place, nil
 		}
 	}
@@ -77,9 +73,4 @@ func withoutLinks(path string) (string, error) {
 		return "", err
 	}
 	return filepath.Abs(path)
-}
-
-func isClosedForAgents(path string) bool {
-	path = strings.ToLower(filepath.ToSlash(path)) + "/" // Most Macs don't tell .Claude from .claude.
-	return slices.ContainsFunc(closedForAgents, func(name string) bool { return strings.Contains(path, "/"+name+"/") })
 }
