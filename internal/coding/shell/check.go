@@ -533,10 +533,30 @@ func (l *Line) Ran(tool, output string) (ran, hides bool) {
 	for i := range l.Commands {
 		command := &l.Commands[i]
 		if known, _ := toolOf(command, l.withoutNumbered(command, output), linted); known != nil && known.name == tool {
-			ran, hides = true, hides || (!command.decides || command.repeats) && !command.hasToFail && !l.passesOn(i)
+			ran, hides = true, hides || l.canHide(i)
 		}
 	}
 	return ran, hides
+}
+
+// Hides is what Ran says of a line that is known to have run the check, without its output. In `npm test | tail` only the
+// output has the name of the check.
+func (l *Line) Hides(tool string) bool {
+	if ran, hides := l.Ran(tool, ""); ran {
+		return hides
+	}
+	for i := range l.Commands {
+		if IsCheckScript(l.Commands[i].Program, l.Commands[i].Subcommand) && l.canHide(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// canHide is true when the line can have a good result although this command failed.
+func (l *Line) canHide(i int) bool {
+	command := &l.Commands[i]
+	return (!command.decides || command.repeats) && !command.hasToFail && !l.passesOn(i)
 }
 
 // passesOn is true when a later command gives the error of a check to the shell, as in `go test ./... | tail; exit

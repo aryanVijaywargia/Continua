@@ -14,7 +14,7 @@ import (
 	"github.com/continua-ai/continua/internal/coding/verdict"
 )
 
-// Report is what a test came to. It is a file, with the ids of the sessions and none of their text.
+// Report is what a test came to. It is a file, with the ids of the sessions and commits and none of their text.
 type Report struct {
 	// Line is the one of the change, whose id can come back for another one after the user deleted all.
 	Line       string    `json:"line"`
@@ -36,12 +36,21 @@ type Report struct {
 
 // RequestResult is how a request went, in its first run on each side.
 type RequestResult struct {
-	Session string    `json:"session"`
+	Session string    `json:"session,omitempty"`
+	Change  string    `json:"change,omitempty"`
 	At      time.Time `json:"at"`
 	Without Went      `json:"without"`
 	With    Went      `json:"with"`
 	// Worse is true when it was right without the line and wrong with it each time.
 	Worse bool `json:"worse"`
+}
+
+// Name says what the task was.
+func (r *RequestResult) Name() string {
+	if r.Change != "" {
+		return "commit " + ShortID(r.Change)
+	}
+	return "request"
 }
 
 // Went is how a run went.
@@ -100,7 +109,7 @@ func (t *Test) report(results []skilltest.Result) *Report {
 	r.Verdict, _ = verdict.Change(pairs, len(t.Faults) > 0)
 	for i := range t.Requests {
 		r.Requests = append(r.Requests, RequestResult{
-			Session: t.Requests[i].Session, At: t.Requests[i].At, Without: wentOf(pairs[i].Without), With: wentOf(pairs[i].With),
+			Session: t.Requests[i].Session, Change: t.Requests[i].Change, At: t.Requests[i].At, Without: wentOf(pairs[i].Without), With: wentOf(pairs[i].With),
 			Worse: slices.Contains(r.Verdict.Worse, i),
 		})
 	}
@@ -125,19 +134,19 @@ func (r *Report) Headline() (string, Tone) {
 	})
 	switch {
 	case len(v.Worse) == 1:
-		return "With this line, one of your earlier requests does not work any more", Bad
+		return "With this line, one of the earlier tasks does not work any more", Bad
 	case len(v.Worse) > 1:
-		return fmt.Sprintf("With this line, %d of your earlier requests do not work any more", len(v.Worse)), Bad
+		return fmt.Sprintf("With this line, %d of the earlier tasks do not work any more", len(v.Worse)), Bad
 	case v.Problem == verdict.Gone && works:
-		return "The line works: the problem was gone, and your earlier requests still work", Good
+		return "The line works: the problem was gone, and the earlier tasks still work", Good
 	case v.Problem == verdict.Gone:
-		return "The problem was gone with the line. It is not clear if your earlier requests still work", NotYet
+		return "The problem was gone with the line. It is not clear if the earlier tasks still work", NotYet
 	case v.Problem == verdict.NoFewer:
 		return "The problem did not get smaller with the line in these runs", NotYet
 	case works && v.Problem == verdict.NotAsked:
-		return "Your earlier requests still work with the line", Good
+		return "The earlier tasks still work with the line", Good
 	case works:
-		return "Your earlier requests still work. It is not clear yet if the line helps", NotYet
+		return "The earlier tasks still work. It is not clear yet if the line helps", NotYet
 	}
 	return fmt.Sprintf("Not sure: %d runs do not say enough", r.Runs), NotYet
 }
@@ -160,10 +169,10 @@ func (r *Report) Says() []string {
 		if len(r.Kinds) == 1 && problemNames[r.Kinds[0]] != "" {
 			name = problemNames[r.Kinds[0]]
 		}
-		text := fmt.Sprintf("%s in %d of %d requests without the line, and in %d with it.", name, v.Without, v.Seen, v.With)
+		text := fmt.Sprintf("%s in %d of %d tasks without the line, and in %d with it.", name, v.Without, v.Seen, v.With)
 		switch {
 		case v.Seen == 0:
-			text = "No request had runs that could show the problem on both sides."
+			text = "No task had runs that could show the problem on both sides."
 		case v.Problem == verdict.Fewer:
 			text += " With so few runs that can be chance."
 		case v.Problem == verdict.NotSeen:
@@ -174,7 +183,7 @@ func (r *Report) Says() []string {
 		}
 		says = append(says, text)
 	}
-	text := fmt.Sprintf("%d of %d requests came out right both with the line and without it.", v.Kept, n)
+	text := fmt.Sprintf("%d of %d tasks came out right both with the line and without it.", v.Kept, n)
 	switch len(v.Worse) {
 	case 0:
 	case 1:
@@ -215,10 +224,10 @@ func (r *Report) Text() string {
 	for _, line := range r.Says() {
 		fmt.Fprintf(&text, "%s\n", line)
 	}
-	fmt.Fprintf(&text, "\n  request of      without the line   with it\n")
+	fmt.Fprintf(&text, "\n  task            of            without the line   with it\n")
 	for i := range r.Requests {
 		one := &r.Requests[i]
-		fmt.Fprintf(&text, "  %-15s %-18s %s\n", one.At.Local().Format("2 Jan 2006"), one.Without.Word, one.With.Word)
+		fmt.Fprintf(&text, "  %-15s %-13s %-18s %s\n", one.Name(), one.At.Local().Format("2 Jan 2006"), one.Without.Word, one.With.Word)
 	}
 	fmt.Fprintf(&text, "\n%s\n%d runs with %s.\n", RightMeans, r.Runs, r.Model)
 	return text.String()

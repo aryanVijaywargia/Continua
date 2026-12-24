@@ -147,7 +147,7 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 			return err
 		}
 		isPlan := done > 0 && json.Unmarshal(data, &was) == nil
-		if isPlan && was.Model != now.Model && isAgain {
+		if isPlan && isAgain && (was.Model != now.Model || slices.ContainsFunc(was.Requests, func(r Request) bool { return t.isSkipped(&r) })) {
 			number, err := strconv.Atoi(filepath.Base(t.started))
 			if err != nil {
 				return err
@@ -160,11 +160,18 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 			}
 			for i := range was.Requests {
 				r := &was.Requests[i]
-				at := slices.IndexFunc(t.Requests, func(is Request) bool { return is.Session == r.Session })
-				if at < 0 {
-					return t.over("the text of one of its requests is not stored any more, or there are newer ones in its place")
+				if t.isSkipped(r) {
+					return fmt.Errorf("%w: the test from before has the task %s. --again starts a new one without it", ErrNoTest, r.ID())
 				}
-				r.prompt = t.Requests[at].prompt
+				if r.Change != "" {
+					if r.text = skilltest.ChangeText(ctx, t.Change.Project, r.Change); r.text == "" {
+						return t.over("one of its commits is not in the project any more")
+					}
+					continue
+				}
+				if r.text = t.prompts[r.Session]; r.text == "" {
+					return t.over("the text of one of its requests is not stored any more")
+				}
 			}
 			t.Requests, t.Faults, t.Model = was.Requests, was.Faults, was.Model
 			text := fmt.Sprintf("This goes on with the test from before: %d runs are done.", done)
@@ -181,7 +188,7 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 	if err := os.MkdirAll(t.started, 0o700); err != nil {
 		return fmt.Errorf("make the folder of the test: %w", err)
 	}
-	t.Say("Copying your project as it was before each request.")
+	t.Say("Copying your project as it was before each task.")
 	for i := range t.Requests {
 		if err := t.copyProject(ctx, i); err != nil {
 			return err
@@ -333,7 +340,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 	if t.replaces != "" { // Only now the person said yes.
-		if err := end(t.replaces, "you asked for another model"); err != nil {
+		if err := end(t.replaces, "you started a new one"); err != nil {
 			return nil, err
 		}
 	}
@@ -349,7 +356,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	results, err := play.PlayNext(ctx, t.one, func(results []skilltest.Result) (specs []skilltest.Spec) {
 		_, next := verdict.Change(pairsOf(len(names), results), len(t.Faults) > 0)
 		if len(results) > 0 && len(next) > 0 && next[0].Number > 1 {
-			t.Say("A request went wrong with the line and right without it. Both run again, because it can be chance.")
+			t.Say("A task went wrong with the line and right without it. Both run again, because it can be chance.")
 		}
 		for _, n := range next {
 			specs = append(specs, skilltest.Spec{Task: names[n.Task], With: n.With, Number: n.Number})
@@ -434,7 +441,7 @@ func (t *Test) one(ctx context.Context, spec skilltest.Spec) (*skilltest.Result,
 		return nil, err
 	}
 	a, err := t.Do(ctx, &skilltest.Job{
-		Claude: t.Claude, Model: t.Model, Prompt: t.Requests[at].prompt, Out: filepath.Join(folder, "out"), MaxTurns: mostTurns, Limit: mostTime,
+		Claude: t.Claude, Model: t.Model, Prompt: t.Requests[at].prompt(), Out: filepath.Join(folder, "out"), MaxTurns: mostTurns, Limit: mostTime,
 		Lock:   &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Change.Project, t.Data}, Supplies: t.supplies[at]},
 		Expect: skilltest.Expect{With: spec.With, Model: t.Model, Lines: []string{t.line()}},
 	})

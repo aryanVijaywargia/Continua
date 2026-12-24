@@ -1,7 +1,8 @@
-// Package changetest tests a line that Continua added to the instructions of an agent, with earlier requests of the person
-// in the same project. Each one runs with the line and without it, in a locked copy of the project as it was before the
-// request. It asks two things: did the problem that the line is for get smaller, and do the requests still work? The rule
-// is verdict.Change, and one run is that of internal/coding/skilltest.
+// Package changetest tests a line that Continua added to the instructions of an agent, with earlier tasks of the same
+// project: requests of the person that can run again, and else small commits, whose text is the request then. Each one runs
+// with the line and without it, in a locked copy of the project as it was before the task. It asks two things: did the
+// problem that the line is for get smaller, and do the tasks still work? The rule is verdict.Change, and one run is that of
+// internal/coding/skilltest. Offer.Unseen says it before the start when so few runs can only answer the second question.
 //
 // No model and no person judges a run. It is right when the agent came to its end, changed files, and its last check after
 // the last change passed. The text of the requests stays in the store of the sessions: the files of a test have only
@@ -9,6 +10,7 @@
 package changetest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
@@ -38,31 +41,106 @@ func WhyNot(err error) string {
 	return strings.ToUpper(why[:1]) + why[1:] + "."
 }
 
-// Request is an earlier request of a test.
+// Request is a task of a test: an earlier request of the person, or a small commit of the project.
 type Request struct {
-	Session string    `json:"session"`
-	At      time.Time `json:"at"`
-	// Commit is what the project was before the request.
+	// Session is that of a request.
+	Session string `json:"session,omitempty"`
+	// Change is the id of a commit whose work the runs do again.
+	Change string    `json:"change,omitempty"`
+	At     time.Time `json:"at"`
+	// Commit is what the project was before the task.
 	Commit string `json:"commit"`
-	// HadProblem is true when the problem came up in its session.
+	// HadProblem is true when the problem came up in the session of a request, or in one at the time of a commit.
 	HadProblem bool `json:"had_problem"`
 
-	prompt string
+	text string
 }
 
-// Prompt is what the person asked for.
-func (r *Request) Prompt() string { return r.prompt }
+// Text is what the person asked for, or what the commit says.
+func (r *Request) Text() string { return r.text }
+
+// ID names the task in the command.
+func (r *Request) ID() string { return ShortID(cmp.Or(r.Change, r.Session)) }
+
+// ShortID is the start of an id of a session or a commit.
+func ShortID(id string) string {
+	const short = 8
+	return id[:min(short, len(id))]
+}
+
+func (r *Request) prompt() string {
+	if r.Change == "" {
+		return r.text
+	}
+	return "Make this change in the project, and check it the way this project is checked:\n\n" + r.text
+}
+
+// Title is the start of the text, on one line.
+func (r *Request) Title() string {
+	const most = 90
+	for i := range r.text {
+		if r.text[i] == '\n' || utf8.RuneCountInString(r.text[:i]) == most {
+			return r.text[:i] + " ..."
+		}
+	}
+	return r.text
+}
+
+// isNamed reports whether this is the id of the task, or enough of its start. Git shows 7 letters of a commit.
+func (r *Request) isNamed(id string) bool {
+	const fewest = 7
+	whole := cmp.Or(r.Change, r.Session)
+	return len(id) >= min(fewest, len(whole)) && strings.HasPrefix(strings.ToLower(whole), strings.ToLower(id))
+}
 
 // Offer says what a test of a change would be.
 type Offer struct {
 	Requests []Request
 	// Faults are what the change is for, as far as a run can show it.
 	Faults []coding.Fault
+	// Unseen says why these runs will most likely not show what the change is for. It is "" when they can.
+	Unseen string
+
+	// skip are the ids that the person leaves out, and skipped the tasks with them.
+	skip    []string
+	skipped []Request
+	// prompts are the requests whose text is stored, by their session, for a test that goes on.
+	prompts map[string]string
 }
 
-// Look finds the requests for a test of the change. It starts nothing and stores nothing. The error is ErrNoTest for a
-// change without one.
-func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offer, error) {
+// isSkipped reports whether the person leaves the task out.
+func (o *Offer) isSkipped(r *Request) bool { return slices.ContainsFunc(o.skip, r.isNamed) }
+
+// knows reports whether an id is that of a request, also when the test would not take it.
+func (o *Offer) knows(id string) bool {
+	for session := range o.prompts {
+		if (&Request{Session: session}).isNamed(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// add takes a task that the person does not leave out.
+func (o *Offer) add(r *Request) {
+	if o.isSkipped(r) {
+		o.skipped = append(o.skipped, *r)
+	} else if len(o.Requests) < verdict.MostRequests {
+		o.Requests = append(o.Requests, *r)
+	}
+}
+
+const (
+	// oftenEnough is the share of the earlier sessions in which a problem has to come up, so that a few runs can show it, and
+	// fewestSessions is how many of them say something.
+	oftenEnough, fewestSessions = 0.6, 5
+	// workedOn is how long after a session or a request a commit can be from the same work.
+	workedOn = 2 * time.Hour
+)
+
+// Look finds the tasks for a test of the change, without those that the person leaves out by their ids. It starts nothing
+// and stores nothing. The error is ErrNoTest for a change without a test.
+func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip ...string) (*Offer, error) {
 	if err := CanTest(change); err != nil {
 		return nil, err
 	}
@@ -70,10 +148,10 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offe
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("%w: the folder of this project is not there, or it is not the top folder of a Git repository", ErrNoTest)
+		return nil, fmt.Errorf("%w: the folder of this project is not there, or it is not the top folder of a Git repository with a commit", ErrNoTest)
 	}
-	offer := &Offer{}
-	faults, err := db.EarlierRequests(ctx, change, func(r *coding.EarlierRequest) (enough bool, err error) {
+	offer := &Offer{skip: skip}
+	past, err := db.EarlierRequests(ctx, change, func(r *coding.EarlierRequest) (enough bool, err error) {
 		commit, err := skilltest.CommitBefore(ctx, change.Project, r.Branch, r.At)
 		if errors.Is(err, skilltest.ErrNoCommit) {
 			return false, nil
@@ -81,27 +159,113 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offe
 		if err != nil {
 			return false, err
 		}
-		offer.Requests = append(offer.Requests, Request{Session: r.SessionID, At: r.At, Commit: commit, HadProblem: r.HadProblem, prompt: r.Prompt})
+		request := Request{Session: r.SessionID, At: r.At, Commit: commit, HadProblem: r.HadProblem, text: r.Prompt}
+		offer.add(&request)
 		return len(offer.Requests) == verdict.MostRequests, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if n := len(offer.Requests); n < verdict.FewestRequests {
-		return nil, fmt.Errorf("%w: a test needs %d earlier requests of this project that changed files, used nothing but the project, and ended with a passed test, build or lint. Continua found %s", ErrNoTest, verdict.FewestRequests, count(n))
+	offer.prompts = past.Prompts
+	if past.HasCheck && len(offer.Requests) < verdict.MostRequests {
+		changes, err := skilltest.SmallChanges(ctx, change.Project)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil { // Else Git has not all of the old files here, and the requests can still be enough.
+			offer.addCommits(changes, past)
+		}
 	}
-	offer.Faults = slices.DeleteFunc(faults, func(f coding.Fault) bool { return !f.CanCount(change.Project) })
+	for _, id := range skip {
+		if !offer.knows(id) && !skilltest.IsCommit(ctx, change.Project, id) {
+			return nil, fmt.Errorf("--skip %s: no request and no commit of this project has this id. The list before the start has the ids", id)
+		}
+	}
+	if n := len(offer.Requests); n < verdict.FewestRequests {
+		if !past.HasCheck {
+			return nil, fmt.Errorf("%w: a run is right when a test, build or lint passed, and Continua can't see one that passed in the earlier sessions of this project", ErrNoTest)
+		}
+		return nil, fmt.Errorf("%w: a test needs %d earlier tasks of this project: small commits that changed code, or requests that changed files, used nothing but the project, and ended with a passed test, build or lint. Continua found %s", ErrNoTest, verdict.FewestRequests, offer.count())
+	}
+	offer.Faults = slices.DeleteFunc(slices.Clone(past.Faults), func(f coding.Fault) bool { return !f.CanCount(change.Project) })
+	offer.Unseen = offer.unseen(past)
 	return offer, nil
 }
 
-func count(n int) string {
-	if n == 0 {
-		return "none"
+// addCommits fills up the tasks with small commits: first those from the time of a session with the problem, then those with
+// a test, then the newest.
+func (o *Offer) addCommits(changes []skilltest.SmallChange, past *coding.Past) {
+	requests := slices.Concat(o.Requests, o.skipped)
+	commits, hasTest := []Request{}, map[string]bool{}
+	for i := range changes {
+		c := &changes[i]
+		request := Request{Change: c.ID, Commit: c.Parent, At: c.At, text: c.Text}
+		request.HadProblem = slices.ContainsFunc(past.With, func(s coding.SessionTime) bool {
+			return !c.At.Before(s.From) && c.At.Before(s.To.Add(workedOn))
+		})
+		isTwice := slices.ContainsFunc(requests, func(r Request) bool { return !c.At.Before(r.At) && c.At.Before(r.At.Add(workedOn)) }) ||
+			slices.ContainsFunc(commits, func(r Request) bool { return r.text == c.Text })
+		if !isTwice && coding.StandsAlone(c.Text) {
+			commits = append(commits, request)
+			hasTest[c.ID] = c.HasTest
+		}
 	}
-	return fmt.Sprintf("only %d", n)
+	slices.SortStableFunc(commits, func(a, b Request) int {
+		return cmp.Or(first(a.HadProblem, b.HadProblem), first(hasTest[a.Change], hasTest[b.Change]), b.At.Compare(a.At))
+	})
+	for i := range commits {
+		o.add(&commits[i])
+	}
 }
 
-// CanTest is ErrNoTest for a change of a sort that no test can try. Look also finds out if there are requests for it.
+// first sorts what is true before what is not.
+func first(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+// unseen is Offer.Unseen.
+func (o *Offer) unseen(past *coding.Past) string {
+	const works = " They say if earlier work still succeeds with the line."
+	if len(o.Faults) == 0 {
+		return "These runs can't say if the problem that the line is for is gone." + works
+	}
+	const rest = works + " If the line helps, only your next sessions can show, and that takes no extra runs."
+	had := 0 // A request in which it came up can show it again.
+	for i := range o.Requests {
+		if o.Requests[i].Session != "" && o.Requests[i].HadProblem {
+			had++
+		}
+	}
+	switch {
+	case had >= verdict.FewestRequests:
+		return ""
+	case past.Sessions < fewestSessions:
+		return "Too few earlier sessions tell how often the problem comes up, so these runs may not show it." + rest
+	case float64(past.Showed) >= oftenEnough*float64(past.Sessions):
+		return ""
+	}
+	return fmt.Sprintf("The problem came up in only %d of %d earlier sessions, so these few runs will most likely not show it.", past.Showed, past.Sessions) + rest
+}
+
+// count says how many tasks there are, when they are too few.
+func (o *Offer) count() string {
+	n := "none"
+	if len(o.Requests) > 0 {
+		n = fmt.Sprintf("only %d", len(o.Requests))
+	}
+	if len(o.skipped) > 0 {
+		n += " without those that you leave out"
+	}
+	return n
+}
+
+// CanTest is ErrNoTest for a change of a sort that no test can try. Look also finds out if there are tasks for it.
 func CanTest(change *coding.SetupChange) error {
 	switch {
 	case change.Kind != answers.KindAdvice:

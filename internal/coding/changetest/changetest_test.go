@@ -121,11 +121,11 @@ func TestPlay(t *testing.T) {
 	assert.Len(t, prompts, 4, "the newest four of five")
 	assert.NotContains(t, prompts, "Add part 1 to the cart")
 	headline, tone := r.Headline()
-	assert.Equal(t, "The line works: the problem was gone, and your earlier requests still work", headline)
+	assert.Equal(t, "The line works: the problem was gone, and the earlier tasks still work", headline)
 	assert.Equal(t, Good, tone)
 	assert.Equal(t, []string{
-		"A check ran in a way that can hide its error in 4 of 4 requests without the line, and in 0 with it.",
-		"4 of 4 requests came out right both with the line and without it.",
+		"A check ran in a way that can hide its error in 4 of 4 tasks without the line, and in 0 with it.",
+		"4 of 4 tasks came out right both with the line and without it.",
 		"The agent read 20% fewer tokens with the line. In so few runs that can be chance.",
 	}, r.Says())
 	assert.Contains(t, r.Text(), "8 runs with claude-opus-5-6.")
@@ -181,7 +181,7 @@ func TestPlay_Words(t *testing.T) {
 				}
 				return attempt(1, edit, bash(piped), bash("go test ./..."))
 			},
-			runs: 12, headline: "With this line, one of your earlier requests does not work any more", tone: Bad,
+			runs: 12, headline: "With this line, one of the earlier tasks does not work any more", tone: Bad,
 		},
 		"no difference": {
 			do: func(int, bool) *skilltest.Attempt {
@@ -191,7 +191,7 @@ func TestPlay_Words(t *testing.T) {
 		},
 		"it did not come up": {
 			do:   func(int, bool) *skilltest.Attempt { return attempt(1, edit, bash("go test ./...")) },
-			runs: 8, headline: "Your earlier requests still work. It is not clear yet if the line helps", tone: NotYet,
+			runs: 8, headline: "The earlier tasks still work. It is not clear yet if the line helps", tone: NotYet,
 		},
 		"no run comes to an end": {
 			do: func(int, bool) *skilltest.Attempt {
@@ -218,7 +218,7 @@ func TestPlay_Words(t *testing.T) {
 				}
 				return attempt(1, edit, bash(piped), bash("go test ./..."))
 			},
-			runs: 8, headline: "The problem was gone with the line. It is not clear if your earlier requests still work", tone: NotYet,
+			runs: 8, headline: "The problem was gone with the line. It is not clear if the earlier tasks still work", tone: NotYet,
 		},
 		"with the line it runs no check": {
 			do: func(_ int, with bool) *skilltest.Attempt {
@@ -316,7 +316,7 @@ func TestPlay_OnceWorse(t *testing.T) {
 		return careful(ctx, job)
 	}))
 	headline, tone := r.Headline()
-	assert.Equal(t, "The problem was gone with the line. It is not clear if your earlier requests still work", headline)
+	assert.Equal(t, "The problem was gone with the line. It is not clear if the earlier tasks still work", headline)
 	assert.Equal(t, NotYet, tone)
 	assert.Equal(t, 10, r.Runs)
 	assert.Contains(t, r.Says()[1], "One went wrong only with the line at first, but not each time it ran again")

@@ -732,12 +732,16 @@ class SampleApi implements CodingApi {
       usual_runs: 8,
       most_runs: 24,
       shows_problem: true,
-      requests: this.visible()
-        .slice(0, 4)
-        .map(({ session }, index) => ({
-          session_id: session.id,
-          at: new Date(Date.parse(at) - (index + 1) * day).toISOString(),
-        })),
+      requests: [
+        ...this.visible()
+          .slice(0, 2)
+          .map(({ session }) => ({ session_id: session.id })),
+        { commit: '4be1c07d', title: 'Round the total of an order to two digits' },
+        { commit: '91f2a3bc', title: 'Show the tax below the price' },
+      ].map((task, index) => ({
+        ...task,
+        at: new Date(Date.parse(at) - (index + 1) * day).toISOString(),
+      })),
     };
   }
 

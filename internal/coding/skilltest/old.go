@@ -55,7 +55,7 @@ func CopyOld(ctx context.Context, project, commitID, folder string) (copied *Cop
 		cmd := gitCommand(ctx, project, append([]string{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"}, args...)...)
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("take the project from Git: %w: %s", err, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf("take the project from Git, which can have only a part of its old files: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
 	if err := todaysInstructions(project, old); err != nil {
@@ -112,8 +112,12 @@ func todaysInstructions(project, old string) error {
 // Commit adds all that is in a copy to its repository, also a file that Git would ignore, so that a copy of it has that too.
 func Commit(ctx context.Context, folder string) error { return commit(ctx, folder) }
 
-// IsRoot reports whether a folder is the top folder of a repository, and not one inside of it.
+// IsRoot reports whether a folder is the top folder of a repository with a commit, and not one inside of it.
 func IsRoot(ctx context.Context, project string) bool {
 	inside, err := git(ctx, project, "rev-parse", "--show-prefix")
-	return err == nil && strings.TrimSpace(string(inside)) == ""
+	if err != nil || strings.TrimSpace(string(inside)) != "" {
+		return false
+	}
+	_, err = git(ctx, project, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	return err == nil
 }
