@@ -111,6 +111,16 @@ type Offer struct {
 // isSkipped reports whether the person leaves the task out.
 func (o *Offer) isSkipped(r *Request) bool { return slices.ContainsFunc(o.skip, r.isNamed) }
 
+// knows reports whether an id is that of a request, also when the test would not take it.
+func (o *Offer) knows(id string) bool {
+	for session := range o.prompts {
+		if (&Request{Session: session}).isNamed(id) {
+			return true
+		}
+	}
+	return false
+}
+
 // add takes a task that the person does not leave out.
 func (o *Offer) add(r *Request) {
 	if o.isSkipped(r) {
@@ -167,8 +177,8 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip .
 		}
 	}
 	for _, id := range skip {
-		if !slices.ContainsFunc(offer.skipped, func(r Request) bool { return r.isNamed(id) }) {
-			return nil, fmt.Errorf("--skip %s: no task that this test would take has this id. The list before the start has the ids", id)
+		if !offer.knows(id) && !skilltest.IsCommit(ctx, change.Project, id) {
+			return nil, fmt.Errorf("--skip %s: no request and no commit of this project has this id. The list before the start has the ids", id)
 		}
 	}
 	if n := len(offer.Requests); n < verdict.FewestRequests {

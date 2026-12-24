@@ -300,7 +300,7 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 	var ids []int64
 	for i := range all {
 		s := &all[i]
-		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.Live && !s.inTemporary &&
+		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.inTemporary &&
 			s.StartedAt.Before(change.At) && s.startedAtTop() {
 			sessions[s.row.ID] = s
 			ids = append(ids, s.row.ID)
@@ -325,7 +325,7 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 	for i := range rows {
 		row := &rows[i]
 		prompt := strings.TrimSpace(row.Prompt)
-		if seen[prompt] || !StandsAlone(prompt) || microseconds(row.EndedAt-row.StartedAt) > longestRequest {
+		if sessions[row.Session].Live || seen[prompt] || !StandsAlone(prompt) || microseconds(row.EndedAt-row.StartedAt) > longestRequest {
 			continue
 		}
 		canRun, err := db.canRunAgain(ctx, row)

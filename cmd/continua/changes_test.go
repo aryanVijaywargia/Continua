@@ -102,7 +102,7 @@ func TestChanges(t *testing.T) {
 	_, err = run(w.Change.ID(), "--skip", id[1]+",s3", "--skip", "s2")
 	require.ErrorContains(t, err, "Continua found only 2 without those that you leave out")
 	_, err = run(w.Change.ID(), "--skip", "abcdef1")
-	require.ErrorContains(t, err, "--skip abcdef1: no task")
+	require.ErrorContains(t, err, "--skip abcdef1: no request")
 	w.Forget(t, 3)
 
 	result := filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1", "result.json")

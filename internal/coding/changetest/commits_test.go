@@ -63,7 +63,7 @@ func TestLook_Commits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Add part 2 to the cart", "Add part 1 to the cart", "Round the price of the cart", "Show the tax in the cart"}, texts(offer.Requests))
 	_, err = Look(t.Context(), w.DB, w.Change, "0123456")
-	require.ErrorContains(t, err, "--skip 0123456: no task")
+	require.ErrorContains(t, err, "--skip 0123456: no request")
 	_, err = Look(t.Context(), w.DB, w.Change, one.ID(), offer.Requests[2].ID(), offer.Requests[3].ID())
 	require.NoError(t, err)
 }

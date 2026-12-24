@@ -55,7 +55,7 @@ func CopyOld(ctx context.Context, project, commitID, folder string) (copied *Cop
 		cmd := gitCommand(ctx, project, append([]string{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"}, args...)...)
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("take the project from Git: %w: %s", err, strings.TrimSpace(string(out)))
+			return nil, fmt.Errorf("take the project from Git, which can have only a part of its old files: %w: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
 	if err := todaysInstructions(project, old); err != nil {

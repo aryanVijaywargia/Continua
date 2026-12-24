@@ -174,7 +174,7 @@ func showLast(out io.Writer, last *changetest.Report) {
 
 // describeChange says what is about to happen, before the person answers.
 func describeChange(out io.Writer, t *changetest.Test) {
-	fmt.Fprintf(out, "Line:    %s\nFile:    %s\nModel:   %s\n\nThese earlier tasks are done again. --skip ID leaves one out:\n", skillsuite.Plain(t.Change.Name), t.Change.Edit.File, t.Model)
+	fmt.Fprintf(out, "Line:    %s\nFile:    %s\nModel:   %s\n\nThese earlier tasks are done again. --skip ID leaves one out, --skip ID,ID more:\n", skillsuite.Plain(t.Change.Name), t.Change.Edit.File, t.Model)
 	for i := range t.Requests {
 		one, sort := &t.Requests[i], "request"
 		if one.Change != "" {

@@ -36,12 +36,12 @@ var (
 	testFile = regexp.MustCompile(`(?i)(^|/)(tests?|__tests__|specs?)/|_test\.|\.(test|spec)\.|(^|/)test_`)
 	// madeFile is one that no person writes: a package, what a tool made, or a list of the versions of packages.
 	madeFile = regexp.MustCompile(`(?i)(^|/)(vendor|node_modules|dist|build|gen|generated)/|[._]gen\.|\.min\.|[-.]lock(b|file|\.json|\.ya?ml)?$|(^|/)go\.(work\.)?sum$`)
-	// changeNote is a line at the end of a commit that says nothing about the work.
+	// changeNote is a line of a commit that says nothing about the work. A squash has them after each part.
 	changeNote = regexp.MustCompile(`(?i)^([a-z]+(-[a-z]+)*-(by|id|ids|on|session|sha|link|url): .*|(refs?|closes|fixes|resolves):? #\d+\.?|.*generated with.*|https?://\S+|-+)$`)
 	changeRef  = regexp.MustCompile(`\s*\(#\d+\)$`)
 	// noTask is in the first line of a commit that no person would ask for in these words, or that needs a text from elsewhere.
-	noTask = regexp.MustCompile(`(?i)^([a-z]+(\([^)]*\))?!?: *)?(merge (branch|pull|remote|tag|main|master|')|revert\b|bump\b|(release|publish|prepare)( the)?( (version|release)\b| v?\d)|wip\b|(fixup|squash|amend)!|v?\d+\.\d+)` +
-		`|^(chore|build|fix)\(deps|\breview (comments?|feedback|findings|suggestions?)\b|\b(code|pr) (review|comments)\b|\b(other|another) repo(sitory)?\b`)
+	noTask = regexp.MustCompile(`(?i)^([a-z]+(\([^)]*\))?!?: *)?(merge (branch|tag|commit) '|merge pull request|merge remote-tracking|(revert|reapply|reland) "|bump( the)?( .*)? (versions?|from|to v?\d)\b|(release|publish|prepare)( the)?( version| release)? v?\d|\[?(wip|draft)\b|(fixup|squash|amend)!|v?\d+\.\d+(\.\d+)?$)` +
+		`|^(chore|build|fix)\(deps|\b(address|apply|fix|resolve|repair|handle)\b.*\b(review|feedback|(pr|review) comments)\b|\bfrom the (other|another) repo(sitory)?\b|^cherry-pick\b`)
 )
 
 // SmallChanges are the small commits of the project that changed code, the newest first: on what is checked out, and on the
@@ -93,16 +93,25 @@ func ChangeText(ctx context.Context, project, id string) string {
 	return changeText(string(text))
 }
 
+// IsCommit reports whether an id, or the start of one, is that of a commit in the project.
+func IsCommit(ctx context.Context, project, id string) bool {
+	if !shortID.MatchString(id) {
+		return false
+	}
+	_, err := git(ctx, project, "rev-parse", "--verify", "--quiet", id+"^{commit}")
+	return err == nil
+}
+
+var shortID = regexp.MustCompile(`(?i)^[0-9a-f]{7,64}$`)
+
 var commitID = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 
 // changeText is what a commit says about the work, or "" when that is not enough or holds a key.
 func changeText(message string) string {
 	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(message, "\r\n", "\n")), "\n")
-	for len(lines) > 1 && (strings.TrimSpace(lines[len(lines)-1]) == "" || changeNote.MatchString(strings.TrimSpace(lines[len(lines)-1]))) {
-		lines = lines[:len(lines)-1]
-	}
 	lines[0] = changeRef.ReplaceAllString(strings.TrimSpace(lines[0]), "")
-	text := strings.Join(lines, "\n")
+	rest := slices.DeleteFunc(lines[1:], func(line string) bool { return changeNote.MatchString(strings.TrimSpace(line)) })
+	text := strings.TrimSpace(lines[0] + "\n" + strings.Join(rest, "\n"))
 	if len(strings.Fields(lines[0])) < fewestChangeWords || noTask.MatchString(lines[0]) || len(text) > longestChangeText ||
 		!bytes.Equal(withoutKeys(withoutTokens([]byte(text))), []byte(text)) {
 		return ""

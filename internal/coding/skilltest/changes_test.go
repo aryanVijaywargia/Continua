@@ -109,6 +109,24 @@ func TestSmallChanges(t *testing.T) {
 	assert.Empty(t, ChangeText(t.Context(), project, "--all"))
 }
 
+func TestChangeText(t *testing.T) {
+	t.Parallel()
+	for _, good := range []string{
+		"Merge tag lists before saving", "Merge main config with the defaults", "Revert button does nothing on click", "Bump the font size of headings",
+		"Release version lock on shutdown", "Show review comments next to the line", "feat(pr): list PR comments in the panel", "1.5 seconds is too short here",
+	} {
+		assert.Equal(t, good, changeText(good))
+	}
+	for _, bad := range []string{
+		"Merge branch 'main' into cart", "Merge pull request #1 from a/b", "Merge remote-tracking branch 'origin/main'", "Revert \"Add a discount to it\"",
+		"Bump react from 18.2 to 18.3", "chore: bump version to 1.2.3", "Bump the version of the cart", "chore(release): publish version 1.2.3", "Release v1.2.3 of the shop",
+		"[WIP] parser of the cart", "Address PR feedback on the parser", "Address feedback from the review", "Repair what the review found", "chore(deps): update all of it",
+	} {
+		assert.Empty(t, changeText(bad), bad)
+	}
+	assert.Equal(t, "Add a discount to the cart\n\n* Read it\n\n* Show it", changeText("Add a discount to the cart (#3)\n\n* Read it\n\nCo-Authored-By: A <a@example.com>\nClaude-Session: https://example.com/1\n* Show it\n\nClaude-Session: https://example.com/1\n"))
+}
+
 // TestSmallChanges_Partial has a clone that loads old files when somebody needs them. Continua does not make it load any.
 func TestSmallChanges_Partial(t *testing.T) {
 	t.Parallel()
