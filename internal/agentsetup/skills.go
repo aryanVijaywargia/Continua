@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -112,35 +113,45 @@ func (c *codeLine) isClear() bool {
 // text can name anything, so what is gone has to be in the history of Git, or in a folder that only the
 // skill itself can bring.
 func (r *reader) checkSkills() {
-	trees, asked := map[string]*files{}, map[string]int{}
-	treeOf := func(project string) *files {
-		if trees[project] == nil {
-			trees[project] = r.filesOf(project)
-		}
-		return trees[project]
-	}
+	var parts [][]*Item
+	partOf := map[string]int{}
 	for i := range r.Items {
 		item := &r.Items[i]
 		if item.Kind != agentlog.Skill || item.IsOff {
 			continue
 		}
+		part, ok := partOf[item.Project]
+		if !ok || item.Project == "" { // Those of the user share nothing.
+			part = len(parts)
+			parts, partOf[item.Project] = append(parts, nil), part
+		}
+		parts[part] = append(parts[part], item)
+	}
+	atOnce(len(parts), func(i int) { r.checkSkillsOf(parts[i][0].Project, parts[i]) })
+}
+
+// checkSkillsOf is checkSkills for some skills of one project, or of the user.
+func (r *reader) checkSkillsOf(project string, items []*Item) {
+	tree := sync.OnceValue(func() *files { return r.filesOf(project) })
+	count := 0 // Of the questions to Git.
+	for _, item := range items {
 		codes, links := partsOf(item.Skill.text)
-		folder, count := filepath.Dir(item.File), asked[item.Project]
+		folder := filepath.Dir(item.File)
 		// The skill brought this file once.
 		isLost := func(path string) bool {
-			if item.Project == "" || treeOf(item.Project).hasOutsideSkills(path) || count >= mostGone {
+			if project == "" || tree().hasOutsideSkills(path) || count >= mostGone {
 				return false
 			}
 			count++
-			inGit := pathInProject(item.Project, folder, path)
-			return inGit != "" && r.wasInGit(item.Project, inGit)
+			inGit := pathInProject(project, folder, path)
+			return inGit != "" && r.wasInGit(tree(), inGit)
 		}
 		for j := range links {
 			link := &links[j]
 			if !link.isClear() || !isGone(folder, link.text) {
 				continue
 			}
-			inSkill := skillFolder.MatchString(link.text) && (item.Project == "" || !treeOf(item.Project).hasOutsideSkills(link.text))
+			inSkill := skillFolder.MatchString(link.text) && (project == "" || !tree().hasOutsideSkills(link.text))
 			if inSkill || isLost(link.text) {
 				item.Skill.add(Gone{What: link.text, Line: link.number, InSkill: true})
 			}
@@ -149,22 +160,21 @@ func (r *reader) checkSkills() {
 			code := &codes[j]
 			start := startsWith(code.text)
 			// Nothing says in which project the commands of a skill of the user should run.
-			if item.Project == "" || !code.isClear() || !canBeGone(start) {
+			if project == "" || !code.isClear() || !canBeGone(start) {
 				continue
 			}
 			if skillFolder.MatchString(start) && isGone(folder, start) && isLost(start) {
 				item.Skill.add(Gone{What: start, Line: code.number, InSkill: true})
 			} else if code.isHere {
-				if what := r.goneIn(treeOf(item.Project), start, folder, &count); what != "" {
+				if what := r.goneIn(tree(), start, folder, &count); what != "" {
 					item.Skill.add(Gone{What: what, Line: code.number})
 				}
 			}
 		}
-		asked[item.Project] = count
 		for _, text := range commandsIn(codes) {
 			command := Command{Text: text}
 			if start := startsWith(text); canBeGone(start) {
-				command.MayBeThere = item.Project == "" || treeOf(item.Project).mayStart(start)
+				command.MayBeThere = project == "" || tree().mayStart(start)
 			}
 			item.Skill.Commands = append(item.Skill.Commands, command)
 		}

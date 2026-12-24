@@ -91,6 +91,8 @@ export function uncheckedText({ agent, agent_version }: CodingSession): string {
   return `Continua was not checked with ${version} of ${AGENT_NAMES[agent]}, so the numbers of this session can be wrong.`;
 }
 
+export const countText = (value: number) => value.toLocaleString('en-US');
+
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 }

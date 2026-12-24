@@ -1,6 +1,6 @@
 /** A dense table of many things with the same facts: sort it, search it, or see only a part of it. */
 
-import { useState, type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { QUIET_ACTION } from './kit';
@@ -12,8 +12,9 @@ export interface Column<Row> {
   /** What it is sorted by. What nobody knows is at the end, both ways. */
   by: (row: Row) => number | string | undefined;
   cell: (row: Row) => ReactNode;
-  /** As in `grid-template-columns`. */
-  width: string;
+  /** Of the room that the numbers leave, for a column of words. What has no room is cut. */
+  share?: number;
+  /** A number, a date or a bar is as wide as it needs, and never cut. */
   isNumber?: boolean;
   /** Only where there is room: not on a phone, and not beside an open one. */
   isExtra?: boolean;
@@ -94,6 +95,8 @@ export function ListTable<Row>({
   const shown = all ? found : found.slice(0, FIRST);
   const seen = columns.filter(({ isExtra }) => !isNarrow || !isExtra);
   const hide = ({ isExtra }: Column<Row>) => (isExtra ? 'max-md:hidden' : '');
+  const widths = widthsOf(seen);
+  const onPhone = widthsOf(seen.filter(({ isExtra }) => !isExtra));
   return (
     <div className="min-w-0">
       <div className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -131,15 +134,7 @@ export function ListTable<Row>({
         ) : null}
       </div>
       <div className="rounded-[10px] border border-line bg-panel px-1.5 pb-1.5">
-        <table
-          aria-label={label}
-          className="w-full table-fixed border-separate border-spacing-0 text-xs"
-        >
-          <colgroup>
-            {seen.map((column) => (
-              <col key={column.id} style={{ width: column.width }} className={hide(column)} />
-            ))}
-          </colgroup>
+        <table aria-label={label} className="w-full border-separate border-spacing-0 text-xs">
           <thead>
             <tr>
               {seen.map((column) => {
@@ -153,7 +148,10 @@ export function ListTable<Row>({
                     key={id}
                     scope="col"
                     aria-sort={isSorted ? (isDown ? 'descending' : 'ascending') : undefined}
-                    className={`sticky top-[var(--top)] z-10 h-[32px] border-b border-line bg-panel px-2 font-medium first:rounded-tl-[10px] last:rounded-tr-[10px] ${isNumber ? 'text-right' : 'text-left'} ${hide(column)}`}
+                    style={
+                      { '--width': widths(column), '--on-phone': onPhone(column) } as CSSProperties
+                    }
+                    className={`sticky top-[var(--top)] z-10 h-[32px] w-[var(--width)] border-b border-line bg-panel px-2 font-medium first:rounded-tl-[10px] last:rounded-tr-[10px] max-md:w-[var(--on-phone)] ${isNumber ? 'text-right' : 'text-left'} ${hide(column)}`}
                   >
                     <button
                       type="button"
@@ -190,7 +188,7 @@ export function ListTable<Row>({
                       <Cell
                         key={column.id}
                         scope={place === 0 ? 'row' : undefined}
-                        className={`h-[30px] truncate border-b border-line px-2 font-normal max-md:h-11 [tr:last-child>&]:border-b-0 ${column.isNumber ? 'text-right tabular-nums' : 'text-left'} ${hide(column)}`}
+                        className={`h-[30px] whitespace-nowrap border-b border-line px-2 font-normal max-md:h-11 [tr:last-child>&]:border-b-0 ${column.isNumber ? 'text-right tabular-nums' : 'max-w-0 truncate text-left'} ${hide(column)}`}
                       >
                         {column.cell(row)}
                       </Cell>
@@ -214,6 +212,12 @@ export function ListTable<Row>({
       ) : null}
     </div>
   );
+}
+
+/** The shares fill the table, so that the other columns get no more than they need. */
+function widthsOf<Row>(columns: ReadonlyArray<Column<Row>>) {
+  const all = columns.reduce((sum, { share = 0 }) => sum + share, 0);
+  return ({ share }: Column<Row>) => (share ? `${(100 * share) / all}%` : 'auto');
 }
 
 function compare(

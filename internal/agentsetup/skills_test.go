@@ -164,6 +164,43 @@ func TestReadSkills_SaysNothingWhenItIsNotSure(t *testing.T) {
 	assert.Equal(t, len(tests), found)
 }
 
+// What Git says about the history is kept, but only until the project has another commit.
+func TestReadSkills_NewCommit(t *testing.T) {
+	root := t.TempDir()
+	shop := filepath.Join(root, "shop")
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", shop, "-c", "user.name=a", "-c", "user.email=a@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	gone := func() (names []string) {
+		for _, item := range ReadSkills(placesIn(root), []string{shop}).Items {
+			for _, gone := range item.Skill.Gone {
+				names = append(names, gone.What)
+			}
+		}
+		return names
+	}
+	writeTree(t, root, map[string]string{
+		"shop/.claude/skills/ship/SKILL.md": "---\ndescription: x\n---\nRun `make parcel`, then `tools/ship/check.sh`.\n",
+		"shop/Makefile":                     "build:\n\techo\n",
+	})
+	git("init", "-q")
+	assert.Empty(t, gone(), "no commit yet")
+	git("add", ".")
+	git("commit", "-q", "-m", "x")
+	assert.Empty(t, gone(), "no commit had them")
+
+	writeTree(t, root, map[string]string{"shop/Makefile": "parcel:\n\techo\n", "shop/tools/ship/check.sh": "x"})
+	git("add", ".")
+	git("commit", "-q", "-m", "x")
+	writeTree(t, root, map[string]string{"shop/Makefile": "build:\n\techo\n"})
+	require.NoError(t, os.Remove(filepath.Join(shop, "tools", "ship", "check.sh")))
+	for range 2 {
+		assert.ElementsMatch(t, []string{"make parcel", "tools/ship/check.sh"}, gone())
+	}
+}
+
 // A text without any end of a sentence, such as a table of numbers, takes no longer than others: eight times the
 // lines take about eight times as long, and not 64 times.
 func TestPartsOf_LongParagraph(t *testing.T) {

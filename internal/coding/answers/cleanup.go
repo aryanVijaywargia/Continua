@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
@@ -114,15 +116,17 @@ func cleanUp(ctx context.Context, db *coding.DB, scope *SetupScope, read func(pl
 	if err != nil {
 		return nil, err
 	}
-	c, err := newCleaner(ctx, db, scope, known, read)
-	if err != nil {
+	var c *cleaner
+	var habits []coding.Habit
+	var reads errgroup.Group // The files and the sessions take about as long.
+	reads.Go(func() (err error) { c, err = newCleaner(ctx, db, scope, known, read); return err })
+	if !scope.Reading {
+		reads.Go(func() (err error) { habits, err = db.ExtensionHabits(ctx, &coding.Filter{}); return err })
+	}
+	if err := reads.Wait(); err != nil {
 		return nil, err
 	}
 	if !scope.Reading {
-		habits, err := db.ExtensionHabits(ctx, &coding.Filter{})
-		if err != nil {
-			return nil, err
-		}
 		if err := c.plugins(ctx, db, c.unusedOf(habits, scope.Projects)); err != nil {
 			return nil, err
 		}

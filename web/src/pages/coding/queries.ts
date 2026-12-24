@@ -533,13 +533,17 @@ export function useCodingEffects(query: CodingFilter) {
   });
 }
 
-/** What to do with each skill. The server reads the files each time, so it is not asked again on its own. */
+/**
+ * What to do with each skill. The server reads the files each time, so it is not asked again on its own, and the
+ * parts of a page take the same answer, also one that comes later.
+ */
 export function useCodingSkills(filter: CodingFilter) {
   const api = useCodingApi();
   const query = setupQuery(filter);
   return useQuery({
     queryKey: [...CODING_KEY, 'skills', query],
     queryFn: ({ signal }) => api.listSkills(query, signal),
+    staleTime: FRESH_MS,
   });
 }
 
@@ -553,6 +557,10 @@ export function useCodingSkillUses(query: CodingFilter) {
     ...GROWS,
   });
 }
+
+const ALL_USES = {};
+/** Those of all sessions, whatever is chosen. */
+export const useAllSkillUses = () => useCodingSkillUses(ALL_USES);
 
 /** The tests are files that an agent and a terminal write, so no change of the stored data tells of them. */
 export function useCodingSkillTests() {

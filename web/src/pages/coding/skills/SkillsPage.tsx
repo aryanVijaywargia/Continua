@@ -19,7 +19,7 @@ import { useShow, useWasToDo } from '../useShow';
 import { useAllTime, useCodingView } from '../view';
 import { skillPath, skillsPath, toDoPath, type PageShow } from '../words';
 import { SkillCharts } from './SkillCharts';
-import { SkillOverview } from './SkillOverview';
+import { AskAhead, SkillOverview } from './SkillOverview';
 import { SkillPage } from './SkillPage';
 import { SkillTable } from './SkillTable';
 import { skillsOf, tasksOf } from './skillWords';
@@ -59,6 +59,7 @@ function AllSkills({ picked, show: wanted }: { picked?: string; show?: PageShow 
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Skills</PageTitle>
         <ForWhat />
+        {wanted ? null : <AskAhead />}
         {list.isError ? (
           <LoadError
             title="Could not look at your skills."

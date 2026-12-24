@@ -347,6 +347,26 @@ export const TD =
 export const NUMBER = 'text-right tabular-nums whitespace-nowrap';
 
 /** A thin bar for a part of the largest value in a table. */
+/** So much of the end of a name stays in view, because many names begin with the same words. */
+const END = 7;
+
+/**
+ * A name that is cut in its middle when there is no room. Its element needs a limited width and a title, and a
+ * link also a label, because a screen reader can take the two parts for two words.
+ */
+export function CutName({ children }: { children: string }) {
+  const letters = Array.from(children);
+  const at = letters.length > 2 * END ? letters.length - END : letters.length;
+  return (
+    <span className="flex min-w-0">
+      <span className="overflow-hidden text-ellipsis whitespace-pre">
+        {letters.slice(0, at).join('')}
+      </span>
+      <span className="shrink-0 whitespace-pre">{letters.slice(at).join('')}</span>
+    </span>
+  );
+}
+
 export function Bar({ color = 'var(--series-1)', share }: { color?: string; share: number }) {
   return (
     <span aria-hidden="true" className="block h-1 w-full rounded-[2px] bg-[var(--heat-0)]">

@@ -4,9 +4,10 @@ import { Link } from 'react-router-dom';
 import type { CodingAgentId } from '../../api/coding';
 import { CountBar } from './overview';
 import { MarkDot, type Mark } from './simple';
-import { agentsText, plural } from './words';
+import { agentsText, countText, plural } from './words';
 
-export const NAME_LINK = 'font-mono text-[12px] hover:underline';
+export const NAME_LINK =
+  'inline-block max-w-full align-bottom font-mono text-[12px] hover:underline';
 export const Nothing = () => <span className="text-fg-3">–</span>;
 
 export const Agents = ({ agents }: { agents: readonly CodingAgentId[] }) =>
@@ -18,12 +19,15 @@ export const Agents = ({ agents }: { agents: readonly CodingAgentId[] }) =>
     </span>
   );
 
+/** Of the same length in each row, so that they can be compared. */
+export const BAR = 'w-[44px] shrink-0 max-md:hidden min-[1400px]:w-[72px] min-[1700px]:w-[120px]';
+
 /** In how many of the sessions that had it. */
 export function UsedIn({ had, used }: { had: number; used: number }) {
   if (had === 0) return <span className="text-fg-3">In no session</span>;
   return (
-    <span className="grid grid-cols-[minmax(0,1fr)_68px] items-center gap-2 max-md:block">
-      <span className="max-md:hidden">
+    <span className="flex items-center justify-between gap-2 max-md:block">
+      <span className={BAR}>
         <CountBar
           hasTrack
           most={had}
@@ -31,8 +35,8 @@ export function UsedIn({ had, used }: { had: number; used: number }) {
           says={`Used in ${used} of ${plural(had, 'session')}`}
         />
       </span>
-      <span className="whitespace-nowrap text-right tabular-nums">
-        {used} <span className="text-fg-3">of {had}</span>
+      <span>
+        {countText(used)} <span className="text-fg-3">of {countText(had)}</span>
       </span>
     </span>
   );
@@ -51,7 +55,12 @@ export function State({
   name: string;
   to?: string;
 }) {
-  if (!to || !mark) return <span className="text-fg-3">{children}</span>;
+  if (!to || !mark)
+    return (
+      <span title={children} className="text-fg-3">
+        {children}
+      </span>
+    );
   return (
     <span title={children} className="flex min-w-0 items-center gap-2">
       <MarkDot mark={mark} />

@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sync/errgroup"
 	"gopkg.in/yaml.v3"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -139,10 +140,26 @@ type Setup struct {
 // hooks and subagents load is read, because something of the user can be in use there.
 func Read(places *Places, projects []string, others ...string) *Setup {
 	return read(places, projects, others, func(r *reader) {
-		for _, project := range projects {
-			r.projectRules(project)
+		found := make([]reader, len(projects))
+		atOnce(len(projects), func(i int) {
+			found[i] = reader{places: r.places, ctx: r.ctx}
+			found[i].projectRules(projects[i])
+		})
+		for i := range found {
+			r.Rules = append(r.Rules, found[i].Rules...)
 		}
 	})
+}
+
+// atOnce does this for each number below n, several at the same time: most of the time goes by while Git
+// looks at one project.
+func atOnce(n int, do func(i int)) {
+	var all errgroup.Group
+	all.SetLimit(max(4, runtime.GOMAXPROCS(0)))
+	for i := range n {
+		all.Go(func() error { do(i); return nil })
+	}
+	_ = all.Wait() // None of them returns an error.
 }
 
 // ReadSkills is Read without the rules, and with what is wrong in the text of each skill.

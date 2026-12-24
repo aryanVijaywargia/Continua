@@ -3206,11 +3206,34 @@ describe('the other pages', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('asks for all its numbers at once, and for each only once', async () => {
+    keepView({ advanced: false, period: '7d' });
+    const api = createSampleApi();
+    let answer = () => {};
+    const isAsked = new Promise<void>((resolve) => (answer = resolve));
+    const { listSkills } = api;
+    const skills = vi.spyOn(api, 'listSkills').mockImplementation(async (query) => {
+      await isAsked;
+      return listSkills.call(api, query);
+    });
+    const uses = vi.spyOn(api, 'listSkillUses');
+    const tests = vi.spyOn(api, 'listSkillTests');
+    open(PATHS.skills, api);
+    // The list of the skills is still on its way.
+    await waitFor(() => expect(uses).toHaveBeenCalledTimes(2));
+    expect(tests).toHaveBeenCalledTimes(1);
+    answer();
+    expect(await screen.findByRole('region', { name: 'Do they help?' })).toBeInTheDocument();
+    expect(skills).toHaveBeenCalledTimes(1);
+    expect(uses).toHaveBeenCalledTimes(2);
+  });
+
   it('says so when the uses do not load', async () => {
     const api = createSampleApi();
-    vi.spyOn(api, 'listSkillUses').mockRejectedValueOnce(new Error('Broken'));
+    const uses = vi.spyOn(api, 'listSkillUses').mockRejectedValue(new Error('Broken'));
     const { user } = open(PATHS.skills, api);
     expect(await screen.findByText('Could not look at how your skills are used.')).toBeVisible();
+    uses.mockRestore();
     await user.click(screen.getByRole('button', { name: /again/i }));
     expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
   });

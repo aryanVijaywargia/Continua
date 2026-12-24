@@ -148,7 +148,14 @@ export const Key = ({ children, color }: { children: ReactNode; color: string })
   </span>
 );
 
-export const ROW_NAME = 'truncate font-mono text-[11.5px] leading-[19px] hover:underline';
+/**
+ * The rows of a panel share their columns. A column of numbers is as wide as the longest one, so that none is
+ * cut or stands in another column. A name gets the room that it needs, and the bars get the rest.
+ */
+export const ROWS = 'm-0 grid list-none gap-x-3 p-0';
+export const ROW = 'col-span-full grid grid-cols-subgrid items-center';
+
+export const ROW_NAME = 'min-w-0 font-mono text-[11.5px] leading-[19px] hover:underline';
 export const ROW_NOTE = 'whitespace-nowrap text-right text-[11.5px] tabular-nums text-fg-2';
 
 export interface RowBar {

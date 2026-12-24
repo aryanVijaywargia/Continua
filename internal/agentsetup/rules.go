@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -441,17 +442,17 @@ func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
 		text = "make " + call[1]
 		targets := tree.targets()
 		missing = len(targets) > 0 && !targets[call[1]] && !tree.has(call[1]) &&
-			(folder == "" || r.wasDefined(tree.project, `(^|[[:space:]])`+regexp.QuoteMeta(call[1])+`[[:space:]]*:`, asked, "**/makefile", "**/GNUmakefile"))
+			(folder == "" || r.wasDefined(tree, `(^|[[:space:]])`+regexp.QuoteMeta(call[1])+`[[:space:]]*:`, asked, "**/makefile", "**/GNUmakefile"))
 	case run != nil:
 		text = run[1] + " run " + run[2]
 		scripts := tree.scripts()
 		missing = len(scripts) > 0 && !scripts[run[2]] && run[2] != "env" &&
-			(folder == "" || r.wasDefined(tree.project, `"`+regexp.QuoteMeta(run[2])+`"[[:space:]]*:`, asked, "**/package.json"))
+			(folder == "" || r.wasDefined(tree, `"`+regexp.QuoteMeta(run[2])+`"[[:space:]]*:`, asked, "**/package.json"))
 	case !tree.has(text) && *asked < mostGone && (folder == "" || isGone(folder, text)):
 		*asked++
 		path := strings.TrimSuffix(strings.TrimPrefix(text, "./"), "/")
 		// A build makes an ignored one again.
-		missing = r.wasInGit(tree.project, path) && r.git(tree.project, "check-ignore", "--no-index", "--", path) == ""
+		missing = r.wasInGit(tree, path) && r.git(tree.project, "check-ignore", "--no-index", "--", path) == ""
 	}
 	if !missing {
 		return ""
@@ -467,6 +468,8 @@ type files struct {
 	// deleted has those of the names that are gone from the disk. Git leaves out some files itself.
 	deleted                  map[string]bool
 	targetNames, scriptNames map[string]bool
+	// head is what headOf returned, and nil before.
+	head *string
 }
 
 func (r *reader) filesOf(project string) *files {
@@ -488,7 +491,7 @@ func (f *files) hasOutsideSkills(path string) bool {
 		return true
 	}
 	return slices.ContainsFunc(f.names, func(name string) bool {
-		return !f.deleted[name] && strings.HasSuffix("/"+name, "/"+path) && !strings.Contains("/"+name, "/skills/")
+		return strings.HasSuffix(name, path) && !f.deleted[name] && strings.HasSuffix("/"+name, "/"+path) && !strings.Contains("/"+name, "/skills/")
 	})
 }
 
@@ -513,7 +516,7 @@ func (f *files) has(path string) bool {
 		return true
 	}
 	return slices.ContainsFunc(f.names, func(name string) bool {
-		return !f.deleted[name] && strings.Contains("/"+name+"/", "/"+path+"/")
+		return strings.Contains(name, path) && !f.deleted[name] && strings.Contains("/"+name+"/", "/"+path+"/")
 	})
 }
 
@@ -595,12 +598,12 @@ func (f *files) scripts() map[string]bool {
 }
 
 // wasInGit is true for a path that a commit of the branch had.
-func (r *reader) wasInGit(project, path string) bool {
-	return strings.TrimSpace(r.git(project, "--literal-pathspecs", "log", "-1", "--format=%H", "--", path)) != ""
+func (r *reader) wasInGit(tree *files, path string) bool {
+	return r.inHistory(tree, "--literal-pathspecs", "log", "-1", "--format=%H", "--", path)
 }
 
 // wasDefined is true when a commit of the branch changed a line like this in one of these files.
-func (r *reader) wasDefined(project, line string, asked *int, names ...string) bool {
+func (r *reader) wasDefined(tree *files, line string, asked *int, names ...string) bool {
 	if *asked >= mostGone {
 		return false
 	}
@@ -609,7 +612,64 @@ func (r *reader) wasDefined(project, line string, asked *int, names ...string) b
 	for _, name := range names {
 		args = append(args, ":(icase,glob)"+name)
 	}
-	return strings.TrimSpace(r.git(project, args...)) != ""
+	return r.inHistory(tree, args...)
+}
+
+// inHistory is true when Git finds a commit. It can have to look at each commit of the branch for that, and
+// each page asks the same again, so the answers are kept.
+func (r *reader) inHistory(tree *files, args ...string) bool {
+	head := r.headOf(tree)
+	if head == "" {
+		return false
+	}
+	question := strings.Join(slices.Concat([]string{tree.project, head}, args), "\x00")
+	if found, ok := history.get(question); ok {
+		return found
+	}
+	out, err := gitOutput(r.ctx, tree.project, args...)
+	if err != nil {
+		return false // Such as when the time is over. The next page asks again.
+	}
+	found := strings.TrimSpace(out) != ""
+	history.put(question, found)
+	return found
+}
+
+// headOf returns the last commit of the branch and whether some of the history is missing. With the same ones,
+// Git has the same history. It is "" without a commit.
+func (r *reader) headOf(tree *files) string {
+	if tree.head == nil {
+		head := r.git(tree.project, "rev-parse", "HEAD", "--is-shallow-repository")
+		tree.head = &head
+	}
+	return *tree.head
+}
+
+// historyAnswers keeps what Git said about the history of the projects.
+type historyAnswers struct {
+	mu    sync.Mutex
+	found map[string]bool
+}
+
+// mostAnswers is after how many answers it starts again. Each commit of a project has its own ones.
+const mostAnswers = 20_000
+
+var history historyAnswers
+
+func (h *historyAnswers) get(question string) (found, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	found, ok = h.found[question]
+	return found, ok
+}
+
+func (h *historyAnswers) put(question string, found bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.found == nil || len(h.found) >= mostAnswers {
+		h.found = map[string]bool{}
+	}
+	h.found[question] = found
 }
 
 // git returns what a command of Git writes, or "" when it fails or takes too long.
@@ -641,7 +701,16 @@ func InGit(ctx context.Context, files []string) map[string]bool {
 	return has
 }
 
+// git returns "" when Git fails.
 func git(ctx context.Context, folder string, args ...string) string {
+	out, err := gitOutput(ctx, folder, args...)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+func gitOutput(ctx context.Context, folder string, args ...string) (string, error) {
 	// The settings of a repository can name programs to start. These commands start none of them but
 	// these two.
 	git := exec.CommandContext(ctx, "git", slices.Concat([]string{ //nolint:gosec // G204: a path is an argument after "--".
@@ -650,8 +719,5 @@ func git(ctx context.Context, folder string, args ...string) string {
 	git.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
 	git.WaitDelay = time.Second
 	out, err := git.Output()
-	if err != nil {
-		return ""
-	}
-	return string(out)
+	return string(out), err
 }
