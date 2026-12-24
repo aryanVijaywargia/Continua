@@ -8,6 +8,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 // one at a time.
 export default defineConfig({
   testDir: './e2e-ai',
+  globalSetup: './e2e-ai/load-demo.ts',
   timeout: 30_000,
   expect: { timeout: 10_000 },
   reporter: 'list',
