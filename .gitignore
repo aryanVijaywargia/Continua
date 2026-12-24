@@ -119,3 +119,6 @@ docs/001_initial_schema.sql
 docs/readme-improvement-changelog.md
 docs/readme-skill-setup-notes.md
 docs/temp.md
+
+# The homes of tests that were killed.
+internal/coding/skilltest/testdata/home*/

@@ -181,6 +181,14 @@ func TestSupply(t *testing.T) {
 	}
 	assert.Contains(t, s.Programs, filepath.Join(root, "bin"))
 	assert.Contains(t, s.Variables, "GOMODCACHE="+filepath.Join(to, "go"))
+	const ownPnpm = "npm_config_manage_package_manager_versions=false"
+	assert.NotContains(t, s.Variables, ownPnpm, "npm does not know it")
+	put(t, folder, "pnpm-lock.yaml", "")
+	gitIn(t, folder, "add", "pnpm-lock.yaml")
+	withPnpm, err := Supply(t.Context(), project, folder, home, filepath.Join(home, "runs/more"), "harbor", skillText)
+	require.NoError(t, err)
+	assert.Contains(t, withPnpm.Variables, ownPnpm)
+	gitIn(t, folder, "rm", "-q", "-f", "pnpm-lock.yaml")
 
 	require.NoError(t, s.Fill(t.Context(), folder))
 	assert.Empty(t, gitIn(t, folder, "status", "--porcelain"))

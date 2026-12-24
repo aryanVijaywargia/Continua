@@ -115,7 +115,8 @@ func changeTest(ctx context.Context, cmd *cobra.Command, id string, skip []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	offer, err := changetest.Look(ctx, db, change, skip...)
+	place := changetest.PlaceOf(data)
+	offer, err := changetest.Look(ctx, db, place, change, skip...)
 	if errors.Is(err, changetest.ErrNoTest) {
 		last, lastErr := changetest.Last(data, change)
 		return nil, last, errors.Join(err, lastErr)
@@ -123,10 +124,7 @@ func changeTest(ctx context.Context, cmd *cobra.Command, id string, skip []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	t, err := changetest.Open(data, change, offer)
-	if err != nil {
-		return nil, nil, err
-	}
+	t := changetest.Open(place, change, offer)
 	if t.Claude, err = exec.LookPath("claude"); err != nil {
 		return nil, nil, errors.New("there is no claude on the PATH, and the runs need it")
 	}
@@ -191,10 +189,13 @@ func describeChange(out io.Writer, t *changetest.Test) {
 		fmt.Fprintf(out, "  %-8s  %-7s  %-11s  %s\n", one.ID(), sort, one.At.Local().Format("2 Jan 2006"), skillsuite.Plain(one.Title()))
 	}
 	usual, most := verdict.ChangeRuns(len(t.Requests))
-	fmt.Fprintf(out, "\nThat is %d runs, each one starts Claude Code once: every task with the line and without it. If one goes wrong only\n"+
-		"with the line, it runs again to be sure, so %d runs are the most. On a plan the runs use a part of its limit; with a\n"+
-		"paid API key they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is\n"+
-		"near, and goes on later with the same command.\n", usual, most)
+	// Each line is a whole sentence, so that none looks cut off.
+	fmt.Fprintf(out, `
+That is %d runs: every task with the line and without it. Each run starts Claude Code once.
+If a task goes wrong only with the line, it runs again to be sure. So %d runs are the most.
+On a plan, the runs use a part of its limit. With a paid API key they cost money. Continua can't see which one you have.
+Continua stops when Claude Code says that the limit is near. The same command goes on later.
+`, usual, most)
 	if text := t.LeftOutText(); text != "" {
 		fmt.Fprintln(out, "\n"+text)
 	}

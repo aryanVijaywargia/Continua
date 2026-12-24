@@ -14,8 +14,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -149,8 +149,8 @@ const (
 
 // Look finds the tasks for a test of the change, without those that the person leaves out by their ids. It starts nothing
 // and stores nothing. The error is ErrNoTest for a change without a test.
-func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip ...string) (*Offer, error) {
-	if err := CanTest(ctx, db, change); err != nil {
+func Look(ctx context.Context, db *coding.DB, place *Place, change *coding.SetupChange, skip ...string) (*Offer, error) {
+	if err := CanTest(ctx, db, place, change); err != nil {
 		return nil, err
 	}
 	offer := &Offer{skip: skip}
@@ -175,7 +175,7 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip .
 		return nil, ctx.Err()
 	}
 	if err == nil { // Else Git has not all of the old files here, and the requests can still be enough.
-		offer.addCommits(changes, past)
+		offer.addCommits(changes, past, skilltest.FindHard(ctx, change.Project))
 	}
 	for _, id := range skip {
 		if !offer.knows(id) && !skilltest.IsCommit(ctx, change.Project, id) {
@@ -190,9 +190,15 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip .
 	return offer, nil
 }
 
+// repairsCheck is in the first line of a commit after which a check works again, so that it can't pass before it. The kind of
+// work can come first, as in "test(cart): repair the price".
+var repairsCheck = regexp.MustCompile(`(?i)^(?:[^\n]*\b(?:fix|fixes|fixed|repair|repairs|unbreak)\b[^\n]*\b(?:tests?|build|compile|compilation|ci|lint)\b|(?:tests?|ci|build)(?:\([^)\n]*\))?!?:[^\n]*\b(?:fix|repair|unbreak))`)
+
 // addCommits fills up the tasks with small commits: first those from the time of a session with the problem, then those with
-// a test. Among equal ones it takes the newest of a day and a part of the project that the test has least of.
-func (o *Offer) addCommits(changes []skilltest.SmallChange, past *coding.Past) {
+// a test. Those whose check most likely can't pass in a copy come last. Among equal ones
+// it takes the newest of a day and a part of the project that the test has least of.
+func (o *Offer) addCommits(changes []skilltest.SmallChange, past *coding.Past, hard *skilltest.Hard) {
+	const last = 10
 	requests := slices.Concat(o.Requests, o.skipped)
 	commits, rank := []Request{}, map[string]int{}
 	for i := range changes {
@@ -212,6 +218,9 @@ func (o *Offer) addCommits(changes []skilltest.SmallChange, past *coding.Past) {
 				rank[c.ID] = 2
 			case !c.HasTest:
 				rank[c.ID] = 1
+			}
+			if hard.Has(c.Files) || repairsCheck.MatchString(c.Text) {
+				rank[c.ID] += last
 			}
 		}
 	}
@@ -284,7 +293,7 @@ func (o *Offer) count() string {
 
 // CanTest is ErrNoTest for a change that no test can try, for all reasons that are found at once. Look also finds out if there
 // are tasks for it.
-func CanTest(ctx context.Context, db *coding.DB, change *coding.SetupChange) error {
+func CanTest(ctx context.Context, db *coding.DB, place *Place, change *coding.SetupChange) error {
 	switch {
 	case change.Kind != answers.KindAdvice:
 		return fmt.Errorf("%w: only a line that Continua added to CLAUDE.md can be tested so far", ErrNoTest)
@@ -302,6 +311,9 @@ func CanTest(ctx context.Context, db *coding.DB, change *coding.SetupChange) err
 		}
 		return fmt.Errorf("%w: the folder of this project is not there, or it is not the top folder of a Git repository with a commit", ErrNoTest)
 	}
+	if err := place.canHold(ctx, change, place.runs(change)); err != nil {
+		return err
+	}
 	hasCheck, err := db.HasPassedCheck(ctx, change)
 	if err == nil && !hasCheck {
 		err = fmt.Errorf("%w: a run is right when a test, build or lint passed, and Continua can't see one that passed in the earlier sessions of this project", ErrNoTest)
@@ -316,13 +328,12 @@ type Agent = skillsuite.Agent
 type Test struct {
 	Change *coding.SetupChange
 	*Offer
+	*Place
 	Model string
 	// Claude is the program of Claude Code.
 	Claude string
-	Home   string
-	Person *skilltest.Person
-	// Data is the folder of Continua, which no run may read, and Folder that of this test in it.
-	Data, Folder string
+	// Folder is that of this test in the data of Continua.
+	Folder string
 	// Runs is the folder of the copies, in the home folder.
 	Runs   string
 	AtOnce int
@@ -341,26 +352,11 @@ type Test struct {
 }
 
 // Open makes a test of the change ready. For the runs it needs the program of Claude Code and Do.
-func Open(data string, change *coding.SetupChange, offer *Offer) (*Test, error) {
-	if place, err := filepath.EvalSymlinks(data); err == nil { // The lock closes paths, not links to them.
-		data = place
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
-	}
-	if home, err = filepath.EvalSymlinks(home); err != nil {
-		return nil, err
-	}
-	person, err := skilltest.ReadPerson(os.Environ(), home)
-	if err != nil {
-		return nil, err
-	}
-	folder := folderOf(data, change)
+func Open(place *Place, change *coding.SetupChange, offer *Offer) *Test {
 	return &Test{
-		Change: change, Offer: offer, Model: skillsuite.Model, Home: home, Person: person, Data: data, Folder: folder,
-		Runs: skillsuite.RunsIn(home, folder), AtOnce: 3, Say: func(string) {},
-	}, nil
+		Change: change, Offer: offer, Place: place, Model: skillsuite.Model, Folder: folderOf(place.Data, change), Runs: place.runs(change),
+		AtOnce: 3, Say: func(string) {},
+	}
 }
 
 func folderOf(data string, change *coding.SetupChange) string {

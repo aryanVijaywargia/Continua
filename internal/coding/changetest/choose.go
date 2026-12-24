@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/internal/coding"
@@ -46,38 +45,38 @@ const (
 )
 
 // choose tries the tasks in copies of the project and keeps those whose check passes there, until it has enough. A check
-// can need the network, a port or a package that a run does not have. To find that out takes no model.
-func (t *Test) choose(ctx context.Context) error {
-	next := append(append([]Request{}, t.Requests...), t.spare...)
+// can need the network, a port or a package that a run does not have. To find that out takes no model. isAgain forgets the
+// tries of an earlier start.
+func (t *Test) choose(ctx context.Context, isAgain bool) error {
+	next, known := append(append([]Request{}, t.Requests...), t.spare...), readTries(t.Folder, t.AtOnce)
+	if isAgain {
+		clear(known.Tried)
+	}
 	t.Requests, t.leftOut = nil, nil
-	for tried := 0; len(t.Requests) < verdict.MostRequests && len(next) > 0 && tried < mostTried; {
-		some := next[:min(verdict.MostRequests-len(t.Requests), len(next), mostTried-tried)]
-		next, tried = next[len(some):], tried+len(some)
-		t.sayOnce("Copying your project as it was before each task.")
-		for i := range some {
-			if err := t.copyProject(ctx, &some[i]); err != nil {
-				return err
-			}
+	if t.Try != nil {
+		t.Say("Continua tries the check of each task in a closed copy, before anything is changed. This asks no model, and can take some minutes.")
+	}
+	for tried := 0; len(t.Requests) < verdict.MostRequests && tried < mostTried; {
+		size := verdict.MostRequests - len(t.Requests)
+		if t.Try != nil { // More than it needs, at the same time, because the first one can fail.
+			size = max(size, t.AtOnce)
 		}
-		if err := t.supply(ctx, some); err != nil {
-			return err
-		}
-		whys, err := t.tryAll(ctx, some)
-		if err != nil {
-			return err
-		}
-		for i := range some {
-			one := &some[i]
-			if whys[i] == nil {
-				t.Requests = append(t.Requests, *one)
+		var some []Request
+		for ; len(next) > 0 && len(some) < min(size, mostTried-tried); next = next[1:] {
+			if one, isKnown := known.of(&next[0]); t.Try != nil && isKnown && one.Why != "" { // So the next start gets to other ones.
+				t.leaveOut(&next[0], one.Why)
+				t.Say(next[0].ID() + ": left out, as at the last start. --again tries it once more.")
 				continue
 			}
-			t.Say(fmt.Sprintf("The task %s is left out: %s.", one.ID(), whys[i].text))
-			t.leftOut = append(t.leftOut, LeftOut{Session: one.Session, Change: one.Change, Why: whys[i].why})
-			if err := errors.Join(skilltest.TakeAway(t.base(one, false)), skilltest.TakeAway(t.base(one, true)), skilltest.TakeAway(t.packages(one))); err != nil {
-				return err
-			}
+			some = append(some, next[0])
 		}
+		if len(some) == 0 {
+			break
+		}
+		if err := t.tryCopies(ctx, some, known, tried+1); err != nil {
+			return err
+		}
+		tried += len(some)
 	}
 	n := len(t.Requests)
 	t.Unseen = t.unseen(t.past) // A request with the problem can be gone.
@@ -87,7 +86,11 @@ func (t *Test) choose(ctx context.Context) error {
 		}
 	}
 	if n < verdict.FewestRequests {
-		return fmt.Errorf("%w: it needs %d earlier tasks, and only %d of %d are left. %s", ErrNoTest, verdict.FewestRequests, n, n+len(t.leftOut), strings.TrimSuffix(t.LeftOutText(), "."))
+		more := ". With --again it tries them once more"
+		if len(next) > 0 {
+			more = ". There are more commits. The same command goes on with them, and with --again it tries all of them once more"
+		}
+		return fmt.Errorf("%w: it needs %d earlier tasks, and only %d of %d are left. %s", ErrNoTest, verdict.FewestRequests, n, n+len(t.leftOut), strings.TrimSuffix(t.LeftOutText(), ".")+more)
 	}
 	return nil
 }
@@ -98,31 +101,50 @@ type failure struct {
 	why  Why
 }
 
-// tryAll tries the checks of some tasks. A task without a failure stays.
-func (t *Test) tryAll(ctx context.Context, some []Request) ([]*failure, error) {
-	whys, errs := make([]*failure, len(some)), make([]error, len(some))
-	if t.Try == nil {
-		return whys, nil
+// tryCopies makes the copies for some tasks and keeps the tasks that can stay, as many as the test takes.
+func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, first int) error {
+	what := "Copying your project as it was before the next task."
+	if len(some) > 1 {
+		what = fmt.Sprintf("Copying your project as it was before each of %d tasks.", len(some))
 	}
-	t.sayOnce("Continua tries the check of each task in a closed copy, before anything is changed. This asks no model.")
-	t.Say(fmt.Sprintf("Trying %d tasks. This can take some minutes.", len(some)))
-	var all sync.WaitGroup
-	places := make(chan struct{}, max(t.AtOnce, 1))
+	t.Say(what)
 	for i := range some {
-		all.Go(func() {
-			places <- struct{}{}
-			defer func() { <-places }()
-			whys[i], errs[i] = t.try(ctx, &some[i])
-		})
-	}
-	all.Wait()
-	for i, err := range errs {
-		if errors.Is(err, skilltest.ErrNotTried) { // It says nothing about the task.
-			t.Say(fmt.Sprintf("The task %s was not tried, and stays: %s.", some[i].ID(), strings.TrimPrefix(err.Error(), skilltest.ErrNotTried.Error()+": ")))
-			errs[i] = nil
+		if err := t.copyProject(ctx, &some[i]); err != nil {
+			return err
 		}
 	}
-	return whys, errors.Join(errs...)
+	if err := t.supply(ctx, some); err != nil {
+		return err
+	}
+	whys, untried, err := t.tryAll(ctx, some, known, first)
+	if err != nil {
+		return err
+	}
+	keeps := map[int]bool{}
+	for _, second := range []bool{false, true} { // A commit that nobody could try is the second choice.
+		for i := range some {
+			if whys[i] == nil && len(t.Requests) < verdict.MostRequests && (untried[i] && some[i].Change != "") == second {
+				t.Requests, keeps[i] = append(t.Requests, some[i]), true
+			}
+		}
+	}
+	for i := range some {
+		if keeps[i] {
+			continue
+		}
+		one := &some[i]
+		if whys[i] != nil {
+			t.leaveOut(one, whys[i].why)
+		}
+		if err := takeAway(t.base(one, false), t.base(one, true), t.packages(one)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *Test) leaveOut(r *Request, why Why) {
+	t.leftOut = append(t.leftOut, LeftOut{Session: r.Session, Change: r.Change, Why: why})
 }
 
 func (t *Test) try(ctx context.Context, request *Request) (*failure, error) {

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentsetup"
@@ -86,13 +87,10 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (*Report, error) {
 }
 
 func (t *Test) canStart(ctx context.Context) error {
-	project := t.Change.Project
-	for _, folder := range []string{t.Home, t.Data, t.Runs} { // The copies would have the results, or each other.
-		if rel, err := filepath.Rel(project, folder); err == nil && filepath.IsLocal(rel) {
-			return fmt.Errorf("%w: the project %s has %s in it", ErrNoTest, project, folder)
-		}
+	if err := t.canHold(ctx, t.Change, t.Runs); err != nil {
+		return err
 	}
-	if _, err := skilltest.State(ctx, project); err != nil {
+	if _, err := skilltest.State(ctx, t.Change.Project); err != nil {
 		return fmt.Errorf("%w: the project needs Git and at least one commit: %w", ErrNoTest, err)
 	}
 	return nil
@@ -184,13 +182,16 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 			return t.supply(ctx, t.Requests)
 		}
 	}
+	if err := canBeWithout(t.Change); err != nil { // Nobody looked yet when a paused test was there.
+		return err
+	}
 	if err := skilltest.TakeAway(t.started); err != nil { // From a start that did no run.
 		return err
 	}
 	if err := os.MkdirAll(t.started, 0o700); err != nil {
 		return fmt.Errorf("make the folder of the test: %w", err)
 	}
-	if err := t.choose(ctx); err != nil {
+	if err := t.choose(ctx, isAgain); err != nil {
 		return err
 	}
 	now.Requests, now.LeftOut = t.Requests, t.leftOut
@@ -237,23 +238,17 @@ func (t *Test) copyProject(ctx context.Context, request *Request) error {
 	if len(copied.LeftOut) > 0 {
 		t.sayOnce("Files that can hold a secret, or lead out of the project, are not in the copies.")
 	}
-	name, err := filepath.Rel(t.Change.Project, t.Change.Edit.File)
-	if err != nil || !filepath.IsLocal(name) {
-		return fmt.Errorf("%w: the line is in a file outside of the project", ErrNoTest)
-	}
-	undo := *t.Change.Edit
-	undo.Project, undo.File = without, filepath.Join(without, name)
-	if err := undo.Undo(); err != nil {
-		return fmt.Errorf("take the line out of the copy: %w", err)
-	}
-	for _, file := range []string{"CLAUDE.md", "AGENTS.md", filepath.Join(".claude", "CLAUDE.md"), "CLAUDE.local.md"} {
-		// The same line for another agent can be in its own file, and Claude Code can read that too.
-		if err := agentsetup.Advice(without, filepath.Join(without, file), t.Change.Name).Undo(); err != nil {
-			return fmt.Errorf("take the line out of the copy: %w", err)
+	if data, isIn := skilltest.NameIn(t.Change.Project, t.Data); isIn {
+		if _, err := os.Lstat(filepath.Join(without, filepath.FromSlash(data))); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: a copy of the project has the folder %s, where the data of Continua is", ErrNoTest, data)
 		}
-		if text, err := os.ReadFile(filepath.Join(without, file)); err == nil && strings.Contains(string(text), t.line()) { //nolint:gosec // G304: in the copy.
-			return fmt.Errorf("%w: the line is in %s one more time, so no run can be without it", ErrNoTest, file)
-		}
+	}
+	name, err := nameOfFile(t.Change)
+	if err != nil {
+		return err
+	}
+	if err := takeOut(t.Change, without, name); err != nil {
+		return err
 	}
 	if _, err := skilltest.Copy(ctx, without, with, ""); err != nil {
 		return err
@@ -285,6 +280,9 @@ func (t *Test) supply(ctx context.Context, requests []Request) error {
 		t.supplies = map[string]*skilltest.Supplies{}
 	}
 	for i := range requests {
+		if i > 0 {
+			t.Say(fmt.Sprintf("The packages for task %d of %d.", i+1, len(requests)))
+		}
 		s, err := skilltest.Supply(ctx, t.Change.Project, t.base(&requests[i], false), t.Home, t.packages(&requests[i]), "", "")
 		if err != nil {
 			return err
@@ -328,15 +326,45 @@ func (t *Test) Close() error {
 	if t.started == "" {
 		return nil
 	}
+	t.Say("Taking the copies away. This can take some seconds.")
 	if done, err := t.done(); err != nil || done > 0 {
-		return errors.Join(err, skilltest.TakeAway(t.Runs))
+		return errors.Join(err, takeAway(t.Runs))
 	}
-	return errors.Join(skilltest.TakeAway(t.started), skilltest.TakeAway(t.Runs))
+	return takeAway(t.started, t.Runs)
+}
+
+// takeAway deletes folders of copies. It takes the folders in them at the same time, because each can have the packages of
+// a project.
+func takeAway(folders ...string) error {
+	var all []string
+	for _, folder := range folders {
+		if info, err := os.Lstat(folder); err != nil || !info.IsDir() { // What a link leads to is not a copy.
+			continue
+		}
+		in, err := os.ReadDir(folder)
+		if err != nil {
+			return fmt.Errorf("look into the copies: %w", err)
+		}
+		for _, one := range in {
+			all = append(all, filepath.Join(folder, one.Name()))
+		}
+	}
+	errs, group := make([]error, len(all)), sync.WaitGroup{}
+	for i := range all {
+		group.Go(func() { errs[i] = skilltest.TakeAway(all[i]) })
+	}
+	group.Wait()
+	for _, folder := range folders {
+		errs = append(errs, skilltest.TakeAway(folder))
+	}
+	return errors.Join(errs...)
 }
 
 // done counts the runs of this start that count.
-func (t *Test) done() (n int, err error) {
-	data, err := os.ReadFile(filepath.Join(t.started, logName))
+func (t *Test) done() (n int, err error) { return runsIn(t.started) }
+
+func runsIn(started string) (n int, err error) {
+	data, err := os.ReadFile(filepath.Join(started, logName)) //nolint:gosec // G304: in the folder of Continua.
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return 0, fmt.Errorf("read the results: %w", err)
 	}

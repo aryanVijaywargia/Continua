@@ -24,7 +24,7 @@ var (
 	// lockFiles have the program for each file that says which one a project uses. npm is for all others.
 	lockFiles = [][2]string{{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"}}
 	// pytests are the files that say that a project uses pytest: by their name, or with its name in them.
-	pytests     = []string{"pytest.ini", "conftest.py", "tests/conftest.py"}
+	pytests     = []string{"conftest.py", "tests/conftest.py"}
 	namesPytest = []string{"pyproject.toml", "setup.cfg", "tox.ini", "requirements.txt", "requirements-dev.txt"}
 )
 
@@ -59,15 +59,8 @@ func ChecksOf(folder string, files []string) (lines []string) {
 				packages[root] = append(packages[root], one)
 			}
 		case strings.HasSuffix(name, ".py"):
-			if root, isIn := above(at, func(place string) bool { return usesPytest(folder, place) }); isIn {
-				python := "python3"
-				for _, venv := range []string{".venv/bin/python", "venv/bin/python"} {
-					if isFile(folder, root, venv) {
-						python = venv
-						break
-					}
-				}
-				add(inPlace(root, python+" -m pytest -q"))
+			if root, isIn := pytestRoot(folder, at); isIn {
+				add(inPlace(root, pythonFor(folder, root)+" -m pytest -q"))
 			}
 		case scriptFile.MatchString(name):
 			script := ""
@@ -141,12 +134,11 @@ func isFile(folder, place, name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func usesPytest(folder, place string) bool {
-	return slices.ContainsFunc(pytests, func(name string) bool { return isFile(folder, place, name) }) ||
-		slices.ContainsFunc(namesPytest, func(name string) bool {
-			text, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(place), name)) //nolint:gosec // G304: in the copy.
-			return err == nil && strings.Contains(string(text), "pytest")
-		})
+func namesPytestIn(folder, place string) bool {
+	return isFile(folder, place, "pytest.ini") || slices.ContainsFunc(namesPytest, func(name string) bool {
+		text, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(place), name)) //nolint:gosec // G304: in the copy.
+		return err == nil && strings.Contains(string(text), "pytest")
+	})
 }
 
 // checkScript is the name of the script in a package.json that checks the package, or "".

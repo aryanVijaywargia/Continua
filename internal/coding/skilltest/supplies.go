@@ -91,6 +91,9 @@ func Supply(ctx context.Context, project, copied, home, folder, name, skill stri
 	if len(has["package.json"]) > 0 {
 		s.addNode(ctx, home, has)
 	}
+	if len(has["pnpm-lock.yaml"]) > 0 { // For the version in the package.json it would go to the network, also when its own is as good.
+		s.Variables = append(s.Variables, "npm_config_manage_package_manager_versions=false")
+	}
 	if len(has["pyproject.toml"])+len(has["setup.py"])+len(has["requirements.txt"]) > 0 {
 		if err := s.addPython(ctx, home, name, skill); err != nil {
 			return nil, err
@@ -1554,6 +1557,9 @@ func copyRegular(from, to string, info fs.FileInfo) error {
 
 // takeAway deletes a folder of copies, also one that a program closed, as Go does with its modules.
 func takeAway(folder string) error {
+	if os.RemoveAll(folder) == nil { // Most have no closed folder, and the walk takes as long as this.
+		return nil
+	}
 	_ = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
 		if entry != nil && entry.IsDir() && err == nil { // It comes here before its files are read.
 			_ = os.Chmod(path, 0o700) //nolint:gosec // G302: a folder needs the x.

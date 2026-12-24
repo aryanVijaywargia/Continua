@@ -2,6 +2,7 @@ package changetest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,8 +82,8 @@ func TestPrepare_LeavesOut(t *testing.T) {
 	assert.Equal(t, "2 tasks were left out: their checks do not pass in a closed copy of the project, even before a change. "+
 		"1 task was left out: its check takes longer than 5 minutes.", test.LeftOutText())
 	all := strings.Join(said, "\n")
-	assert.Contains(t, all, "is left out: its check does not pass in a closed copy, even before a change (go test ./port1): ./tax.go:1: listen tcp 127.0.0.1:0: bind: operation not permitted.")
-	assert.Contains(t, all, "was not tried, and stays: Claude Code is ill.")
+	assert.Contains(t, all, "left out: its check does not pass in a closed copy, even before a change (go test ./port1): ./tax.go:1: listen tcp 127.0.0.1:0: bind: operation not permitted.")
+	assert.Contains(t, all, "it could not be tried: Claude Code is ill.")
 	assert.Equal(t, 2, len(slices.DeleteFunc(slices.Clone(is.lines), func(line string) bool { return line != "go test ./..." })), "a request with its own check")
 	copies, err := filepath.Glob(filepath.Join(test.started, "project-*"))
 	require.NoError(t, err)
@@ -132,13 +135,164 @@ func TestPrepare_Requests(t *testing.T) {
 	_, err := test.Prepare(t.Context(), false)
 	require.NoError(t, err)
 	assert.Len(t, test.Requests, 4)
-	assert.Contains(t, strings.Join(said, "\n"), "was not tried, and stays: its check needs the work of the task (go test ./...): FAIL ./discount/... [setup failed].")
+	assert.Contains(t, strings.Join(said, "\n"), "it could not be tried: its check needs the work of the task (go test ./...): FAIL ./discount/... [setup failed].")
 	require.NoError(t, test.Close())
 
 	test = newTest(t, w, careful)
 	test.Try = (&checks{own: "listen tcp: bind: operation not permitted"}).try
 	_, err = test.Prepare(t.Context(), false)
 	require.ErrorContains(t, err, "only 0 of 4 are left. 4 tasks were left out: their checks do not pass")
+	require.NoError(t, test.Close())
+}
+
+// TestPrepare_Remembers starts twice. The second start tries only what nobody knows.
+func TestPrepare_Remembers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	for name, text := range map[string]string{"port": "port", "ill": "unknown", "good": "good"} {
+		w.Write(t, name+"/a.go", "package a\n")
+		w.Write(t, name+"/check.txt", text)
+	}
+	w.Commit(t, 0, "Work")
+	for _, name := range []string{"good", "ill", "port"} {
+		w.Write(t, name+"/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+		w.Commit(t, 0, "Add the number of "+name)
+	}
+	start := func(isAgain bool, change func(*Test)) (test *Test, tried int, said string) {
+		is, lines := &checks{}, []string{}
+		test = newTest(t, w, careful)
+		test.Try, test.Say = is.try, func(line string) { lines = append(lines, line) }
+		if change != nil {
+			change(test)
+		}
+		_, err := test.Prepare(t.Context(), isAgain)
+		require.NoError(t, err)
+		require.NoError(t, test.Close())
+		assert.Len(t, test.Requests, 4)
+		assert.Len(t, test.leftOut, 1)
+		return test, len(is.lines), strings.Join(lines, "\n")
+	}
+	test, tried, said := start(false, nil)
+	assert.Equal(t, 5, tried)
+	assert.Contains(t, said, "Try 5 of at most 12, ")
+	name := filepath.Join(test.Folder, triesName)
+	text, err := os.ReadFile(name)
+	require.NoError(t, err)
+	assert.NotContains(t, string(text), "listen", "no output of a check stays")
+
+	_, tried, said = start(false, nil)
+	assert.Equal(t, 1, tried, "only the ill one")
+	assert.Equal(t, 1, strings.Count(said, "left out, as at the last start."))
+	assert.Equal(t, 3, strings.Count(said, "its check passed at the last start."))
+	assert.Equal(t, 1, strings.Count(said, "it could not be tried"), "that is no answer, so it is tried again")
+
+	_, tried, _ = start(true, nil)
+	assert.Equal(t, 5, tried, "--again")
+
+	for what, change := range map[string]func(*tries){
+		"another Continua": func(known *tries) { known.Program = "another" },
+		"too old": func(known *tries) {
+			for key, one := range known.Tried {
+				one.At = one.At.Add(-asBefore)
+				known.Tried[key] = one
+			}
+		},
+	} {
+		known := readTries(test.Folder, test.AtOnce)
+		change(known)
+		data, err := json.Marshal(known)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(name, data, 0o600))
+		_, tried, _ = start(false, nil)
+		assert.Equal(t, 5, tried, what)
+	}
+	require.NoError(t, os.WriteFile(name, []byte("{"), 0o600))
+	_, tried, _ = start(false, nil)
+	assert.Equal(t, 5, tried, "damaged")
+}
+
+// TestPrepare_GoesOn has more commits that no run can do than a start tries. The next start gets to the good ones.
+func TestPrepare_GoesOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1, nil)
+	names := append(make([]string, 0, 3+mostTried), "good1", "good2", "good3")
+	for i := range mostTried {
+		names = append(names, fmt.Sprintf("port%d", i))
+	}
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n")
+		w.Write(t, name+"/check.txt", strings.TrimRight(name, "0123456789"))
+	}
+	w.Commit(t, 0, "Work")
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+		w.Commit(t, 0, "Add the number of "+name)
+	}
+	test := newTest(t, w, careful)
+	test.Try = (&checks{}).try
+	_, err := test.Prepare(t.Context(), false)
+	require.ErrorContains(t, err, "only 1 of 12 are left. 11 tasks were left out")
+	require.ErrorContains(t, err, "There are more commits. The same command goes on with them")
+	require.NoError(t, test.Close())
+
+	is := &checks{}
+	test = newTest(t, w, careful)
+	test.Try = is.try
+	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	require.NoError(t, test.Close())
+	assert.Len(t, test.Requests, 4)
+	assert.Len(t, test.leftOut, mostTried)
+	assert.Len(t, is.lines, 4, "one more port, and the good ones")
+}
+
+// TestPrepare_Untried has a commit that nobody could try beside enough that passed.
+func TestPrepare_Untried(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	for _, name := range []string{"good1", "good2", "unknown"} {
+		w.Write(t, name+"/a.go", "package a\n")
+		w.Write(t, name+"/check.txt", strings.TrimRight(name, "12"))
+	}
+	w.Commit(t, 0, "Work")
+	for _, name := range []string{"good1", "good2", "unknown"} {
+		w.Write(t, name+"/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+		w.Commit(t, 0, "Add the number of "+name)
+	}
+	test := newTest(t, w, careful)
+	test.Try, test.AtOnce = (&checks{}).try, 5
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"Add part 2 to the cart", "Add part 1 to the cart", "Add the number of good1", "Add the number of good2"}, texts(test.Requests))
+	assert.Empty(t, test.leftOut)
+	require.NoError(t, test.Close())
+}
+
+// TestTryAll_Says has checks that take long. The person sees that it goes on.
+func TestTryAll_Says(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 3, nil)
+	test := newTest(t, w, careful)
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		said := []string{}
+		test.Say = func(line string) { said = append(said, line) }
+		test.Try = func(context.Context, *skilltest.Job, []string) (*skilltest.Attempt, error) {
+			time.Sleep(45 * time.Second)
+			return &skilltest.Attempt{End: skilltest.EndDone}, nil
+		}
+		whys, _, err := test.tryAll(t.Context(), test.Requests[:1], readTries(test.Folder, test.AtOnce), 3)
+		require.NoError(t, err)
+		assert.Equal(t, []*failure{nil}, whys)
+		name := "Try 3 of at most 12, " + test.Requests[0].ID() + ": "
+		assert.Equal(t, []string{
+			name + "started.",
+			"Still trying. The longest check runs for 20s now, and has 5 minutes.",
+			"Still trying. The longest check runs for 40s now, and has 5 minutes.",
+			name + "its check passed, in 45s.",
+		}, said)
+	})
 	require.NoError(t, test.Close())
 }
 

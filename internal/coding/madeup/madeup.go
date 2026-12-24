@@ -106,6 +106,19 @@ func New(t testing.TB, home string, sessions int, change func(*coding.SetupChang
 	return w
 }
 
+// MoveData puts the folder of Continua somewhere into the project, and opens it there.
+func (w *World) MoveData(t testing.TB, name string) {
+	t.Helper()
+	w.Close(t)
+	data := filepath.Join(w.Project, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(data), 0o700))
+	require.NoError(t, os.Rename(w.Data, data))
+	w.Data = data
+	var err error
+	w.DB, err = coding.Open(t.Context(), filepath.Join(data, "coding.db"))
+	require.NoError(t, err)
+}
+
 // Close closes the file of the sessions, so that something else can open it.
 func (w *World) Close(t testing.TB) {
 	t.Helper()

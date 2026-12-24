@@ -103,8 +103,8 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 	if !slices.Contains(tempRoots, filepath.Dir(temp)) || len(temp) > longestTemp {
 		return nil, fmt.Errorf("%w: Claude Code would not use %s for the files of its commands", ErrLock, temp)
 	}
-	if slices.Contains(strings.Split(l.Run, string(filepath.Separator)), ".claude") {
-		return nil, fmt.Errorf("%w: %s is below a folder named .claude, where agents can't write files", ErrLock, l.Run)
+	if IsClosedForAgents(l.Run) {
+		return nil, fmt.Errorf("%w: %s is below a folder such as .claude, where agents can't write files", ErrLock, l.Run)
 	}
 	// The tools that a run does not have are denied too, for a version that takes them for its own.
 	deny := []string{
@@ -219,8 +219,23 @@ func (l *Lock) Check() error {
 			}
 		}
 	}
-	// The project has settings too, which came with the copy.
-	project, err := openingsIn(filepath.Join(l.Run, ".claude", "settings.json"), false)
+	return checkSettings(l.Run) // They came with the copy.
+}
+
+// CanHold does all of this before there is a copy of the project, so that nobody waits for a lock that can't close.
+func (l *Lock) CanHold(project string) error {
+	if _, err := l.Settings(AnyTemp); err != nil {
+		return err
+	}
+	if err := l.Check(); err != nil {
+		return err
+	}
+	return checkSettings(project)
+}
+
+// checkSettings looks in the settings of a project for what opens the lock.
+func checkSettings(folder string) error {
+	project, err := openingsIn(filepath.Join(folder, ".claude", "settings.json"), false)
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ func TestChecksOf(t *testing.T) {
 		"pnpm-lock.yaml": "", "package.json": `{"scripts": {"test": "pnpm --filter web test"}}`, "web/src/a.ts": "",
 		"web/package.json": `{"scripts": {"test": "jest --watchAll", "typecheck": "tsc -w", "lint": "eslint ."}}`, "docs/package.json": `{"scripts": {"test": "echo no test specified"}}`,
 		"sdk/pyproject.toml": "[tool.pytest]", "sdk/.venv/bin/python": "", "scripts/a.py": "", "tools/conftest.py": "",
+		"kit/pyproject.toml": "[tool.pytest]", "kit/tests/conftest.py": "", "py/.venv/bin/python": "", "py/a/pytest.ini": "",
 	} {
 		put(t, folder, name, text)
 	}
@@ -25,6 +26,8 @@ func TestChecksOf(t *testing.T) {
 		{[]string{"web/src/a.ts", "web/src/new/b.tsx"}, []string{"(cd web && pnpm run lint)"}},
 		{[]string{"docs/a.js"}, []string{"pnpm run test"}},
 		{[]string{"sdk/a/b.py", "tools/c.py", "scripts/a.py"}, []string{"(cd sdk && .venv/bin/python -m pytest -q)", "(cd tools && python3 -m pytest -q)"}},
+		{[]string{"kit/tests/a_test.py", "kit/src/a.py"}, []string{"(cd kit && python3 -m pytest -q)"}},
+		{[]string{"py/a/b.py"}, []string{"(cd py/a && ../.venv/bin/python -m pytest -q)"}},
 		{[]string{"main.rs", "README.md"}, nil},
 	} {
 		assert.Equal(t, test.want, ChecksOf(folder, test.files), test.files)
