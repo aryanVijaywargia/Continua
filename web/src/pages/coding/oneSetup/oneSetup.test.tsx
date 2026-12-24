@@ -105,7 +105,9 @@ describe('one setup for all agents', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect((await api.getSharedSetup(quill.id)).state).toBe('shared');
 
-    const notice = screen.getByText('Saved. Both agents get these rules from their next session on.').parentElement!;
+    const notice = screen.getByText(
+      'Saved. Both agents get these rules from their next session on.'
+    ).parentElement!;
     await user.click(within(notice).getByRole('button', { name: 'Undo' }));
     await screen.findByRole('heading', {
       name: 'Your agents follow different rules in quill-parser',
