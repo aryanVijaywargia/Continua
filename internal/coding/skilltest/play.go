@@ -53,6 +53,11 @@ type Result struct {
 	FailedCheck int `json:"failed_check,omitempty"`
 	// Others is Attempt.Others.
 	Others []string `json:"others,omitempty"`
+	// These are for the test of a change. Unclear is true when nobody can say if the run did its work, CameUp when the
+	// problem of the change did, and Read are the tokens that the agent read.
+	Unclear bool  `json:"unclear,omitempty"`
+	CameUp  bool  `json:"came_up,omitempty"`
+	Read    int64 `json:"read,omitempty"`
 }
 
 // ErrOther is for a file with the results of another test.
@@ -181,6 +186,27 @@ func (p *Plan) PlaySmall(ctx context.Context, do func(context.Context, Spec) (*R
 			p.Step(v.Small, next)
 		}
 		g.of = done + len(specs)
+		if err := g.round(ctx, step, specs); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// PlayNext does the runs that next asks for, until it asks for none. next gets the results that count, and the runs of one
+// step go on at the same time.
+func (p *Plan) PlayNext(ctx context.Context, do func(context.Context, Spec) (*Result, error), next func([]Result) []Spec) ([]Result, error) {
+	g := &game{plan: p, do: do}
+	if err := g.open(); err != nil {
+		return nil, err
+	}
+	defer func() { _ = unlockFile(g.log) }()
+	for step := 1; ; step++ {
+		count := slices.DeleteFunc(slices.Clone(g.results), func(r Result) bool { return r.Broken != "" }) //nolint:gocritic // hugeParam: a few.
+		specs := next(count)
+		if len(specs) == 0 {
+			return g.results, nil
+		}
+		g.of = len(count) + len(specs)
 		if err := g.round(ctx, step, specs); err != nil {
 			return nil, err
 		}
