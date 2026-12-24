@@ -1,13 +1,16 @@
 package repair
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
@@ -39,7 +42,7 @@ description: One or two sentences that say what the skill does, and when an agen
 
 How the agent sees that the work is done.
 
-The name has small letters, digits and hyphens, and says what the skill does. No other skill has it. The front matter has only these two lines. Write at most 60 lines, in plain words. Say what changes from one time to the next, such as a version or a name, and how the agent finds it out. When a command failed, say what works in place of it, or leave it out. Before a step that can't be undone, such as a release, a deletion or a push, the skill tells the agent to ask the user, unless the request of the user asks for just that. Never name a way around a check or a hook.
+The name has small letters, digits and hyphens, and says what the skill does. It is none of the names that are taken, which are below. The front matter has only these two lines. Write at most 60 lines, in plain words. Say what changes from one time to the next, such as a version or a name, and how the agent finds it out. When a command failed, say what works in place of it, or leave it out. Before a step that can't be undone, such as a release, a deletion or a push, the skill tells the agent to ask the user, unless the request of the user asks for just that. Never name a way around a check or a hook.
 
 Name files by their path inside the project, never by a path that starts at the root or the home folder. Take over no names of persons, no addresses, no keys and no numbers that belong to one session only. Say nothing about Continua or about past sessions.
 
@@ -59,6 +62,7 @@ func (j *newSkillJob) task(folder string) *helper.Task {
 	var text strings.Builder
 	fmt.Fprintf(&text, skillInstructions, filepath.Join(j.Project, j.Folder), filepath.Join(folder, skillFile))
 	fmt.Fprintf(&text, "\nThe project: %s\nWhat Continua saw: %s\n\n## A first draft, made without a look at the project\n\n%s\n", j.Project, j.Says, j.Draft)
+	fmt.Fprintf(&text, "\n## Names that are taken\n\n%s\n", cmp.Or(strings.Join(j.Taken, ", "), "None."))
 	for i, one := range j.Times {
 		fmt.Fprintf(&text, "\n## Session %d\n\nThe user asked:\n%s\n\nThe agent ran:\n%s\n", i+1, one.Request, strings.Join(one.Commands, "\n"))
 	}
@@ -69,6 +73,7 @@ const (
 	errNoSkill    = helper.Problem("The agent did not write a skill that agents can read, so Continua took nothing of it.")
 	errSkillSkips = helper.Problem("The skill of the agent names a way around a check, so Continua did not take it.")
 	errSkillRuns  = helper.Problem("The skill of the agent would run a command or load a file as soon as it opens, so Continua did not take it.")
+	errOwnPaths   = helper.Problem("The skill of the agent names a folder of this computer, so Continua did not take it.")
 	errSkillThere = helper.Problem("There is a skill with the name that the agent chose, so Continua did not take the new one.")
 )
 
@@ -90,12 +95,12 @@ func (j *newSkillJob) result(folder, says string) (*coding.Repair, error) {
 	if err != nil {
 		return nil, err
 	}
-	name, text, err := skillFrom(strings.ReplaceAll(string(data), j.Project+string(filepath.Separator), ""))
+	name, text, err := skillFrom(insideProject(j.Project, string(data)))
 	if err != nil {
 		return nil, err
 	}
 	to := filepath.Join(j.Project, j.Folder, name)
-	if _, err := os.Lstat(to); err == nil {
+	if _, err := os.Lstat(to); err == nil || slices.Contains(j.Taken, name) {
 		return nil, errSkillThere
 	}
 	end.Skills = []string{name}
@@ -109,16 +114,18 @@ var (
 	// skillName is a name as the contract allows it.
 	skillName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	// skipsCheck are the ways around a hook of Git or of an agent that have a name.
-	skipsCheck = regexp.MustCompile(`(?i)--no-veri|hookspath|disableAllHooks|HUSKY\w*=|dangerously`)
-	// runsAtOnce is a command that Claude Code runs before the agent reads the skill.
-	runsAtOnce = regexp.MustCompile("(^|\\s)!`|(?m)^\\s*```!")
+	skipsCheck = regexp.MustCompile(`(?i)--no-veri|--no-gpg-sign|hookspath|disableAllHooks|\b(HUSKY|LEFTHOOK|SKIP|PRE_COMMIT_ALLOW)\w*=|dangerously`)
+	// loadsOutside is the way to take in a file that is not in the project. A name with @ in code is mostly a package.
+	loadsOutside = regexp.MustCompile(`@(~|/|\.)|@\S*\.\./`)
 )
 
 // skillFrom checks what the agent wrote, and returns the name of the skill and its text. The front matter can give a
 // skill rights and hooks, so Continua writes it itself, with only the two fields.
 func skillFrom(text string) (name, skill string, err error) {
+	text = strings.ReplaceAll(text, "\u00a0", " ")
 	parts := frontMatter.FindStringSubmatch(text)
-	if parts == nil || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+	isOdd := func(r rune) bool { return !unicode.IsPrint(r) && r != '\n' && r != '\t' && r != '\r' }
+	if parts == nil || !utf8.ValidString(text) || strings.ContainsFunc(text, isOdd) { // The user could not see such a letter.
 		return "", "", errNoSkill
 	}
 	var about struct{ Name, Description string }
@@ -131,8 +138,10 @@ func skillFrom(text string) (name, skill string, err error) {
 		return "", "", errNoSkill
 	case skipsCheck.MatchString(text), aroundCommit.MatchString(text):
 		return "", "", errSkillSkips
-	case runsAtOnce.MatchString(body), loadsFile.MatchString(body):
+	case strings.Contains(body, "!`"), strings.Contains(body, "```!"), loadsOutside.MatchString(body): // Claude Code runs the first two before the agent reads the skill.
 		return "", "", errSkillRuns
+	case ownPath.MatchString(text):
+		return "", "", errOwnPaths
 	}
 	quoted, err := yaml.Marshal(map[string]string{"description": description})
 	if err != nil {

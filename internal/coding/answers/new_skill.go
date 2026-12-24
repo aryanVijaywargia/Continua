@@ -2,7 +2,12 @@ package answers
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -14,6 +19,8 @@ type SkillTarget struct {
 	Project, Folder string
 	// Draft is what Continua can write from the sessions alone.
 	Draft string
+	// Taken are the names of other skills and commands, in small letters.
+	Taken []string
 	// Times are some of the times that the work came back, the newest first.
 	Times []coding.Repetition
 }
@@ -24,7 +31,39 @@ func (scope *SetupScope) canWriteSkill(claim *Claim) bool {
 		return false
 	}
 	project, _ := instructionsFor(claim, scope)
-	return project != ""
+	if project == "" {
+		return false
+	}
+	text := "x" // The folder can be a link out of the project.
+	file := agentsetup.Replacement{File: filepath.Join(project, coding.SkillFolder(claim.Agent), "continua-new-skill", "SKILL.md"), Project: project, After: &text}
+	return file.Try() == nil
+}
+
+// skillNames returns the names of the skills and the commands that a new skill of the project could hide, or that could
+// hide it.
+func (scope *SetupScope) skillNames(project string) []string {
+	folders := []string{filepath.Join(project, ".claude", "skills"), filepath.Join(project, ".claude", "commands"), filepath.Join(project, ".agents", "skills")}
+	if places := scope.Places; places != nil {
+		for _, folder := range []string{places.ClaudeFolder, places.CodexFolder} {
+			if folder != "" {
+				folders = append(folders, filepath.Join(folder, "skills"), filepath.Join(folder, "commands"))
+			}
+		}
+		if places.SharedSkills != "" {
+			folders = append(folders, places.SharedSkills)
+		}
+	}
+	var names []string
+	for _, folder := range folders {
+		entries, _ := os.ReadDir(folder) // Most are not there.
+		for _, entry := range entries {
+			if name := strings.ToLower(strings.TrimSuffix(entry.Name(), ".md")); !strings.HasPrefix(name, ".") && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // SkillTargetOf returns what an agent needs to know to write a skill for a claim, or nil when it can't.
@@ -37,13 +76,13 @@ func SkillTargetOf(ctx context.Context, db *coding.DB, scope *SetupScope, id str
 	if err != nil {
 		return nil, err
 	}
-	const most = 3
-	times, err := db.Repetitions(ctx, claim.finding, most)
+	times, err := db.Repetitions(ctx, claim.finding)
 	if err != nil {
 		return nil, err
 	}
 	project, _ := instructionsFor(claim, scope)
 	return &SkillTarget{
 		Subject: claim.finding.ID, Says: claim.Says, Project: project, Folder: coding.SkillFolder(claim.Agent), Draft: draft.Files[0].Text, Times: times,
+		Taken: scope.skillNames(project),
 	}, nil
 }

@@ -254,6 +254,34 @@ func (q *Queries) ListRepairs(ctx context.Context, since int64) ([]Repair, error
 	return items, nil
 }
 
+const listSubjects = `-- name: ListSubjects :many
+SELECT DISTINCT CAST(subject AS TEXT) AS subject FROM repairs WHERE state IN ('working', 'ready', 'saved') AND subject IS NOT NULL
+`
+
+// What agents work on, or wrote something for that waits or is saved.
+func (q *Queries) ListSubjects(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listSubjectsStmt, listSubjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			return nil, err
+		}
+		items = append(items, subject)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWrittenLines = `-- name: ListWrittenLines :many
 SELECT CAST(subject AS TEXT) AS subject, CAST(line AS TEXT) AS line FROM repairs
 WHERE state = 'ready' AND subject IS NOT NULL AND line IS NOT NULL ORDER BY id

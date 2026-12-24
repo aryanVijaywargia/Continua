@@ -30,8 +30,6 @@ export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
 }
 
 const WHAT_HELPS: Partial<Record<CodingFindingKind, string>> = {
-  unmarked_failures: 'Tell your agent to run its checks so that an error is not hidden.',
-  worked_instead: 'Tell your agent which command works.',
   repeated: 'Make a skill with these steps.',
 };
 
@@ -71,7 +69,7 @@ function FindingBody({
           Show the proof
         </Link>
       </Part>
-      <Part title="What to do">{WHAT_HELPS[kind]}</Part>
+      <Part title="What to do">{change ? <OneLine file={change.put_in} /> : WHAT_HELPS[kind]}</Part>
       {repeated ? (
         <Block className="mt-3">
           {(repeated.commands ?? [repeated.request]).map((line) => (

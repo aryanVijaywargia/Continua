@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -294,23 +295,36 @@ func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error 
 	if err != nil {
 		return err
 	}
-	return db.answerRepair(ctx, id, DecisionApplied)
+	db.answerRepair(ctx, id, DecisionApplied)
+	return nil
 }
 
-// answerRepair notes for the finding that asked for a new skill that it is there, or gone again.
-func (db *DB) answerRepair(ctx context.Context, id string, state DecisionState) error {
-	r, err := db.Repair(ctx, id)
-	if err != nil || r.Kind != KindNewSkill {
-		return err
+// answerRepair notes for the finding that asked for a new skill that it is there, or gone again. The file is written
+// already, so an error here is none of the user's: they can still say themselves what they did.
+func (db *DB) answerRepair(ctx context.Context, id string, state DecisionState) {
+	err := func() error {
+		r, err := db.Repair(ctx, id)
+		if err != nil || r.Kind != KindNewSkill || len(r.Skills) != 1 {
+			return err
+		}
+		f, err := db.Finding(ctx, r.Subject)
+		if errors.Is(err, ErrNotFound) {
+			return nil // Its sessions were deleted.
+		}
+		if err != nil {
+			return err
+		}
+		if state == DecisionOpen {
+			if f.Decision.State != DecisionApplied || f.Decision.Skill != r.Skills[0] {
+				return nil // The user said something else since.
+			}
+			return db.Decide(ctx, []string{f.ID}, &Decision{State: DecisionOpen})
+		}
+		return db.Decide(ctx, []string{f.ID}, &Decision{State: state, Skill: r.Skills[0]})
+	}()
+	if err != nil {
+		slog.Warn("coding_repair_not_answered", "id", id, "err", err)
 	}
-	decision := &Decision{State: state}
-	if state == DecisionApplied && len(r.Skills) == 1 {
-		decision.Skill = r.Skills[0]
-	}
-	if err := db.Decide(ctx, []string{r.Subject}, decision); !errors.Is(err, ErrNotFound) { // Else its sessions were deleted.
-		return err
-	}
-	return nil
 }
 
 // markRepair stores which files of a ready repair are about to change, and brings those back that a SaveRepair before
@@ -376,7 +390,8 @@ func (db *DB) UndoRepair(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return db.answerRepair(ctx, id, DecisionOpen)
+	db.answerRepair(context.WithoutCancel(ctx), id, DecisionOpen)
+	return nil
 }
 
 // forgetFiles takes away the text of the user's files, which nobody needs any more, and what the agent said of it.

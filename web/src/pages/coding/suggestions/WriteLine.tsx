@@ -121,8 +121,8 @@ export function WriteSkill({
       </Decide>
       {canStart && helper ? (
         <Small>
-          {name} reads the project and what was done in three of these sessions. You see the file
-          before it is saved. {priceOf(helper)}
+          {name} reads the project and what was done in up to three of these sessions. You see the
+          file before it is saved. {priceOf(helper)}
         </Small>
       ) : null}
     </>

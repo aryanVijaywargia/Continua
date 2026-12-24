@@ -21,19 +21,6 @@ LEFT JOIN commands ON commands.source = steps.source AND commands.seq = steps.se
 WHERE sources.session IN (sqlc.slice(sessions)) AND (steps.mark IN ('denied', 'hook_blocked') OR commands.error_class = 'permission')
 ORDER BY steps.source, steps.seq;
 
--- name: ListCommandsOfRequest :many
--- The commands of the agent for a request, without what came after a refused call: that can be a way around it.
-SELECT CAST(commands.command AS TEXT) AS command, CAST(coalesce(steps.mark, '') <> 'ok' AS INTEGER) AS failed
-FROM steps
-JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
-WHERE steps.source = sqlc.arg(source) AND steps.request = sqlc.arg(request) AND commands.command IS NOT NULL
-  AND steps.seq < (SELECT coalesce(min(blocked.seq), 9223372036854775807)
-      FROM steps AS blocked
-      LEFT JOIN commands AS refused ON refused.source = blocked.source AND refused.seq = blocked.seq
-      WHERE blocked.source = sqlc.arg(source) AND blocked.request = sqlc.arg(request)
-        AND (blocked.mark IN ('denied', 'hook_blocked') OR refused.error_class = 'permission'))
-ORDER BY steps.seq LIMIT sqlc.arg(most);
-
 -- name: ListRequestStarts :many
 -- When a person typed each prompt of a session.
 SELECT sources.session, requests.started_at

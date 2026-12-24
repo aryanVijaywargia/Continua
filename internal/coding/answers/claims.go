@@ -459,7 +459,7 @@ func ofHabit(h *coding.Habit) Claim {
 		if h.Refused {
 			c.Next = "Ask the user how to go on. A command for this work was refused in this project, so none is suggested in its place."
 		}
-		if isWrongCommand(h) {
+		if isWrongCommand(h) && h.Repository.ID != "" && !coding.IsChats(h.Repository.Path) {
 			c.Change = "Find out what to run in place of it, and write one line into " + InstructionFile(h.Agent) + " that says it."
 		}
 	case coding.HabitSaidPassed:
@@ -523,6 +523,9 @@ func notShown(said *coding.Said) string {
 // what a tool of a server returns, because all of it comes at once.
 func less(h *coding.Habit) string {
 	if !coding.IsMCPTool(h.Name) {
+		if saysNothing.MatchString(h.Name) {
+			return ""
+		}
 		return "Search it, or read the lines that you need."
 	}
 	argument, isCode := narrowing(h.Arguments)
@@ -542,6 +545,13 @@ var (
 	runsCode = regexp.MustCompile(`^(code|script|sql|expression)$`)
 	hump     = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
+
+// saysNothing finds the names of commands with which an agent does not know what was large, or that it has to read in
+// full: a part of a longer line or of a loop, a program that comes with the call, a folder that goes with the next
+// version of a plugin, and the instructions of an agent.
+var saysNothing = regexp.MustCompile(`\$|^(echo|printf|cd|export|set|sleep|true|test|\[+|for|while|if|do|time)( |$)` +
+	`|^(\S*/)?(python|node|deno|bun|ruby|perl|php|ba|z|da)?(sh)?[\d.]* (-|-c|-e|-lc|<<\S*)( |$)` +
+	`|/plugins/cache/|\b(SKILL|CLAUDE|AGENTS)\.md\b`)
 
 // narrowing returns the argument with which a tool returns less. What the histories show is all that
 // Continua knows of a tool.

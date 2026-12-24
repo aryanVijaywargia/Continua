@@ -92,8 +92,21 @@ func (j *lineJob) result(folder, says string) (*coding.Repair, error) {
 	if err != nil {
 		return nil, err
 	}
-	end.Line, err = lineFrom(strings.ReplaceAll(string(data), j.Project+string(filepath.Separator), ""), j.Cases)
+	end.Line, err = lineFrom(insideProject(j.Project, string(data)), j.Cases)
 	return end, err
+}
+
+// insideProject names what is in the project from there: the text goes into a file that other people get too.
+func insideProject(project, text string) string {
+	folders := []string{project}
+	if place, err := filepath.EvalSymlinks(project); err == nil && place != project { // The agent gets this one.
+		folders = append(folders, place)
+	}
+	for _, folder := range folders {
+		text = strings.ReplaceAll(text, folder+string(filepath.Separator), "")
+		text = regexp.MustCompile(regexp.QuoteMeta(folder)+`([^\w.-]|$)`).ReplaceAllString(text, ".$1")
+	}
+	return text
 }
 
 const (
@@ -109,7 +122,7 @@ var (
 	// aroundByName is the same for names of variables, where the case tells them from words.
 	aroundByName = regexp.MustCompile(`HOOK|HUSKY|[A-Z0-9]_?(ALLOW|FORCE|IGNORE)|(ALLOW|FORCE|IGNORE)_`)
 	// aroundCommit finds the short form of --no-verify, also among other letters, and before the next command.
-	aroundCommit = regexp.MustCompile("\\bgit\\b[^`;&|,]*\\bcommit\\b[^`;&|,]* -[a-zA-Z]*n")
+	aroundCommit = regexp.MustCompile("\\bgit(\\s+-\\S+(\\s+[^\\s-]\\S*)?)*\\s+commit\\b[^`;&|,\\n]* -[a-zA-Z]*n")
 	// variable is a name such as SKIP_GUARD.
 	variable = regexp.MustCompile(`\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b`)
 	// ownPath is a path of the user's computer. The file goes to other people too.

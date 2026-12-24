@@ -23,6 +23,10 @@ UPDATE repairs SET says = NULL, line = NULL WHERE id = ?;
 SELECT CAST(subject AS TEXT) AS subject, CAST(line AS TEXT) AS line FROM repairs
 WHERE state = 'ready' AND subject IS NOT NULL AND line IS NOT NULL ORDER BY id;
 
+-- name: ListSubjects :many
+-- What agents work on, or wrote something for that waits or is saved.
+SELECT DISTINCT CAST(subject AS TEXT) AS subject FROM repairs WHERE state IN ('working', 'ready', 'saved') AND subject IS NOT NULL;
+
 -- name: ListRepairs :many
 SELECT * FROM repairs
 WHERE state IN ('working', 'ready', 'saved') OR started_at >= sqlc.arg(since)

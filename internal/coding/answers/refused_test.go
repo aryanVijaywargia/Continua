@@ -60,11 +60,21 @@ func TestNeedsLine(t *testing.T) {
 		"a missing file":    {coding.Habit{Kind: coding.HabitFailing, Name: "cat", Class: shell.NoSuchFile}, false},
 		"it takes too long": {coding.Habit{Kind: coding.HabitFailing, Name: "make", Class: shell.Timeout}, false},
 	} {
-		tt.habit.Agent = agentlog.ClaudeCode
+		tt.habit.Agent, tt.habit.Repository = agentlog.ClaudeCode, coding.Repository{ID: "p", Path: "/work/p"}
 		claim := ofHabit(&tt.habit)
 		assert.Equal(t, tt.want, claim.needsLine(), name)
 		if tt.habit.Kind == coding.HabitFailing {
 			assert.Equal(t, tt.want, claim.Change != "", name)
 		}
+	}
+}
+
+func TestLess(t *testing.T) {
+	for name, want := range map[string]bool{
+		"cat docs/plan.md": true, "docker compose logs": true, "python3 tools/report.py": true, "Read docs/plan.md": true, "git diff": true,
+		"echo === $i": false, "cat $f": false, "python -": false, "python3 -": false, "/usr/bin/python3 -c <text>": false, "node -e <text>": false, "bash -c <text>": false,
+		"Read /Users/ann/.claude/plugins/cache/x/1.2.0/a.md": false, "cat .claude/skills/ship/SKILL.md": false,
+	} {
+		assert.Equal(t, want, less(&coding.Habit{Name: name}) != "", name)
 	}
 }

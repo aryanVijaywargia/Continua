@@ -384,9 +384,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listCommandsAfterSkillsStmt, err = db.PrepareContext(ctx, listCommandsAfterSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandsAfterSkills: %w", err)
 	}
-	if q.listCommandsOfRequestStmt, err = db.PrepareContext(ctx, listCommandsOfRequest); err != nil {
-		return nil, fmt.Errorf("error preparing query ListCommandsOfRequest: %w", err)
-	}
 	if q.listConsentsStmt, err = db.PrepareContext(ctx, listConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListConsents: %w", err)
 	}
@@ -548,6 +545,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listSubagentsOfStmt, err = db.PrepareContext(ctx, listSubagentsOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentsOf: %w", err)
+	}
+	if q.listSubjectsStmt, err = db.PrepareContext(ctx, listSubjects); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSubjects: %w", err)
 	}
 	if q.listToolUsesStmt, err = db.PrepareContext(ctx, listToolUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListToolUses: %w", err)
@@ -1376,11 +1376,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listCommandsAfterSkillsStmt: %w", cerr)
 		}
 	}
-	if q.listCommandsOfRequestStmt != nil {
-		if cerr := q.listCommandsOfRequestStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing listCommandsOfRequestStmt: %w", cerr)
-		}
-	}
 	if q.listConsentsStmt != nil {
 		if cerr := q.listConsentsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listConsentsStmt: %w", cerr)
@@ -1649,6 +1644,11 @@ func (q *Queries) Close() error {
 	if q.listSubagentsOfStmt != nil {
 		if cerr := q.listSubagentsOfStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listSubagentsOfStmt: %w", cerr)
+		}
+	}
+	if q.listSubjectsStmt != nil {
+		if cerr := q.listSubjectsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSubjectsStmt: %w", cerr)
 		}
 	}
 	if q.listToolUsesStmt != nil {
@@ -2180,7 +2180,6 @@ type Queries struct {
 	listCommandRunsStmt           *sql.Stmt
 	listCommandUsesStmt           *sql.Stmt
 	listCommandsAfterSkillsStmt   *sql.Stmt
-	listCommandsOfRequestStmt     *sql.Stmt
 	listConsentsStmt              *sql.Stmt
 	listDeletedStmt               *sql.Stmt
 	listExtensionUsesStmt         *sql.Stmt
@@ -2235,6 +2234,7 @@ type Queries struct {
 	listSubagentRowsStmt          *sql.Stmt
 	listSubagentStartsStmt        *sql.Stmt
 	listSubagentsOfStmt           *sql.Stmt
+	listSubjectsStmt              *sql.Stmt
 	listToolUsesStmt              *sql.Stmt
 	listTypedCommandsStmt         *sql.Stmt
 	listTypedRequestsStmt         *sql.Stmt
@@ -2435,7 +2435,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCommandRunsStmt:           q.listCommandRunsStmt,
 		listCommandUsesStmt:           q.listCommandUsesStmt,
 		listCommandsAfterSkillsStmt:   q.listCommandsAfterSkillsStmt,
-		listCommandsOfRequestStmt:     q.listCommandsOfRequestStmt,
 		listConsentsStmt:              q.listConsentsStmt,
 		listDeletedStmt:               q.listDeletedStmt,
 		listExtensionUsesStmt:         q.listExtensionUsesStmt,
@@ -2490,6 +2489,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSubagentRowsStmt:          q.listSubagentRowsStmt,
 		listSubagentStartsStmt:        q.listSubagentStartsStmt,
 		listSubagentsOfStmt:           q.listSubagentsOfStmt,
+		listSubjectsStmt:              q.listSubjectsStmt,
 		listToolUsesStmt:              q.listToolUsesStmt,
 		listTypedCommandsStmt:         q.listTypedCommandsStmt,
 		listTypedRequestsStmt:         q.listTypedRequestsStmt,

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -100,28 +99,18 @@ type Repetition struct {
 	Commands []string
 }
 
-// Repetitions returns the newest times of repeated work, with the masked text that is stored.
-func (db *DB) Repetitions(ctx context.Context, f *Finding, limit int) (times []Repetition, err error) {
-	const most, longest = 40, 1500
-	for _, r := range f.cases {
-		if len(times) == limit {
-			break
-		}
-		if r.request == 0 || r.nearBlock {
-			continue
-		}
-		request, err := db.promptOf(ctx, r)
+// Repetitions returns the newest times of repeated work, one for each session, with the masked text that is stored.
+func (db *DB) Repetitions(ctx context.Context, f *Finding) (times []Repetition, err error) {
+	const longest = 1500
+	for i := range f.times {
+		request, err := db.promptOf(ctx, f.times[i].start)
 		if err != nil {
 			return nil, err
 		}
 		one := Repetition{Request: shorten(request, longest)}
-		commands, err := db.q.ListCommandsOfRequest(ctx, codingsqlite.ListCommandsOfRequestParams{Source: r.source, Request: r.request, Most: most})
-		if err != nil {
-			return nil, fmt.Errorf("read the commands of a request: %w", err)
-		}
-		for _, command := range commands {
-			text := shorten(command.Command, longest)
-			if command.Failed == 1 {
+		for _, r := range f.times[i].commands {
+			text := shorten(r.text, longest)
+			if r.mark == agentlog.Failed {
 				text += "  (this one failed)"
 			}
 			one.Commands = append(one.Commands, text)

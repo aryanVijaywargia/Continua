@@ -73,6 +73,9 @@ func (r *Replacement) IsDone() bool {
 	return err == nil && now != nil && string(now) == *r.After
 }
 
+// Try reports why the file could not get the new text now.
+func (r *Replacement) Try() error { return r.check() }
+
 // check compares the file with Before.
 func (r *Replacement) check() error {
 	if r.After != nil && (!utf8.ValidString(*r.After) || len(*r.After) > maxFile) {
