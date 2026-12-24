@@ -40,6 +40,7 @@ export function Effects({ changes }: { changes: readonly CodingEffect[] }) {
         <Changes changes={known}>
           {(rows) => (
             <Block
+              isPlain
               title="Did it help?"
               note="Your sessions after each change, compared with those before. Other work can be a reason too."
             >
@@ -50,6 +51,7 @@ export function Effects({ changes }: { changes: readonly CodingEffect[] }) {
       ) : null}
       {unclear.length > 0 ? (
         <Fold
+          isPlain
           title={`${plural(unclear.length, 'change')} without a clear answer`}
           note="Too few sessions so far, or too much changed at once"
         >

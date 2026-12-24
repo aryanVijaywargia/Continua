@@ -151,11 +151,19 @@ export function PageTitle({ children, lead }: { children: ReactNode; lead?: Reac
   );
 }
 
-export function SectionTitle({ children, id }: { children: ReactNode; id?: string }) {
+export function SectionTitle({
+  as: Tag = 'h2',
+  children,
+  id,
+}: {
+  as?: 'h2' | 'h3';
+  children: ReactNode;
+  id?: string;
+}) {
   return (
-    <h2 id={id} className="m-0 text-[13px] font-semibold leading-[1.45] text-fg">
+    <Tag id={id} className="m-0 text-[13px] font-semibold leading-[1.45] text-fg">
       {children}
-    </h2>
+    </Tag>
   );
 }
 

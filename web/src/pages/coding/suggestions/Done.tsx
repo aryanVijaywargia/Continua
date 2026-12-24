@@ -100,7 +100,7 @@ function TakeBack({
   if (groups.length + items.length === 0) return null;
   const bringBack = (id: string) => save('bring_back', [id]);
   return (
-    <Fold title="What you decided" note="Take something back, or bring it back">
+    <Fold isPlain title="What you decided" note="Take something back, or bring it back">
       <div className="space-y-5">
         <Items action="Undo" items={added} title="Added to your instructions" onUndo={bringBack} />
         <Items action="Bring back" items={off} title="Switched off" onUndo={bringBack} />

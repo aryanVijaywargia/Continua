@@ -45,7 +45,7 @@ export function SwitchOff({
   const { items } = data;
   if (items.length === 0) {
     return isLinked ? (
-      <Fold isOpen title="Nothing to switch off right now">
+      <Fold isOpen isPlain title="Nothing to switch off right now">
         <p role={data.reading ? 'status' : undefined} className="m-0 max-w-[76ch] text-fg-2">
           {data.reading
             ? STILL_READING

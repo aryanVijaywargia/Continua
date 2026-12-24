@@ -19,6 +19,7 @@ import {
 } from '../kit';
 import { useCodingStatus } from '../queries';
 import { COLUMNS, Fold, Group, Row } from '../Row';
+import { Purpose } from '../simple';
 import { AGENT_NAMES, LIST, PATHS } from '../words';
 import { AGENTS, commandFor, type ConnectAgent } from './agents';
 
@@ -31,11 +32,17 @@ export function ConnectPage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Connect an agent</PageTitle>
+      <Purpose
+        of="connect"
+        more="Your agent can then look up what went wrong before, which skills are really used and what to change. You ask it, and need not read these pages."
+      >
+        Let your agent ask Continua
+      </Purpose>
       <div className="grid items-stretch gap-3 min-[1417px]:grid-cols-2">
         <Card labelledBy="command" className="!px-5 !pb-5 !pt-4">
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
             <h2 id="command" className={HERO}>
-              Let your agent ask Continua
+              1. Connect it
             </h2>
             <Segmented
               label="Your coding agent"
@@ -48,7 +55,6 @@ export function ConnectPage() {
             />
           </div>
           <p className="max-w-[76ch] m-0 mb-3 mt-1.5 text-fg-2">
-            It can look up what went wrong before, which skills are really used and what to change.
             Run this once in a terminal, for all your projects:
           </p>
           <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line-strong bg-code py-2 pl-3 pr-2">
@@ -79,7 +85,7 @@ export function ConnectPage() {
         <Example name={name} ask={ask} file={file} />
       </div>
       <div className={COLUMNS}>
-        <Group title="Then ask your agent" note={`Start ${name} again in the folder of a project.`}>
+        <Group title="2. Ask your agent" note={`Start ${name} again in the folder of a project.`}>
           <Row
             title={prompts ? <Code>{ask}</Code> : ask}
             help="First, for a check-up: it says what came back most, and what you can ask next."

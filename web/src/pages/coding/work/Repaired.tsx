@@ -12,7 +12,7 @@ export function Repaired() {
   const saved = (useCodingRepairs().data?.repairs ?? []).filter(({ state }) => state === 'saved');
   if (saved.length === 0) return null;
   return (
-    <Fold title="Repaired here" note={plural(saved.length, 'repair')}>
+    <Fold isPlain title="Repaired here" note={plural(saved.length, 'repair')}>
       <ul className="m-0 list-none divide-y divide-line p-0">
         {saved.map((repair) => (
           <One key={repair.id} repair={repair} />
