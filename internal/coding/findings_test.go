@@ -36,9 +36,10 @@ func (h *history) sh(text, output string, mark agentlog.Mark) *history {
 	return h
 }
 
-// day returns a session on the day so long ago, with a first prompt and answer.
+// day returns a session at 01:00 UTC on the day so long ago, with a first prompt and answer. Before that
+// hour, today is still yesterday, so that no session is in the future.
 func day(daysAgo int, prompt string) *history {
-	at := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -daysAgo).Add(time.Hour)
+	at := time.Now().UTC().Add(-time.Hour).Truncate(24*time.Hour).AddDate(0, 0, -daysAgo).Add(time.Hour)
 	return newHistory("/home/dev/shop", at).prompt(prompt).answer(1)
 }
 
