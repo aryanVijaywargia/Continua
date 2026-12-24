@@ -94,6 +94,7 @@ func TestRefused_ChangedHookWithoutCommand(t *testing.T) {
 	const other = "print('SAFETY GUARD: keep the harbor closed')\n"
 	const run = `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.py\"; [ -f \"$f\" ] && python3 \"$f\""}]}]}}`
 	const later = `{"hooks": {"PostToolUse": [{"hooks": [{"command": ".claude/hooks/guard.py"}]}], "PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"command": ".claude/hooks/guard.py"}]}]}}`
+	const list, markets = ".claude/plugins/installed_plugins.json", ".claude/plugins/known_marketplaces.json"
 	one := func(command string) string {
 		return `{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"command": "` + command + `"}]}]}}`
 	}
@@ -110,28 +111,34 @@ func TestRefused_ChangedHookWithoutCommand(t *testing.T) {
 		isBroken      bool
 		want          bool
 	}{
-		"another rule now":        {project: map[string]string{shared: run, hook: other}, want: true},
-		"the hook of the user":    {home: map[string]string{shared: `{"hooks": {"PreToolUse": [{"hooks": [{"command": "~/bin/guard"}]}]}}`, "bin/guard": other}, want: true},
-		"the same rule":           {project: map[string]string{shared: run, hook: guard + other}},
-		"the rule is in a part":   {project: map[string]string{shared: run, hook: "from lib.rules import check\n" + other, ".claude/hooks/lib/rules.py": guard}},
-		"the rule in the command": {project: map[string]string{shared: strings.Replace(run, "f=", "echo 'It is not allowed on a shared branch. Then ask the user before you rewrite its history.'; f=", 1), hook: other}},
-		"another hook has it":     {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: `{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"command": "~/bin/guard"}]}]}}`, "bin/guard": guard}},
-		"not changed":             {project: map[string]string{shared: run, hook: other}, isUnchanged: true},
-		"no file":                 {project: map[string]string{shared: run}},
-		"not for commands":        {project: map[string]string{shared: later, hook: other}},
-		"no hooks":                {project: map[string]string{hook: other}},
-		"an old copy beside it":   {project: map[string]string{shared: run, hook: other, ".claude/hooks/old/guard.py": guard}, want: true},
-		"the folder of Git":       {project: map[string]string{shared: one(`\"$(git rev-parse --show-toplevel)/tools/guard.sh\"`), "tools/guard.sh": other}, want: true},
-		"another way to the root": {project: map[string]string{shared: one(`${CLAUDE_PROJECT_DIR:-.}/tools/guard.sh`), "tools/guard.sh": other}, want: true},
-		"arguments":               {project: map[string]string{shared: `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3", "args": ["tools/guard.py"]}]}]}}`, "tools/guard.py": other}, want: true},
-		"one that is not found":   {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: one("guard")}},
-		"one that asks a model":   {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: `{"hooks": {"PreToolUse": [{"hooks": [{"type": "prompt", "prompt": "Is it safe?"}]}]}}`}},
-		"a plugin without hooks":  {project: map[string]string{shared: run, hook: other}, home: plugin(nil), want: true},
-		"a plugin that has it":    {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{"plugins/p/hooks/hooks.json": one("${CLAUDE_PLUGIN_ROOT}/guard.py"), "plugins/p/guard.py": guard})},
-		"a plugin that is gone":   {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: `{"enabledPlugins": {"p@m": true}}`}},
-		"a broken hook":           {project: map[string]string{shared: run, hook: other}, says: "Traceback (most recent call last): File guard.py, line 3, in main raise KeyError tool_input", isBroken: true},
-		"a program":               {project: map[string]string{shared: run, hook: "\x00" + other}},
-		"a short message":         {project: map[string]string{shared: run, hook: other}, says: "Not allowed: `git push --force origin main`"},
+		"another rule now":                        {project: map[string]string{shared: run, hook: other}, want: true},
+		"the hook of the user":                    {home: map[string]string{shared: `{"hooks": {"PreToolUse": [{"hooks": [{"command": "~/bin/guard"}]}]}}`, "bin/guard": other}, want: true},
+		"the same rule":                           {project: map[string]string{shared: run, hook: guard + other}},
+		"the rule is in a part":                   {project: map[string]string{shared: run, hook: "from lib.rules import check\n" + other, ".claude/hooks/lib/rules.py": guard}},
+		"the rule in the command":                 {project: map[string]string{shared: strings.Replace(run, "f=", "echo 'It is not allowed on a shared branch. Then ask the user before you rewrite its history.'; f=", 1), hook: other}},
+		"another hook has it":                     {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: `{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"command": "~/bin/guard"}]}]}}`, "bin/guard": guard}},
+		"not changed":                             {project: map[string]string{shared: run, hook: other}, isUnchanged: true},
+		"no file":                                 {project: map[string]string{shared: run}},
+		"not for commands":                        {project: map[string]string{shared: later, hook: other}},
+		"no hooks":                                {project: map[string]string{hook: other}},
+		"an old copy beside it":                   {project: map[string]string{shared: run, hook: other, ".claude/hooks/old/guard.py": guard}, want: true},
+		"the folder of Git":                       {project: map[string]string{shared: one(`\"$(git rev-parse --show-toplevel)/tools/guard.sh\"`), "tools/guard.sh": other}, want: true},
+		"another way to the root":                 {project: map[string]string{shared: one(`${CLAUDE_PROJECT_DIR:-.}/tools/guard.sh`), "tools/guard.sh": other}, want: true},
+		"arguments":                               {project: map[string]string{shared: `{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3", "args": ["tools/guard.py"]}]}]}}`, "tools/guard.py": other}, want: true},
+		"one that is not found":                   {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: one("guard")}},
+		"one that asks a model":                   {project: map[string]string{shared: run, hook: other}, home: map[string]string{shared: `{"hooks": {"PreToolUse": [{"hooks": [{"type": "prompt", "prompt": "Is it safe?"}]}]}}`}},
+		"a plugin without hooks":                  {project: map[string]string{shared: run, hook: other}, home: plugin(nil), want: true},
+		"a plugin that has it":                    {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{"plugins/p/hooks/hooks.json": one("${CLAUDE_PLUGIN_ROOT}/guard.py"), "plugins/p/guard.py": guard})},
+		"a plugin with a list that can't be read": {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: "{"})},
+		"a plugin without its folder":             {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {"p@m": [{"installPath": "HOME/gone"}]}}`})},
+		"a plugin that is only switched on":       {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`}), want: true},
+		"a plugin of a known marketplace":         {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`, markets: `{"m": {"installLocation": "HOME/gone"}}`})},
+		"a plugin that is still to install":       {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`, markets: `{"m": {"installLocation": "HOME/m"}}`, "m/.claude-plugin/marketplace.json": `{"plugins": [{"name": "p", "source": "./p"}]}`, "m/p/README.md": "It is one."}), want: true},
+		"a hook of one that is still to install":  {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`, markets: `{"m": {"installLocation": "HOME/m"}}`, "m/.claude-plugin/marketplace.json": `{"plugins": [{"name": "p", "source": "./p"}]}`, "m/p/hooks/hooks.json": one("${CLAUDE_PLUGIN_ROOT}/guard.py"), "m/p/guard.py": guard})},
+		"a marketplace in the settings":           {project: map[string]string{shared: strings.Replace(run, "{", `{"extraKnownMarketplaces": {"m": {}}, `, 1), hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`})},
+		"a broken hook":                           {project: map[string]string{shared: run, hook: other}, says: "Traceback (most recent call last): File guard.py, line 3, in main raise KeyError tool_input", isBroken: true},
+		"a program":                               {project: map[string]string{shared: run, hook: "\x00" + other}},
+		"a short message":                         {project: map[string]string{shared: run, hook: other}, says: "Not allowed: `git push --force origin main`"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project, home := t.TempDir(), t.TempDir()

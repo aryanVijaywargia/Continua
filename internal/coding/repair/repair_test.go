@@ -141,11 +141,9 @@ func TestRepair(t *testing.T) {
 	assert.Equal(t, "Run `docs/old.sh`.\n", *files[tides].Before)
 	assert.Nil(t, files[more].Before)
 	assert.Equal(t, "Run `docs/old.sh`.\n", read(t, tides), "nothing is changed before the user saves it")
-	left, err := os.ReadDir(filepath.Join(p.home, ".continua", "repairs"))
-	require.NoError(t, err)
-	assert.Empty(t, left)
+	assert.NoDirExists(t, filepath.Join(p.home, ".continua", "repairs"))
 
-	_, err = p.Start(t.Context(), "gone", p.targets[1:2])
+	_, err := p.Start(t.Context(), "gone", p.targets[1:2])
 	require.ErrorIs(t, err, ErrRunning, "the other one waits for the user")
 
 	// Only one of the skills is saved.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -94,6 +95,38 @@ func (m pluginManifest) needs() (names []string) {
 	return names
 }
 
+// marketsIn returns the places of the marketplaces that Claude Code knows. areAll is false when a list can't be read.
+func marketsIn(folder string) (places map[string]string, areAll bool) {
+	places, areAll = map[string]string{}, true
+	for _, name := range []string{"known_marketplaces.json", "known_marketplaces_claudeai.json"} {
+		path := filepath.Join(folder, name)
+		var markets map[string]struct{ InstallLocation string }
+		if err := json.Unmarshal(textAt(path), &markets); err != nil {
+			_, err := os.Lstat(path)
+			areAll = areAll && errors.Is(err, fs.ErrNotExist)
+		}
+		for name, market := range markets {
+			places[name] = market.InstallLocation
+		}
+	}
+	return places, areAll
+}
+
+// installPaths are the folders in an entry of installed_plugins.json.
+func installPaths(entry json.RawMessage) (paths []string) {
+	type place struct{ InstallPath string }
+	var places []place
+	if json.Unmarshal(entry, &places) != nil { // The older form has only one.
+		var one place
+		_ = json.Unmarshal(entry, &one)
+		places = []place{one}
+	}
+	for _, at := range places {
+		paths = append(paths, at.InstallPath)
+	}
+	return paths
+}
+
 // plugins reads the list that Claude Code keeps of the installed plugins, and their folders.
 func (r *reader) plugins(userFile string, user *claudeSettings, projects []string) {
 	folder := filepath.Join(r.places.ClaudeFolder, "plugins")
@@ -101,10 +134,7 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 	if json.Unmarshal(textAt(filepath.Join(folder, "installed_plugins.json")), &installed) != nil {
 		return
 	}
-	markets := map[string]struct{ InstallLocation string }{}
-	for _, file := range []string{"known_marketplaces.json", "known_marketplaces_claudeai.json"} {
-		_ = json.Unmarshal(textAt(filepath.Join(folder, file)), &markets) // Then each is in its usual folder.
-	}
+	markets, _ := marketsIn(folder)              // Without a list, each is in its usual folder.
 	stronger := []string{r.places.ClaudeManaged} // The settings that win against those of the user.
 	for _, project := range projects {
 		stronger = append(stronger, filepath.Join(project, ".claude", "settings.json"), filepath.Join(project, ".claude", "settings.local.json"))
@@ -117,23 +147,17 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 	}
 	needed := map[string]bool{}
 	for _, key := range sortedKeys(installed.Plugins) {
-		type place struct{ InstallPath string }
-		var places []place
-		if json.Unmarshal(installed.Plugins[key], &places) != nil { // The older form has only one.
-			var one place
-			_ = json.Unmarshal(installed.Plugins[key], &one)
-			places = []place{one}
-		}
+		places := installPaths(installed.Plugins[key])
 		name, market, _ := strings.Cut(key, "@")
 		plugin := Plugin{Key: key, Name: name, parts: map[string]bool{}, WorksUnseen: len(places) == 0}
 		// The marketplace can say what a plugin has, in place of the plugin.
-		offer, source := offerOf(name, cmp.Or(markets[market].InstallLocation, filepath.Join(folder, "marketplaces", market)))
+		offer, source := offerOf(name, cmp.Or(markets[market], filepath.Join(folder, "marketplaces", market)))
 		about := []pluginManifest{offer}
 		if offer == nil {
 			plugin.WorksUnseen = true // Nobody knows all that it has.
 		}
 		for _, at := range places {
-			about = append(about, plugin.read(at.InstallPath))
+			about = append(about, plugin.read(at))
 		}
 		if source != "" { // From a folder of the user, Claude Code reads it there and not in the copy.
 			about = append(about, plugin.read(source))
