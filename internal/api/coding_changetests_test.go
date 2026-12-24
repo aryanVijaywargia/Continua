@@ -46,8 +46,8 @@ func TestCodingChangeTest(t *testing.T) {
 	assert.Nil(t, item.NoTest)
 
 	report, err := json.Marshal(changetest.Report{
-		Line: madeup.Line, Model: "claude-opus-5-6", Runs: 8, Verdict: &verdict.ChangeVerdict{Problem: verdict.Gone, Without: 4, Kept: 4},
-		Requests: []changetest.RequestResult{{Session: "s3", Without: changetest.Went{Word: changetest.Right}, With: changetest.Went{Word: changetest.Unclear}}, {}, {}, {}},
+		Line: madeup.Line, Model: "claude-opus-5-6", Runs: 8, Verdict: &verdict.ChangeVerdict{Problem: verdict.Gone, Seen: 4, Without: 4, Kept: 4},
+		Requests: []changetest.RequestResult{{Session: "s3", Without: changetest.Went{Word: changetest.Unclear}, With: changetest.Went{Word: changetest.Right}}, {}, {}, {}},
 	})
 	require.NoError(t, err)
 	folder := filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1")
@@ -58,7 +58,7 @@ func TestCodingChangeTest(t *testing.T) {
 	require.NotNil(t, test.Result)
 	assert.Equal(t, CodingChangeTestAnswerToneGood, test.Result.Answer.Tone)
 	assert.Len(t, test.Result.Says, 2)
-	assert.Equal(t, []any{"s3", CodingChangeTestWordRight, CodingChangeTestWordUnclear}, []any{test.Result.Requests[0].SessionId, test.Result.Requests[0].Without, test.Result.Requests[0].With})
+	assert.Equal(t, []any{"s3", CodingChangeTestWordUnclear, CodingChangeTestWordRight}, []any{test.Result.Requests[0].SessionId, test.Result.Requests[0].Without, test.Result.Requests[0].With})
 	done := getCoding[CodingCleanUp](t, router, cleanUp).Done
 	require.Len(t, done, 1)
 	assert.Equal(t, &test.Result.Answer, done[0].Test)

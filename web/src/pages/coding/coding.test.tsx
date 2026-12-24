@@ -253,7 +253,9 @@ describe('what is done', () => {
     const advice = 'No change has a clear answer. Change one thing.';
     api.listEffects = async () => ({ outdated: false, changes: early, advice });
     open(PATHS.done, api);
-    expect(await screen.findByText('Your sessions can’t say yet if your changes helped')).toBeVisible();
+    expect(
+      await screen.findByText('Your sessions can’t say yet if your changes helped')
+    ).toBeVisible();
     expect(screen.getByText(advice)).toBeVisible();
   });
 
