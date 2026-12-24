@@ -100,7 +100,11 @@ export function FilesAfter({
             <FileText label={file.path}>{file.after.trimEnd()}</FileText>
           </>
         ) : (
-          <p className="m-0 text-fg-2">Nothing changes with what you chose.</p>
+          <p className="m-0 text-fg-2">
+            {plan.open.length > 0
+              ? 'You see the new files here when you have chosen.'
+              : 'Nothing changes with what you chose.'}
+          </p>
         )}
         <Before plan={plan} setup={setup} />
         <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-2">

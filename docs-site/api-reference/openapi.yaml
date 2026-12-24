@@ -14608,7 +14608,8 @@ components:
             other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
             (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
             off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
-            (`in_codex`) or for all projects (`in_home`)
+            (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+            does not read that folder, works here too (`codex_folder`)
           enum:
             - commands
             - guard
@@ -14623,6 +14624,7 @@ components:
             - 'off'
             - in_codex
             - in_home
+            - codex_folder
         in_claude:
           type: boolean
         in_shared:

@@ -228,10 +228,22 @@ func TestShareSkills_OfCodex(t *testing.T) {
 		"review": {SkillStays, StayCodex}, "check": {SkillStays, StayCodex}, "checks": {SkillStays, StayName}, "notes": {SkillStays, StayHome}, "mail": {SkillStays, StayHome},
 		"alone": {SkillAlone, ""}, "trace": {SkillAlone, ""}, "linked": {SkillShared, ""}, "three": {SkillDiffers, ""},
 	}, read(twoAgents...))
-	assert.Equal(t, is{SkillStays, StayCodex}, read(agentlog.ClaudeCode, agentlog.Codex, agentlog.Antigravity)["linked"], "Antigravity misses it, and Codex would see it twice")
+	three := read(agentlog.ClaudeCode, agentlog.Codex, agentlog.Antigravity)
+	assert.Equal(t, []is{{SkillStays, StayCodexOnly}, {SkillStays, StayCodexOnly}, {SkillStays, StayCodex}}, []is{three["linked"], three["trace"], three["review"]}, "Antigravity misses it, and Codex could see it twice")
 	assert.Equal(t, map[string]is{
 		"review": {SkillAlone, ""}, "check": {SkillAlone, ""}, "notes": {SkillAlone, ""}, "mail": {SkillAlone, ""}, "alone": {SkillAlone, ""}, "linked": {SkillAlone, ""}, "three": {SkillDiffers, ""},
 	}, read(agentlog.ClaudeCode, agentlog.Antigravity), "only Codex reads its folder")
+
+	// What Codex has under this name is switched off, or comes with it, or two of its folders have it.
+	other := skillsProject(t, map[string]string{
+		".claude/skills/notes/SKILL.md": skillText("notes", ""), ".claude/skills/maker/SKILL.md": skillText("maker", ""),
+		".codex/skills/a/SKILL.md": skillText("twice", ""), ".agents/skills/b/SKILL.md": skillText("twice", ""),
+	})
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".codex/skills/.system/maker"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".codex/skills/.system/maker/SKILL.md"), []byte(skillText("maker", "")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".codex/config.toml"), []byte("[[skills.config]]\npath = '"+filepath.Join(home, ".codex/skills/notes/SKILL.md")+"'\nenabled = false\n"), 0o600))
+	of := ReadProjectSkills(places, other, twoAgents)
+	assert.Equal(t, []SkillStay{StayOff, StayHome, StayName, ""}, []SkillStay{skillNamed(t, of, "notes").Stay, skillNamed(t, of, "maker").Stay, skillNamed(t, of, "a").Stay, skillNamed(t, of, "b").Stay})
 
 	before := treeOf(t, project)
 	all := ReadProjectSkills(places, project, twoAgents)

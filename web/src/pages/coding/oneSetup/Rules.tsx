@@ -41,7 +41,13 @@ export function Rules({
   const { others_name, pairs = [], rules = [] } = setup;
   const words = agentWords(setup);
   const inPair = new Set(pairs.flatMap(({ claude, shared }) => [claude, shared]));
-  const unsure = rules.filter(({ id, in_doubt }) => in_doubt && !inPair.has(id));
+  // A pick between two rules is a decision about both. When both stay, each one still needs its place.
+  const stays = new Set(
+    pairs
+      .filter(({ id }) => choices.picks?.[id] === 'both')
+      .flatMap(({ claude, shared }) => [claude, shared])
+  );
+  const unsure = rules.filter(({ id, in_doubt }) => in_doubt && (!inPair.has(id) || stays.has(id)));
   const single = rules.filter(({ id, in_doubt }) => !in_doubt && !inPair.has(id));
   const isFor = (place: CodingRulePlace) => (rule: CodingSharedRule) => rule.place === place;
   const inOne = single.filter(({ in_claude, in_shared }) => in_claude !== in_shared);

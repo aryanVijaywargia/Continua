@@ -7581,11 +7581,12 @@ export interface components {
              *     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
              *     (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
              *     off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
-             *     (`in_codex`) or for all projects (`in_home`)
+             *     (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+             *     does not read that folder, works here too (`codex_folder`)
              *
              * @enum {string}
              */
-            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand" | "off" | "in_codex" | "in_home";
+            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand" | "off" | "in_codex" | "in_home" | "codex_folder";
             in_claude: boolean;
             in_shared: boolean;
             /** @description True when `.codex/skills` has it, which only Codex reads. A skill that is only there gets its link in

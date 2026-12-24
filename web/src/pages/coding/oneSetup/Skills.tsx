@@ -36,7 +36,8 @@ const BECAUSE: Record<NonNullable<CodingSharedSkill['because']>, string> = {
   by_hand:
     'Each side has another one, and neither can go: Continua could not bring it back, or a link in the other one leads to it. A picture, a link, a key or very many files can be the reason.',
   off: 'The settings of one of your agents switch it off, forbid it, or ask you before it starts. Another agent would not know that.',
-  in_codex: `Codex has its own skill with this name in ${CODEX_FOLDER}. With this one too, it would list the name twice. If one is enough, remove the one in ${CODEX_FOLDER} first.`,
+  in_codex: `Codex has its own skill with this name in ${CODEX_FOLDER}. With this one too, it would list the name twice. When only one of them is left, Continua can share it.`,
+  codex_folder: `Codex reads it through ${CODEX_FOLDER}, and Antigravity does not read that folder. With a link in ${SHARED_FOLDER} too, Codex could list the skill twice.`,
   in_home:
     'Codex already has a skill with this name for all your projects. With this one too, it would list the name twice.',
 };

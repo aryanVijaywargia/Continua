@@ -70,6 +70,9 @@ const (
 	// the same name: it would show both.
 	StayCodex SkillStay = "in_codex"
 	StayHome  SkillStay = "in_home"
+	// StayCodexOnly is for one that Codex reads through .codex/skills when Antigravity, which does not read that folder,
+	// works in the project too. With a link for it, Codex could show the skill two times.
+	StayCodexOnly SkillStay = "codex_folder"
 )
 
 // ProjectSkill is a skill of a project, by the name of its folder.
@@ -186,7 +189,7 @@ func ReadProjectSkills(places *Places, project string, agents []agentlog.Agent) 
 	with.inClaude, with.inShared = foldersIn(project, claudeSkills), foldersIn(project, sharedSkills)
 	if slices.Contains(agents, agentlog.Codex) {
 		with.inCodex = foldersIn(project, codexSkills)
-		for _, folder := range []string{places.SharedSkills, filepath.Join(places.CodexFolder, "skills")} {
+		for _, folder := range []string{places.SharedSkills, filepath.Join(places.CodexFolder, "skills"), filepath.Join(places.CodexFolder, "skills", ".system")} {
 			if filepath.IsAbs(folder) {
 				with.inHome = append(with.inHome, foldersAt(folder))
 			}
@@ -298,7 +301,7 @@ func (s *ProjectSkill) settle(with *skillsOf) {
 	readsShared := slices.Contains(with.agents, agentlog.Codex) || slices.Contains(with.agents, agentlog.Antigravity)
 	switch {
 	case s.claude != nil && s.shared != nil && os.SameFile(s.claude.info, s.shared.info), s.shared == nil && !readsShared,
-		s.isInCodexToo(with):
+		s.isInCodexToo(with) && !slices.Contains(with.agents, agentlog.Antigravity):
 		s.State = SkillShared
 	case s.claude != nil && s.shared != nil:
 		s.settleTwo(with)
@@ -307,15 +310,47 @@ func (s *ProjectSkill) settle(with *skillsOf) {
 	}
 }
 
-// isInCodexToo reports whether .codex/skills leads to the folder of Claude Code, and nobody else needs the skill.
+// isInCodexToo reports whether Claude Code and Codex read the same folder, because a link leads from one to the other.
 func (s *ProjectSkill) isInCodexToo(with *skillsOf) bool {
-	own := with.inCodex[s.Name]
-	return s.claude != nil && s.shared == nil && own != nil && os.SameFile(s.claude.info, own.info) && !slices.Contains(with.agents, agentlog.Antigravity)
+	if s.claude == nil || s.shared != nil {
+		return false
+	}
+	for _, own := range with.inCodex {
+		if os.SameFile(s.claude.info, own.info) {
+			return true
+		}
+	}
+	return false
 }
 
-// hasSkill reports whether one of the folders has a skill with this name, in its files or as a folder.
-func hasSkill(folders map[string]*sharedFolder, name string, one *sharedFolder) bool {
-	return folders[name] != nil || countName(folders, one.head.Name) > 0
+// twinIn returns the skill of a folder with this name, in its files or as a folder, or nil.
+func twinIn(folders map[string]*sharedFolder, name string, one *sharedFolder) *sharedFolder {
+	if twin := folders[name]; twin != nil {
+		return twin
+	}
+	for _, key := range sortedKeys(folders) {
+		if folders[key].head.Name == one.head.Name {
+			return folders[key]
+		}
+	}
+	return nil
+}
+
+// stayFor is why a skill of Claude Code does not get a link for Codex, which has one with this name already.
+func (w *skillsOf) stayFor(name string, one *sharedFolder) SkillStay {
+	stay, twin := StayCodex, twinIn(w.inCodex, name, one)
+	for _, folders := range w.inHome {
+		if twin == nil {
+			stay, twin = StayHome, twinIn(folders, name, one)
+		}
+	}
+	switch {
+	case twin == nil:
+		return ""
+	case w.codexOff(name, twin):
+		return StayOff
+	}
+	return stay
 }
 
 // settleTwo looks at two folders with the same name.
@@ -347,7 +382,8 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 	if one == nil {
 		one, own, others, place = s.shared, with.inShared, with.inClaude, claudeSkills
 	}
-	if s.InCodex && s.claude == nil && !s.InShared {
+	isCodexOnly := s.claude == nil && !s.InShared
+	if isCodexOnly {
 		own = with.inCodex
 	}
 	policy := onlyUserStarts(one.path)
@@ -358,13 +394,13 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 		s.Stay = one.stay()
 	case with.isOff(s.Name, one):
 		s.Stay = StayOff
-	case s.claude != nil && hasSkill(with.inCodex, s.Name, one):
-		s.Stay = StayCodex
-	case s.claude != nil && slices.ContainsFunc(with.inHome, func(folders map[string]*sharedFolder) bool { return hasSkill(folders, s.Name, one) }):
-		s.Stay = StayHome
+	case (isCodexOnly || s.isInCodexToo(with)) && slices.Contains(with.agents, agentlog.Antigravity):
+		s.Stay = StayCodexOnly
+	case s.claude != nil && with.stayFor(s.Name, one) != "":
+		s.Stay = with.stayFor(s.Name, one)
 	case !errors.Is(err, fs.ErrNotExist):
 		s.Stay = StayTaken
-	case countName(others, one.head.Name) > 0 || countName(own, one.head.Name) > 1:
+	case countName(others, one.head.Name) > 0 || countName(own, one.head.Name) > 1, isCodexOnly && countName(with.inShared, one.head.Name) > 0:
 		s.Stay = StayName
 	case !IsInside(with.project, one.path) || !canHold(with.project, place):
 		s.Stay = StayLink

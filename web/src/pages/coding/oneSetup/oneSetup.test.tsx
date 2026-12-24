@@ -247,6 +247,20 @@ describe('one setup for all agents', () => {
     expect(within(doubt).queryByRole('button', { name: 'Both agents follow them' })).toBeNull();
   });
 
+  it('asks for the place of a rule in doubt when both rules of a pair stay', async () => {
+    const { rules = [] } = await sample().getSharedSetup(quill.id);
+    const { user } = open(
+      oneSetupPath(quill.id),
+      await withSetup({ rules: rules.map((rule) => ({ ...rule, in_doubt: rule.id === 'deps' })) })
+    );
+    const [both] = await screen.findAllByRole('radio', { name: /Keep both/ });
+    expect(screen.queryByRole('region', { name: /^Who should follow/ })).toBeNull();
+    await user.click(both);
+    expect(screen.getByRole('region', { name: 'Who should follow this rule?' })).toHaveTextContent(
+      'Ask before you add a new dependency.'
+    );
+  });
+
   it('says when a program writes the same into both files', async () => {
     const api = sample();
     const plan = await api.planSharedSetup(harbor.id, {});

@@ -3919,7 +3919,8 @@ class Because(Enum):
     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
     (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
     off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
-    (`in_codex`) or for all projects (`in_home`)
+    (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+    does not read that folder, works here too (`codex_folder`)
 
     """
 
@@ -3936,6 +3937,7 @@ class Because(Enum):
     off = "off"
     in_codex = "in_codex"
     in_home = "in_home"
+    codex_folder = "codex_folder"
 
 
 class CodingSharedSkillTexts(BaseModel):
@@ -5666,7 +5668,7 @@ class CodingSharedSkill(BaseModel):
     )
     because: Because | None = Field(
         None,
-        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it\noff, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`\n(`in_codex`) or for all projects (`in_home`)\n",
+        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it\noff, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`\n(`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which\ndoes not read that folder, works here too (`codex_folder`)\n",
     )
     in_claude: bool
     in_shared: bool

@@ -178,7 +178,8 @@ var (
 	maybeClaude = regexp.MustCompile(`(?i)\bmcp__\w|\bplan mode\b|\bsub-?agents?\b|\bslash commands?\b`)
 	namesOther  = regexp.MustCompile(`(?i)\bcodex\b|\bapply_patch\b|\bopencode\b|\bantigravity\b|\.codex/|\.opencode/`)
 	// aFile is the name of a file or a folder. A word in it, as in `docs/subagents.md`, says nothing about an agent.
-	aFile = regexp.MustCompile(`[\w.~-]*/[\w./~*<>{}-]*|\b[\w-]+\.\w{1,5}\b`)
+	aFile  = regexp.MustCompile(`[\w.~-]*/[\w./~*<>{}-]*|\b[\w-]+\.\w{1,5}\b`)
+	noFile = regexp.MustCompile(`(?i)^(e\.g|i\.e|\w+\.js|v?\d+\.\d+)$`)
 )
 
 // ReadInstructions reads the rules of a project.
@@ -498,7 +499,7 @@ func isForClaude(p *piece) (names, inDoubt bool) {
 	if namesClaude.MatchString(p.text) {
 		return true, namesOther.MatchString(p.text) || isPartly(p, namesClaude)
 	}
-	names = maybeClaude.MatchString(aFile.ReplaceAllString(p.text, " "))
+	names = maybeClaude.MatchString(withoutFiles(p.text))
 	return names, names
 }
 
@@ -510,13 +511,27 @@ func isForOthers(p *piece) (names, inDoubt bool) {
 
 // isPartly is true for a rule that names several files or has several points, when only some of them are about the agent.
 func isPartly(p *piece, name *regexp.Regexp) bool {
-	return areSomePoints(p, name) || !name.MatchString(aFile.ReplaceAllString(p.text, " ")) && areSomeFiles(p.text, name)
+	return areSomePoints(p, name) || !name.MatchString(withoutFiles(p.text)) && areSomeFiles(p.text, name)
+}
+
+// isFile is false for what only looks like a file: "and/or", "e.g", "Node.js", a version, or an address.
+func isFile(text, match string) bool {
+	return strings.Contains(text, "`"+match+"`") || strings.Contains(match, ".") && !strings.HasPrefix(match, "//") && !noFile.MatchString(match)
+}
+
+func withoutFiles(text string) string {
+	return aFile.ReplaceAllStringFunc(text, func(match string) string {
+		if isFile(text, match) {
+			return " "
+		}
+		return match
+	})
 }
 
 func areSomeFiles(text string, name *regexp.Regexp) bool {
 	files, named := 0, 0
 	for _, file := range aFile.FindAllString(text, -1) {
-		if strings.Contains(file, ".") || strings.Contains(text, "`"+file+"`") { // Else it is something like "and/or".
+		if isFile(text, file) {
 			files++
 			if name.MatchString(file) {
 				named++

@@ -699,15 +699,38 @@ func TestShare_InDoubt(t *testing.T) {
 	assert.Equal(t, SharedAlready, in.State)
 }
 
-// A pick is enough for a rule in doubt.
+func TestShare_NoFile(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Use plan mode/subagents for big changes.":                                         true,
+		"Prefer skills/subagents over long prompts.":                                       true,
+		"Use the mcp__github/mcp__linear tools for issues.":                                true,
+		"Read `docs/subagents` and docs/subagents.md.":                                     false,
+		"Update CLAUDE.md when you learn something, e.g. a new command.":                   false,
+		"Put commands into `.claude/commands/` and use Node.js 20.1, see https://x.dev/a.": false,
+		"Update CLAUDE.md and README.md.":                                                  true,
+	} {
+		in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- " + text + "\n"}, nil)
+		assert.Equal(t, want, in.Rules[0].InDoubt, text)
+	}
+}
+
+// A pick is enough for a rule in doubt, unless both rules stay.
 func TestShare_InDoubtInPair(t *testing.T) {
 	in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- Ask a subagent before each big change.\n- x\n", "AGENTS.md": "- Ask a person before each big change.\n"}, nil)
 	require.Len(t, in.Pairs, 1)
 	_, plan := after(t, in, nil)
 	assert.Equal(t, []string{in.Pairs[0].ID()}, plan.Open)
-	files, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickBoth}})
+	picked := func(pick Pick) map[string]Pick { return map[string]Pick{in.Pairs[0].ID(): pick} }
+	files, plan := after(t, in, &Choices{Picks: picked(PickClaude)})
 	assert.Empty(t, plan.Open)
 	assert.Contains(t, files["AGENTS.md"], "subagent")
+	id := ruleWith(t, in, "subagent").ID
+	_, plan = after(t, in, &Choices{Picks: picked(PickBoth)})
+	assert.Equal(t, []string{id}, plan.Open)
+	files, plan = after(t, in, &Choices{Picks: picked(PickBoth), Places: map[string]Place{id: PlaceClaude}})
+	assert.Empty(t, plan.Open)
+	assert.NotContains(t, files["AGENTS.md"], "subagent")
+	assert.Contains(t, files["CLAUDE.md"], "subagent")
 }
 
 // A program writes its part into both files, so Claude Code gets it twice.
