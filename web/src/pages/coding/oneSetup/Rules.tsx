@@ -207,10 +207,13 @@ function RuleRow({
 }
 
 /** What the agent says about a pair. */
-const FOUND: Record<NonNullable<CodingRulePair['found']>, string> = {
-  against: 'They contradict each other.',
-  same: 'They say the same.',
-};
+function foundText({ claude, found, more, shared }: CodingRulePair): string {
+  if (found === 'same') return more ? 'They say nearly the same.' : 'They say the same.';
+  // With several on both sides, one can fit some of the others.
+  return claude.length > 1 && shared.length > 1
+    ? 'Some of these contradict each other.'
+    : 'They contradict each other.';
+}
 
 const PICKS: ReadonlyArray<{ value: Side; file: string }> = [
   { value: 'claude', file: 'CLAUDE.md' },
@@ -276,7 +279,7 @@ function Pairs({
               <legend className="sr-only">Which rule stays?</legend>
               {pair.found ? (
                 <p className="m-0 mb-1.5 leading-[1.45] text-fg-2 [overflow-wrap:anywhere]">
-                  <b className="font-medium text-fg">{FOUND[pair.found]}</b> {pair.why}
+                  <b className="font-medium text-fg">{foundText(pair)}</b> {pair.why}
                 </p>
               ) : null}
               <div className="grid gap-1.5 md:grid-cols-2">

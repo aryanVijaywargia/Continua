@@ -2,6 +2,7 @@ package repair
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestCompare(t *testing.T) {
 		{"claude":"C1","shared":"S1","kind":"against","more":"shared"},{"claude":"C1","shared":"S2","kind":"against"},{"claude":"C1","shared":"S2","kind":"against"},
 		{"claude":"C2","shared":"S2","kind":"same","more":"shared"},{"claude":"C2","shared":"S1","kind":"same"}
 	]`)
-	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"against"},{"claude":"rule_0123456789abcdef","shared":"rule_s2","kind":"against"},{"claude":"rule_c2","shared":"rule_s2","kind":"same","more":"shared"}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"against"},{"claude":"rule_0123456789abcdef","shared":"rule_s2","kind":"against"},{"claude":"rule_c2","shared":"rule_s2","kind":"same","more":"shared"},{"claude":"rule_c2","shared":"rule_fedcba9876543210","kind":"same"}]`)
 	run(`[{"claude":"C2","shared":"S2","kind":"same","more":"S2"}]`)
 	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"same"}]`)
 
@@ -99,6 +100,24 @@ func TestCompare(t *testing.T) {
 	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"against","why":"Before."}]`)
 	run(`[{"claude":"C1","shared":"S1","kind":"same"},{"claude":"S1","shared":"C1","kind":"same"}]`)
 	assert.Contains(t, stored(), `"why":"Before."},{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"same"}]`)
+
+	// It can see more than the time before, but never less.
+	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairSame}}
+	run(`[{"claude":"C2","shared":"S2","kind":"same","more":"claude","why":"More."}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"same","more":"claude","why":"More."}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"against","why":"No."}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"against","why":"No."}]`)
+	target.Known[0] = answers.FoundPair{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairSame, More: agentsetup.PickShared, Why: "Before."}
+	run(`[{"claude":"C2","shared":"S2","kind":"same","why":"No."}]`)
+	assert.Contains(t, stored(), `"more":"shared","why":"Before."}]`)
+
+	// A long list of what is the same leaves the place for a contradiction.
+	target.Known = slices.Repeat([]answers.FoundPair{{Claude: "rule_x", Shared: "rule_y", Kind: agentsetup.PairSame}}, mostSame)
+	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
+	assert.Contains(t, stored(), `"kind":"against"`)
+	assert.NotContains(t, stored(), "rule_c2")
+	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairAgainst, Why: "Before."}}
+	run("[]")
 
 	// The work on a line does not end it.
 	require.NoError(t, p.section.View(func(db *coding.DB) error {

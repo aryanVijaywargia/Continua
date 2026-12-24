@@ -153,6 +153,8 @@ type Instructions struct {
 	// Found are the pairs of the user's agent that count.
 	Found   []RulePair
 	Trouble Trouble
+	// alike are two rules with nearly the same words that are no pair, because one of them contradicts another rule.
+	alike []AlikeRules
 
 	project        string
 	others         string
@@ -742,6 +744,7 @@ func (in *Instructions) findPairs(found []RulePair) {
 			used[id] = true
 		}
 	}
+	inContradiction := maps.Clone(used)
 	add := func(pair RulePair) {
 		if used[pair.Claude] || used[pair.Shared] {
 			return
@@ -759,10 +762,29 @@ func (in *Instructions) findPairs(found []RulePair) {
 		}
 	}
 	for _, one := range all {
-		add(RulePair{Claude: in.Rules[one.claude].ID, Shared: in.Rules[one.shared].ID})
+		pair := RulePair{Claude: in.Rules[one.claude].ID, Shared: in.Rules[one.shared].ID}
+		if inContradiction[pair.Claude] != inContradiction[pair.Shared] {
+			two := AlikeRules{pair.Claude, pair.Shared}
+			if inContradiction[pair.Shared] {
+				two = AlikeRules{pair.Shared, pair.Claude}
+			}
+			in.alike = append(in.alike, two)
+		}
+		add(pair)
 	}
+	in.alike = slices.DeleteFunc(in.alike, func(two AlikeRules) bool { return used[two.Other] || in.areSame(two) })
 	slices.SortStableFunc(in.Pairs, func(a, b RuleSides) int { //nolint:gocritic // hugeParam: slices.SortStableFunc takes it by value.
 		return cmp.Or(-cmpBool(a.Kind == PairAgainst, b.Kind == PairAgainst), cmp.Compare(in.at(a.Claude[0]), in.at(b.Claude[0])))
+	})
+}
+
+// AlikeRules are the ids of a rule in a contradiction and of one with nearly the same words.
+type AlikeRules struct{ Compared, Other string }
+
+// areSame reports whether an agent compared the two and says that they are the same.
+func (in *Instructions) areSame(two AlikeRules) bool {
+	return slices.ContainsFunc(in.Found, func(pair RulePair) bool {
+		return pair.Claude == two.Compared && pair.Shared == two.Other || pair.Shared == two.Compared && pair.Claude == two.Other
 	})
 }
 

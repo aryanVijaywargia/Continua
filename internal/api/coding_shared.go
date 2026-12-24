@@ -94,6 +94,9 @@ func (s *Server) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, p
 			Against: mapAll(plan.Against, func(two *agentsetup.RulesAgainst) CodingRulesAgainst {
 				return CodingRulesAgainst{Picked: two.Picked, Other: two.Other}
 			}),
+			Alike: mapAll(plan.Alike, func(two *agentsetup.AlikeRules) CodingRulesAlike {
+				return CodingRulesAlike{Compared: two.Compared, Other: two.Other}
+			}),
 			Files: mapAll(plan.Files, func(file *agentsetup.Replacement) CodingSharedFile {
 				mapped := CodingSharedFile{Path: insideOf(setup.Project.Path, file.File), After: hide(*file.After)}
 				if file.Before != nil {

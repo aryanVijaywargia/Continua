@@ -3654,6 +3654,13 @@ type CodingRulesAgainst struct {
 	Picked string `json:"picked"`
 }
 
+// CodingRulesAlike defines model for CodingRulesAlike.
+type CodingRulesAlike struct {
+	// Compared The id of the rule in the contradiction
+	Compared string `json:"compared"`
+	Other    string `json:"other"`
+}
+
 // CodingSameChange defines model for CodingSameChange.
 type CodingSameChange struct {
 	// About The command or the name of the extension. It can have private text.
@@ -4035,7 +4042,11 @@ type CodingSharedNearby struct {
 type CodingSharedPlan struct {
 	// Against What still contradicts a rule that the user picked, because it stays too
 	Against []CodingRulesAgainst `json:"against"`
-	All     int                  `json:"all"`
+
+	// Alike Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule
+	// may not fit what the user picked.
+	Alike []CodingRulesAlike `json:"alike"`
+	All   int                `json:"all"`
 
 	// Files Those that change, or none
 	Files []CodingSharedFile `json:"files"`

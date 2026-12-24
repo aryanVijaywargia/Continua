@@ -4146,6 +4146,11 @@ class CodingRulesAgainst(BaseModel):
     )
 
 
+class CodingRulesAlike(BaseModel):
+    compared: str = Field(..., description="The id of the rule in the contradiction")
+    other: str
+
+
 class CodingSharedFile(BaseModel):
     path: str = Field(..., description="From the folder of the project")
     before: str | None = Field(None, description="Absent for a new file")
@@ -5740,6 +5745,10 @@ class CodingSharedPlan(BaseModel):
     against: list[CodingRulesAgainst] = Field(
         ...,
         description="What still contradicts a rule that the user picked, because it stays too",
+    )
+    alike: list[CodingRulesAlike] = Field(
+        ...,
+        description="Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule\nmay not fit what the user picked.\n",
     )
     all: int
     only_claude: int

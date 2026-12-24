@@ -41,6 +41,9 @@ type SharePlan struct {
 	// Against are two rules each that contradict each other and that both stay: one that the user picked, and one that
 	// says the same as what they left out.
 	Against []RulesAgainst
+	// Alike are pairs with a rule of a contradiction and one that stays and has nearly the same words, so that it may not
+	// fit any more. Nobody compared the two.
+	Alike []AlikeRules
 	// Twice is how many parts Claude Code gets two times, see Instructions.Twice.
 	Twice int
 	// All, Claude and Others are how many rules have each place, and Moved how many reach an agent that did not get them.
@@ -92,6 +95,11 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 		}
 	}
 	plan.Against = in.stillAgainst(isLeftOut)
+	for _, two := range in.alike {
+		if !isWaiting[two.Compared] {
+			plan.Alike = append(plan.Alike, two)
+		}
+	}
 	for i := range in.Rules {
 		rule := &in.Rules[i]
 		if paired[rule.ID] {

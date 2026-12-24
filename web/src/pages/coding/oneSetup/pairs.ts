@@ -14,8 +14,14 @@ export type Side = 'claude' | 'shared';
 const MORE_WORDS = 4;
 const MORE_SHARE = 1.25;
 
+/** Agents don’t follow a comment. */
+const withoutComments = (text: string) => text.replace(/<!--[\s\S]*?-->/g, ' ');
+
 const wordsIn = (rules: readonly CodingSharedRule[]) =>
-  rules.reduce((sum, { text }) => sum + (text.match(/[\p{L}\p{N}][^\s]*/gu)?.length ?? 0), 0);
+  rules.reduce(
+    (sum, { text }) => sum + (withoutComments(text).match(/[\p{L}\p{N}][^\s]*/gu)?.length ?? 0),
+    0
+  );
 
 /** The rules of a side, in the order of the file. */
 export const rulesOf = (
@@ -45,14 +51,16 @@ export function sayingMore(
 
 const LONGEST = 140;
 const quoted = (text = '') => {
-  const plain = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/\s+/g, ' ');
+  const plain = withoutComments(text)
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+    .replace(/\s+/g, ' ');
   return `“${plain.length > LONGEST ? `${plain.slice(0, LONGEST).trimEnd()}…` : plain}”`;
 };
 
 /** What the person should know about their picks before they save. */
 export function warningsOf(
   { picks }: CodingSharedChoices,
-  { against }: CodingSharedPlan,
+  { against, alike }: CodingSharedPlan,
   { claude_file, pairs = [], rules = [] }: CodingSharedSetup
 ): string[] {
   const ruleOf = (id: string) => rules.find((rule) => rule.id === id);
@@ -60,6 +68,12 @@ export function warningsOf(
     const rule = ruleOf(other);
     return `${rule?.in_claude ? claude_file : 'AGENTS.md'} has one more rule that does not fit the one you picked: ${quoted(rule?.text)} It stays, beside ${quoted(ruleOf(picked)?.text)} Take one of them out of the file first, or your agents get both.`;
   });
+  for (const { compared, other } of alike) {
+    const rule = ruleOf(other);
+    warnings.push(
+      `${rule?.in_claude ? claude_file : 'AGENTS.md'} has a rule that stays: ${quoted(rule?.text)} It has nearly the same words as ${quoted(ruleOf(compared)?.text)} Look if it still fits what you picked.`
+    );
+  }
   const less = pairs.filter((pair) => {
     const more = sayingMore(pair, rules);
     const pick = picks?.[pair.id];

@@ -14020,9 +14020,19 @@ components:
           type: string
           description: It says the same as the rule that the user left out
 
+    CodingRulesAlike:
+      type: object
+      required: [compared, other]
+      properties:
+        compared:
+          type: string
+          description: The id of the rule in the contradiction
+        other:
+          type: string
+
     CodingSharedPlan:
       type: object
-      required: [files, open, against, all, only_claude, only_others, moved, twice, too_long, token]
+      required: [files, open, against, alike, all, only_claude, only_others, moved, twice, too_long, token]
       properties:
         files:
           type: array
@@ -14039,6 +14049,13 @@ components:
           description: What still contradicts a rule that the user picked, because it stays too
           items:
             $ref: '#/components/schemas/CodingRulesAgainst'
+        alike:
+          type: array
+          description: |
+            Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule
+            may not fit what the user picked.
+          items:
+            $ref: '#/components/schemas/CodingRulesAlike'
         all:
           type: integer
         only_claude:

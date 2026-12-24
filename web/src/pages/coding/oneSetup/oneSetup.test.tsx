@@ -84,10 +84,10 @@ describe('one setup for all agents', () => {
     const button = await screen.findByRole('button', { name: 'Use one file' });
     expect(button).toBeDisabled();
     expect(
-      screen.getByText('First pick one of the two rules in 2 places and choose who follows 1 rule.')
+      screen.getByText('First pick which rules stay in 2 places and choose who follows 1 rule.')
     ).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /Ask before you add a new dependency/ }));
-    await screen.findByText(/^First pick one of the two rules in 1 place and/);
+    await screen.findByText(/^First pick which rules stay in 1 place and/);
     await user.click(screen.getByRole('radio', { name: /at most 120 characters/ }));
     await screen.findByText('First choose who follows 1 rule.');
     const doubt = screen.getByRole('region', { name: 'Who should follow this rule?' });
@@ -147,11 +147,11 @@ describe('one setup for all agents', () => {
         { timeout: 5000 }
       )
     ).toBeInTheDocument();
-    expect(await screen.findByText(/^First pick one of the two rules in 4 places/)).toBeVisible();
+    expect(await screen.findByText(/^First pick which rules stay in 4 places/)).toBeVisible();
     const [first, second] = screen.getAllByRole('group', { name: 'Which rule stays?' });
     expect(first).toHaveTextContent('They contradict each other. One wants a pull request');
     expect(within(first).getByRole('radio', { name: /Never push to/ })).not.toBeChecked();
-    expect(second).toHaveTextContent('They say the same.');
+    expect(second).toHaveTextContent('They say nearly the same.');
     expect(screen.getByRole('button', { name: 'Compare again' })).toBeEnabled();
 
     // AGENTS.md says it in two places, so both go together.
@@ -179,12 +179,19 @@ describe('one setup for all agents', () => {
   it('says what still contradicts a pick in the new files', async () => {
     const api = sample();
     const plan = await api.planSharedSetup(quill.id, {});
-    api.planSharedSetup = async () => ({ ...plan, against: [{ picked: 'deps-x', other: 'rg' }] });
+    api.planSharedSetup = async () => ({
+      ...plan,
+      against: [{ picked: 'deps-x', other: 'rg' }],
+      alike: [{ compared: 'push', other: 'vet' }],
+    });
     open(oneSetupPath(quill.id), api);
     expect(
       await screen.findByText(
         /^AGENTS.md has one more rule that does not fit the one you picked: “Search with/
       )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/^CLAUDE.md has a rule that stays: “Run `go vet.*nearly the same words as/)
     ).toBeInTheDocument();
   });
 
@@ -196,7 +203,16 @@ describe('one setup for all agents', () => {
       oneSetupPath(quill.id),
       await withSetup({
         pairs: pairs.map((pair) => ({ ...pair, found: 'same' as const })),
-        rules: rules.map((rule) => (rule.id === 'deps' ? { ...rule, text: `- ${long}` } : rule)),
+        rules: rules.map((rule) =>
+          rule.id === 'deps'
+            ? { ...rule, text: `- ${long}` }
+            : rule.id === 'width'
+              ? {
+                  ...rule,
+                  text: `<!-- The team chose it in May after a long talk. -->\n${rule.text}`,
+                }
+              : rule
+        ),
       })
     );
     const [first, second] = await screen.findAllByRole('group', { name: 'Which rule stays?' });

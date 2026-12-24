@@ -7741,6 +7741,11 @@ export interface components {
             /** @description It says the same as the rule that the user left out */
             other: string;
         };
+        CodingRulesAlike: {
+            /** @description The id of the rule in the contradiction */
+            compared: string;
+            other: string;
+        };
         CodingSharedPlan: {
             /** @description Those that change, or none */
             files: components["schemas"]["CodingSharedFile"][];
@@ -7748,6 +7753,10 @@ export interface components {
             open: string[];
             /** @description What still contradicts a rule that the user picked, because it stays too */
             against: components["schemas"]["CodingRulesAgainst"][];
+            /** @description Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule
+             *     may not fit what the user picked.
+             *      */
+            alike: components["schemas"]["CodingRulesAlike"][];
             all: number;
             only_claude: number;
             only_others: number;

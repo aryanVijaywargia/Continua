@@ -170,7 +170,7 @@ function openText({ open }: CodingSharedPlan, { pairs = [] }: CodingSharedSetup)
   const two = pairs.filter(({ id }) => open.includes(id)).length;
   const unsure = open.length - two;
   const parts = [
-    ...(two > 0 ? [`pick one of the two rules in ${plural(two, 'place')}`] : []),
+    ...(two > 0 ? [`pick which rules stay in ${plural(two, 'place')}`] : []),
     ...(unsure > 0 ? [`choose who follows ${plural(unsure, 'rule')}`] : []),
   ];
   return parts.length > 0 ? `First ${LIST.format(parts)}.` : undefined;

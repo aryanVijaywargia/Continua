@@ -131,3 +131,25 @@ func TestShare_FoundTwoPlaces(t *testing.T) {
 	assert.Equal(t, "## Database\n\n- You may rewrite the files in `db/schema` until the first release.\n- Be brief.\n\n## Release\n\n- Before the first release, change the old SQL file and add none.\n- Old SQL files stay as they are.\n", out["AGENTS.md"])
 	assert.ElementsMatch(t, []RulesAgainst{{one, alike}, {two, alike}}, plan.Against)
 }
+
+// A rule of a contradiction is in no pair with another one that has nearly the same words, but the user hears of it.
+func TestShare_AlikeBesideFound(t *testing.T) {
+	files := map[string]string{
+		"CLAUDE.md": "- A line has at most 100 characters.\n",
+		"AGENTS.md": "- Break each text at column 80.\n- A line has at most 120 characters.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	mine, other, alike := ruleWith(t, in, "100").ID, ruleWith(t, in, "column").ID, ruleWith(t, in, "120").ID
+	in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{{Claude: mine, Shared: other, Kind: PairAgainst}}})
+	require.Len(t, in.Pairs, 1)
+	for pick, want := range map[Pick]int{PickClaude: 1, PickShared: 1, PickBoth: 1, "": 0} {
+		_, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): pick}})
+		require.Len(t, plan.Alike, want, pick)
+		if want > 0 {
+			assert.Equal(t, AlikeRules{mine, alike}, plan.Alike[0])
+		}
+	}
+	in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{{Claude: mine, Shared: other, Kind: PairAgainst}, {Claude: mine, Shared: alike, Kind: PairAgainst}}})
+	_, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickClaude}})
+	assert.Empty(t, plan.Alike, "it is in the same choice")
+}
