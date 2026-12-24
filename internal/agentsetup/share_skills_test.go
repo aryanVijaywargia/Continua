@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -253,6 +254,18 @@ func TestShareSkills_OfCodex(t *testing.T) {
 	assert.Equal(t, "-> ../../.claude/skills/linked", treeOf(t, project)[".agents/skills/linked"])
 	assert.Equal(t, is{SkillShared, ""}, read(threeAgents...)["linked"])
 	require.NoError(t, linked.Undo())
+
+	// A link with another name is no skill of its own, and a skill that is off by its path in .codex/skills stays off.
+	link := filepath.Join(project, ".codex/skills/other-name")
+	require.NoError(t, os.Symlink("../../.claude/skills/alone", link))
+	of = ReadProjectSkills(places, project, threeAgents)
+	assert.False(t, slices.ContainsFunc(of.Skills, func(s ProjectSkill) bool { return s.Name == "other-name" })) //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+	assert.True(t, skillNamed(t, of, "alone").InCodex)
+	require.NoError(t, os.Remove(link))
+	config := filepath.Join(home, ".codex/config.toml")
+	require.NoError(t, os.WriteFile(config, []byte("[[skills.config]]\npath = '"+filepath.Join(project, ".codex/skills/linked/SKILL.md")+"'\nenabled = false\n"), 0o600))
+	assert.Equal(t, is{SkillStays, StayOff}, read(threeAgents...)["linked"])
+	require.NoError(t, os.Remove(config))
 
 	all := ReadProjectSkills(places, project, twoAgents)
 	assert.True(t, skillNamed(t, all, "trace").InCodex)

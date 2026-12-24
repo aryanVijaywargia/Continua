@@ -204,12 +204,15 @@ func ReadProjectSkills(places *Places, project string, agents []agentlog.Agent) 
 	}
 	sum := sha256.New()
 	for _, name := range sortedKeys(names) {
+		if own := with.inCodex[name]; inClaude[name] == nil && inShared[name] == nil && (sameIn(inClaude, own) != nil || sameIn(inShared, own) != nil) {
+			continue // A link with another name leads to a skill that has its own place in the list.
+		}
 		skill := ProjectSkill{Name: name, claude: inClaude[name], shared: inShared[name]}
 		if skill.claude != nil && skill.shared != nil { // Only one of two folders can go.
 			skill.claude.copyFiles()
 			skill.shared.copyFiles()
 		}
-		skill.InClaude, skill.InShared, skill.InCodex = skill.claude != nil, skill.shared != nil, with.inCodex[name] != nil
+		skill.InClaude, skill.InShared, skill.InCodex = skill.claude != nil, skill.shared != nil, with.inCodex[name] != nil || skill.claude != nil && sameIn(with.inCodex, skill.claude) != nil
 		if skill.claude == nil && skill.shared == nil {
 			skill.shared = with.inCodex[name]
 		}
@@ -312,15 +315,17 @@ func (s *ProjectSkill) settle(with *skillsOf) {
 
 // isInCodexToo reports whether Claude Code and Codex read the same folder, because a link leads from one to the other.
 func (s *ProjectSkill) isInCodexToo(with *skillsOf) bool {
-	if s.claude == nil || s.shared != nil {
-		return false
-	}
-	for _, own := range with.inCodex {
-		if os.SameFile(s.claude.info, own.info) {
-			return true
+	return s.claude != nil && s.shared == nil && sameIn(with.inCodex, s.claude) != nil
+}
+
+// sameIn returns the entry that leads to the same folder, or nil.
+func sameIn(folders map[string]*sharedFolder, one *sharedFolder) *sharedFolder {
+	for _, other := range folders {
+		if os.SameFile(one.info, other.info) {
+			return other
 		}
 	}
-	return false
+	return nil
 }
 
 // twinIn returns the skill of a folder with this name, in its files or as a folder, or nil.
@@ -392,10 +397,8 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 	switch {
 	case one.stay() != "":
 		s.Stay = one.stay()
-	case with.isOff(s.Name, one):
+	case with.isOff(s.Name, one), s.isInCodexToo(with) && with.isOff(s.Name, sameIn(with.inCodex, one)): // Its path is another one there.
 		s.Stay = StayOff
-	case isCodexOnly && slices.Contains(with.agents, agentlog.Antigravity):
-		s.Stay = StayCodexOnly
 	// Codex shows a folder once, also when a link leads to it.
 	case s.claude != nil && !s.isInCodexToo(with) && with.stayFor(s.Name, one) != "":
 		s.Stay = with.stayFor(s.Name, one)
@@ -409,6 +412,8 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 		// Antigravity has nothing that says so.
 		s.claude != nil && (one.head.OnlyUser || policy) && slices.Contains(with.agents, agentlog.Antigravity):
 		s.Stay = StayOnlyUser
+	case isCodexOnly && slices.Contains(with.agents, agentlog.Antigravity):
+		s.Stay = StayCodexOnly
 	default:
 		s.State = SkillAlone
 	}
