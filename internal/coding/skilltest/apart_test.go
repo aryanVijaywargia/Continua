@@ -76,6 +76,8 @@ func TestApart(t *testing.T) {
 			project := filepath.Join(t.TempDir(), "shop")
 			require.NoError(t, os.MkdirAll(project, 0o700))
 			gitIn(t, project, "init", "-q")
+			gitIn(t, project, "config", "user.name", "Tester")
+			gitIn(t, project, "config", "user.email", "tester@example.com")
 			require.NoError(t, os.WriteFile(filepath.Join(project, ignored), []byte(one.rules+"\n"), 0o600))
 			gitIn(t, project, "add", "--force", ignored)
 			gitIn(t, project, "commit", "-q", "-m", "Work")
