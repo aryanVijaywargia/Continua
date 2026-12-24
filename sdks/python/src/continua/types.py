@@ -3672,7 +3672,7 @@ class CodingChangeTestRequest(BaseModel):
 
     session_id: str | None = None
     commit: str | None = Field(None, description="The start of its id")
-    title: str | None = Field(None, description="The first line of the commit")
+    title: str | None = Field(None, description="The start of the text of the commit")
     at: AwareDatetime
 
 

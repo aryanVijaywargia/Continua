@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os/exec"
 	"runtime"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -181,7 +180,7 @@ func describeChange(out io.Writer, t *changetest.Test) {
 		if one.Change != "" {
 			sort = "commit"
 		}
-		fmt.Fprintf(out, "  %-8s  %-7s  %-11s  %s\n", one.ID(), sort, one.At.Local().Format("2 Jan 2006"), firstWords(skillsuite.Plain(one.Text())))
+		fmt.Fprintf(out, "  %-8s  %-7s  %-11s  %s\n", one.ID(), sort, one.At.Local().Format("2 Jan 2006"), skillsuite.Plain(one.Title()))
 	}
 	usual, most := verdict.ChangeRuns(len(t.Requests))
 	fmt.Fprintf(out, "\nThat is %d runs, each one starts Claude Code once: every task with the line and without it. If one goes wrong only\n"+
@@ -194,15 +193,4 @@ func describeChange(out io.Writer, t *changetest.Test) {
 	if runtime.GOOS != "darwin" {
 		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
 	}
-}
-
-// firstWords is the start of a task, on one line.
-func firstWords(text string) string {
-	const most = 90
-	for i := range text {
-		if text[i] == '\n' || utf8.RuneCountInString(text[:i]) == most {
-			return text[:i] + " ..."
-		}
-	}
-	return text
 }

@@ -26,18 +26,22 @@ const (
 	mostChangeFiles, fewestChangeLines, mostChangeLines = 8, 3, 200
 	// longestChangeText leaves out a commit with a whole story of what was done, and fewestChangeWords one such as "Fix it".
 	longestChangeText, fewestChangeWords = 3000, 4
+	// mostLines also counts the texts and data that came with the code.
+	mostLines = 400
 	// oldestChange and mostChanges keep the search short.
-	oldestChange, mostChanges = "--since=180 days ago", "--max-count=500"
+	oldestChange, mostChanges = "--since=180 days ago", "--max-count=200"
 )
 
 var (
 	testFile = regexp.MustCompile(`(?i)(^|/)(tests?|__tests__|specs?)/|_test\.|\.(test|spec)\.|(^|/)test_`)
-	madeFile = regexp.MustCompile(`(?i)(^|/)(vendor|node_modules|dist|build|gen|generated)/|[._]gen\.|\.min\.|lock`)
+	// madeFile is one that no person writes: a package, what a tool made, or a list of the versions of packages.
+	madeFile = regexp.MustCompile(`(?i)(^|/)(vendor|node_modules|dist|build|gen|generated)/|[._]gen\.|\.min\.|[-.]lock(b|file|\.json|\.ya?ml)?$|(^|/)go\.(work\.)?sum$`)
 	// changeNote is a line at the end of a commit that says nothing about the work.
-	changeNote = regexp.MustCompile(`(?i)^([a-z]+(-[a-z]+)+: .*|(refs?|closes|fixes|resolves):? #\d+\.?|.*generated with.*|https?://\S+|-+)$`)
+	changeNote = regexp.MustCompile(`(?i)^([a-z]+(-[a-z]+)*-(by|id|ids|on|session|sha|link|url): .*|(refs?|closes|fixes|resolves):? #\d+\.?|.*generated with.*|https?://\S+|-+)$`)
 	changeRef  = regexp.MustCompile(`\s*\(#\d+\)$`)
-	// automatic is the start of a commit that no person would ask for in these words.
-	automatic = regexp.MustCompile(`(?i)^(merge|revert|bump|release|wip|fixup!|squash!|amend!|(chore|build)\(deps|v?\d+\.\d+)`)
+	// noTask is in the first line of a commit that no person would ask for in these words, or that needs a text from elsewhere.
+	noTask = regexp.MustCompile(`(?i)^([a-z]+(\([^)]*\))?!?: *)?(merge (branch|pull|remote|tag|main|master|')|revert\b|bump\b|(release|publish|prepare)( the)?( (version|release)\b| v?\d)|wip\b|(fixup|squash|amend)!|v?\d+\.\d+)` +
+		`|^(chore|build|fix)\(deps|\breview (comments?|feedback|findings|suggestions?)\b|\b(code|pr) (review|comments)\b|\b(other|another) repo(sitory)?\b`)
 )
 
 // SmallChanges are the small commits of the project that changed code, the newest first: on what is checked out, and on the
@@ -50,14 +54,10 @@ func SmallChanges(ctx context.Context, project string) ([]SmallChange, error) {
 			break
 		}
 	}
-	// A repository can lack old files, and Git would load them from the internet.
-	args := append([]string{
-		"log", "--no-merges", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color", "--numstat", mostChanges, oldestChange,
+	out, err := git(ctx, project, append(append([]string{
+		"log", "--no-merges", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--no-color", "--numstat", mostChanges, oldestChange,
 		"--format=%x00%H%x00%P%x00%ct%x00%B%x00",
-	}, from...)
-	cmd := gitCommand(ctx, project, append(args, "--")...)
-	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1")
-	out, err := cmd.Output()
+	}, from...), "--")...)
 	if err != nil {
 		return nil, fmt.Errorf("look for small commits: %w", err)
 	}
@@ -103,7 +103,7 @@ func changeText(message string) string {
 	}
 	lines[0] = changeRef.ReplaceAllString(strings.TrimSpace(lines[0]), "")
 	text := strings.Join(lines, "\n")
-	if len(strings.Fields(lines[0])) < fewestChangeWords || automatic.MatchString(lines[0]) || len(text) > longestChangeText ||
+	if len(strings.Fields(lines[0])) < fewestChangeWords || noTask.MatchString(lines[0]) || len(text) > longestChangeText ||
 		!bytes.Equal(withoutKeys(withoutTokens([]byte(text))), []byte(text)) {
 		return ""
 	}
@@ -112,19 +112,26 @@ func changeText(message string) string {
 
 // smallFiles reads the numbers of `git log --numstat`.
 func smallFiles(numbers string) (isSmall, hasTest bool) {
-	files, tests, size := 0, 0, 0
+	files, tests, size, all := 0, 0, 0, 0
 	for line := range strings.Lines(numbers) {
 		parts := strings.SplitN(strings.TrimSpace(line), "\t", 3)
-		if len(parts) != 3 || !code.MatchString(parts[2]) || madeFile.MatchString(parts[2]) {
+		if len(parts) != 3 || madeFile.MatchString(parts[2]) {
 			continue
 		}
-		added, _ := strconv.Atoi(parts[0])
+		added, err := strconv.Atoi(parts[0])
+		if err != nil { // A picture or another file that is no text, which nobody can make from the words of the commit.
+			return false, false
+		}
 		gone, _ := strconv.Atoi(parts[1])
+		all += added + gone
+		if !code.MatchString(parts[2]) {
+			continue
+		}
 		size += added + gone
 		files++
 		if testFile.MatchString(parts[2]) {
 			tests++
 		}
 	}
-	return files > tests && files <= mostChangeFiles && size >= fewestChangeLines && size <= mostChangeLines, tests > 0
+	return files > tests && files <= mostChangeFiles && size >= fewestChangeLines && size <= mostChangeLines && all <= mostLines, tests > 0
 }

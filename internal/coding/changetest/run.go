@@ -147,7 +147,7 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 			return err
 		}
 		isPlan := done > 0 && json.Unmarshal(data, &was) == nil
-		if isPlan && isAgain && (was.Model != now.Model || slices.ContainsFunc(was.Requests, func(r Request) bool { return r.isNamed(t.skip) })) {
+		if isPlan && isAgain && (was.Model != now.Model || slices.ContainsFunc(was.Requests, func(r Request) bool { return t.isSkipped(&r) })) {
 			number, err := strconv.Atoi(filepath.Base(t.started))
 			if err != nil {
 				return err
@@ -160,7 +160,7 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 			}
 			for i := range was.Requests {
 				r := &was.Requests[i]
-				if r.isNamed(t.skip) {
+				if t.isSkipped(r) {
 					return fmt.Errorf("%w: the test from before has the task %s. --again starts a new one without it", ErrNoTest, r.ID())
 				}
 				if r.Change != "" {
@@ -169,11 +169,9 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 					}
 					continue
 				}
-				at := slices.IndexFunc(t.Requests, func(is Request) bool { return is.Session == r.Session })
-				if at < 0 {
-					return t.over("the text of one of its requests is not stored any more, or there are newer ones in its place")
+				if r.text = t.prompts[r.Session]; r.text == "" {
+					return t.over("the text of one of its requests is not stored any more")
 				}
-				r.text = t.Requests[at].text
 			}
 			t.Requests, t.Faults, t.Model = was.Requests, was.Faults, was.Model
 			text := fmt.Sprintf("This goes on with the test from before: %d runs are done.", done)
@@ -342,7 +340,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 		return nil, err
 	}
 	if t.replaces != "" { // Only now the person said yes.
-		if err := end(t.replaces, "you asked for another model"); err != nil {
+		if err := end(t.replaces, "you started a new one"); err != nil {
 			return nil, err
 		}
 	}

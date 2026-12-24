@@ -107,9 +107,9 @@ func TestCodingChangeTest_Commits(t *testing.T) {
 	commit := test.Requests[2]
 	assert.Nil(t, commit.SessionId)
 	assert.Regexp(t, "^[0-9a-f]{8}$", *commit.Commit)
-	assert.Equal(t, "Round the price of the cart", *commit.Title)
+	assert.Equal(t, "Round the price of the cart ...", *commit.Title)
 	assert.False(t, test.ShowsProblem)
-	assert.Contains(t, *test.Unseen, "came up in 2 of 2 earlier sessions")
+	assert.Contains(t, *test.Unseen, "Too few earlier sessions tell how often the problem comes up")
 
 	change := func(action, id string) CodingSetupResult {
 		rec := codingRequestTo(router, http.MethodPut, "/api/coding/clean-up", `{"action":"`+action+`","ids":["`+id+`"]}`)

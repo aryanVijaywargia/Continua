@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
@@ -44,8 +43,7 @@ func (s *Server) GetCodingChangeTest(w http.ResponseWriter, r *http.Request, id 
 		answer.Requests = mapAll(offer.Requests, func(request *changetest.Request) CodingChangeTestRequest {
 			one := CodingChangeTestRequest{SessionId: present(request.Session), At: request.At}
 			if request.Change != "" {
-				title, _, _ := strings.Cut(request.Text(), "\n")
-				one.Commit, one.Title = present(request.ID()), &title
+				one.Commit, one.Title = present(request.ID()), present(request.Title())
 			}
 			return one
 		})

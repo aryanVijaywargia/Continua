@@ -2114,7 +2114,7 @@ type CodingChangeTestRequest struct {
 	Commit    *string `json:"commit,omitempty"`
 	SessionId *string `json:"session_id,omitempty"`
 
-	// Title The first line of the commit
+	// Title The start of the text of the commit
 	Title *string `json:"title,omitempty"`
 }
 

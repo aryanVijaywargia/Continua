@@ -4063,6 +4063,26 @@ describe('the buttons that do it here', () => {
     expect(screen.queryByText(/You see if the problem is gone/)).not.toBeInTheDocument();
   });
 
+  it('says it for a second test too, and which tasks it would do', async () => {
+    const api = await withLine('claude_code');
+    const getTest = api.getChangeTest.bind(api);
+    const result = { answer, says: [], right_means: '', model: 'm', runs: 8, requests: [] };
+    const unseen = 'These few runs will most likely not show it.';
+    api.getChangeTest = async (id) => ({
+      ...(await getTest(id)),
+      shows_problem: false,
+      unseen,
+      result,
+    });
+    const { user } = open(PATHS.done, api);
+    await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
+    await user.click(await screen.findByRole('button', { name: /^Test it/ }));
+    expect(
+      await screen.findByText(/most likely not show it\. To test it again, start it/)
+    ).toBeVisible();
+    expect(screen.getByText('Commit 91f2a3bc: Show the tax below the price')).toBeInTheDocument();
+  });
+
   it('shows what the test of a line came to', async () => {
     const api = await withLine('claude_code');
     const cleanUp = api.getCleanUp.bind(api);

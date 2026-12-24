@@ -14004,7 +14004,7 @@ components:
           description: The start of its id
         title:
           type: string
-          description: The first line of the commit
+          description: The start of the text of the commit
         at:
           type: string
           format: date-time

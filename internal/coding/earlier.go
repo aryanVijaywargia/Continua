@@ -137,13 +137,16 @@ func (db *DB) SetupChange(ctx context.Context, id string) (*SetupChange, error) 
 type Past struct {
 	Faults []Fault
 	// Sessions are those of the project that ran the command or could have had the problem, and Showed the ones of them in
-	// which it came up or could have been hidden. Both count only the faults that a run can show.
+	// which it came up or could have been hidden. Both count only the faults that a run can show, and only sessions whose
+	// text is stored.
 	Sessions, Showed int
 	// With are the times of the sessions with the problem.
 	With []SessionTime
 	// HasCheck is true when a test, build or lint passed in a session at the top of the project. Without one, nobody could
 	// tell if a run is right.
 	HasCheck bool
+	// Prompts are the first requests of the sessions before the change whose text is stored, by their session.
+	Prompts map[string]string
 
 	// in are the first requests in which the problem came up, by their source.
 	in map[int64]bool
@@ -158,7 +161,7 @@ func (db *DB) past(ctx context.Context, change *SetupChange) (*Past, error) {
 	if err != nil {
 		return nil, err
 	}
-	past := &Past{in: map[int64]bool{}}
+	past := &Past{Prompts: map[string]string{}, in: map[int64]bool{}}
 	sessions, showed, had := map[*Session]bool{}, map[*Session]bool{}, map[*Session]bool{}
 	add := func(fault Fault, cases, uses []*run, among []*Session) {
 		past.Faults = append(past.Faults, fault)
@@ -175,18 +178,18 @@ func (db *DB) past(ctx context.Context, change *SetupChange) (*Past, error) {
 			sessions[s] = sessions[s] || s.StartedAt.Before(change.At)
 		}
 		for _, r := range slices.Concat(uses, cases) {
-			isCase := slices.Contains(cases, r)
-			if !r.at.Before(change.At) || !isCase && fault.Kind == string(FindingUnmarked) && r.text == "" { // Nobody knows how it ran.
+			// Without the text nobody knows how a command ran. Only the sessions with a problem would count then.
+			isKnown := r.text != ""
+			if among != nil {
+				isKnown = sessions[r.session]
+			}
+			if !isKnown || !r.at.Before(change.At) {
 				continue
 			}
 			sessions[r.session] = true
-			hides := false
-			if !isCase && fault.Kind == string(FindingUnmarked) {
-				line := shell.Parse(r.text)
-				_, hides = line.Ran(fault.Key, "")
-				hides = hides && !line.LooksForFailures()
-			}
-			showed[r.session] = showed[r.session] || hides || isCase
+			line := shell.Parse(r.text)
+			hides := fault.Kind == string(FindingUnmarked) && line.Hides(fault.Key) && !line.LooksForFailures()
+			showed[r.session] = showed[r.session] || hides || slices.Contains(cases, r)
 		}
 	}
 	subjects := strings.Fields(change.Subject)
@@ -315,6 +318,9 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 	slices.SortStableFunc(rows, func(a, b codingsqlite.ListFirstRequestsRow) int {
 		return 2*int(flag(past.in[b.Source])-flag(past.in[a.Source])) + compareInt(b.StartedAt, a.StartedAt)
 	})
+	for i := range rows {
+		past.Prompts[sessions[rows[i].Session].ID] = strings.TrimSpace(rows[i].Prompt)
+	}
 	seen := map[string]bool{}
 	for i := range rows {
 		row := &rows[i]

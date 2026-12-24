@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
@@ -64,6 +66,9 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 		mapped := mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
 			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}
 		})
+		// A look for tasks reads the history of Git, and the person waits for this answer.
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
 		for i := range mapped {
 			if action != answers.AddAdvice || !mapped[i].Done {
 				continue
@@ -73,7 +78,7 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 				return nil, err
 			}
 			// The line is in the file by now, so an error here only leaves out the way to a test.
-			offer, err := changetest.Look(r.Context(), db, change)
+			offer, err := changetest.Look(ctx, db, change)
 			mapped[i].CanTest = present(err == nil && offer.Unseen == "")
 		}
 		return CodingSetupResults{Results: mapped}, nil

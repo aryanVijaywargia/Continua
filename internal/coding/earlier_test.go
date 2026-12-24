@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -158,4 +159,34 @@ func TestWork(t *testing.T) {
 	assert.Equal(t, Work{Changed: true, Check: shell.Passed}, *w)
 	w.Did("Bash", "cat > a.go <<'E'\nx\nE", true, "")
 	assert.Equal(t, Work{Changed: true}, *w, "nothing looked at the last change")
+}
+
+// TestPast_Counts has a check that a script runs, so only its output has the name of the check.
+func TestPast_Counts(t *testing.T) {
+	db := openTestDB(t)
+	const jestPassed, jestFailed = "PASS src/cart.test.js\nTests:       3 passed, 3 total", "FAIL src/cart.test.js\nTests:       1 failed, 2 passed, 3 total"
+	const piped, plain = "npm test 2>&1 | tail -5", "npm test"
+	histories := []*history{}
+	add := func(daysAgo int, line, output string) {
+		histories = append(histories, day(daysAgo, fmt.Sprintf("Work on part %d of the cart", len(histories))).edits("cart.js").sh(line, output, agentlog.OK))
+	}
+	for i := range 4 {
+		add(5+i, piped, jestFailed)
+	}
+	for i := range 5 {
+		add(9+i, piped, jestPassed)
+	}
+	for i := range 3 {
+		add(14+i, plain, jestPassed)
+	}
+	add(130, piped, jestFailed) // Their text is gone.
+	add(131, piped, jestFailed)
+	add(132, plain, jestPassed)
+	storeAll(t, db, histories...)
+	expire(t, db)
+	finding := theFinding(t, db, FindingUnmarked)
+	change := &SetupChange{Agent: agentlog.ClaudeCode, Project: "/home/dev/shop", Subject: finding.ID, At: time.Now()}
+	past, err := db.past(t.Context(), change)
+	require.NoError(t, err)
+	assert.Equal(t, []int{12, 9}, []int{past.Sessions, past.Showed})
 }

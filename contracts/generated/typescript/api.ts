@@ -7252,7 +7252,7 @@ export interface components {
             session_id?: string;
             /** @description The start of its id */
             commit?: string;
-            /** @description The first line of the commit */
+            /** @description The start of the text of the commit */
             title?: string;
             /** Format: date-time */
             at: string;

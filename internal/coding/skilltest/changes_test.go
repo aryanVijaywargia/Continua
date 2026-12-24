@@ -41,20 +41,42 @@ func TestSmallChanges(t *testing.T) {
 	require.True(t, IsRoot(t.Context(), project))
 	plain := commit("Add a discount to the cart (#12)\n\nIt is a percentage.\n\nCo-Authored-By: Somebody <a@example.com>\nCloses #11", map[string]string{"cart.go": text + "d\ne\nf\n"})
 	tested := commit("Round the price of the cart", map[string]string{"price.go": text, "price_test.go": text})
-	for name, one := range map[string]map[string]string{
+	lines := func(n int) string { return strings.Repeat("a\n", n) }
+	good := map[string]string{}
+	for message, one := range map[string]map[string]string{
+		"Release the lock when a worker stops":               {"lock.go": text},
+		"Merged price lists sort faster now":                 {"clock.ts": text, "package-lock.json": lines(9000)},
+		"Sort the carts by name\n\nnon-goals: the tax of it": {"blocks/sort.go": text, "README.md": lines(20)},
+	} {
+		good[commit(message, one)] = message
+	}
+	commit("Sort it\n\nWith a long text", map[string]string{"sort.go": text})
+	for message, one := range map[string]map[string]string{
 		"Explain the cart in words":                                        {"README.md": text},
 		"Test the cart some more":                                          {"cart_test.go": text},
 		"Fix it":                                                           {"fix.go": text},
 		"Bump the version of the cart":                                     {"bump.go": text},
+		"chore: bump version to 1.2.3":                                     {"bump.go": text},
+		"chore(release): publish version 1.2.3":                            {"bump.go": text},
 		"Revert the discount of the cart":                                  {"revert.go": text},
-		"Write the whole shop at once":                                     {"shop.go": strings.Repeat("a\n", 201)},
+		"Address review comments from the team":                            {"review.go": text},
+		"Apply suggestions from code review":                               {"review.go": text},
+		"Port the fix from the other repository":                           {"port.go": text},
+		"Write the whole shop at once":                                     {"shop.go": lines(201)},
+		"Write a new editor for the blocks":                                {"src/blocks/editor.ts": lines(400), "src/a.ts": text},
+		"Add all of the prices as data":                                    {"data.json": lines(800), "data.go": text},
+		"Show a picture of the cart":                                       {"cart.png": "\x00\x01", "picture.go": text},
 		"Make the types of the shop anew":                                  {"dist/types.js": text},
 		"Change nothing at all in here":                                    {},
 		"Log in with ghp_" + strings.Repeat("a1B2", 9) + " for now":        {"login.go": text},
 		"Tell a long story of the cart\n\n" + strings.Repeat("word ", 700): {"story.go": text},
 	} {
-		commit(name, one)
+		commit(message, one)
 	}
+	run("mv", "sort.go", "sorted.go")
+	run("commit", "-q", "-m", "Give the file with the sort another name")
+	renamed := run("rev-parse", "HEAD")
+	good[renamed] = "Give the file with the sort another name"
 	run("checkout", "-q", "-b", "other", root)
 	far := commit("Show the tax in the cart", map[string]string{"tax.go": text})
 	commit("Leave the cart half done here", map[string]string{"half.go": text})
@@ -65,10 +87,16 @@ func TestSmallChanges(t *testing.T) {
 	require.NoError(t, err)
 	byID := map[string]SmallChange{}
 	for _, c := range changes {
+		if message, isGood := good[c.ID]; isGood {
+			assert.Equal(t, message, c.Text)
+			delete(good, c.ID)
+			continue
+		}
 		assert.WithinDuration(t, time.Now(), c.At, time.Minute)
 		c.At = time.Time{}
 		byID[c.ID] = c
 	}
+	assert.Empty(t, good, "these are tasks too")
 	const about = "Add a discount to the cart\n\nIt is a percentage."
 	assert.Equal(t, map[string]SmallChange{
 		plain:  {ID: plain, Parent: root, Text: about},
@@ -79,4 +107,35 @@ func TestSmallChanges(t *testing.T) {
 	assert.Equal(t, about, ChangeText(t.Context(), project, plain))
 	assert.Empty(t, ChangeText(t.Context(), project, strings.Repeat("0", 40)))
 	assert.Empty(t, ChangeText(t.Context(), project, "--all"))
+}
+
+// TestSmallChanges_Partial has a clone that loads old files when somebody needs them. Continua does not make it load any.
+func TestSmallChanges_Partial(t *testing.T) {
+	t.Parallel()
+	from, project := t.TempDir(), filepath.Join(t.TempDir(), "clone")
+	run := func(args ...string) string {
+		t.Helper()
+		said, err := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.name=dev", "-c", "user.email=dev@example.com"}, args...)...).CombinedOutput() //nolint:gosec // G204: a made-up project.
+		require.NoError(t, err, string(said))
+		return strings.TrimSpace(string(said))
+	}
+	run("-C", from, "init", "-q")
+	run("-C", from, "config", "uploadpack.allowFilter", "true")
+	for i, message := range []string{"Begin the shop with a cart", "Add a discount to the cart", "Round the price of the cart"} {
+		require.NoError(t, os.WriteFile(filepath.Join(from, "cart.go"), []byte(strings.Repeat("a\n", 4*(i+1))), 0o600))
+		run("-C", from, "add", ".")
+		run("-C", from, "commit", "-q", "-m", message)
+	}
+	run("clone", "-q", "--filter=blob:none", "file://"+from, project)
+	packs := func() []string {
+		found, err := filepath.Glob(filepath.Join(project, ".git", "objects", "pack", "*.pack"))
+		require.NoError(t, err)
+		return found
+	}
+	before := packs()
+	_, err := SmallChanges(t.Context(), project)
+	require.Error(t, err)
+	_, err = CopyOld(t.Context(), project, run("-C", project, "rev-parse", "HEAD~1"), filepath.Join(t.TempDir(), "copy"))
+	require.ErrorContains(t, err, "take the project from Git")
+	assert.Equal(t, before, packs())
 }

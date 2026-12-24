@@ -92,7 +92,7 @@ func TestChanges(t *testing.T) {
 	out, err = run(w.Change.ID())
 	require.ErrorContains(t, err, "--yes starts it without asking")
 	assert.Regexp(t, `s3 +request +.* +Add part 4 to the cart\n`, out)
-	assert.Contains(t, out, "The problem came up in 2 of 2 earlier sessions, so these few runs will most likely not show it.")
+	assert.Contains(t, out, "Too few earlier sessions tell how often the problem comes up")
 	id := regexp.MustCompile(`([0-9a-f]{8})  commit .* Round the price of the cart \.\.\.\n`).FindStringSubmatch(out)
 	require.NotNil(t, id, out)
 	out, err = run(w.Change.ID(), "--skip", id[1])
@@ -100,7 +100,9 @@ func TestChanges(t *testing.T) {
 	assert.NotContains(t, out, "Round the price")
 	assert.Contains(t, out, "Add a discount to the cart")
 	_, err = run(w.Change.ID(), "--skip", id[1]+",s3", "--skip", "s2")
-	require.ErrorContains(t, err, "Continua found only 2")
+	require.ErrorContains(t, err, "Continua found only 2 without those that you leave out")
+	_, err = run(w.Change.ID(), "--skip", "abcdef1")
+	require.ErrorContains(t, err, "--skip abcdef1: no task")
 	w.Forget(t, 3)
 
 	result := filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1", "result.json")
@@ -111,11 +113,4 @@ func TestChanges(t *testing.T) {
 	assert.Contains(t, out, "The line works")
 	_, err = run(w.Change.ID(), "--again")
 	require.ErrorIs(t, err, changetest.ErrNoTest)
-}
-
-func TestFirstWords(t *testing.T) {
-	assert.Equal(t, "a", firstWords("a"))
-	assert.Equal(t, "a ...", firstWords("a\nb"))
-	assert.Equal(t, strings.Repeat("ä", 90), firstWords(strings.Repeat("ä", 90)))
-	assert.Equal(t, strings.Repeat("ä", 90)+" ...", firstWords(strings.Repeat("ä", 91)))
 }

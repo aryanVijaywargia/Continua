@@ -108,7 +108,7 @@ function Start({
           {plural(usual_runs, 'run')}, at most {most_runs}.
         </strong>{' '}
         {result
-          ? 'To test it again, start it in a terminal:'
+          ? `${shows_problem ? '' : `${unseen} `}To test it again, start it in a terminal:`
           : `${requests.length} earlier tasks are done again in copies of this project, with the line and without it. ${
               shows_problem
                 ? 'You see if the problem is gone, and if the tasks still work.'
@@ -116,29 +116,27 @@ function Start({
             } Start it in a terminal:`}
       </p>
       <Command text={command} />
-      {result ? null : (
-        <details className="mt-1.5 text-xs text-fg-3">
-          <summary className="w-fit cursor-pointer max-md:py-1.5">
-            What it costs, and <span className={TEXT_LINK}>which tasks</span>
-          </summary>
-          <p className="m-0 mt-1">It asks before it starts. {PRICE} The result shows up here.</p>
-          <ul className="m-0 mt-1 list-none p-0">
-            {requests.map(({ at, commit, session_id, title }) => (
-              <li key={session_id ?? commit}>
-                {session_id ? (
-                  <Link to={sessionPath(session_id)} className={`${TEXT_LINK} max-md:py-1.5`}>
-                    Your first request of {dayText(new Date(at))}
-                  </Link>
-                ) : (
-                  <>
-                    Commit {commit}: {title}
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <details className="mt-1.5 text-xs text-fg-3">
+        <summary className="w-fit cursor-pointer max-md:py-1.5">
+          What it costs, and <span className={TEXT_LINK}>which tasks</span>
+        </summary>
+        <p className="m-0 mt-1">It asks before it starts. {PRICE} The result shows up here.</p>
+        <ul className="m-0 mt-1 list-none p-0">
+          {requests.map(({ at, commit, session_id, title }) => (
+            <li key={session_id ?? commit}>
+              {session_id ? (
+                <Link to={sessionPath(session_id)} className={`${TEXT_LINK} max-md:py-1.5`}>
+                  Your first request of {dayText(new Date(at))}
+                </Link>
+              ) : (
+                <>
+                  Commit {commit}: {title}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      </details>
     </div>
   );
 }
