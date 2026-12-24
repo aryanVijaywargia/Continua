@@ -35,7 +35,7 @@ export function CodingSettingsPage() {
       <PageTitle>Settings</PageTitle>
       <Purpose
         of="settings"
-        more="See which agents it reads and what it may change on this computer, and choose how long it keeps the text of your sessions."
+        more="The agents it reads, what it may change on this computer, and how long it keeps text."
       >
         What may Continua read, keep and change?
       </Purpose>

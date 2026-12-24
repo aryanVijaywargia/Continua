@@ -204,7 +204,7 @@ function AllSkills({ picked }: { picked?: string }) {
 const ForWhat = () => (
   <Purpose
     of="skills"
-    more="A skill is a file of instructions that your agent opens when a task needs it. Here you repair the ones with a fault, and remove the ones you don’t need."
+    more="A skill is a file of instructions that your agent opens when a task needs it."
   >
     Do your skills help your agent?
   </Purpose>

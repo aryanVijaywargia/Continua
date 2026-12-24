@@ -13,14 +13,25 @@ export const ONE_CARD_PAGE =
 /** A card with a title and rows. */
 export function Group({
   children,
+  isPlain = false,
   note,
   title,
 }: {
   children: ReactNode;
+  /** It asks for nothing, so it has no box. */
+  isPlain?: boolean;
   note?: ReactNode;
   title: string;
 }) {
   const id = useId();
+  if (isPlain) {
+    return (
+      <section aria-labelledby={id} className="min-w-0 px-1 pb-2 pt-1">
+        <CardHead id={id} title={title} note={note} />
+        <div className="border-t border-line pt-1">{children}</div>
+      </section>
+    );
+  }
   return (
     <Card labelledBy={id}>
       <CardHead id={id} title={title} note={note} />
