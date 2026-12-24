@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
@@ -28,12 +29,36 @@ type SharedSetup struct {
 	Rules   *agentsetup.Instructions
 	// Saved is the last change that shared the rules and that is still there, and Kept the wish to leave them as they are.
 	Saved, Kept *coding.SetupChange
+	// Skills are those of the project. SavedSkills and KeptSkills are as Saved and Kept.
+	Skills                  *agentsetup.ProjectSkills
+	SavedSkills, KeptSkills *coding.SetupChange
 
 	places *agentsetup.Places
 }
 
 // IsOpen reports whether Continua suggests to share something.
-func (s *SharedSetup) IsOpen() bool { return s.Kept == nil && s.Rules.IsOpen() }
+func (s *SharedSetup) IsOpen() bool { return s.HasOpenRules() || s.OpenSkills() > 0 }
+
+// HasOpenRules reports whether Continua suggests to share the rules.
+func (s *SharedSetup) HasOpenRules() bool { return s.Kept == nil && s.Rules.IsOpen() }
+
+// OpenSkills is how many skills Continua suggests to share.
+func (s *SharedSetup) OpenSkills() (open int) {
+	for i := range s.Skills.Skills {
+		if skill := &s.Skills.Skills[i]; skill.CanShare() && !s.IsLeft(skill.Name) {
+			open++
+		}
+	}
+	return open
+}
+
+// IsLeft reports whether the user wants to leave a skill with the agents that have it.
+func (s *SharedSetup) IsLeft(skill string) bool {
+	return s.KeptSkills != nil && slices.Contains(sharedNames(s.KeptSkills), skill)
+}
+
+// sharedNames are the skills of a change. The name of a folder has no line end in it.
+func sharedNames(change *coding.SetupChange) []string { return strings.Split(change.Name, "\n") }
 
 // AgentIDs are the agents that work in the project.
 func (s *SharedSetup) AgentIDs() []agentlog.Agent {
@@ -49,7 +74,7 @@ func (s *SharedSetup) Plan(choices *agentsetup.Choices) (*agentsetup.SharePlan, 
 	return s.Rules.Plan(s.places, s.AgentIDs(), choices)
 }
 
-// SharedSetups reads the rules of the projects in which Claude Code and an agent that reads AGENTS.md work. The first
+// SharedSetups reads the rules and the skills of the projects in which Claude Code and an agent that reads AGENTS.md work. The first
 // ones have something to share.
 func SharedSetups(ctx context.Context, db *coding.DB, scope *SetupScope) ([]SharedSetup, error) {
 	if scope.Places == nil {
@@ -85,7 +110,11 @@ func SharedSetups(ctx context.Context, db *coding.DB, scope *SetupScope) ([]Shar
 			with.Last = lastClaude(setup.Saved.Edit)
 			with.Advice = adviceIn(changes, project.Path)
 		}
-		if setup.Rules = agentsetup.ReadInstructions(scope.Places, project.Path, with); setup.Rules != nil {
+		setup.Rules = agentsetup.ReadInstructions(scope.Places, project.Path, with)
+		if setup.Skills = (&agentsetup.ProjectSkills{}); setup.Rules.State != agentsetup.SharedByTool {
+			setup.Skills = agentsetup.ReadProjectSkills(project.Path, with.Agents)
+		}
+		if setup.Rules.State != agentsetup.NoRules || len(setup.Skills.Skills) > 0 {
 			setups = append(setups, setup)
 		}
 	}
@@ -119,14 +148,20 @@ func (s *SharedSetup) lastAt() (last time.Time) {
 func (s *SharedSetup) findChanges(changes []coding.SetupChange) {
 	for i := range changes {
 		change := &changes[i]
-		if change.Kind != coding.KindSharedRules || change.Project != s.Project.Path {
+		saved, kept := &s.Saved, &s.Kept
+		switch {
+		case change.Project != s.Project.Path:
+			continue
+		case change.Kind == coding.KindSharedSkills:
+			saved, kept = &s.SavedSkills, &s.KeptSkills
+		case change.Kind != coding.KindSharedRules:
 			continue
 		}
 		switch {
-		case change.State == coding.SetupKept && s.Kept == nil:
-			s.Kept = change
-		case change.State == coding.SetupOff && s.Saved == nil && change.Edit != nil && !change.Edit.IsUndone():
-			s.Saved = change
+		case change.State == coding.SetupKept && *kept == nil:
+			*kept = change
+		case change.State == coding.SetupOff && *saved == nil && change.Edit != nil && !change.Edit.IsUndone():
+			*saved = change
 		}
 	}
 }
@@ -149,6 +184,14 @@ func adviceIn(changes []coding.SetupChange, project string) (lines []string) {
 		}
 	}
 	return lines
+}
+
+// nameOf is what the user sees of a change.
+func nameOf(change *coding.SetupChange) string {
+	if change.Kind == coding.KindSharedSkills {
+		return strings.Join(sharedNames(change), ", ")
+	}
+	return change.Name
 }
 
 // SharedSetupOf is SharedSetups for one project.
@@ -206,4 +249,49 @@ func (s *SharedSetup) Keep(ctx context.Context, db *coding.DB) SetupResult {
 		Name: InstructionFile(agentlog.Codex), Project: s.Project.Path,
 	})
 	return SetupResult{ID: s.Project.ID, Name: s.Project.Name, Change: id, Problem: whyNot(err)}
+}
+
+// SaveSkills gives these skills to all agents. Token stands for the files that the user saw, and picks says which one
+// of two folders stays.
+func (s *SharedSetup) SaveSkills(ctx context.Context, db *coding.DB, names []string, picks map[string]agentsetup.Pick, token string) SetupResult {
+	result := SetupResult{ID: s.Project.ID, Name: s.Project.Name}
+	if s.Skills.Token != token {
+		result.Problem = "The skills are not as you saw them any more, so Continua changed nothing. Look at them again."
+		return result
+	}
+	edit, err := s.Skills.Share(names, picks)
+	if errors.Is(err, agentsetup.ErrCantShare) {
+		result.Problem = "Continua can't share one of these skills."
+		return result
+	}
+	if err == nil {
+		result.Change, err = db.SwitchOff(ctx, &coding.SetupChange{
+			Item: setupID(coding.KindSharedSkills, s.Project.Path, token), Agent: agentlog.ClaudeCode, Kind: coding.KindSharedSkills,
+			Name: strings.Join(names, "\n"), Project: s.Project.Path, Edit: edit,
+		})
+	}
+	result.Problem = whyNot(err)
+	return result
+}
+
+// KeepSkills remembers that the user wants to leave these skills with the agents that have them, besides those of before.
+func (s *SharedSetup) KeepSkills(ctx context.Context, db *coding.DB, names []string) SetupResult {
+	result := SetupResult{ID: s.Project.ID, Name: s.Project.Name}
+	var left []string
+	for i := range s.Skills.Skills {
+		skill := &s.Skills.Skills[i]
+		if skill.CanShare() && (slices.Contains(names, skill.Name) || s.IsLeft(skill.Name)) {
+			left = append(left, skill.Name)
+		}
+	}
+	if len(left) == 0 {
+		result.Problem = "There is nothing to leave."
+		return result
+	}
+	id, err := db.KeepSetup(ctx, &coding.SetupChange{
+		Item: setupID(coding.KindSharedSkills, s.Project.Path), Agent: agentlog.ClaudeCode, Kind: coding.KindSharedSkills,
+		Name: strings.Join(left, "\n"), Project: s.Project.Path,
+	})
+	result.Change, result.Problem = id, whyNot(err)
+	return result
 }

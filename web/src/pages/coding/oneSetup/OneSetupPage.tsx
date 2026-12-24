@@ -1,8 +1,8 @@
-/** Which rules of a project reach which of its agents, and one file with the rules for all of them. */
+/** Which rules and skills of a project reach which of its agents, and one setup for all of them. */
 
 import { useId, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../../api/client';
 import type { CodingSharedChoices, CodingSharedSetup } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
@@ -16,18 +16,21 @@ import {
   LoadError,
   PAGE,
   SectionTitle,
+  Segmented,
   STACK,
+  TEXT_LINK,
   Waiting,
 } from '../kit';
 import { NotHere } from '../NotHere';
 import { fullName } from '../projectLook';
 import { useSharedSetup, useSharedSetups } from '../queries';
-import { LookUp } from '../simple';
+import { CopyForAgent, LookUp } from '../simple';
 import { AGENT_NAMES, LIST, oneSetupPath, PATHS, plural } from '../words';
 import { SetupButton } from '../work/SetupButton';
 import { FilesAfter } from './FilesAfter';
 import { RuleText, TWO } from './parts';
 import { Rules } from './Rules';
+import { Skills } from './Skills';
 import { agentWords } from './useOpenSetups';
 
 export function OneSetupPage() {
@@ -37,8 +40,8 @@ export function OneSetupPage() {
   if (!setup && isError && error instanceof ApiError && error.status === 404) {
     return (
       <NotHere title="Nothing to share here" linkLabel="Suggestions" linkTo={PATHS.suggestions}>
-        Continua compares the rules of a project when Claude Code and another agent that reads
-        AGENTS.md, such as Codex, both had two sessions there in the last 60 days.
+        Continua compares the rules and the skills of a project when Claude Code and another agent
+        that reads AGENTS.md, such as Codex, both had two sessions there in the last 60 days.
       </NotHere>
     );
   }
@@ -52,7 +55,7 @@ export function OneSetupPage() {
         <Setup key={project} setup={setup} />
       ) : isError ? (
         <LoadError
-          title="Could not read the rules of this project."
+          title="Could not read the setup of this project."
           error={error}
           onRetry={() => void refetch()}
         />
@@ -65,37 +68,70 @@ export function OneSetupPage() {
 
 const CLAUDE = AGENT_NAMES.claude_code;
 const hasNothingToDo = ({ state, trouble }: CodingSharedSetup) =>
-  trouble !== undefined || state === 'tool' || state === 'shared' || state === 'gone';
+  trouble !== undefined ||
+  state === 'no_rules' ||
+  state === 'tool' ||
+  state === 'shared' ||
+  state === 'gone';
+
+type Part = 'rules' | 'skills';
 
 function Setup({ setup }: { setup: CodingSharedSetup }) {
   const [choices, setChoices] = useState<CodingSharedChoices>({});
+  const [params, setParams] = useSearchParams();
+  const { has_open_rules, open_skills, skills, state } = setup;
+  const hasSkills = skills !== undefined && skills.items.length > 0;
+  // What the page shows first stays in view after it is saved.
+  const [first] = useState<Part>(
+    hasSkills && (state === 'no_rules' || (!has_open_rules && open_skills > 0)) ? 'skills' : 'rules'
+  );
+  const asked = params.get('part');
+  const wanted: Part = asked === 'rules' || asked === 'skills' ? asked : first;
+  const part: Part = !hasSkills ? 'rules' : state === 'no_rules' ? 'skills' : wanted;
   return (
     <>
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3 px-1 pb-1 pt-2">
         <div className="min-w-0 flex-[1_1_380px]">
           <h1 className="m-0 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em] text-fg [overflow-wrap:anywhere] [text-wrap:balance]">
-            {titleOf(setup)}
+            {part === 'skills' ? skillsTitle(setup) : titleOf(setup)}
           </h1>
           <p className="m-0 mt-1 max-w-[76ch] text-fg-2 [text-wrap:pretty]">
-            {usedText(setup)} {whyOf(setup)}
+            {usedText(setup)} {part === 'skills' ? skillsWhy(setup) : whyOf(setup)}
           </p>
         </div>
         <ProjectChoice setup={setup} />
       </div>
-      {setup.kept ? (
+      {hasSkills && state !== 'no_rules' ? (
+        <div className="px-1">
+          <Segmented<Part>
+            label="Part of the setup"
+            value={part}
+            onChange={(next) => setParams({ part: next }, { replace: true })}
+            options={[
+              { value: 'rules', label: 'Rules' },
+              { value: 'skills', label: open_skills > 0 ? `Skills (${open_skills})` : 'Skills' },
+            ]}
+          />
+        </div>
+      ) : null}
+      {(part === 'skills' ? skills?.kept : setup.kept) ? (
         <Card label="Your decision" className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <span className="min-w-0 flex-[1_1_280px] text-fg-2">
-            You wanted to leave the files as they are, so Continua does not suggest it any more.
+            {part === 'skills'
+              ? 'You wanted to leave some skills with the agents that have them, so Continua does not suggest to share them.'
+              : 'You wanted to leave the files as they are, so Continua does not suggest it any more.'}
           </span>
           <SetupButton
             action="bring_back"
-            ids={[setup.kept]}
+            ids={[(part === 'skills' ? skills?.kept : setup.kept) ?? '']}
             label="Suggest it again"
             done="Continua suggests it again."
           />
         </Card>
       ) : null}
-      {hasNothingToDo(setup) ? (
+      {part === 'skills' && skills ? (
+        <Skills setup={setup} skills={skills} />
+      ) : hasNothingToDo(setup) ? (
         <Resting setup={setup} />
       ) : (
         <div className={TWO}>
@@ -103,7 +139,8 @@ function Setup({ setup }: { setup: CodingSharedSetup }) {
           <FilesAfter choices={choices} onSaved={() => setChoices({})} setup={setup} />
         </div>
       )}
-      <AlsoThere setup={setup} />
+      {part === 'rules' ? <AlsoThere setup={setup} /> : null}
+      <NotCopied setup={setup} />
     </>
   );
 }
@@ -121,6 +158,7 @@ function titleOf(setup: CodingSharedSetup): string {
   const name = fullName(repository);
   const { isOne, others } = agentWords(setup);
   if (state === 'tool') return `${name} already has one setup`;
+  if (state === 'no_rules') return `${name} has no file with rules`;
   if (state === 'shared') {
     return setup.only_claude + setup.only_others === 0
       ? `Your agents follow the same rules in ${name}`
@@ -138,6 +176,20 @@ function titleOf(setup: CodingSharedSetup): string {
     ? `Your agents have the same rules two times in ${name}`
     : `Your agents follow different rules in ${name}`;
 }
+
+function skillsTitle({ open_skills, repository, skills }: CodingSharedSetup): string {
+  const name = fullName(repository);
+  if (open_skills > 0) {
+    return `${plural(open_skills, 'skill')} ${open_skills === 1 ? 'does' : 'do'} not reach all your agents in ${name}`;
+  }
+  const shared = skills?.items.filter(({ state }) => state === 'shared').length ?? 0;
+  return shared > 0
+    ? `Your agents share ${plural(shared, 'skill')} in ${name}`
+    : `Nothing to share now among the skills of ${name}`;
+}
+
+const skillsWhy = ({ open_skills }: CodingSharedSetup) =>
+  open_skills > 0 ? 'A link gives a skill to all of them, and its files stay where they are.' : '';
 
 function whyOf(setup: CodingSharedSetup): string {
   const { all, claude_file, only_claude, only_others, state, trouble } = setup;
@@ -196,9 +248,80 @@ const TROUBLES: Record<NonNullable<CodingSharedSetup['trouble']>, ReactNode> = {
   ),
 };
 
+const AGENTSYNC = 'https://github.com/dallay/agentsync';
+
+const hooksPrompt = ({ nearby, repository }: CodingSharedSetup) =>
+  `In ${repository.path ?? repository.name}, Claude Code has hooks that Codex does not have. They are set up in ${LIST.format(nearby?.hook_files ?? [])}. Tell me first what each hook does, and which of them make sense in Codex. Then set up the ones that I choose for Codex, in .codex/hooks.json. Do not change what Claude Code has. The input is not the same: Codex sends an edit of a file as apply_patch, with the patch in tool_input.command, so a script that reads tool_input.file_path finds no file there and lets every edit through. Test each hook with one input that it must stop and one that it must let through, in the form that Codex sends. Show me both results and the change before you save it. Never write a key or a password into these files. Then tell me to open /hooks in Codex and trust the hooks, because they do not run before that.`;
+
+/** What only one agent has, and Continua does not copy: it says why, and what a safe way is. */
+function NotCopied({ setup }: { setup: CodingSharedSetup }) {
+  const { claude_servers = [], codex_servers = [], hooks = 0 } = setup.nearby ?? {};
+  if (hooks + claude_servers.length + codex_servers.length === 0) return null;
+  const named = (servers: readonly string[]) =>
+    servers.map((server, index) => (
+      <span key={server}>
+        {index > 0 ? ', ' : ''}
+        <Code>{server}</Code>
+      </span>
+    ));
+  return (
+    <LookUp title="Hooks and MCP servers" note="Continua does not copy these.">
+      <ul className="m-0 list-none divide-y divide-line border-t border-line p-0 px-1 leading-[1.5]">
+        {hooks > 0 ? (
+          <li className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5">
+            <span className="min-w-0 max-w-[76ch] flex-[1_1_320px] text-fg-2">
+              <b className="font-medium text-fg">
+                {plural(hooks, 'hook')} of {CLAUDE} {hooks === 1 ? 'does' : 'do'} not run in Codex.
+              </b>{' '}
+              A hook can protect something, and a copy may stop nothing in Codex without anybody
+              seeing it. So let your agent set it up and test it.
+            </span>
+            <CopyForAgent text={hooksPrompt(setup)} what="Hooks for Codex" />
+          </li>
+        ) : null}
+        {claude_servers.length + codex_servers.length > 0 ? (
+          <li className="py-2.5 text-fg-2">
+            <p className="m-0 max-w-[82ch]">
+              {claude_servers.length > 0 ? (
+                <>
+                  Only {CLAUDE} has{' '}
+                  {claude_servers.length === 1 ? 'the MCP server' : 'the MCP servers'}{' '}
+                  {named(claude_servers)}.{' '}
+                </>
+              ) : null}
+              {codex_servers.length > 0 ? (
+                <>
+                  Only Codex has {codex_servers.length === 1 ? 'the MCP server' : 'the MCP servers'}{' '}
+                  {named(codex_servers)}.{' '}
+                </>
+              ) : null}
+              Each agent has its own format for them, and there can be keys in it. For many agents
+              or a team, a tool such as{' '}
+              <a className={TEXT_LINK} href={AGENTSYNC} target="_blank" rel="noreferrer">
+                agentsync
+              </a>{' '}
+              writes these settings from one file.
+            </p>
+          </li>
+        ) : null}
+      </ul>
+    </LookUp>
+  );
+}
+
 /** For a project where Continua changes nothing now. */
 function Resting({ setup }: { setup: CodingSharedSetup }) {
   const { all, claude_file, only_claude, only_others, saved, state, tool, trouble } = setup;
+  if (state === 'no_rules') {
+    return (
+      <Card label="What to do">
+        <p className="m-0 max-w-[76ch] leading-[1.5] text-fg-2">
+          When you want rules for all your agents, write them into <Code>AGENTS.md</Code>, and only{' '}
+          <Code>@AGENTS.md</Code> into <Code>CLAUDE.md</Code>.
+        </p>
+      </Card>
+    );
+  }
   if (state === 'tool') {
     return (
       <Card label={tool}>
@@ -394,7 +517,7 @@ function ProjectChoice({ setup }: { setup: CodingSharedSetup }) {
       >
         {open.length > 0 && rest.length > 0 ? (
           <>
-            <optgroup label="Different rules">{optionsOf(open)}</optgroup>
+            <optgroup label="Something to share">{optionsOf(open)}</optgroup>
             <optgroup label="Nothing to do">{optionsOf(rest)}</optgroup>
           </>
         ) : (

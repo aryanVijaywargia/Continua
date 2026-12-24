@@ -719,7 +719,7 @@ func (f *changeFinder) find(ctx context.Context, found *foundAll) error {
 	switched := slices.Clone(f.switched)
 	f.switched = slices.DeleteFunc(f.switched, func(c SetupChange) bool {
 		// What the user said about the suggestion has the advice already, and it switched nothing off.
-		return c.Kind == KindAdvice || c.Kind == KindSharedRules || c.State == SetupKept || c.State == SetupBack && !f.wasOff(&c)
+		return c.Kind == KindAdvice || c.Kind == KindSharedRules || c.Kind == KindSharedSkills || c.State == SetupKept || c.State == SetupBack && !f.wasOff(&c)
 	})
 	f.suggestions(found)
 	f.switchedOff()

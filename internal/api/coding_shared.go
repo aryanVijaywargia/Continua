@@ -3,8 +3,10 @@ package api
 import (
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
@@ -27,6 +29,7 @@ func (s *Server) ListCodingSharedSetups(w http.ResponseWriter, r *http.Request) 
 
 // GetCodingSharedSetup handles GET /api/coding/shared-setup/{project}.
 func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, project string) {
+	places := s.setupScope().Places
 	s.withSharedSetup(w, r, project, func(_ *coding.DB, setup *answers.SharedSetup) (any, error) {
 		mapped := codingSharedSetup(setup)
 		rules := mapAll(setup.Rules.Rules, codingSharedRule)
@@ -35,11 +38,18 @@ func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, pr
 		})
 		mapped.Rules, mapped.Pairs = &rules, &pairs
 		if setup.Rules.State != agentsetup.SharedByTool {
-			near := setup.Rules.Nearby(r.Context())
+			near, beside := setup.Rules.Nearby(r.Context()), &agentsetup.Beside{}
+			if slices.Contains(setup.AgentIDs(), agentlog.Codex) {
+				beside = agentsetup.ReadBeside(places, setup.Project.Path)
+			}
 			mapped.Nearby = &CodingSharedNearby{
 				HasLocal: near.HasLocal, HasSecond: near.HasSecond, RuleFiles: near.Rules, OnlyHere: near.OnlyHere,
 				Folders: mapAll(near.Folders, func(folder *string) string { return filepath.ToSlash(*folder) }),
+				Hooks:   beside.Hooks, HookFiles: append([]string{}, beside.HookFiles...),
+				ClaudeServers: append([]string{}, beside.ClaudeServers...), CodexServers: append([]string{}, beside.CodexServers...),
 			}
+			mapped.Skills = codingSharedSkills(setup)
+			mapped.Skills.LinksAlone = setup.Skills.IgnoresSkills(r.Context())
 		}
 		return mapped, nil
 	})
@@ -97,18 +107,35 @@ func (s *Server) ChangeCodingSharedSetup(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	isSave := body.Action == CodingSharedChangeActionSave
-	if !isSave && body.Action != CodingSharedChangeActionKeep || isSave && valueOf(body.Token) == "" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "action is keep, or save with the token of a plan.")
+	picks := map[string]agentsetup.Pick{}
+	for name, pick := range valueOf(body.SkillPicks) {
+		picks[name] = agentsetup.Pick(pick) // Share refuses another one.
+	}
+	token, skills := valueOf(body.Token), valueOf(body.Skills)
+	var do func(*coding.DB, *answers.SharedSetup) answers.SetupResult
+	switch {
+	case body.Action == CodingSharedChangeActionSave && token != "":
+		do = func(db *coding.DB, setup *answers.SharedSetup) answers.SetupResult {
+			return setup.Save(r.Context(), db, choices, token)
+		}
+	case body.Action == CodingSharedChangeActionKeep:
+		do = func(db *coding.DB, setup *answers.SharedSetup) answers.SetupResult {
+			return setup.Keep(r.Context(), db)
+		}
+	case body.Action == CodingSharedChangeActionShareSkills && token != "" && len(skills) > 0:
+		do = func(db *coding.DB, setup *answers.SharedSetup) answers.SetupResult {
+			return setup.SaveSkills(r.Context(), db, skills, picks, token)
+		}
+	case body.Action == CodingSharedChangeActionKeepSkills && len(skills) > 0:
+		do = func(db *coding.DB, setup *answers.SharedSetup) answers.SetupResult {
+			return setup.KeepSkills(r.Context(), db, skills)
+		}
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "action is save, keep, share_skills or keep_skills. The first and the third need a token, and the last two the names of skills.")
 		return
 	}
 	s.withSharedSetup(w, r, project, func(db *coding.DB, setup *answers.SharedSetup) (any, error) {
-		var result answers.SetupResult
-		if isSave {
-			result = setup.Save(r.Context(), db, choices, *body.Token)
-		} else {
-			result = setup.Keep(r.Context(), db)
-		}
+		result := do(db, setup)
 		return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}, nil
 	})
 }
@@ -155,19 +182,50 @@ func codingSharedSetup(setup *answers.SharedSetup) CodingSharedSetup {
 	mapped := CodingSharedSetup{
 		Repository: codingRepository(&setup.Project), State: CodingSharedSetupState(rules.State), Tool: present(rules.Tool),
 		Trouble: present(CodingSharedSetupTrouble(rules.Trouble)), IsOpen: setup.IsOpen(), OthersName: rules.OthersName(),
+		HasOpenRules: setup.HasOpenRules(), OpenSkills: setup.OpenSkills(),
 		ClaudeFile: insideOf(setup.Project.Path, rules.ClaudeFile),
 		Agents: mapAll(setup.Agents, func(use *coding.AgentUse) CodingSharedAgent {
 			return CodingSharedAgent{Agent: CodingAgentId(use.Agent), Sessions: use.Sessions, LastUsedAt: use.LastAt}
 		}),
 	}
 	mapped.All, mapped.OnlyClaude, mapped.OnlyOthers = rules.Counts()
-	if setup.Saved != nil {
-		mapped.Saved = &CodingSharedSaved{Change: setup.Saved.ID(), At: setup.Saved.At}
-	}
-	if setup.Kept != nil {
-		mapped.Kept = present(setup.Kept.ID())
-	}
+	mapped.Saved, mapped.Kept = codingShared(setup.Saved), codingLeft(setup.Kept)
 	return mapped
+}
+
+func codingShared(saved *coding.SetupChange) *CodingSharedSaved {
+	if saved == nil {
+		return nil
+	}
+	return &CodingSharedSaved{Change: saved.ID(), At: saved.At}
+}
+
+func codingLeft(kept *coding.SetupChange) *string {
+	if kept == nil {
+		return nil
+	}
+	return present(kept.ID())
+}
+
+func codingSharedSkills(setup *answers.SharedSetup) *CodingSharedSkills {
+	return &CodingSharedSkills{
+		Token: setup.Skills.Token, Saved: codingShared(setup.SavedSkills), Kept: codingLeft(setup.KeptSkills),
+		Items: mapAll(setup.Skills.Skills, func(skill *agentsetup.ProjectSkill) CodingSharedSkill {
+			mapped := CodingSharedSkill{
+				Name: skill.Name, Description: present(withoutSecrets(skill.Description)), State: CodingSharedSkillState(skill.State),
+				Because: present(CodingSharedSkillBecause(skill.Stay)), InClaude: skill.InClaude, InShared: skill.InShared,
+				AddsPolicy: skill.OnlyUser, IsLeft: setup.IsLeft(skill.Name),
+			}
+			if skill.State == agentsetup.SkillDiffers {
+				claude, shared := skill.Texts()
+				mapped.Texts = &CodingSharedSkillTexts{
+					Claude: withoutSecrets(claude), Shared: withoutSecrets(shared),
+					CanTakeClaude: skill.CanTake(agentsetup.PickClaude), CanTakeShared: skill.CanTake(agentsetup.PickShared),
+				}
+			}
+			return mapped
+		}),
+	}
 }
 
 func codingSharedRule(rule *agentsetup.SharedRule) CodingSharedRule {

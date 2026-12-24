@@ -9,6 +9,8 @@ import type {
   CodingSharedPlan,
   CodingSharedRule,
   CodingSharedSetup,
+  CodingSharedSkill,
+  CodingSharedSkills,
 } from '../../../api/coding';
 import { ApiError } from '../../../api/client';
 import { REPOSITORIES } from './plans';
@@ -31,7 +33,35 @@ interface PlannedProject {
   rules: readonly Planned[];
   pairs?: NonNullable<CodingSharedSetup['pairs']>;
   nearby?: Partial<NonNullable<CodingSharedSetup['nearby']>>;
+  skills?: readonly CodingSharedSkill[];
 }
+
+const skill = (
+  name: string,
+  has: 'claude' | 'others' | 'all',
+  description: string,
+  more: Partial<CodingSharedSkill> = {}
+): CodingSharedSkill => ({
+  name,
+  description,
+  state: more.because ? 'stays' : has === 'all' ? 'shared' : 'alone',
+  in_claude: has !== 'others',
+  in_shared: has !== 'claude',
+  adds_policy: false,
+  is_left: false,
+  ...more,
+});
+
+const changelog = (steps: readonly string[]) =>
+  [
+    '---',
+    'name: changelog',
+    'description: Writes the entry for the next version.',
+    '---',
+    '',
+    ...steps.map((step, index) => `${index + 1}. ${step}`),
+    '',
+  ].join('\n');
 
 const rule = (
   id: string,
@@ -66,7 +96,40 @@ const PROJECTS: readonly PlannedProject[] = [
       { id: 'deps-deps-x', claude: 'deps', shared: 'deps-x' },
       { id: 'width-width-x', claude: 'width', shared: 'width-x' },
     ],
-    nearby: { has_local: true, folders: ['cmd/quill', 'table'] },
+    nearby: {
+      has_local: true,
+      folders: ['cmd/quill', 'table'],
+      hooks: 2,
+      hook_files: ['.claude/settings.json'],
+      claude_servers: ['go-docs'],
+    },
+    skills: [
+      skill('add-rule', 'claude', 'Adds a rule for a new kind of table, with its test.'),
+      skill('fuzz-parser', 'others', 'Runs the fuzz tests and keeps each input that fails.'),
+      skill('release', 'claude', 'Makes a new version. Only you can start it.', {
+        adds_policy: true,
+      }),
+      skill('changelog', 'all', 'Writes the entry for the next version.', {
+        state: 'differs',
+        texts: {
+          claude: changelog([
+            'Read the commits since the last tag.',
+            'Leave out what users do not see.',
+            'Write one line for each change into CHANGELOG.md.',
+          ]),
+          shared: changelog([
+            'Read the commits since the last tag.',
+            'Write one line for each commit into CHANGELOG.md.',
+          ]),
+          can_take_claude: true,
+          can_take_shared: true,
+        },
+      }),
+      skill('pr-summary', 'claude', 'Sums up what a pull request changes.', {
+        because: 'commands',
+      }),
+      skill('bench', 'all', 'Compares the speed before and after a change.'),
+    ],
   },
   {
     key: 'harbor',
@@ -106,6 +169,7 @@ const PROJECTS: readonly PlannedProject[] = [
 const HOUR = 3_600_000;
 const IMPORT = '@AGENTS.md';
 const CHANGE = 'shared-rules-';
+const SKILLS = 'shared-skills-';
 
 const suggested = ({ because, gets }: Planned): CodingRulePlace =>
   because === undefined || gets === 'both' ? 'all' : gets;
@@ -142,6 +206,11 @@ export class SampleSharedSetups {
     { at: string; choices: CodingSharedChoices; kept?: true }
   >();
 
+  private readonly links = new Map<
+    string,
+    { at: string; names: readonly string[]; kept: boolean }
+  >();
+
   constructor(
     private readonly now: number,
     private readonly isOn: boolean
@@ -175,11 +244,34 @@ export class SampleSharedSetups {
     });
   }
 
+  private skillsOf({ key, skills = [] }: PlannedProject): CodingSharedSkills {
+    const { id } = REPOSITORIES[key];
+    const links = this.links.get(id);
+    const has = (name: string) => links?.names.includes(name);
+    return {
+      items: skills.map((one): CodingSharedSkill => {
+        if (!has(one.name)) return one;
+        if (links?.kept) return { ...one, is_left: true };
+        return { ...one, state: 'shared', in_claude: true, in_shared: true, texts: undefined };
+      }),
+      token: `skills-${links?.at ?? 'new'}`,
+      links_alone: false,
+      ...(links && !links.kept ? { saved: { change: SKILLS + id, at: links.at } } : {}),
+      ...(links?.kept ? { kept: SKILLS + id } : {}),
+    };
+  }
+
   list() {
     return {
       projects: (this.isOn ? PROJECTS : [])
         .map(({ key }) => this.get(REPOSITORIES[key].id))
-        .map((setup) => ({ ...setup, nearby: undefined, pairs: undefined, rules: undefined }))
+        .map((setup) => ({
+          ...setup,
+          nearby: undefined,
+          pairs: undefined,
+          rules: undefined,
+          skills: undefined,
+        }))
         .sort((a, b) => Number(b.is_open) - Number(a.is_open)),
     };
   }
@@ -203,6 +295,11 @@ export class SampleSharedSetups {
       })
     );
     const { name, path } = REPOSITORIES[project.key];
+    const skills = this.skillsOf(project);
+    const open_skills = skills.items.filter(
+      (one) => !one.is_left && one.state !== 'shared' && one.state !== 'stays'
+    ).length;
+    const has_open_rules = !saved && state !== 'tool';
     const last_used_at = new Date(this.now - 3 * HOUR).toISOString();
     return {
       repository: { id, name, path },
@@ -211,7 +308,9 @@ export class SampleSharedSetups {
         .sort((a, b) => b.sessions - a.sessions),
       state,
       ...(tool ? { tool } : {}),
-      is_open: !saved && state !== 'tool',
+      is_open: has_open_rules || open_skills > 0,
+      has_open_rules,
+      open_skills,
       claude_file: 'CLAUDE.md',
       all: rules.filter((one) => one.in_claude && one.in_shared).length,
       only_claude: rules.filter((one) => !one.in_shared).length,
@@ -227,8 +326,13 @@ export class SampleSharedSetups {
         rule_files: 0,
         folders: [],
         only_here: false,
+        hooks: 0,
+        hook_files: [],
+        claude_servers: [],
+        codex_servers: [],
         ...nearby,
       },
+      skills,
     };
   }
 
@@ -261,8 +365,19 @@ export class SampleSharedSetups {
     };
   }
 
-  change(id: string, { action, choices = {}, token }: CodingSharedChange): CodingSetupResult {
+  change(
+    id: string,
+    { action, choices = {}, skills = [], token }: CodingSharedChange
+  ): CodingSetupResult {
     const { name } = REPOSITORIES[this.find(id).key];
+    if (action === 'share_skills' || action === 'keep_skills') {
+      this.links.set(id, {
+        at: new Date().toISOString(),
+        names: skills,
+        kept: action === 'keep_skills',
+      });
+      return { id, name, done: true, change: SKILLS + id };
+    }
     if (action === 'save' && token !== this.plan(id, choices).token) {
       return { id, name, done: false, problem: 'The files are not as you saw them any more.' };
     }
@@ -276,12 +391,30 @@ export class SampleSharedSetups {
 
   /** Takes a change back, or returns false when it is not one of these. */
   bringBack(change: string): boolean {
-    return change.startsWith(CHANGE) && this.saved.delete(change.slice(CHANGE.length));
+    return (
+      (change.startsWith(CHANGE) && this.saved.delete(change.slice(CHANGE.length))) ||
+      (change.startsWith(SKILLS) && this.links.delete(change.slice(SKILLS.length)))
+    );
   }
 
   /** What the person decided, for the list of all changes. */
   done(): CodingSetupItem[] {
-    return [...this.saved].map(([id, { at, kept }]) => {
+    const links = [...this.links].map(([id, { at, kept, names }]): CodingSetupItem => {
+      const { name, path } = REPOSITORIES[this.find(id).key];
+      return {
+        id: SKILLS + id,
+        kind: 'shared_skills',
+        agent: 'claude_code',
+        name: names.join(', '),
+        repository: { id, name, path },
+        says: kept
+          ? 'Not all agents of this project have these skills, as you wanted.'
+          : 'Continua gave them to all agents of the project with links.',
+        state: kept ? 'kept' : 'off',
+        at,
+      };
+    });
+    const rules = [...this.saved].map(([id, { at, kept }]): CodingSetupItem => {
       const { name, path } = REPOSITORIES[this.find(id).key];
       return {
         id: CHANGE + id,
@@ -296,5 +429,6 @@ export class SampleSharedSetups {
         at,
       };
     });
+    return [...links, ...rules];
   }
 }

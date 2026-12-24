@@ -506,7 +506,7 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 			project = coding.RepositoryIn(change.Project)
 		}
 		done := SetupItem{
-			ID: change.ID(), Kind: change.Kind, Agent: change.Agent, Name: change.Name, Project: project, State: change.State, At: change.At, change: *change,
+			ID: change.ID(), Kind: change.Kind, Agent: change.Agent, Name: nameOf(change), Project: project, State: change.State, At: change.At, change: *change,
 		}
 		switch change.State {
 		case coding.SetupOff:
@@ -517,6 +517,10 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 		case coding.SetupKept:
 			if change.Kind == coding.KindSharedRules {
 				done.Says = "Each agent keeps its own rules in this project, as you wanted."
+				break
+			}
+			if change.Kind == coding.KindSharedSkills {
+				done.Says = "Not all agents of this project have these skills, as you wanted."
 				break
 			}
 			isIt := func(item SetupItem) bool { return item.same == change.Item }
@@ -540,6 +544,8 @@ func wasOff(change *coding.SetupChange) string {
 		return fmt.Sprintf("Continua took it out of %s on %s.", file, day(change.At))
 	case KindAdvice:
 		return fmt.Sprintf("Continua added it to %s on %s.", file, day(change.At))
+	case coding.KindSharedSkills:
+		return fmt.Sprintf("Continua gave them to all agents of the project with links on %s.", day(change.At))
 	case coding.KindSharedRules:
 		return fmt.Sprintf("Continua wrote the rules for all agents of the project into %s on %s.", file, day(change.At))
 	}
@@ -716,7 +722,7 @@ func bringBack(ctx context.Context, db *coding.DB, ids []string) ([]SetupResult,
 		if i < 0 {
 			continue
 		}
-		results[i].Name, results[i].Problem = change.Name, "It is back already. Look again."
+		results[i].Name, results[i].Problem = nameOf(change), "It is back already. Look again."
 		if change.State == coding.SetupBack {
 			continue
 		}

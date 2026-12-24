@@ -5720,7 +5720,7 @@ paths:
       description: |
         The projects in which Claude Code and an agent that reads AGENTS.md worked at least two times in the last 60
         days, and whether their rules reach all of them. Those with something to share come first. The files are read at
-        each request and are not stored. Without `rules`, `pairs` and `nearby`.
+        each request and are not stored. Without `rules`, `pairs`, `nearby` and `skills`.
       tags:
         - Coding agents
       responses:
@@ -5746,7 +5746,7 @@ paths:
           type: string
     get:
       operationId: getCodingSharedSetup
-      summary: Show the rules of a project and which agents get them
+      summary: Show the rules and the skills of a project, and which agents get them
       tags:
         - Coding agents
       responses:
@@ -5766,12 +5766,13 @@ paths:
           $ref: '#/components/responses/CodingNotImplemented'
     put:
       operationId: changeCodingSharedSetup
-      summary: Save one file with rules for all agents, or leave the files as they are
+      summary: Share the rules or the skills of a project between its agents, or leave them as they are
       description: |
         `save` writes the files of a plan with the same choices, all or none, and keeps the text that was there before. It
         changes nothing when the `token` is not the one of the plan, because a file or the plan changed since. `keep`
-        changes no file and takes the project out of the suggestions. `bring_back` in `PUT /api/coding/clean-up` undoes
-        both, with the `change` of the answer.
+        changes no file and takes the rules of the project out of the suggestions. `share_skills` gives skills to all
+        agents with links, and `keep_skills` takes them out of the suggestions. `bring_back` in
+        `PUT /api/coding/clean-up` undoes each of them, with the `change` of the answer.
       tags:
         - Coding agents
       requestBody:
@@ -14000,8 +14001,9 @@ components:
       description: |
         A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
         when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
-        `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` are the
-        rules of a project that it shared between the agents. Both are only in `done`.
+        `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` and
+        `shared_skills` are the rules and the skills of a project that it shared between the agents. These are only in
+        `done`.
       required:
         - id
         - kind
@@ -14020,6 +14022,7 @@ components:
             - rule
             - advice
             - shared_rules
+            - shared_skills
         reason:
           type: string
           description: |
@@ -14419,6 +14422,8 @@ components:
         - agents
         - state
         - is_open
+        - has_open_rules
+        - open_skills
         - claude_file
         - all
         - only_claude
@@ -14435,6 +14440,7 @@ components:
         state:
           type: string
           description: |
+            - `no_rules`: the project has no file with rules, but skills
             - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
             - `shared`: all agents read the same rules, except for those that are only for Claude Code
             - `drifted`: Continua shared the rules, and new ones reach only Claude Code since
@@ -14443,6 +14449,7 @@ components:
             - `two_files`: both files are there, and nothing connects them
             - `gone`: CLAUDE.md loads an AGENTS.md that is not there
           enum:
+            - no_rules
             - tool
             - shared
             - drifted
@@ -14465,7 +14472,13 @@ components:
             - secret
         is_open:
           type: boolean
+          description: True when Continua suggests to share something here
+        has_open_rules:
+          type: boolean
           description: True when Continua suggests to share the rules
+        open_skills:
+          type: integer
+          description: How many skills Continua suggests to share
         claude_file:
           type: string
           description: The file of Claude Code, from the folder of the project
@@ -14496,6 +14509,112 @@ components:
             $ref: '#/components/schemas/CodingRulePair'
         nearby:
           $ref: '#/components/schemas/CodingSharedNearby'
+        skills:
+          $ref: '#/components/schemas/CodingSharedSkills'
+    CodingSharedSkills:
+      type: object
+      description: |
+        The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Continua
+        gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
+      required:
+        - items
+        - token
+        - links_alone
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingSharedSkill'
+        token:
+          type: string
+          description: Stands for the skills as they are now. `share_skills` needs it.
+        links_alone:
+          type: boolean
+          description: |
+            True when Git ignores only one of the two folders, so that others who have the repository would get links to nothing
+        saved:
+          $ref: '#/components/schemas/CodingSharedSaved'
+        kept:
+          type: string
+          description: The id of the change with which the user left some skills with their agents
+    CodingSharedSkill:
+      type: object
+      required:
+        - name
+        - state
+        - in_claude
+        - in_shared
+        - adds_policy
+        - is_left
+      properties:
+        name:
+          type: string
+          description: The name of its folder
+        description:
+          type: string
+        state:
+          type: string
+          description: |
+            - `shared`: all agents have it
+            - `alone`: only one side has it
+            - `copied`: both sides have the same files, two times
+            - `differs`: both sides have it, with other files. The user picks one.
+            - `stays`: Continua does not share it, see `because`
+          enum:
+            - shared
+            - alone
+            - copied
+            - differs
+            - stays
+        because:
+          type: string
+          description: |
+            Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a
+            subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
+            (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
+            other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
+            (`link`), or Continua could not bring back either of two folders (`by_hand`)
+          enum:
+            - commands
+            - guard
+            - subagent
+            - arguments
+            - head
+            - only_user
+            - taken
+            - same_name
+            - link
+            - by_hand
+        in_claude:
+          type: boolean
+        in_shared:
+          type: boolean
+        adds_policy:
+          type: boolean
+          description: True when it also gets an `agents/openai.yaml`, so that Codex does not start it itself
+        is_left:
+          type: boolean
+          description: True when the user left it with its agent
+        texts:
+          $ref: '#/components/schemas/CodingSharedSkillTexts'
+    CodingSharedSkillTexts:
+      type: object
+      description: The two SKILL.md of a skill that `differs`. Keys and passwords are masked.
+      required:
+        - claude
+        - shared
+        - can_take_claude
+        - can_take_shared
+      properties:
+        claude:
+          type: string
+        shared:
+          type: string
+        can_take_claude:
+          type: boolean
+          description: False when Continua could not bring the other one back, for example because it has a picture in it
+        can_take_shared:
+          type: boolean
     CodingSharedAgent:
       type: object
       required:
@@ -14604,6 +14723,10 @@ components:
         - rule_files
         - folders
         - only_here
+        - hooks
+        - hook_files
+        - claude_servers
+        - codex_servers
       properties:
         has_local:
           type: boolean
@@ -14622,6 +14745,25 @@ components:
         only_here:
           type: boolean
           description: True when Git ignores CLAUDE.md and not AGENTS.md, so that others would see what moves
+        hooks:
+          type: integer
+          description: |
+            How many hooks Claude Code has in the project when Codex works there too and has none. Continua does not copy a hook.
+        hook_files:
+          type: array
+          description: The settings with these hooks, from the folder of the project
+          items:
+            type: string
+        claude_servers:
+          type: array
+          description: The names of the MCP servers of the project that Codex does not have, when it works there
+          items:
+            type: string
+        codex_servers:
+          type: array
+          description: Those that Claude Code does not have
+          items:
+            type: string
     CodingSharedChoices:
       type: object
       description: What the user chose. The rest stays as Continua suggests.
@@ -14646,11 +14788,26 @@ components:
           enum:
             - save
             - keep
+            - share_skills
+            - keep_skills
+        skills:
+          type: array
+          description: The names of the skills, for `share_skills` and `keep_skills`
+          items:
+            type: string
+        skill_picks:
+          type: object
+          description: Which one stays of a skill that `differs`, by its name
+          additionalProperties:
+            type: string
+            enum:
+              - claude
+              - shared
         choices:
           $ref: '#/components/schemas/CodingSharedChoices'
         token:
           type: string
-          description: The one of the plan, for `save`
+          description: The one of the plan for `save`, and that of the skills for `share_skills`
     CodingSharedPlan:
       type: object
       required:

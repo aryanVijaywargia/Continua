@@ -208,6 +208,78 @@ describe('one setup for all agents', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Look at them again.');
   });
 
+  it('gives skills to all agents after a last look, and takes it back', async () => {
+    const api = sample();
+    const save = vi.spyOn(api, 'changeSharedSetup');
+    const { user } = open(oneSetupPath(quill.id), api);
+    await user.click(await screen.findByRole('button', { name: 'Skills (4)' }));
+    expect(
+      screen.getByRole('heading', { name: '4 skills do not reach all your agents in quill-parser' })
+    ).toBeInTheDocument();
+    // The person takes one out, and picks one of two that are not the same.
+    await user.click(screen.getByRole('checkbox', { name: /^fuzz-parser/ }));
+    await user.click(
+      within(screen.getByRole('group', { name: 'Which changelog all agents use' })).getByRole(
+        'button',
+        { name: 'The one of Codex' }
+      )
+    );
+    expect(screen.getByLabelText('Links')).toHaveTextContent(
+      '.claude/skills/changelog → .agents/skills/changelog'
+    );
+    await user.click(screen.getByRole('button', { name: 'Share 3 skills' }));
+    const dialog = screen.getByRole('dialog', { name: 'Share 3 skills in quill-parser?' });
+    expect(dialog).toHaveTextContent('Continua keeps the files of that folder');
+    expect(dialog).toHaveTextContent('.claude/skills/release/agents/openai.yaml is new');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await screen.findByRole('heading', {
+      name: '1 skill does not reach all your agents in quill-parser',
+    });
+    expect(save).toHaveBeenCalledWith(quill.id, {
+      action: 'share_skills',
+      skills: ['add-rule', 'release', 'changelog'],
+      skill_picks: { changelog: 'shared' },
+      token: 'skills-new',
+    });
+    await user.click(within(screen.getByLabelText('Who has which skill')).getByText('Undo'));
+    expect(await screen.findByRole('button', { name: 'Skills (4)' })).toBeInTheDocument();
+  });
+
+  it('leaves skills with their agents, and suggests them again', async () => {
+    const { user } = open(`${oneSetupPath(quill.id)}?part=skills`);
+    await user.click(await screen.findByRole('button', { name: 'Leave the skills as they are' }));
+    expect(await screen.findByRole('checkbox', { name: /^add-rule/ })).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Leave the skills as they are' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Suggest it again' }));
+    expect(await screen.findByRole('button', { name: 'Skills (4)' })).toBeInTheDocument();
+  });
+
+  it('starts with the skills of a project without rules', async () => {
+    const api = await withSetup({
+      state: 'no_rules',
+      rules: [],
+      pairs: [],
+      has_open_rules: false,
+    });
+    api.listSharedSetups = async () => ({ projects: [await api.getSharedSetup(quill.id)] });
+    const { user } = open(PATHS.suggestions, api);
+    await screen.findByText('4 skills do not reach all your agents in quill-parser');
+    await user.click(screen.getByRole('link', { name: 'See the differences' }));
+    expect(await screen.findByLabelText('Who has which skill')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Part of the setup' })).toBeNull();
+  });
+
+  it('has only a prompt for hooks, and no more than the names of MCP servers', async () => {
+    open(oneSetupPath(quill.id));
+    const part = await screen.findByRole('region', { name: 'Hooks and MCP servers' });
+    expect(part).toHaveTextContent('2 hooks of Claude Code do not run in Codex.');
+    expect(part).toHaveTextContent('Only Claude Code has the MCP server go-docs.');
+    expect(within(part).getByRole('button', { name: /Copy prompt/ })).toHaveAttribute(
+      'title',
+      expect.stringContaining('.claude/settings.json')
+    );
+  });
+
   it('has no page for a project with one agent', async () => {
     open(oneSetupPath('nothing'));
     expect(await screen.findByText('Nothing to share here')).toBeInTheDocument();

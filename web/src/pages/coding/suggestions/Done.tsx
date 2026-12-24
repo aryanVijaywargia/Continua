@@ -106,9 +106,9 @@ function TakeBack({
   const [linked, setLinked] = useState(found);
   if (found && found !== linked) setLinked(found);
   const off = items.filter(
-    ({ kind, state }) => state === 'off' && kind !== 'advice' && kind !== 'shared_rules'
+    (item) => item.state === 'off' && item.kind !== 'advice' && !isShared(item)
   );
-  const shared = items.filter(({ kind, state }) => state === 'off' && kind === 'shared_rules');
+  const shared = items.filter((item) => item.state === 'off' && isShared(item));
   const kept = items.filter(({ state }) => state === 'kept');
   if (groups.length + items.length === 0) return null;
   const bringBack = (id: string) => save('bring_back', [id]);
@@ -137,6 +137,8 @@ function TakeBack({
     </Fold>
   );
 }
+
+const isShared = ({ kind }: CodingSetupItem) => kind === 'shared_rules' || kind === 'shared_skills';
 
 function Items({
   action,

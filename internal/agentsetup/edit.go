@@ -56,6 +56,8 @@ const (
 	AddLines Form = "add_lines"
 	// ReplaceFiles writes several files, or none.
 	ReplaceFiles Form = "replace_files"
+	// ShareSkills puts links to skills into the folder of the agents that miss them.
+	ShareSkills Form = "share_skills"
 )
 
 // Edit is one change of a file, with all that it takes to undo it.
@@ -78,6 +80,8 @@ type Edit struct {
 
 	// Files are those of ReplaceFiles. File is then the one to name.
 	Files []Replacement `json:"files,omitempty"`
+	// Links are those of ShareSkills, which can have new Files too.
+	Links []SkillLink `json:"links,omitempty"`
 
 	// Old is what the entry had, Known how many keys of the path were there, and IsNew is true when
 	// there was no file. Apply sets them.
@@ -93,6 +97,9 @@ const (
 
 // Apply makes the change, and keeps in e what it takes to undo it.
 func (e *Edit) Apply() error {
+	if e.Form == ShareSkills {
+		return e.shareSkills()
+	}
 	if e.Form == ReplaceFiles {
 		if err := e.Try(); err != nil {
 			return err
@@ -107,8 +114,11 @@ func (e *Edit) Apply() error {
 
 // Try is Apply that writes nothing.
 func (e *Edit) Try() error {
-	if e.Form == ReplaceFiles {
+	switch e.Form {
+	case ReplaceFiles:
 		return e.tryFiles()
+	case ShareSkills:
+		return e.tryLinks()
 	}
 	data, isNew, _, err := e.read()
 	if err != nil {
@@ -246,6 +256,9 @@ func (e *Edit) placeOf(text string) int {
 // It works too when the user changed something else in the file since, and changes nothing when the
 // entry is not there any more.
 func (e *Edit) Undo(later ...*Edit) error {
+	if e.Form == ShareSkills {
+		return e.unshareSkills()
+	}
 	if e.Form == ReplaceFiles {
 		if slices.ContainsFunc(later, func(other *Edit) bool { return other.Form == ReplaceFiles }) {
 			return ErrLater
@@ -317,6 +330,9 @@ func (e *Edit) undoBelow(data []byte, later []*Edit) []byte {
 // IsUndone is true when the file is as if the change was not there: the user took it back in the file.
 func (e *Edit) IsUndone() bool {
 	now := *e
+	if e.Form == ShareSkills {
+		return e.isUnshared()
+	}
 	if e.Form == ReplaceFiles {
 		return !slices.ContainsFunc(e.Files, func(file Replacement) bool { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 			back := file.Back()

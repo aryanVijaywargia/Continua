@@ -1,6 +1,6 @@
 /** What the files become with the choices of the person, and the button that saves it. */
 
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { CodingSharedChoices, CodingSharedPlan, CodingSharedSetup } from '../../../api/coding';
 import { Action, Card, CardHead, LoadError, QUIET_ACTION, Segmented, Waiting } from '../kit';
 import { fullName } from '../projectLook';
@@ -8,7 +8,7 @@ import { useChangeSharedSetup, useSharedPlan } from '../queries';
 import { LIST, plural } from '../words';
 import { FileChanges } from '../work/FileChanges';
 import { useNotice } from '../work/useNotice';
-import { FileText, SaveDialog } from './parts';
+import { FileText, SaveDialog, Warnings } from './parts';
 import { agentWords } from './useOpenSetups';
 
 export function FilesAfter({
@@ -157,7 +157,7 @@ export function FilesAfter({
 /** What to know before the files change. */
 function Before({ plan, setup: { nearby } }: { plan: CodingSharedPlan; setup: CodingSharedSetup }) {
   const notInGit = plan.files.filter(({ before, in_git }) => before !== undefined && !in_git);
-  const warnings: ReactNode[] = [];
+  const warnings: string[] = [];
   if (nearby?.only_here) {
     warnings.push(
       'Git ignores your CLAUDE.md, but not AGENTS.md. So the rules that you share can reach everybody who has this repository.'
@@ -173,12 +173,5 @@ function Before({ plan, setup: { nearby } }: { plan: CodingSharedPlan; setup: Co
       `Git does not have the present text of ${LIST.format(notInGit.map(({ path }) => path))}. Continua keeps it for an undo.`
     );
   }
-  return warnings.map((warning, index) => (
-    <p
-      key={index}
-      className="m-0 mt-2.5 max-w-[76ch] rounded-[8px] bg-warn-bg px-3 py-2 text-xs leading-[1.5] text-fg"
-    >
-      {warning}
-    </p>
-  ));
+  return <Warnings of={warnings} />;
 }

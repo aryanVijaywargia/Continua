@@ -9,8 +9,11 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 )
 
-// KindSharedRules is the kind of the change that gives the agents of a project one file with rules.
-const KindSharedRules = "shared_rules"
+// The kinds of the changes that give the agents of a project the same: one file with rules, and links to skills.
+const (
+	KindSharedRules  = "shared_rules"
+	KindSharedSkills = "shared_skills"
+)
 
 // AgentUse is how much an agent worked in a project.
 type AgentUse struct {

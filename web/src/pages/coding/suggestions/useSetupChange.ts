@@ -18,6 +18,7 @@ export const SETUP_KINDS: Record<CodingSetupItem['kind'], string> = {
   plugin: 'Plugin',
   rule: 'Rule',
   shared_rules: 'Rules for all agents',
+  shared_skills: 'Skills for all agents',
   skill: 'Skill',
 };
 
@@ -33,7 +34,7 @@ export const setupPlace = ({ agent, kind, repository }: CodingSetupItem) =>
   [
     SETUP_KINDS[kind],
     repository ? fullName(repository) : WHOLE_SETUP,
-    ...(kind === 'shared_rules' ? [] : [AGENT_NAMES[agent]]),
+    ...(kind === 'shared_rules' || kind === 'shared_skills' ? [] : [AGENT_NAMES[agent]]),
   ].join(' · ');
 
 /** What can go from the setup of the person, and the way to switch it off and to bring it back. */

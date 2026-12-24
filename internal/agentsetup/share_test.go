@@ -168,7 +168,9 @@ func TestShare_States(t *testing.T) {
 		})
 	}
 	none, _ := shareIn(t, nil, nil)
-	assert.Nil(t, none)
+	assert.Equal(t, NoRules, none.State)
+	_, err := none.Plan(&Places{}, nil, &Choices{})
+	assert.ErrorIs(t, err, ErrCantShare)
 }
 
 func TestShare_Links(t *testing.T) {

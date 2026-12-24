@@ -3020,7 +3020,7 @@ export interface paths {
          * Show what the agents of a project have in common
          * @description The projects in which Claude Code and an agent that reads AGENTS.md worked at least two times in the last 60
          *     days, and whether their rules reach all of them. Those with something to share come first. The files are read at
-         *     each request and are not stored. Without `rules`, `pairs` and `nearby`.
+         *     each request and are not stored. Without `rules`, `pairs`, `nearby` and `skills`.
          *
          */
         get: operations["listCodingSharedSetups"];
@@ -3042,14 +3042,15 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Show the rules of a project and which agents get them */
+        /** Show the rules and the skills of a project, and which agents get them */
         get: operations["getCodingSharedSetup"];
         /**
-         * Save one file with rules for all agents, or leave the files as they are
+         * Share the rules or the skills of a project between its agents, or leave them as they are
          * @description `save` writes the files of a plan with the same choices, all or none, and keeps the text that was there before. It
          *     changes nothing when the `token` is not the one of the plan, because a file or the plan changed since. `keep`
-         *     changes no file and takes the project out of the suggestions. `bring_back` in `PUT /api/coding/clean-up` undoes
-         *     both, with the `change` of the answer.
+         *     changes no file and takes the rules of the project out of the suggestions. `share_skills` gives skills to all
+         *     agents with links, and `keep_skills` takes them out of the suggestions. `bring_back` in
+         *     `PUT /api/coding/clean-up` undoes each of them, with the `change` of the answer.
          *
          */
         put: operations["changeCodingSharedSetup"];
@@ -7255,13 +7256,14 @@ export interface components {
         };
         /** @description A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
          *     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
-         *     `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` are the
-         *     rules of a project that it shared between the agents. Both are only in `done`.
+         *     `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` and
+         *     `shared_skills` are the rules and the skills of a project that it shared between the agents. These are only in
+         *     `done`.
          *      */
         CodingSetupItem: {
             id: string;
             /** @enum {string} */
-            kind: "skill" | "mcp_server" | "plugin" | "rule" | "advice" | "shared_rules";
+            kind: "skill" | "mcp_server" | "plugin" | "rule" | "advice" | "shared_rules" | "shared_skills";
             /**
              * @description - `unused`: no session used it
              *     - `double`: the same server or the same rule is there two times
@@ -7476,7 +7478,8 @@ export interface components {
             /** @description The agents that work there, the one with the most sessions first */
             agents: components["schemas"]["CodingSharedAgent"][];
             /**
-             * @description - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
+             * @description - `no_rules`: the project has no file with rules, but skills
+             *     - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
              *     - `shared`: all agents read the same rules, except for those that are only for Claude Code
              *     - `drifted`: Continua shared the rules, and new ones reach only Claude Code since
              *     - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
@@ -7486,7 +7489,7 @@ export interface components {
              *
              * @enum {string}
              */
-            state: "tool" | "shared" | "drifted" | "only_claude" | "only_shared" | "two_files" | "gone";
+            state: "no_rules" | "tool" | "shared" | "drifted" | "only_claude" | "only_shared" | "two_files" | "gone";
             tool?: string;
             /**
              * @description Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
@@ -7496,8 +7499,12 @@ export interface components {
              * @enum {string}
              */
             trouble?: "override" | "link" | "form" | "secret";
-            /** @description True when Continua suggests to share the rules */
+            /** @description True when Continua suggests to share something here */
             is_open: boolean;
+            /** @description True when Continua suggests to share the rules */
+            has_open_rules: boolean;
+            /** @description How many skills Continua suggests to share */
+            open_skills: number;
             /** @description The file of Claude Code, from the folder of the project */
             claude_file: string;
             /** @description How many rules reach all agents */
@@ -7514,6 +7521,61 @@ export interface components {
              *      */
             pairs?: components["schemas"]["CodingRulePair"][];
             nearby?: components["schemas"]["CodingSharedNearby"];
+            skills?: components["schemas"]["CodingSharedSkills"];
+        };
+        /** @description The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Continua
+         *     gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
+         *      */
+        CodingSharedSkills: {
+            items: components["schemas"]["CodingSharedSkill"][];
+            /** @description Stands for the skills as they are now. `share_skills` needs it. */
+            token: string;
+            /** @description True when Git ignores only one of the two folders, so that others who have the repository would get links to nothing
+             *      */
+            links_alone: boolean;
+            saved?: components["schemas"]["CodingSharedSaved"];
+            /** @description The id of the change with which the user left some skills with their agents */
+            kept?: string;
+        };
+        CodingSharedSkill: {
+            /** @description The name of its folder */
+            name: string;
+            description?: string;
+            /**
+             * @description - `shared`: all agents have it
+             *     - `alone`: only one side has it
+             *     - `copied`: both sides have the same files, two times
+             *     - `differs`: both sides have it, with other files. The user picks one.
+             *     - `stays`: Continua does not share it, see `because`
+             *
+             * @enum {string}
+             */
+            state: "shared" | "alone" | "copied" | "differs" | "stays";
+            /**
+             * @description Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a
+             *     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
+             *     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
+             *     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
+             *     (`link`), or Continua could not bring back either of two folders (`by_hand`)
+             *
+             * @enum {string}
+             */
+            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand";
+            in_claude: boolean;
+            in_shared: boolean;
+            /** @description True when it also gets an `agents/openai.yaml`, so that Codex does not start it itself */
+            adds_policy: boolean;
+            /** @description True when the user left it with its agent */
+            is_left: boolean;
+            texts?: components["schemas"]["CodingSharedSkillTexts"];
+        };
+        /** @description The two SKILL.md of a skill that `differs`. Keys and passwords are masked. */
+        CodingSharedSkillTexts: {
+            claude: string;
+            shared: string;
+            /** @description False when Continua could not bring the other one back, for example because it has a picture in it */
+            can_take_claude: boolean;
+            can_take_shared: boolean;
         };
         CodingSharedAgent: {
             agent: components["schemas"]["CodingAgentId"];
@@ -7579,6 +7641,15 @@ export interface components {
             folders: string[];
             /** @description True when Git ignores CLAUDE.md and not AGENTS.md, so that others would see what moves */
             only_here: boolean;
+            /** @description How many hooks Claude Code has in the project when Codex works there too and has none. Continua does not copy a hook.
+             *      */
+            hooks: number;
+            /** @description The settings with these hooks, from the folder of the project */
+            hook_files: string[];
+            /** @description The names of the MCP servers of the project that Codex does not have, when it works there */
+            claude_servers: string[];
+            /** @description Those that Claude Code does not have */
+            codex_servers: string[];
         };
         /** @description What the user chose. The rest stays as Continua suggests. */
         CodingSharedChoices: {
@@ -7593,9 +7664,15 @@ export interface components {
         };
         CodingSharedChange: {
             /** @enum {string} */
-            action: "save" | "keep";
+            action: "save" | "keep" | "share_skills" | "keep_skills";
+            /** @description The names of the skills, for `share_skills` and `keep_skills` */
+            skills?: string[];
+            /** @description Which one stays of a skill that `differs`, by its name */
+            skill_picks?: {
+                [key: string]: "claude" | "shared";
+            };
             choices?: components["schemas"]["CodingSharedChoices"];
-            /** @description The one of the plan, for `save` */
+            /** @description The one of the plan for `save`, and that of the skills for `share_skills` */
             token?: string;
         };
         CodingSharedPlan: {

@@ -38,6 +38,8 @@ type SharedState string
 
 // The states. Without a file with rules there is none.
 const (
+	// NoRules is for a project without a file with rules.
+	NoRules SharedState = "no_rules"
 	// SharedByTool is for a project whose files another tool writes.
 	SharedByTool SharedState = "tool"
 	// SharedAlready is for one text that all agents read.
@@ -157,7 +159,7 @@ var (
 	namesOther  = regexp.MustCompile(`(?i)\bcodex\b|\bapply_patch\b|\bopencode\b|\bantigravity\b|\.codex/|\.opencode/`)
 )
 
-// ReadInstructions reads the rules of a project, or returns nil when it has none.
+// ReadInstructions reads the rules of a project.
 func ReadInstructions(places *Places, project string, with *ShareWith) *Instructions {
 	for _, tool := range toolFiles {
 		if _, err := os.Lstat(filepath.Join(project, filepath.FromSlash(tool.path))); err == nil {
@@ -168,10 +170,10 @@ func ReadInstructions(places *Places, project string, with *ShareWith) *Instruct
 	in.claude, in.shared = in.read(in.ClaudeFile), in.read(in.SharedFile)
 	switch {
 	case in.claude == nil && in.shared == nil:
-		if in.Trouble == "" {
-			return nil
-		}
 		in.State = TwoFiles
+		if in.Trouble == "" {
+			in.State = NoRules
+		}
 		return in
 	case in.claude != nil && in.shared != nil && sameFile(in.ClaudeFile, in.SharedFile):
 		in.State, in.Trouble = SharedAlready, "" // One is a link to the other.

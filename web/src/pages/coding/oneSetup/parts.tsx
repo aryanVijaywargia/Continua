@@ -96,6 +96,17 @@ export function FileText({ children, label }: { children: string; label: string 
   );
 }
 
+/** What to know before something is saved. */
+export const Warnings = ({ of }: { of: readonly string[] }) =>
+  of.map((warning) => (
+    <p
+      key={warning}
+      className="m-0 mt-2.5 max-w-[76ch] rounded-[8px] bg-warn-bg px-3 py-2 text-xs leading-[1.5] text-fg"
+    >
+      {warning}
+    </p>
+  ));
+
 /** Shows the exact change once more, before anything is saved. */
 export function SaveDialog({
   children,
