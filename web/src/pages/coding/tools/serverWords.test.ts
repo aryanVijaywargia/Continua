@@ -47,6 +47,22 @@ const serverOf = (
   more?: Partial<CodingExtension>
 ) => serversOf([row(more)], claims, items)[0];
 
+describe('the switch of a server that no session used', () => {
+  it('names the project, or says that it is for all', () => {
+    const change = 'Continua switches it off in .claude/settings.local.json.';
+    const item = { ...unused('claude_code'), change };
+    const repository = { id: 'shop', name: 'shop' };
+    expect(serverOf([], [{ ...item, repository }]).off).toMatchObject({
+      change: `In shop: ${change}`,
+      where: 'shop',
+    });
+    expect(serverOf([], [item]).off).toMatchObject({
+      change,
+      where: 'all projects of Claude Code',
+    });
+  });
+});
+
 describe('a server that fails', () => {
   it('names the project, because it can work in the others', () => {
     const server = serverOf([claim('shop')]);
