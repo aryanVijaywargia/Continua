@@ -17,7 +17,7 @@ import (
 var ErrNoCommit = errors.New("the project has no commit from before that time")
 
 // instructions are the files with which the person tells the agent what to do. An old copy has those of today.
-var instructions = append([]string{"CLAUDE.md", "AGENTS.md"}, setup...)
+var instructions = append([]string{"CLAUDE.md", "AGENTS.md", ".agents/skills"}, setup...)
 
 // CommitBefore is the last commit of the project before a time: on this branch when it is still there, or else on the
 // one that is checked out.

@@ -31,22 +31,22 @@ func TestRealClaude(t *testing.T) {
 	t.Cleanup(model.Close)
 	w := newWorld(t, 3, nil)
 	for name, value := range map[string]string{
-		"HOME": w.home, "ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": standin.Key, "ANTHROPIC_AUTH_TOKEN": "",
+		"HOME": w.Home, "ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": standin.Key, "ANTHROPIC_AUTH_TOKEN": "",
 		"CLAUDE_CODE_OAUTH_TOKEN": "", "CLAUDE_CONFIG_DIR": "", "HTTPS_PROXY": "", "HTTP_PROXY": "", "NO_PROXY": "*", "XDG_CACHE_HOME": "",
 	} {
 		t.Setenv(name, value)
 	}
-	test := w.test(t, skillsuite.Claude)
+	test := newTest(t, w, skillsuite.Claude)
 	var err error
-	test.Person, err = skilltest.ReadPerson(os.Environ(), w.home)
+	test.Person, err = skilltest.ReadPerson(os.Environ(), w.Home)
 	require.NoError(t, err)
-	test.Claude, test.Runs = program, skillsuite.RunsIn(w.home, test.Folder)
+	test.Claude, test.Runs = program, skillsuite.RunsIn(w.Home, test.Folder)
 	test.Say = func(line string) { t.Log(line) }
 	r := play(t, test)
 	t.Log(r.Text())
 	assert.Equal(t, &verdict.ChangeVerdict{Problem: verdict.Gone, Without: 3, Kept: 3, Worse: []int{}}, r.Verdict)
 	assert.Equal(t, 6, r.Runs)
-	text, err := os.ReadFile(filepath.Join(w.project, "cart.go"))
+	text, err := os.ReadFile(filepath.Join(w.Project, "cart.go"))
 	require.NoError(t, err)
 	assert.Equal(t, "package cart // new\n", string(text), "the runs work in copies")
 }

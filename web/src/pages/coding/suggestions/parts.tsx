@@ -1,5 +1,8 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Label } from '../kit';
+
+/** For what is scrolled to, below the bar. */
+export const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
 
 /** Beside a title, where it moves nothing. It stays for as long as an agent works. */
 export function Updating() {
@@ -46,6 +49,25 @@ export function Change({ file, text }: { file: string; text: string }) {
         <span className="select-none text-ok">+</span>
         <span className="min-w-0">{text}</span>
       </div>
+    </div>
+  );
+}
+
+/** Comes into view, once it is there, when a link leads to it. In a list, its whole row does. */
+export function Linked({ children, isHere }: { children: ReactNode; isHere: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isHere) return;
+    (box.current?.closest('li') ?? box.current)?.scrollIntoView();
+    box.current?.focus({ preventScroll: true });
+  }, [isHere]);
+  return (
+    <div
+      ref={box}
+      tabIndex={-1}
+      className={`empty:hidden ${BELOW_BAR} focus-visible:!outline-none`}
+    >
+      {children}
     </div>
   );
 }

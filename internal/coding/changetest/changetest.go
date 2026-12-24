@@ -27,10 +27,16 @@ import (
 )
 
 // FolderName is the folder of these tests in that of Continua. It has a folder for each change.
-const FolderName = "change-tests"
+const FolderName = skillsuite.ChangesFolder
 
 // ErrNoTest is for a change that can't be tested. The text after it says why, for the person.
 var ErrNoTest = errors.New("this change can't be tested")
+
+// WhyNot is the reason in an ErrNoTest, as a sentence.
+func WhyNot(err error) string {
+	why := strings.TrimPrefix(err.Error(), ErrNoTest.Error()+": ")
+	return strings.ToUpper(why[:1]) + why[1:] + "."
+}
 
 // Request is an earlier request of a test.
 type Request struct {
@@ -57,7 +63,7 @@ type Offer struct {
 // Look finds the requests for a test of the change. It starts nothing and stores nothing. The error is ErrNoTest for a
 // change without one.
 func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offer, error) {
-	if err := canTest(change); err != nil {
+	if err := CanTest(change); err != nil {
 		return nil, err
 	}
 	offer := &Offer{}
@@ -76,7 +82,7 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange) (*Offe
 		return nil, err
 	}
 	if n := len(offer.Requests); n < verdict.FewestRequests {
-		return nil, fmt.Errorf("%w: a test needs %d earlier requests of this project that can run again on their own, and Continua found %s", ErrNoTest, verdict.FewestRequests, count(n))
+		return nil, fmt.Errorf("%w: a test needs %d earlier requests of this project that changed files, used nothing but the project, and ended with a passed test, build or lint. Continua found %s", ErrNoTest, verdict.FewestRequests, count(n))
 	}
 	offer.Faults = slices.DeleteFunc(faults, func(f coding.Fault) bool { return !f.CanCount(change.Project) })
 	return offer, nil
@@ -89,7 +95,8 @@ func count(n int) string {
 	return fmt.Sprintf("only %d", n)
 }
 
-func canTest(change *coding.SetupChange) error {
+// CanTest is ErrNoTest for a change of a sort that no test can try. Look also finds out if there are requests for it.
+func CanTest(change *coding.SetupChange) error {
 	switch {
 	case change.Kind != answers.KindAdvice:
 		return fmt.Errorf("%w: only a line that Continua added to CLAUDE.md can be tested so far", ErrNoTest)
@@ -157,4 +164,9 @@ func folderOf(data string, change *coding.SetupChange) string {
 }
 
 // line is the text of the change.
-func (t *Test) line() string { return strings.Join(strings.Fields(t.Change.Name), " ") }
+func (t *Test) line() string { return lineOf(t.Change) }
+
+func lineOf(change *coding.SetupChange) string { return strings.Join(strings.Fields(change.Name), " ") }
+
+// Command does the test of a change, or shows what it came to.
+func Command(change *coding.SetupChange) string { return "continua changes test " + change.ID() }

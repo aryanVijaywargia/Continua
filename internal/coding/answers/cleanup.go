@@ -67,6 +67,14 @@ type SetupItem struct {
 	nth  int
 }
 
+// Added is the change of an item that is a line which Continua added, or nil.
+func (i *SetupItem) Added() *coding.SetupChange {
+	if i.Kind != KindAdvice {
+		return nil
+	}
+	return &i.change
+}
+
 // SetupScope says where CleanUp looks.
 type SetupScope struct {
 	Places   *agentsetup.Places

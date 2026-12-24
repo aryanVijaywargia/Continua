@@ -2,7 +2,6 @@ package changetest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,32 +10,24 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/continua-ai/continua/internal/agentlog"
-	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/madeup"
 	"github.com/continua-ai/continua/internal/coding/skilltest"
 	"github.com/continua-ai/continua/internal/coding/verdict"
 )
 
 const (
-	line   = "For tests, builds and lint: start the command with `set -o pipefail`."
-	passed = "ok  \tshop/cart\t0.1s"
-	failed = "--- FAIL: TestCart (0.00s)\nFAIL\tshop/cart\t0.1s\nFAIL"
-	piped  = "go test ./... | tail -5"
+	line   = madeup.Line
+	passed = madeup.Passed
+	failed = madeup.Failed
+	piped  = madeup.Piped
 )
-
-// world is a home folder with a project, its sessions and a line that Continua added.
-type world struct {
-	home, project, data string
-	db                  *coding.DB
-	change              *coding.SetupChange
-}
 
 type call struct {
 	tool, line, output string
@@ -47,132 +38,20 @@ var edit = call{tool: "Edit", output: "The file was changed."}
 
 func bash(line, output string) call { return call{tool: "Bash", line: line, output: output} }
 
-// newWorld has a session for each number of days, in which a check hid its failure, unless clean says so.
-func newWorld(t *testing.T, sessions int, change func(*coding.SetupChange)) *world {
+func newWorld(t *testing.T, sessions int, change func(*coding.SetupChange)) *madeup.World {
 	t.Helper()
-	here, err := filepath.Abs("../skilltest/testdata") // Not in /tmp, which the lock closes.
-	require.NoError(t, err)
-	home, err := os.MkdirTemp(here, "home")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = skilltest.TakeAway(home) })
-	w := &world{home: home, project: filepath.Join(home, "shop"), data: filepath.Join(home, ".continua")}
-	require.NoError(t, os.MkdirAll(w.data, 0o700))
-	w.git(t, 40, "init", "-q")
-	w.write(t, "go.mod", "module shop\n\ngo 1.21\n")
-	w.write(t, "cart_test.go", "package cart\n\nimport \"testing\"\n\nfunc TestCart(t *testing.T) {}\n")
-	w.write(t, "cart.go", "package cart // old\n")
-	w.write(t, "CLAUDE.md", "Rules of last month.\n")
-	w.commit(t, 30)
-	w.write(t, "cart.go", "package cart // new\n")
-	w.write(t, "answer.go", "package cart\n")
-	w.write(t, "CLAUDE.md", "Rules of today.\n")
-	w.commit(t, 1)
-
-	for i := range sessions {
-		w.session(t, i, 20-i, fmt.Sprintf("Add part %d to the cart", i+1),
-			edit, bash(piped, failed), bash(piped, failed), edit, bash("go test ./...", passed))
-	}
-	w.db, err = coding.Open(t.Context(), filepath.Join(w.data, "coding.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, w.db.Close()) })
-	progress, err := w.db.ReadOnce(t.Context(), claudecode.NewHistory(filepath.Join(home, "history")))
-	require.NoError(t, err)
-	require.Zero(t, progress.FilesFailed)
-
-	findings, err := w.db.Findings(t.Context())
-	require.NoError(t, err)
-	subject := ""
-	for i := range findings {
-		if findings[i].Kind == coding.FindingUnmarked {
-			subject = findings[i].ID
-		}
-	}
-	add := &coding.SetupChange{
-		Item: "a", Agent: agentlog.ClaudeCode, Kind: coding.KindAdvice, Name: line, Project: w.project, Subject: subject,
-		Edit: agentsetup.Advice(w.project, filepath.Join(w.project, "CLAUDE.md"), line),
-	}
-	if change != nil {
-		change(add)
-	}
-	id, err := w.db.SwitchOff(t.Context(), add)
-	require.NoError(t, err)
-	w.change, err = w.db.SetupChange(t.Context(), id)
-	require.NoError(t, err)
-	return w
+	return madeup.New(t, madeup.Home(t, "../skilltest/testdata"), sessions, change)
 }
 
-func (w *world) write(t *testing.T, name, text string) {
+func newTest(t *testing.T, w *madeup.World, do Agent) *Test {
 	t.Helper()
-	name = filepath.Join(w.project, name)
-	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o700))
-	require.NoError(t, os.WriteFile(name, []byte(text), 0o600))
-}
-
-func (w *world) git(t *testing.T, daysAgo int, args ...string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(w.project, 0o700))
-	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", w.project, "-c", "user.name=dev", "-c", "user.email=dev@example.com"}, args...)...)
-	at := time.Now().AddDate(0, 0, -daysAgo).Format(time.RFC3339)
-	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE="+at, "GIT_AUTHOR_DATE="+at)
-	said, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(said))
-}
-
-func (w *world) commit(t *testing.T, daysAgo int) {
-	t.Helper()
-	w.git(t, daysAgo, "add", ".")
-	w.git(t, daysAgo, "commit", "-q", "-m", "Work")
-}
-
-// session writes a history file of Claude Code with one request.
-func (w *world) session(t *testing.T, number, daysAgo int, prompt string, calls ...call) {
-	t.Helper()
-	var text strings.Builder
-	at, ids, parent := time.Now().AddDate(0, 0, -daysAgo), 0, ""
-	add := func(kind string, message map[string]any) {
-		ids++
-		at = at.Add(time.Second)
-		id := fmt.Sprintf("%08d-0000-4000-8000-%012d", number, ids)
-		record := map[string]any{
-			"type": kind, "uuid": id, "parentUuid": nil, "sessionId": fmt.Sprintf("s%d", number), "timestamp": at.UTC().Format("2006-01-02T15:04:05.000Z"),
-			"cwd": w.project, "version": "2.1.190", "gitBranch": "gone", "isSidechain": false, "userType": "external", "message": message,
-		}
-		if parent != "" {
-			record["parentUuid"] = parent
-		} else {
-			record["origin"], record["promptId"] = map[string]any{"kind": "human"}, "p"
-		}
-		parent = id
-		data, err := json.Marshal(record)
-		require.NoError(t, err)
-		text.Write(append(data, '\n'))
-	}
-	add("user", map[string]any{"role": "user", "content": prompt})
-	for i, c := range calls {
-		id, input := fmt.Sprintf("toolu_%d_%d", number, i), map[string]any{"file_path": filepath.Join(w.project, "cart.go")}
-		if c.line != "" {
-			input = map[string]any{"command": c.line}
-		}
-		add("assistant", map[string]any{
-			"role": "assistant", "id": fmt.Sprintf("msg_%d_%d", number, i), "model": "claude-opus-5-6", "usage": map[string]any{"input_tokens": 1, "output_tokens": 1},
-			"content": []any{map[string]any{"type": "tool_use", "id": id, "name": c.tool, "input": input}},
-		})
-		add("user", map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": c.output, "is_error": c.isError}}})
-	}
-	folder := filepath.Join(w.home, "history", "shop")
-	require.NoError(t, os.MkdirAll(folder, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, fmt.Sprintf("s%d.jsonl", number)), []byte(text.String()), 0o600))
-}
-
-func (w *world) test(t *testing.T, do Agent) *Test {
-	t.Helper()
-	offer, err := Look(t.Context(), w.db, w.change)
+	offer, err := Look(t.Context(), w.DB, w.Change)
 	require.NoError(t, err)
-	person, err := skilltest.ReadPerson(nil, w.home)
+	person, err := skilltest.ReadPerson(nil, w.Home)
 	require.NoError(t, err)
 	return &Test{
-		Change: w.change, Offer: offer, Model: "claude-opus-5-6", Home: w.home, Person: person, Data: w.data, Folder: folderOf(w.data, w.change),
-		Runs: filepath.Join(w.home, ".cache", "1234"), AtOnce: 3, Say: func(string) {}, Do: do,
+		Change: w.Change, Offer: offer, Model: "claude-opus-5-6", Home: w.Home, Person: person, Data: w.Data, Folder: folderOf(w.Data, w.Change),
+		Runs: filepath.Join(w.Home, ".cache", "1234"), AtOnce: 3, Say: func(string) {}, Do: do,
 	}
 }
 
@@ -208,7 +87,7 @@ func TestPlay(t *testing.T) {
 	w := newWorld(t, 5, nil)
 	var lock sync.Mutex
 	prompts := map[string]int{}
-	test := w.test(t, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+	test := newTest(t, w, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
 		lock.Lock()
 		defer lock.Unlock()
 		prompts[job.Prompt]++
@@ -222,13 +101,13 @@ func TestPlay(t *testing.T) {
 		assert.Equal(t, job.Expect.With, strings.Contains(read("CLAUDE.md"), line))
 		assert.Equal(t, job.Expect.With, strings.Contains(read("CLAUDE.md"), agentsetup.AdviceHeading))
 		assert.Equal(t, []string{line}, job.Expect.Lines)
-		assert.Contains(t, job.Lock.Closed, w.project)
-		assert.Contains(t, job.Lock.Closed, w.data)
+		assert.Contains(t, job.Lock.Closed, w.Project)
+		assert.Contains(t, job.Lock.Closed, w.Data)
 		said, err := exec.CommandContext(ctx, "git", "-C", job.Lock.Run, "status", "--short").CombinedOutput()
 		assert.NoError(t, err)
 		assert.Empty(t, string(said), "the agent sees no change of ours")
 		for _, tell := range []string{"test", "with", "line", "true", "false"} {
-			assert.NotContains(t, strings.TrimPrefix(job.Lock.Run, w.home), tell)
+			assert.NotContains(t, strings.TrimPrefix(job.Lock.Run, w.Home), tell)
 		}
 		return careful(ctx, job)
 	})
@@ -247,11 +126,11 @@ func TestPlay(t *testing.T) {
 	}, r.Says())
 	assert.Contains(t, r.Text(), "8 runs with claude-opus-5-6.")
 
-	last, err := Last(w.data, w.change)
+	last, err := Last(w.Data, w.Change)
 	require.NoError(t, err)
 	assert.Equal(t, r.Verdict, last.Verdict)
 	files := 0
-	require.NoError(t, filepath.WalkDir(filepath.Join(w.data, FolderName), func(path string, entry os.DirEntry, err error) error {
+	require.NoError(t, filepath.WalkDir(filepath.Join(w.Data, FolderName), func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
@@ -263,24 +142,24 @@ func TestPlay(t *testing.T) {
 	assert.Equal(t, 4, files, "the lock, the plan, the runs and the result, and no copy of the project")
 	_, err = os.Stat(test.Runs)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	text, err := os.ReadFile(filepath.Join(w.project, "CLAUDE.md"))
+	text, err := os.ReadFile(filepath.Join(w.Project, "CLAUDE.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(text), line, "the project itself stays as it is")
 
-	again := w.test(t, careful)
+	again := newTest(t, w, careful)
 	before, err := again.Prepare(t.Context(), false)
 	require.NoError(t, err)
 	require.NotNil(t, before)
 	require.NoError(t, again.Close())
-	again = w.test(t, careful)
+	again = newTest(t, w, careful)
 	before, err = again.Prepare(t.Context(), true)
 	require.NoError(t, err)
 	require.Nil(t, before)
 	require.NoError(t, again.Close())
-	last, err = Last(w.data, w.change)
+	last, err = Last(w.Data, w.Change)
 	require.NoError(t, err)
 	require.NotNil(t, last, "a new start without a run takes nothing away")
-	require.NoDirExists(t, filepath.Join(w.data, FolderName, w.change.ID(), "2"))
+	require.NoDirExists(t, filepath.Join(w.Data, FolderName, w.Change.ID(), "2"))
 }
 
 func TestPlay_Words(t *testing.T) {
@@ -331,7 +210,7 @@ func TestPlay_Words(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, 4, nil)
-			r := play(t, w.test(t, func(_ context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+			r := play(t, newTest(t, w, func(_ context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
 				number := 0
 				_, err := fmt.Sscanf(job.Prompt, "Add part %d", &number)
 				return tt.do(number, job.Expect.With), err
@@ -349,7 +228,7 @@ func TestPlay_GoesOn(t *testing.T) {
 	w := newWorld(t, 3, nil)
 	errStop := errors.New("stop")
 	runs := 0
-	first := w.test(t, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+	first := newTest(t, w, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
 		if runs++; runs > 2 {
 			return nil, errStop
 		}
@@ -361,9 +240,9 @@ func TestPlay_GoesOn(t *testing.T) {
 	_, err = first.Play(t.Context())
 	require.ErrorIs(t, err, errStop)
 	require.NoError(t, first.Close())
-	w.write(t, "CLAUDE.md", "Rules of tomorrow.\n") // The test has its own copy.
+	w.Write(t, "CLAUDE.md", "Rules of tomorrow.\n") // The test has its own copy.
 
-	second := w.test(t, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+	second := newTest(t, w, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
 		runs++
 		text, err := os.ReadFile(filepath.Join(job.Lock.Run, "CLAUDE.md"))
 		assert.NoError(t, err)
@@ -384,7 +263,7 @@ func TestLook_NoTest(t *testing.T) {
 		change   func(*coding.SetupChange)
 		says     string
 	}{
-		"too few requests": {2, nil, "Continua found only 2"},
+		"too few requests": {2, nil, "used nothing but the project, and ended with a passed test, build or lint. Continua found only 2"},
 		"for Codex":        {3, func(c *coding.SetupChange) { c.Agent = agentlog.Codex }, "this line is for Codex, and Continua can run only Claude Code in a test so far"},
 		"for all projects": {3, func(c *coding.SetupChange) { c.Project = "" }, "this line is for all your projects"},
 		"not a line":       {3, func(c *coding.SetupChange) { c.Kind = "skill" }, "only a line that Continua added"},
@@ -392,7 +271,7 @@ func TestLook_NoTest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, tt.sessions, tt.change)
-			_, err := Look(t.Context(), w.db, w.change)
+			_, err := Look(t.Context(), w.DB, w.Change)
 			require.ErrorIs(t, err, ErrNoTest)
 			assert.ErrorContains(t, err, tt.says)
 		})
@@ -400,17 +279,17 @@ func TestLook_NoTest(t *testing.T) {
 	t.Run("taken back", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, 3, nil)
-		require.NoError(t, w.db.BringBack(t.Context(), w.change.ID()))
-		change, err := w.db.SetupChange(t.Context(), w.change.ID())
+		require.NoError(t, w.DB.BringBack(t.Context(), w.Change.ID()))
+		change, err := w.DB.SetupChange(t.Context(), w.Change.ID())
 		require.NoError(t, err)
-		_, err = Look(t.Context(), w.db, change)
+		_, err = Look(t.Context(), w.DB, change)
 		require.ErrorIs(t, err, ErrNoTest)
 	})
 	t.Run("the same line for another agent", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, 3, nil)
-		w.write(t, "AGENTS.md", "Rules for all.\n\n- "+line+"\n")
-		play(t, w.test(t, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		w.Write(t, "AGENTS.md", "Rules for all.\n\n- "+line+"\n")
+		play(t, newTest(t, w, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
 			text, err := os.ReadFile(filepath.Join(job.Lock.Run, "AGENTS.md"))
 			assert.NoError(t, err)
 			assert.Equal(t, "Rules for all.\n\n", string(text))
@@ -420,8 +299,8 @@ func TestLook_NoTest(t *testing.T) {
 	t.Run("the line is there twice", func(t *testing.T) {
 		t.Parallel()
 		w := newWorld(t, 3, nil)
-		w.write(t, "AGENTS.md", "Rules: "+line+"\n")
-		test := w.test(t, careful)
+		w.Write(t, "AGENTS.md", "Rules: "+line+"\n")
+		test := newTest(t, w, careful)
 		_, err := test.Prepare(t.Context(), false)
 		require.ErrorIs(t, err, ErrNoTest)
 		require.NoError(t, test.Close())

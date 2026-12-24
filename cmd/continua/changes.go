@@ -1,0 +1,196 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os/exec"
+	"runtime"
+	"unicode/utf8"
+
+	"github.com/spf13/cobra"
+
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/changetest"
+	"github.com/continua-ai/continua/internal/coding/skillsuite"
+	"github.com/continua-ai/continua/internal/coding/skilltest"
+	"github.com/continua-ai/continua/internal/coding/verdict"
+	"github.com/continua-ai/continua/internal/config"
+)
+
+func changesCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "changes",
+		Short: "Test a line that Continua added to your CLAUDE.md",
+	}
+	cmd.AddCommand(changesTestCmd())
+	return cmd
+}
+
+func changesTestCmd() *cobra.Command {
+	var model string
+	var atOnce int
+	var yes, again bool
+	cmd := &cobra.Command{
+		Use:   "test ID",
+		Short: "Try some of your earlier requests with the line and without it",
+		Long: `Try some of your earlier requests in the same project again, with the line that Continua added to
+CLAUDE.md and without it. The page "Done" of the suggestions has the command for each line.
+
+The test asks two things: did the problem that the line is for get smaller, and do your earlier
+requests still work? It takes 3 or 4 requests that changed files and ended with a passed test, build
+or lint, and that need only the files of the project. Each one runs once with the line and once
+without it, so 8 runs for 4 requests. A request that works without the line and not with it runs
+again on both sides, up to 3 times. So 24 runs are the most.
+
+Each run starts from your project as it was before the request, with the instructions, skills and
+settings of today. It works in a copy, behind the sandbox and the permission rules of Claude Code: it
+can't change your project, reach the internet or read the rest of your home folder. Hooks, MCP servers
+and the memory of Claude Code are off, so a line about them can't be tested, and neither can one for
+another agent or for all projects.
+
+The runs use a part of the limit of your plan, or cost money with an API key. A test that stops, by
+Ctrl-C or at the limit, goes on with the same command. After a finished one, the command shows its
+result, and --again starts a new test.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, stop := skillSignals(cmd)
+			defer stop()
+			t, last, err := changeTest(ctx, cmd, args[0])
+			if last != nil && !again { // Its requests can be gone meanwhile.
+				showLast(cmd.OutOrStdout(), last)
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			t.Model, t.AtOnce = model, min(max(atOnce, 1), 8)
+			return runChangeTest(ctx, cmd, t, yes, again)
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model")
+	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
+	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on")
+	return cmd
+}
+
+// changeTest finds the line and the requests. It closes the file of the sessions again, because the runs take a while.
+// When no test is possible any more, last is what the one before came to.
+func changeTest(ctx context.Context, cmd *cobra.Command, id string) (_ *changetest.Test, last *changetest.Report, err error) {
+	data, err := dataFolder()
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+	db, err := coding.OpenReadOnly(ctx, cfg.Database.CodingFile())
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, coding.ErrNoConsent):
+		return nil, nil, errors.New("Continua has no sessions of your coding agents. Start it, and let it read them on the page of the coding agents") //nolint:staticcheck // ST1005: a name.
+	case err != nil:
+		return nil, nil, err
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	change, err := db.SetupChange(ctx, id)
+	if errors.Is(err, coding.ErrNotFound) {
+		return nil, nil, fmt.Errorf("there is no change %s. The page \"Done\" of the suggestions has the command for each line", id)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	offer, err := changetest.Look(ctx, db, change)
+	if errors.Is(err, changetest.ErrNoTest) {
+		last, lastErr := changetest.Last(data, change)
+		return nil, last, errors.Join(err, lastErr)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	t, err := changetest.Open(data, change, offer)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.Claude, err = exec.LookPath("claude"); err != nil {
+		return nil, nil, errors.New("there is no claude on the PATH, and the runs need it")
+	}
+	t.Do = skillsuite.Claude
+	t.Say = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }
+	return t, nil, nil
+}
+
+func runChangeTest(ctx context.Context, cmd *cobra.Command, t *changetest.Test, yes, again bool) (err error) {
+	defer func() { err = errors.Join(err, t.Close()) }()
+	command := changetest.Command(t.Change)
+	if t.Model != skillsuite.Model {
+		command += " --model " + t.Model
+	}
+	out := cmd.OutOrStdout()
+	last, err := t.Prepare(ctx, again)
+	switch {
+	case ctx.Err() != nil:
+		return errors.New("stopped; runs from an earlier start are kept")
+	case errors.Is(err, skilltest.ErrOver):
+		return fmt.Errorf("%w\nTo start a new one: %s --again", err, command)
+	case err != nil:
+		return err
+	case last != nil:
+		showLast(out, last)
+		return nil
+	}
+	describeChange(out, t)
+	if isYes, err := mayStart(ctx, cmd.InOrStdin(), out, yes); err != nil || !isYes {
+		return err
+	}
+	report, err := t.Play(ctx)
+	switch {
+	case errors.Is(err, skilltest.ErrOver):
+		return fmt.Errorf("%w\nTo start a new one: %s --again", err, command)
+	case err != nil:
+		fmt.Fprintf(out, "What is done is kept. To go on later: %s\n", command)
+		if ctx.Err() != nil {
+			return errors.New("stopped")
+		}
+		return err
+	}
+	fmt.Fprint(out, "\n", report.Text())
+	return nil
+}
+
+func showLast(out io.Writer, last *changetest.Report) {
+	fmt.Fprintf(out, "This test was done on %s. --again does it once more.\n\n%s", last.FinishedAt.Local().Format("2 January 2006"), last.Text())
+}
+
+// describeChange says what is about to happen, before the person answers.
+func describeChange(out io.Writer, t *changetest.Test) {
+	fmt.Fprintf(out, "Line:    %s\nFile:    %s\nModel:   %s\n\nThese earlier requests run again:\n", skillsuite.Plain(t.Change.Name), t.Change.Edit.File, t.Model)
+	for i := range t.Requests {
+		fmt.Fprintf(out, "  %-11s  %s\n", t.Requests[i].At.Local().Format("2 Jan 2006"), firstWords(skillsuite.Plain(t.Requests[i].Prompt())))
+	}
+	usual, most := verdict.ChangeRuns(len(t.Requests))
+	fmt.Fprintf(out, "\nThat is %d runs, each one starts Claude Code once: every request with the line and without it. If one goes wrong only\n"+
+		"with the line, it runs again to be sure, so %d runs are the most. On a plan the runs use a part of its limit; with a\n"+
+		"paid API key they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is\n"+
+		"near, and goes on later with the same command.\n", usual, most)
+	if len(t.Faults) == 0 {
+		fmt.Fprintln(out, "\nThese runs can't show the problem that the line is for. They only say if your earlier requests still work with it.")
+	}
+	if runtime.GOOS != "darwin" {
+		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
+	}
+}
+
+// firstWords is the start of a request, on one line.
+func firstWords(text string) string {
+	const most = 90
+	for i := range text {
+		if text[i] == '\n' || utf8.RuneCountInString(text[:i]) == most {
+			return text[:i] + " ..."
+		}
+	}
+	return text
+}

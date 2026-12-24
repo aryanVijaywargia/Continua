@@ -1,0 +1,82 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/continua-ai/continua/internal/agentsetup"
+	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/changetest"
+	"github.com/continua-ai/continua/internal/coding/madeup"
+	"github.com/continua-ai/continua/internal/coding/verdict"
+	"github.com/continua-ai/continua/internal/testutil"
+)
+
+func TestCodingChangeTest(t *testing.T) {
+	w := madeup.New(t, madeup.Home(t, "../coding/skilltest/testdata"), 4, nil)
+	w.Close(t)
+	t.Setenv("HOME", w.Home)
+	platformStore := testutil.NewStore(t)
+	server := NewServer(platformStore, nil)
+	server.coding = coding.NewService(filepath.Join(w.Data, "coding.db"))
+	server.coding.Start(t.Context())
+	server.coding.SetPlaces(&agentsetup.Places{ClaudeFolder: filepath.Join(w.Home, ".claude"), ClaudeState: filepath.Join(w.Home, ".claude.json")})
+	t.Cleanup(func() { assert.NoError(t, server.coding.Close()) })
+	router := newProjectRouter(server, platformStore)
+
+	const cleanUp = "/api/coding/clean-up"
+	target := "/api/coding/changes/" + w.Change.ID() + "/test"
+	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/changes/change_99/test", "").Code)
+
+	test := getCoding[CodingChangeTest](t, router, target)
+	require.Nil(t, test.WhyNot)
+	require.Len(t, test.Requests, 4)
+	assert.Equal(t, "s3", test.Requests[0].SessionId, "the newest first")
+	assert.True(t, test.ShowsProblem)
+	assert.Nil(t, test.Result)
+	assert.Equal(t, []any{"continua changes test " + w.Change.ID(), 8, 24}, []any{*test.Command, *test.UsualRuns, *test.MostRuns})
+	item := getCoding[CodingCleanUp](t, router, cleanUp).Done[0]
+	assert.Nil(t, item.Test)
+	assert.Nil(t, item.NoTest)
+
+	report, err := json.Marshal(changetest.Report{
+		Line: madeup.Line, Model: "claude-opus-5-6", Runs: 8, Verdict: &verdict.ChangeVerdict{Problem: verdict.Gone, Without: 4, Kept: 4},
+		Requests: []changetest.RequestResult{{Session: "s3", Without: changetest.Went{Word: changetest.Right}, With: changetest.Went{Word: changetest.Unclear}}, {}, {}, {}},
+	})
+	require.NoError(t, err)
+	folder := filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1")
+	require.NoError(t, os.MkdirAll(folder, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "result.json"), report, 0o600))
+	test = getCoding[CodingChangeTest](t, router, target)
+	assert.Equal(t, "continua changes test "+w.Change.ID()+" --again", *test.Command)
+	require.NotNil(t, test.Result)
+	assert.Equal(t, CodingChangeTestAnswerToneGood, test.Result.Answer.Tone)
+	assert.Len(t, test.Result.Says, 2)
+	assert.Equal(t, []any{"s3", CodingChangeTestWordRight, CodingChangeTestWordUnclear}, []any{test.Result.Requests[0].SessionId, test.Result.Requests[0].Without, test.Result.Requests[0].With})
+	done := getCoding[CodingCleanUp](t, router, cleanUp).Done
+	require.Len(t, done, 1)
+	assert.Equal(t, &test.Result.Answer, done[0].Test)
+
+	change := func(action, id string) CodingSetupResult {
+		rec := codingRequestTo(router, http.MethodPut, cleanUp, `{"action":"`+action+`","ids":["`+id+`"]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		result := decodeJSONBody[CodingSetupResults](t, rec).Results[0]
+		require.True(t, result.Done, result.Problem)
+		return result
+	}
+	assert.Nil(t, change("bring_back", w.Change.ID()).CanTest)
+	test = getCoding[CodingChangeTest](t, router, target)
+	assert.Equal(t, "You took it back.", *test.WhyNot)
+	assert.Nil(t, test.Command)
+	assert.Empty(t, test.Requests)
+	added := change("add_advice", w.Change.Subject)
+	require.NotNil(t, added.CanTest)
+	assert.True(t, *added.CanTest)
+	assert.Nil(t, getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+*added.Change+"/test").Result, "its own test is another one")
+}

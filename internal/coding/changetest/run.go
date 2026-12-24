@@ -63,6 +63,10 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (*Report, error) {
 	}
 	t.started = filepath.Join(t.Folder, strconv.Itoa(max(last, 1)))
 	report, why, err := endOf(t.started)
+	if report != nil && report.Line != t.line() {
+		report, why = nil, "it was for another line"
+		isAgain = true
+	}
 	switch {
 	case err != nil:
 		return nil, err

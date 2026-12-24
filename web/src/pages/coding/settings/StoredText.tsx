@@ -83,7 +83,7 @@ export function StoredText({ status }: { status: CodingStatus }) {
       </Row>
       <Row
         title="Delete everything"
-        help="Continua’s copy of all sessions and findings, and the results of skill tests. The files of your agents stay."
+        help="Continua’s copy of all sessions and findings, and the results of tests. The files of your agents stay."
       >
         <button
           type="button"
@@ -130,7 +130,7 @@ export function StoredText({ status }: { status: CodingStatus }) {
           onConfirm={() => deletion.mutate(undefined, { onSuccess: close })}
         >
           Continua deletes its copy of {plural(status.import?.sessions ?? 0, 'session')} and stops
-          reading. The results of your skill tests go too. Sessions that your agents have deleted
+          reading. The results of your tests go too. Sessions that your agents have deleted
           themselves are then gone. This cannot be undone.
           {!cleanUp.data
             ? ' What you switched off in Suggestions stays off, and Continua cannot bring it back after this.'

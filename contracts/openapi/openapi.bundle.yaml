@@ -4493,7 +4493,7 @@ paths:
         Stops the reader, deletes the section's file with its side files, and withdraws the
         consent. The agents' own history files stay as they are. While another program has the
         file open, it answers `409` with the code `coding_file_in_use`: nothing is deleted, and
-        the consent is gone. While a skill test runs, it answers the same and changes nothing.
+        the consent is gone. While a test of a skill or of a change runs, it answers the same and changes nothing.
       tags:
         - Coding agents
       responses:
@@ -5312,6 +5312,39 @@ paths:
           $ref: '#/components/responses/CodingNoConsent'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/changes/{id}/test:
+    get:
+      operationId: getCodingChangeTest
+      summary: Say how a line in the instructions can be tested, and what the test showed
+      description: |
+        A test runs some earlier requests of the user in the same project again, with the line that
+        Continua added and without it. The user starts it in a terminal with `command`. This request
+        starts nothing. It looks for the requests in the stored sessions and in the Git history of
+        the project.
+      tags:
+        - Coding agents
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The id of a change, from `done` of `GET /api/coding/clean-up`
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The test
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingChangeTest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/CodingNotFound'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/findings/{id}/review:
     put:
       operationId: reviewCodingFinding
@@ -5927,7 +5960,7 @@ components:
             $ref: '#/components/schemas/Error'
     CodingInUse:
       description: |
-        Another program has the file of the section open, or a skill test runs. Code: `coding_file_in_use`.
+        Another program has the file of the section open, or a test of a skill or of a change runs. Code: `coding_file_in_use`.
       content:
         application/json:
           schema:
@@ -13902,6 +13935,120 @@ components:
           type: string
           format: date-time
           description: When the user decided
+        test:
+          $ref: '#/components/schemas/CodingChangeTestAnswer'
+        no_test:
+          type: string
+          description: Why no test can try this `advice`. Absent when `GET /api/coding/changes/{id}/test` says more
+    CodingChangeTestAnswer:
+      type: object
+      description: The answer of the last test of an `advice`
+      required:
+        - headline
+        - tone
+        - finished_at
+      properties:
+        headline:
+          type: string
+        tone:
+          type: string
+          enum:
+            - good
+            - bad
+            - not_sure
+        finished_at:
+          type: string
+          format: date-time
+    CodingChangeTest:
+      type: object
+      description: Has a `command` and `requests`, or else `why_not`. A `result` can be there with both.
+      required:
+        - requests
+        - shows_problem
+      properties:
+        why_not:
+          type: string
+          description: Why no test is possible now
+        command:
+          type: string
+          description: Starts the test in a terminal, or goes on with it. After a `result` it starts a new one
+        usual_runs:
+          type: integer
+          description: How often the test starts the agent, when no request has to run again
+        most_runs:
+          type: integer
+        shows_problem:
+          type: boolean
+          description: False when no run can show the problem that the line is for
+        requests:
+          type: array
+          description: The earlier requests that would run again
+          items:
+            $ref: '#/components/schemas/CodingChangeTestRequest'
+        result:
+          $ref: '#/components/schemas/CodingChangeTestResult'
+    CodingChangeTestRequest:
+      type: object
+      required:
+        - session_id
+        - at
+      properties:
+        session_id:
+          type: string
+        at:
+          type: string
+          format: date-time
+    CodingChangeTestResult:
+      type: object
+      required:
+        - answer
+        - says
+        - right_means
+        - model
+        - runs
+        - requests
+      properties:
+        answer:
+          $ref: '#/components/schemas/CodingChangeTestAnswer'
+        says:
+          type: array
+          description: The sentences below the headline
+          items:
+            type: string
+        right_means:
+          type: string
+        model:
+          type: string
+        runs:
+          type: integer
+        requests:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodingChangeTestRow'
+    CodingChangeTestRow:
+      type: object
+      description: The first run of a request on each side
+      required:
+        - session_id
+        - at
+        - without
+        - with
+      properties:
+        session_id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        without:
+          $ref: '#/components/schemas/CodingChangeTestWord'
+        with:
+          $ref: '#/components/schemas/CodingChangeTestWord'
+    CodingChangeTestWord:
+      type: string
+      enum:
+        - right
+        - wrong
+        - unclear
     CodingHelperList:
       type: object
       required:
@@ -14192,6 +14339,9 @@ components:
         change:
           type: string
           description: The id to bring it back, after `switch_off` and `keep`
+        can_test:
+          type: boolean
+          description: True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test`
     CodingSpentOn:
       type: object
       description: |

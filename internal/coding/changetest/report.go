@@ -3,7 +3,9 @@ package changetest
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,8 @@ import (
 
 // Report is what a test came to. It is a file, with the ids of the sessions and none of their text.
 type Report struct {
+	// Line is the one of the change, whose id can come back for another one after the user deleted all.
+	Line       string    `json:"line"`
 	Model      string    `json:"model"`
 	Versions   []string  `json:"versions"`
 	FinishedAt time.Time `json:"finished_at"`
@@ -72,7 +76,7 @@ func wentOf(runs []verdict.ChangeRun) Went {
 }
 
 func (t *Test) report(results []skilltest.Result) *Report {
-	r := &Report{Model: t.Model, FinishedAt: time.Now().UTC(), Runs: len(results), Versions: []string{}, Kinds: []string{}}
+	r := &Report{Line: t.line(), Model: t.Model, FinishedAt: time.Now().UTC(), Runs: len(results), Versions: []string{}, Kinds: []string{}}
 	for i := range results {
 		one := &results[i]
 		r.Dollars += one.Dollars
@@ -110,7 +114,7 @@ type Tone string
 const (
 	Good   Tone = "good"
 	Bad    Tone = "bad"
-	NotYet Tone = "unknown"
+	NotYet Tone = "not_sure"
 )
 
 // Headline says the result in one line.
@@ -214,8 +218,8 @@ func Last(data string, change *coding.SetupChange) (*Report, error) {
 		return nil, err
 	}
 	for ; last > 0; last-- {
-		report, _, err := endOf(fmt.Sprintf("%s/%d", folder, last))
-		if report != nil || err != nil {
+		report, _, err := endOf(filepath.Join(folder, strconv.Itoa(last)))
+		if err != nil || report != nil && report.Line == lineOf(change) {
 			return report, err
 		}
 	}

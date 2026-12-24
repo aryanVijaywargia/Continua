@@ -19,6 +19,9 @@ var guide string
 // FolderName is the folder of all tests in the one of Continua.
 const FolderName = "skill-tests"
 
+// ChangesFolder is the folder of the tests of changes, see internal/coding/changetest. All of it is of Continua.
+const ChangesFolder = "change-tests"
+
 // Guide says how to write a test. It is for the person's agent. data is the folder of Continua.
 func Guide(data string) string {
 	return strings.Replace(guide, "%s", fmt.Sprintf(`Write it to `+"`%s/<name>/test.json`"+`. The folder is outside of the project on purpose, so that no run finds the
@@ -99,7 +102,39 @@ func HoldAll(data string) (all *AllTests, err error) {
 			}
 		}
 	}
+	if err := all.holdChanges(data, home); err != nil {
+		all.Release()
+		return nil, err
+	}
 	return all, nil
+}
+
+// holdChanges does the same with the tests of changes. home is empty when nobody knows it.
+func (a *AllTests) holdChanges(data, home string) error {
+	locks, err := globIn(filepath.Join(data, ChangesFolder), "change_*/"+lockName)
+	if err != nil {
+		return err
+	}
+	for _, lock := range locks {
+		test := filepath.Dir(lock)
+		release, err := skilltest.Hold(lock)
+		if err != nil {
+			return fmt.Errorf("the test of %s: %w", filepath.Base(test), err)
+		}
+		a.release = append(a.release, release)
+		starts, err := globIn(test, "[0-9]*")
+		if err != nil {
+			return err
+		}
+		a.leftovers = append(a.leftovers, starts...)
+		if home == "" {
+			continue
+		}
+		if runs := RunsIn(home, test); isThere(runs) {
+			a.leftovers = append(a.leftovers, runs)
+		}
+	}
+	return nil
 }
 
 func isThere(name string) bool {
@@ -115,7 +150,7 @@ func (a *AllTests) HasLeftovers() bool { return len(a.leftovers) > 0 }
 func (a *AllTests) Forget() error {
 	for _, folder := range a.leftovers {
 		if err := takeAway(folder); err != nil {
-			return fmt.Errorf("delete the results of the skill tests: %w", err)
+			return fmt.Errorf("delete the results of the tests: %w", err)
 		}
 	}
 	return nil
