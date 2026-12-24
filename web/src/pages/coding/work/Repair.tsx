@@ -16,6 +16,7 @@ export function RepairButton({
   kind,
   label,
   main = false,
+  onStarted,
   project,
   skills = [],
   what,
@@ -25,6 +26,7 @@ export function RepairButton({
   kind: RepairKind;
   label: string;
   main?: boolean;
+  onStarted?: () => void;
   /** Whose rules an agent compares, for that kind. */
   project?: string;
   skills?: readonly string[];
@@ -38,7 +40,8 @@ export function RepairButton({
         main={main}
         onClick={() =>
           start.mutate(
-            claim ? { kind, claim } : project ? { kind, project } : { kind, skills: [...skills] }
+            claim ? { kind, claim } : project ? { kind, project } : { kind, skills: [...skills] },
+            { onSuccess: onStarted }
           )
         }
       >

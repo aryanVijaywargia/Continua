@@ -75,6 +75,7 @@ func TestCodingSharedSetup(t *testing.T) {
 	assert.Equal(t, []CodingRulePlace{CodingRulePlaceAll, CodingRulePlaceClaude, CodingRulePlaceClaude}, []CodingRulePlace{rules[0].Place, rules[1].Place, rules[2].Place})
 	assert.NotContains(t, rules[2].Text, "ghp_")
 	assert.True(t, rules[2].IsFixed)
+	assert.Equal(t, []bool{false, true, false}, []bool{rules[0].InDoubt, rules[1].InDoubt, rules[2].InDoubt}, "Codex has subagents too")
 	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, target+"/none", "").Code)
 
 	plan := func(choices string) CodingSharedPlan {
@@ -102,7 +103,9 @@ func TestCodingSharedSetup(t *testing.T) {
 
 	planned := plan(`{}`)
 	require.Len(t, planned.Files, 2)
-	assert.Equal(t, []any{1, 2, 1, false}, []any{planned.All, planned.OnlyClaude, planned.Moved, planned.TooLong})
+	assert.Equal(t, []any{1, 2, 1, false, 0}, []any{planned.All, planned.OnlyClaude, planned.Moved, planned.TooLong, planned.Twice})
+	assert.Equal(t, []string{rules[1].Id}, planned.Open)
+	assert.Contains(t, *change(`{"action":"save","token":"` + planned.Token + `"}`).Problem, "First choose")
 	assert.Equal(t, "AGENTS.md", planned.Files[0].Path)
 	assert.Nil(t, planned.Files[0].Before)
 	assert.False(t, *planned.Files[1].InGit)
@@ -113,7 +116,7 @@ func TestCodingSharedSetup(t *testing.T) {
 	// Another choice, or another file, is not what the user saw.
 	assert.False(t, change(`{"action":"save","token":"`+planned.Token+`","choices":`+string(choices)+`}`).Done)
 	assert.Equal(t, before, read("CLAUDE.md"))
-	saved := change(`{"action":"save","token":"` + planned.Token + `"}`)
+	saved := change(`{"action":"save","token":"` + planned.Token + `","choices":{"places":{"` + rules[1].Id + `":"claude"}}}`)
 	require.True(t, saved.Done, saved.Problem)
 	assert.Equal(t, "# Shop\n\n- Run the tests before each commit.\n", read("AGENTS.md"))
 	assert.Equal(t, "## Only for Claude Code\n\n- Ask a subagent to look at it.\n- The key is ghp_abcdefghijklmnopqrstuvwxyz0123456789.\n\n## For all agents\n\n@AGENTS.md\n", read("CLAUDE.md"))
@@ -203,6 +206,9 @@ func TestCodingSharedSkills(t *testing.T) {
 	write(".claude/skills/other/SKILL.md", text("other", "One."))
 	write(".agents/skills/other/SKILL.md", text("other", "The key is ghp_abcdefghijklmnopqrstuvwxyz0123456789."))
 	write(".claude/skills/now/SKILL.md", text("now", "Today: !`date`"))
+	write(".claude/skills/own/SKILL.md", text("own", "Do it.")) // Codex has one with this name.
+	write(".codex/skills/own/SKILL.md", text("own", "Do it in Codex."))
+	write(".gitignore", ".claude/skills\n")
 	write(".claude/settings.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}}`)
 	write(".mcp.json", `{"mcpServers":{"docs":{"command":"docs"}}}`)
 
@@ -237,8 +243,11 @@ func TestCodingSharedSkills(t *testing.T) {
 	assert.Equal(t, []any{1, []string{".claude/settings.json"}, []string{"docs"}, []string{}},
 		[]any{setup.Nearby.Hooks, setup.Nearby.HookFiles, setup.Nearby.ClaudeServers, setup.Nearby.CodexServers})
 	assert.Equal(t, map[string]CodingSharedSkillState{
-		"check": CodingSharedSkillStateAlone, "notes": CodingSharedSkillStateAlone, "now": CodingSharedSkillStateStays, "other": CodingSharedSkillStateDiffers,
+		"check": Alone, "notes": Alone, "now": Stays, "other": Differs, "own": Stays,
 	}, states(&setup))
+	own := setup.Skills.Items[4]
+	assert.Equal(t, []any{CodingSharedSkillBecauseInCodex, true, true, false}, []any{*own.Because, own.InCodex, own.InClaude, own.InShared})
+	assert.Equal(t, []string{".claude/skills"}, *setup.Skills.IgnoredByGit)
 	other := setup.Skills.Items[3]
 	assert.NotContains(t, other.Texts.Shared, "ghp_")
 	assert.Equal(t, []bool{false, true}, []bool{other.Texts.CanTakeClaude, other.Texts.CanTakeShared}, "a text with a key does not go into the store")
@@ -260,8 +269,8 @@ func TestCodingSharedSkills(t *testing.T) {
 	require.True(t, saved.Done, saved.Problem)
 	setup = read()
 	assert.Equal(t, []any{false, 0, *saved.Change}, []any{setup.IsOpen, setup.OpenSkills, setup.Skills.Saved.Change})
-	assert.Equal(t, CodingSharedSkillStateShared, states(&setup)["check"])
-	assert.Equal(t, CodingSharedSkillStateShared, states(&setup)["other"])
+	assert.Equal(t, Shared, states(&setup)["check"])
+	assert.Equal(t, Shared, states(&setup)["other"])
 	assert.FileExists(t, file(".agents/skills/check/SKILL.md"))
 	assert.Equal(t, []bool{false, true}, []bool{setup.Skills.Items[0].IsLeft, setup.Skills.Items[1].IsLeft}, "the user shared it after all")
 

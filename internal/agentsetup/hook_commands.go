@@ -161,7 +161,10 @@ func (p *installedPlugins) folders(key string) (folders []string, isKnown bool) 
 	if !isInstalled && !isMarket {
 		return nil, !slices.Contains(notMarkets, market)
 	}
-	offer, source := offerOf(name, cmp.Or(place, filepath.Join(p.folder, "marketplaces", market)))
+	offer, source, isRead := offerOf(name, cmp.Or(place, filepath.Join(p.folder, "marketplaces", market)))
+	if !isInstalled && isRead && offer == nil { // Claude Code can't install it, and runs no older copy.
+		return nil, true
+	}
 	isKnown = offer["hooks"] == nil
 	if isInstalled {
 		folders = installPaths(entry)

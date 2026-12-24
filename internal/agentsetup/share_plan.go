@@ -35,8 +35,12 @@ var ErrCantShare = errors.New("continua does not change these files")
 type SharePlan struct {
 	// Files are only those that change.
 	Files []Replacement
-	// Open are the ids of the pairs without a pick. Both rules of such a pair are in the files.
+	// Open are the ids of the pairs without a pick, and those of the rules in doubt without a place. A rule in a
+	// pair needs a place only when both rules stay. Both rules of such a
+	// pair are in the files.
 	Open []string
+	// Twice is how many parts Claude Code gets two times, see Instructions.Twice.
+	Twice int
 	// All, Claude and Others are how many rules have each place, and Moved how many reach an agent that did not get them.
 	All, Claude, Others, Moved int
 	// TooLong is true when Codex would not read all of AGENTS.md.
@@ -50,10 +54,10 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 	if in.State == SharedByTool || in.State == SharedGone || in.Trouble != "" || in.claudeDoc == nil || in.claude == nil && in.shared == nil || in.State == SharedAlready && !in.hasImport {
 		return nil, ErrCantShare
 	}
-	plan := &SharePlan{}
+	plan := &SharePlan{Twice: in.Twice()}
 	goneClaude, goneShared, instead := map[int]bool{}, map[int]bool{}, map[int]string{}
 	var add, others, stay []*piece
-	paired := map[string]bool{}
+	paired, isWaiting := map[string]bool{}, map[string]bool{}
 	for i := range in.Pairs {
 		pair := &in.Pairs[i]
 		claude, shared := &in.Rules[in.at(pair.Claude)], &in.Rules[in.at(pair.Shared)]
@@ -74,6 +78,7 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 		case PickBoth:
 		default:
 			plan.Open = append(plan.Open, pair.ID())
+			isWaiting[pair.Claude], isWaiting[pair.Shared] = true, true
 		}
 	}
 	for i := range in.Rules {
@@ -84,11 +89,13 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 		place := rule.Place
 		if chosen := choices.Places[rule.ID]; !rule.IsFixed && (chosen == PlaceAll || chosen == PlaceClaude && !rule.InShared || chosen == PlaceOthers && !rule.InClaude) {
 			place = chosen
+		} else if rule.InDoubt && !isWaiting[rule.ID] { // First comes the choice between the two rules.
+			plan.Open = append(plan.Open, rule.ID)
 		}
 		switch place {
 		case PlaceClaude:
 			plan.Claude++
-			if in.hasImport && rule.Place == PlaceAll { // Below its heading, nobody takes it for a new one again.
+			if in.hasImport && rule.mayBeForAll() { // Below its heading, nobody takes it for a new one again.
 				stay = append(stay, &in.claudeDoc.pieces[rule.inClaude])
 				goneClaude[rule.inClaude] = true
 			}

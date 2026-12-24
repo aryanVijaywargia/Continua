@@ -8,6 +8,7 @@ import { useChangeSharedSetup, useSharedPlan } from '../queries';
 import { LIST, plural } from '../words';
 import { FileChanges } from '../work/FileChanges';
 import { useNotice } from '../work/useNotice';
+import { NotCompared } from './Compare';
 import { FileText, SaveDialog, Warnings } from './parts';
 import { agentWords } from './useOpenSetups';
 
@@ -99,7 +100,11 @@ export function FilesAfter({
             <FileText label={file.path}>{file.after.trimEnd()}</FileText>
           </>
         ) : (
-          <p className="m-0 text-fg-2">Nothing changes with what you chose.</p>
+          <p className="m-0 text-fg-2">
+            {plan.open.length > 0
+              ? 'You see the new files here when you have chosen.'
+              : 'Nothing changes with what you chose.'}
+          </p>
         )}
         <Before plan={plan} setup={setup} />
         <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -121,9 +126,7 @@ export function FilesAfter({
             </button>
           )}
           <span className="basis-full text-xs text-fg-3">
-            {plan.open.length > 0
-              ? `First pick one of the two rules in ${plural(plan.open.length, 'place')}.`
-              : 'You see the exact change before anything is saved.'}
+            {openText(plan, setup) ?? 'You see the exact change before anything is saved.'}
           </span>
         </div>
         {problem && !change.isPending ? (
@@ -143,6 +146,13 @@ export function FilesAfter({
             You can undo it, as long as nobody changes the files after it. Sessions that are open
             now keep the old rules.
           </p>
+          <NotCompared
+            onStarted={() => {
+              setIsAsking(false);
+              window.scrollTo({ top: 0 });
+            }}
+            setup={setup}
+          />
           <Before plan={plan} setup={setup} />
           {plan.files.map((one) => (
             // Each on its own, because a file that stands alone is open.
@@ -154,6 +164,17 @@ export function FilesAfter({
   );
 }
 
+/** What the person has to choose first. */
+function openText({ open }: CodingSharedPlan, { pairs = [] }: CodingSharedSetup) {
+  const two = pairs.filter(({ id }) => open.includes(id)).length;
+  const unsure = open.length - two;
+  const parts = [
+    ...(two > 0 ? [`pick one of the two rules in ${plural(two, 'place')}`] : []),
+    ...(unsure > 0 ? [`choose who follows ${plural(unsure, 'rule')}`] : []),
+  ];
+  return parts.length > 0 ? `First ${LIST.format(parts)}.` : undefined;
+}
+
 /** What to know before the files change. */
 function Before({ plan, setup: { nearby } }: { plan: CodingSharedPlan; setup: CodingSharedSetup }) {
   const notInGit = plan.files.filter(({ before, in_git }) => before !== undefined && !in_git);
@@ -161,6 +182,11 @@ function Before({ plan, setup: { nearby } }: { plan: CodingSharedPlan; setup: Co
   if (nearby?.only_here) {
     warnings.push(
       'Git ignores your CLAUDE.md, but not AGENTS.md. So the rules that you share can reach everybody who has this repository.'
+    );
+  }
+  if (plan.twice > 0) {
+    warnings.push(
+      `Another program writes ${plan.twice === 1 ? 'nearly the same part' : `${plan.twice} parts with nearly the same text`} into both files. Claude Code will read both files, so it gets ${plan.twice === 1 ? 'that part' : 'those parts'} twice, which uses more tokens in each session. Continua can’t take one out, because the program would write it again. If the program has a setting for it, let it write only into AGENTS.md.`
     );
   }
   if (plan.too_long) {

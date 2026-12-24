@@ -151,7 +151,7 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 		name, market, _ := strings.Cut(key, "@")
 		plugin := Plugin{Key: key, Name: name, parts: map[string]bool{}, WorksUnseen: len(places) == 0}
 		// The marketplace can say what a plugin has, in place of the plugin.
-		offer, source := offerOf(name, cmp.Or(markets[market], filepath.Join(folder, "marketplaces", market)))
+		offer, source, _ := offerOf(name, cmp.Or(markets[market], filepath.Join(folder, "marketplaces", market)))
 		about := []pluginManifest{offer}
 		if offer == nil {
 			plugin.WorksUnseen = true // Nobody knows all that it has.
@@ -187,7 +187,8 @@ func (r *reader) plugins(userFile string, user *claudeSettings, projects []strin
 
 // offerOf returns what a marketplace says about a plugin, or nil, and the folder in the marketplace that
 // has the plugin, or "" when it comes from another place. The place can be its folder or its file.
-func offerOf(name, place string) (offer pluginManifest, source string) {
+// isRead is false when there is no list that can be read.
+func offerOf(name, place string) (offer pluginManifest, source string, isRead bool) {
 	var offers struct {
 		Metadata struct{ PluginRoot string }
 		Plugins  []pluginManifest
@@ -197,19 +198,19 @@ func offerOf(name, place string) (offer pluginManifest, source string) {
 		text = textAt(place)
 		place = strings.TrimSuffix(filepath.Dir(place), string(filepath.Separator)+".claude-plugin")
 	}
-	_ = json.Unmarshal(text, &offers)
+	isRead = json.Unmarshal(text, &offers) == nil
 	i := slices.IndexFunc(offers.Plugins, func(m pluginManifest) bool { return m.name() == name })
 	if i < 0 {
-		return nil, ""
+		return nil, "", isRead
 	}
 	offer = offers.Plugins[i]
 	if json.Unmarshal(offer["source"], &source) != nil || source == "" {
-		return offer, ""
+		return offer, "", isRead
 	}
 	if !strings.HasPrefix(source, ".") {
 		source = filepath.Join(offers.Metadata.PluginRoot, source)
 	}
-	return offer, filepath.Join(place, source)
+	return offer, filepath.Join(place, source), isRead
 }
 
 // read adds what is in one folder of the plugin, and returns its manifest, or nil.

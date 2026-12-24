@@ -70,7 +70,7 @@ func (scope *SetupScope) canWriteSkill(claim *Claim) bool {
 // skillNames returns the names of the skills and the commands that a new skill of the project could hide, or that could
 // hide it.
 func (scope *SetupScope) skillNames(project string) []string {
-	folders := []string{filepath.Join(project, ".claude", "skills"), filepath.Join(project, ".claude", "commands"), filepath.Join(project, ".agents", "skills")}
+	folders := []string{filepath.Join(project, ".claude", "skills"), filepath.Join(project, ".claude", "commands"), filepath.Join(project, ".agents", "skills"), filepath.Join(project, ".codex", "skills")}
 	if places := scope.Places; places != nil {
 		for _, folder := range []string{places.ClaudeFolder, places.CodexFolder} {
 			if folder != "" {

@@ -96,10 +96,17 @@ describe('one setup for all agents', () => {
     const { api, user } = open(oneSetupPath(quill.id));
     const button = await screen.findByRole('button', { name: 'Use one file' });
     expect(button).toBeDisabled();
-    expect(screen.getByText('First pick one of the two rules in 2 places.')).toBeInTheDocument();
+    expect(
+      screen.getByText('First pick one of the two rules in 2 places and choose who follows 1 rule.')
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: /Ask before you add a new dependency/ }));
-    await screen.findByText('First pick one of the two rules in 1 place.');
+    await screen.findByText(/^First pick one of the two rules in 1 place and/);
     await user.click(screen.getByRole('radio', { name: /at most 120 characters/ }));
+    await screen.findByText('First choose who follows 1 rule.');
+    const doubt = screen.getByRole('region', { name: 'Who should follow this rule?' });
+    const all = within(doubt).getByRole('button', { name: 'Both' });
+    expect(all).toHaveAttribute('aria-pressed', 'false');
+    await user.click(all);
     await waitFor(() => expect(button).toBeEnabled());
     const shared = screen.getByLabelText('AGENTS.md');
     expect(shared).toHaveTextContent('Ask before you add a new dependency.');
@@ -134,6 +141,8 @@ describe('one setup for all agents', () => {
     expect(screen.queryByRole('button', { name: 'Take those of AGENTS.md' })).toBeNull();
     const [both] = screen.getAllByRole('radio', { name: /Keep both/ });
     await user.click(both);
+    const doubt = screen.getByRole('region', { name: 'Who should follow this rule?' });
+    await user.click(within(doubt).getByRole('button', { name: 'Only Claude Code' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Use one file' })).toBeEnabled());
   });
 
@@ -151,7 +160,7 @@ describe('one setup for all agents', () => {
         { timeout: 5000 }
       )
     ).toBeInTheDocument();
-    expect(await screen.findByText('First pick one of the two rules in 4 places.')).toBeVisible();
+    expect(await screen.findByText(/^First pick one of the two rules in 4 places/)).toBeVisible();
     const [first, second] = screen.getAllByRole('group', { name: 'Which rule stays?' });
     expect(first).toHaveTextContent('They contradict each other. One wants a pull request');
     expect(within(first).getByRole('radio', { name: /Never push to/ })).not.toBeChecked();
@@ -214,6 +223,82 @@ describe('one setup for all agents', () => {
     const compared = { can_start: true, is_done: true, is_old: true };
     open(oneSetupPath(quill.id), await withSetup({ compared }));
     expect(await screen.findByText(/The rules changed after/)).toBeInTheDocument();
+  });
+
+  it('says before a save that nobody compared the rules, and offers to do it first', async () => {
+    const compared = { can_start: true, is_done: false, is_old: false };
+    const api = createSampleApi({ twoSetups: true, helper: 'ready', repairMs: 60_000 });
+    const setup = { ...(await api.getSharedSetup(harbor.id)), compared };
+    api.getSharedSetup = async () => setup;
+    const { user } = open(oneSetupPath(harbor.id), api);
+    await user.click(await screen.findByRole('button', { name: 'Use one file' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Continua only finds rules with nearly the same words.');
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Let Claude Code compare them first' })
+    );
+    expect(await screen.findByText('Claude Code works on it')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The person can save now too, and sees that the comparison still goes on.
+    await user.click(screen.getByRole('button', { name: 'Use one file' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Claude Code is still comparing');
+  });
+
+  it('gives all rules in doubt to all agents with one click', async () => {
+    const { rules = [] } = await sample().getSharedSetup(quill.id);
+    const { user } = open(
+      oneSetupPath(quill.id),
+      await withSetup({
+        rules: rules.map((rule) => ({ ...rule, in_doubt: rule.place === 'claude' })),
+      })
+    );
+    const doubt = await screen.findByRole('region', { name: 'Who should follow these 2 rules?' });
+    await user.click(within(doubt).getByRole('button', { name: 'Both agents follow them' }));
+    for (const all of within(doubt).getAllByRole('button', { name: 'Both' })) {
+      expect(all).toHaveAttribute('aria-pressed', 'true');
+    }
+    expect(within(doubt).queryByRole('button', { name: 'Both agents follow them' })).toBeNull();
+  });
+
+  it('asks for the place of a rule in doubt when both rules of a pair stay', async () => {
+    const { rules = [] } = await sample().getSharedSetup(quill.id);
+    const { user } = open(
+      oneSetupPath(quill.id),
+      await withSetup({ rules: rules.map((rule) => ({ ...rule, in_doubt: rule.id === 'deps' })) })
+    );
+    const [both] = await screen.findAllByRole('radio', { name: /Keep both/ });
+    expect(screen.queryByRole('region', { name: /^Who should follow/ })).toBeNull();
+    await user.click(both);
+    expect(screen.getByRole('region', { name: 'Who should follow this rule?' })).toHaveTextContent(
+      'Ask before you add a new dependency.'
+    );
+  });
+
+  it('says when a program writes the same into both files', async () => {
+    const api = sample();
+    const plan = await api.planSharedSetup(harbor.id, {});
+    api.planSharedSetup = async () => ({ ...plan, twice: 1 });
+    open(oneSetupPath(harbor.id), api);
+    expect(await screen.findByText(/so it gets that part twice/)).toBeInTheDocument();
+  });
+
+  it('never gives Codex a skill that it has already, and links one that only it has', async () => {
+    const { skills, ...setup } = await sample().getSharedSetup(quill.id);
+    const items = (skills?.items ?? []).map((one) =>
+      one.name === 'fuzz-parser' ? { ...one, in_shared: false, in_codex: true } : one
+    );
+    open(
+      `${oneSetupPath(quill.id)}?part=skills`,
+      await withSetup({ ...setup, skills: skills && { ...skills, items } })
+    );
+    expect(await screen.findByText(/it would list the name twice/)).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /^trace/ })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: /^fuzz-parser/ })).toHaveAccessibleName(
+      /Only Codex can use it\./
+    );
+    expect(screen.getByLabelText('Links')).toHaveTextContent(
+      '.claude/skills/fuzz-parser → .codex/skills/fuzz-parser'
+    );
   });
 
   it('lets a rule stay with one agent, but never moves a key', async () => {
@@ -390,12 +475,17 @@ describe('one setup for all agents', () => {
     const agents = [...setup.agents, { ...setup.agents[0], agent: 'opencode' as const }];
     open(
       `${oneSetupPath(quill.id)}?part=skills`,
-      await withSetup({ agents, skills: skills && { ...skills, ignored_by_git: 'shared' } })
+      await withSetup({
+        agents,
+        skills: skills && { ...skills, ignored_by_git: ['.agents/skills'] },
+      })
     );
     expect(await screen.findByRole('checkbox', { name: /^add-rule/ })).toHaveAccessibleName(
       /Only Claude Code and OpenCode can use it\./
     );
-    expect(screen.getByText(/^Git ignores \.agents\/skills/)).toBeInTheDocument();
+    expect(screen.getByText(/^Git ignores \.agents\/skills/)).toHaveTextContent(
+      'So the link shows up in git status as new. For others who get this repository, it leads nowhere'
+    );
     // This link stands in the ignored folder, so nobody else gets it.
     await userEvent.click(screen.getByRole('checkbox', { name: /^fuzz-parser/ }));
     expect(screen.queryByText(/^Git ignores/)).toBeNull();
