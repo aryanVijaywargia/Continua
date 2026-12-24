@@ -149,6 +149,11 @@ func TestMigrateFromProcessesThatStartTogether(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range errs {
 		process := openFile(t, path)
+		// Each one waits for those before it. With -race, on a busy machine, that is more than
+		// the 5 s of openFile.
+		process.SetMaxOpenConns(1)
+		_, err := process.Exec("PRAGMA busy_timeout = 60000")
+		require.NoError(t, err)
 		wg.Go(func() { errs[i] = sqlite.Migrate(context.Background(), process, "platform", schema.Platform) })
 	}
 	wg.Wait()

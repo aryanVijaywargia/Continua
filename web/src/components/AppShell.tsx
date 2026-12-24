@@ -100,8 +100,6 @@ const LIST_PAGE_PATTERN = /^\/(traces|sessions|engine\/runs)$/;
 const PROJECT_BOUND_LIST_PARAMS = [
   'session_id',
   'engine_run_id',
-  'engine_parent_run_id',
-  'engine_root_run_id',
   'trace',
   'run',
   'offset',

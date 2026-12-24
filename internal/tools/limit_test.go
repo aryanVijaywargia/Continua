@@ -34,7 +34,7 @@ func TestOnlyTraces(t *testing.T) {
 			Status: "completed", Level: "default", StartTime: t0.Add(-time.Hour),
 		})
 		if engine {
-			exec(`UPDATE traces SET engine_run_id = $1, engine_projection_state = 'up_to_date' WHERE id = $2`, uuid.New(), trace.ID)
+			exec(`UPDATE traces SET engine_run_id = $1 WHERE id = $2`, uuid.New(), trace.ID)
 		}
 		return trace.ID
 	}

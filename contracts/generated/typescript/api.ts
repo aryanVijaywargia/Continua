@@ -2531,8 +2531,6 @@ export interface components {
             /** @description Error message describing the size limit violation */
             error: string;
         };
-        /** @enum {string} */
-        EngineProjectionState: "up_to_date" | "catching_up" | "summary_only" | "journal_expired";
         Trace: {
             /** Format: uuid */
             id: string;
@@ -2825,11 +2823,10 @@ export interface components {
             created_at: string;
         };
         /** @description One condition: field op value. start_time takes gte and lte; tags takes contains
-         *     (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-         *     engine_projection_state take eq, ne and in; session_id and engine_run_id,
-         *     engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+         *     (has the tag); numbers take eq, ne, gte and lte; status and kind take
+         *     eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
          *     are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
-         *     ne also keeps rows where the field has no value. A filter on an engine field keeps
+         *     ne also keeps rows where the field has no value. A filter on engine_run_id keeps
          *     engine runs only.
          *      */
         SearchFilter: {
@@ -2842,24 +2839,22 @@ export interface components {
              *
              * @enum {string}
              */
-            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state";
+            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id";
             /** @enum {string} */
             op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
             /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
             value?: unknown;
         };
         /** @description One condition: field op value. start_time takes gte and lte; tags takes contains
-         *     (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-         *     engine_projection_state take eq, ne and in; session_id and engine_run_id,
-         *     engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+         *     (has the tag); numbers take eq, ne, gte and lte; status and kind take
+         *     eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
          *     are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
          *     field with the prefix trace_ takes the ops of the field without it. ne also keeps
-         *     rows where the field has no value. A filter on an engine field keeps engine runs
-         *     only.
+         *     rows where the field has no value. A filter on engine_run_id keeps engine runs only.
          *      */
         SpanSearchFilter: {
             /**
-             * @description user_id, session_id, environment, release, tags, error_count, the engine fields
+             * @description user_id, session_id, environment, release, tags, error_count, engine_run_id
              *     and the fields with the prefix trace_ test the span's trace; the others test the
              *     span. status and trace_status are running, completed or failed. kind is llm,
              *     tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
@@ -2868,7 +2863,7 @@ export interface components {
              *
              * @enum {string}
              */
-            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "engine_parent_run_id" | "engine_root_run_id" | "engine_instance_key" | "engine_definition_name" | "engine_definition_version" | "engine_run_status" | "engine_child_key" | "engine_child_depth" | "engine_projection_state" | "trace_status" | "trace_name" | "trace_start_time" | "trace_duration_ms" | "trace_total_cost" | "trace_tokens_in" | "trace_tokens_out";
+            field: "status" | "name" | "user_id" | "session_id" | "environment" | "release" | "tags" | "start_time" | "duration_ms" | "total_cost" | "tokens_in" | "tokens_out" | "error_count" | "kind" | "model" | "provider" | "engine_run_id" | "trace_status" | "trace_name" | "trace_start_time" | "trace_duration_ms" | "trace_total_cost" | "trace_tokens_in" | "trace_tokens_out";
             /** @enum {string} */
             op: "eq" | "ne" | "in" | "gte" | "lte" | "contains" | "exists";
             /** @description A string of at most 1000 characters or a number; a list of at most 500 of them for in; true or false for exists (default true). A time is an RFC 3339 string. Enum values are case-insensitive. */
@@ -6421,16 +6416,7 @@ export interface operations {
                 start_time_to?: string;
                 /** @description Filter by user ID */
                 user_id?: string;
-                engine_instance_key?: string;
                 engine_run_id?: string;
-                engine_definition_name?: string;
-                engine_definition_version?: string;
-                engine_run_status?: "queued" | "running" | "waiting" | "suspended" | "quarantined" | "completed" | "failed" | "cancelled" | "terminated" | "continued_as_new";
-                engine_parent_run_id?: string;
-                engine_root_run_id?: string;
-                engine_child_key?: string;
-                engine_child_depth?: number;
-                engine_projection_state?: components["schemas"]["EngineProjectionState"];
                 /** @description When true, return only traces backed by an engine run. */
                 engine_only?: boolean;
                 /** @description Filter to traces with errors, meaning a failed status or at least one failed span (error_count > 0) */

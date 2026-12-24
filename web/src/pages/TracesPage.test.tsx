@@ -253,40 +253,19 @@ describe('TracesPage', () => {
     expect(screen.getByLabelText('Only show traces with errors')).toBeChecked();
   });
 
-  it('keeps engine filters behind the Advanced control and rehydrates them from the URL', async () => {
+  it('keeps more filters behind the Advanced control, and drops a filter that is gone from the URL', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());
 
-    const firstView = renderTraceRoutes(['/traces']);
+    renderTraceRoutes(['/traces?engine_run_status=waiting']);
     expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
+    await waitForListFetch('?limit=20');
     const advancedToggle = screen.getByRole('button', { name: /Advanced/ });
     expect(advancedToggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByLabelText('Engine Instance Key')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('User ID')).not.toBeInTheDocument();
     await user.click(advancedToggle);
     expect(advancedToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByText('No engine definitions')).toBeInTheDocument();
-    expect(screen.getByLabelText('Engine Instance Key')).toHaveValue('');
-    firstView.unmount();
-
-    renderTraceRoutes([
-      '/traces?engine_definition_name=checkout&engine_run_status=waiting&engine_projection_state=summary_only',
-    ]);
-
-    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    await waitForListFetch(
-      '?limit=20&engine_definition_name=checkout&engine_run_status=waiting&engine_projection_state=summary_only'
-    );
-
-    expect(screen.getByLabelText('Engine Definition')).toHaveValue('checkout');
-    expect(screen.getByLabelText('Engine Status')).toHaveValue('waiting');
-    expect(screen.getByLabelText('Projection State')).toHaveValue(
-      'summary_only'
-    );
-    expect(
-      screen.getByText(
-        'Advanced operator filter for inspecting projection health across engine traces.'
-      )
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText('User ID')).toHaveValue('');
   });
 
   it('commits text filters after debounce and immediately on Enter', async () => {
@@ -340,7 +319,7 @@ describe('TracesPage', () => {
     });
   });
 
-  it('commits engine filters with lowercase query values and removable chips', async () => {
+  it('commits filters together and removes one with its chip', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());
 
@@ -349,36 +328,15 @@ describe('TracesPage', () => {
 
     await user.click(screen.getByRole('button', { name: /Advanced/ }));
     fetchMock.mockClear();
-    const instanceKeyInput = screen.getByLabelText('Engine Instance Key');
-    await user.type(instanceKeyInput, 'order-123');
+    await user.type(screen.getByLabelText('User ID'), 'owner-42');
     await waitForDebounce();
-    await waitForListFetch('?limit=20&engine_instance_key=order-123');
+    await waitForListFetch('?limit=20&user_id=owner-42');
 
-    await user.selectOptions(screen.getByLabelText('Engine Status'), 'suspended');
-    await waitForListFetch(
-      '?limit=20&engine_instance_key=order-123&engine_run_status=suspended'
-    );
+    await user.click(screen.getByLabelText('Only show traces with errors'));
+    await waitForListFetch('?limit=20&user_id=owner-42&has_errors=true');
 
-    await user.selectOptions(
-      screen.getByLabelText('Projection State'),
-      'summary_only'
-    );
-    await waitForListFetch(
-      '?limit=20&engine_instance_key=order-123&engine_run_status=suspended&engine_projection_state=summary_only'
-    );
-
-    expect(screen.getByText('Engine status')).toBeInTheDocument();
-    expect(screen.getAllByText('Suspended').length).toBeGreaterThan(0);
-    expect(
-      screen.getByRole('button', { name: 'Clear Engine status filter' })
-    ).toBeInTheDocument();
-
-    await user.click(
-      screen.getByRole('button', { name: 'Clear Engine status filter' })
-    );
-    await waitForListFetch(
-      '?limit=20&engine_instance_key=order-123&engine_projection_state=summary_only'
-    );
+    await user.click(screen.getByRole('button', { name: 'Clear User filter' }));
+    await waitForListFetch('?limit=20&has_errors=true');
   });
 
   it('commits text filters after debounce even if focus moves away', async () => {
@@ -708,7 +666,6 @@ describe('TracesPage', () => {
       screen.getByLabelText('User ID'),
       screen.getByLabelText('Min Duration (ms)'),
       screen.getByLabelText('Only show traces with errors'),
-      screen.getByLabelText('Engine Instance Key'),
       screen.getByRole('button', { name: 'Clear Errors filter' }),
       screen.getByRole('button', { name: 'Clear Session filter' }),
       screen.getByRole('button', { name: 'Clear (3)' }),

@@ -192,18 +192,6 @@ func TestIngest_NonEngineTraceLeavesEngineColumnsNull(t *testing.T) {
 	trace := testutil.TraceByExternalID(t, s, projectID, traceID)
 
 	assert.Nil(t, trace.EngineRunID)
-	assert.Nil(t, trace.EngineDefinitionName)
-	assert.Nil(t, trace.EngineDefinitionVersion)
-	assert.Nil(t, trace.EngineProjectionState)
-	assert.Nil(t, trace.EngineLatestHistoryID)
-	assert.Nil(t, trace.EngineLastProjectedHistoryID)
-	assert.Nil(t, trace.EngineProjectionUpdatedAt)
-	assert.Nil(t, trace.EngineInstanceKey)
-	assert.Nil(t, trace.EngineRunStatus)
-	assert.Nil(t, trace.EngineCustomStatus)
-	assert.Nil(t, trace.EngineWaitState)
-	assert.Nil(t, trace.EnginePendingActivityTasks)
-	assert.Nil(t, trace.EnginePendingInboxItems)
 }
 
 // A 2xx from ingest means the batch is in the trace totals: they used to wait for a

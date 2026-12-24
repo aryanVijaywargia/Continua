@@ -287,11 +287,10 @@ func storeFilters(filters *[]SearchFilter) []store.Filter {
 // timeout again, so the answer is not a 503, which asks for a retry.
 func writeSearchError(w http.ResponseWriter, err error, message string) {
 	var filterErr *store.FilterError
-	var traceFilterErr *store.TraceFilterValidationError
 	switch {
 	case errors.As(err, &filterErr):
 		writeError(w, http.StatusBadRequest, "invalid_filter", filterErr.Error())
-	case errors.As(err, &traceFilterErr), errors.Is(err, store.ErrInvalidQuery), errors.Is(err, store.ErrInvalidAggregation),
+	case errors.Is(err, store.ErrInvalidQuery), errors.Is(err, store.ErrInvalidAggregation),
 		errors.Is(err, errRedactedValue), errors.Is(err, errRedactedContains):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, store.ErrNoPayloadStore):

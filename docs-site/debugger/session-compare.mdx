@@ -29,7 +29,6 @@ You can also build the URL by hand if you already have both trace ids.
 | Summary | How many spans match, and the difference in duration, tokens, and cost |
 | Span diff table | Row per span pair: added, removed, changed, or unchanged, and the duration delta |
 | Row expand | Status, timing, and usage of both spans, links to them, and their decision, effect, and wait events side by side |
-| Engine projection state | When the traces are engine runs, projection-state labels for both sides |
 
 The page is read-only and computes the diff server-side via `GET
 /api/sessions/{id}/compare`.

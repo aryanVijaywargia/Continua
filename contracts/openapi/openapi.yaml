@@ -2143,6 +2143,7 @@ paths:
           schema:
             type: string
             enum: [running, completed, failed]
+            x-enum-varnames: [ListTracesParamsStatusRunning, ListTracesParamsStatusCompleted, ListTracesParamsStatusFailed]
         - name: start_time_from
           in: query
           description: Filter traces starting at or after this time
@@ -2160,50 +2161,11 @@ paths:
           description: Filter by user ID
           schema:
             type: string
-        - name: engine_instance_key
-          in: query
-          schema:
-            type: string
         - name: engine_run_id
           in: query
           schema:
             type: string
             format: uuid
-        - name: engine_definition_name
-          in: query
-          schema:
-            type: string
-        - name: engine_definition_version
-          in: query
-          schema:
-            type: string
-        - name: engine_run_status
-          in: query
-          schema:
-            type: string
-            enum: [queued, running, waiting, suspended, quarantined, completed, failed, cancelled, terminated, continued_as_new]
-        - name: engine_parent_run_id
-          in: query
-          schema:
-            type: string
-            format: uuid
-        - name: engine_root_run_id
-          in: query
-          schema:
-            type: string
-            format: uuid
-        - name: engine_child_key
-          in: query
-          schema:
-            type: string
-        - name: engine_child_depth
-          in: query
-          schema:
-            type: integer
-        - name: engine_projection_state
-          in: query
-          schema:
-            $ref: '#/components/schemas/EngineProjectionState'
         - name: engine_only
           in: query
           description: When true, return only traces backed by an engine run.
@@ -4980,10 +4942,6 @@ components:
           type: string
           description: Error message describing the size limit violation
 
-    EngineProjectionState:
-      type: string
-      enum: [up_to_date, catching_up, summary_only, journal_expired]
-
     Trace:
       type: object
       x-continua-entity: trace
@@ -5537,11 +5495,10 @@ components:
       type: object
       description: |
         One condition: field op value. start_time takes gte and lte; tags takes contains
-        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-        engine_projection_state take eq, ne and in; session_id and engine_run_id,
-        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        (has the tag); numbers take eq, ne, gte and lte; status and kind take
+        eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
         are text and take eq, ne, in, contains (a case-insensitive substring) and exists.
-        ne also keeps rows where the field has no value. A filter on an engine field keeps
+        ne also keeps rows where the field has no value. A filter on engine_run_id keeps
         engine runs only.
       required: [field, op]
       properties:
@@ -5571,15 +5528,6 @@ components:
             - model
             - provider
             - engine_run_id
-            - engine_parent_run_id
-            - engine_root_run_id
-            - engine_instance_key
-            - engine_definition_name
-            - engine_definition_version
-            - engine_run_status
-            - engine_child_key
-            - engine_child_depth
-            - engine_projection_state
           x-enum-varnames:
             - SearchFieldStatus
             - SearchFieldName
@@ -5598,15 +5546,6 @@ components:
             - SearchFieldModel
             - SearchFieldProvider
             - SearchFieldEngineRunID
-            - SearchFieldEngineParentRunID
-            - SearchFieldEngineRootRunID
-            - SearchFieldEngineInstanceKey
-            - SearchFieldEngineDefinitionName
-            - SearchFieldEngineDefinitionVersion
-            - SearchFieldEngineRunStatus
-            - SearchFieldEngineChildKey
-            - SearchFieldEngineChildDepth
-            - SearchFieldEngineProjectionState
         op:
           type: string
           enum: [eq, ne, in, gte, lte, contains, exists]
@@ -5622,19 +5561,17 @@ components:
       x-go-type: SearchFilter
       description: |
         One condition: field op value. start_time takes gte and lte; tags takes contains
-        (has the tag); numbers take eq, ne, gte and lte; status, kind, engine_run_status and
-        engine_projection_state take eq, ne and in; session_id and engine_run_id,
-        engine_parent_run_id and engine_root_run_id take eq, ne, in and exists. The others
+        (has the tag); numbers take eq, ne, gte and lte; status and kind take
+        eq, ne and in; session_id and engine_run_id take eq, ne, in and exists. The others
         are text and take eq, ne, in, contains (a case-insensitive substring) and exists. A
         field with the prefix trace_ takes the ops of the field without it. ne also keeps
-        rows where the field has no value. A filter on an engine field keeps engine runs
-        only.
+        rows where the field has no value. A filter on engine_run_id keeps engine runs only.
       required: [field, op]
       properties:
         field:
           type: string
           description: |
-            user_id, session_id, environment, release, tags, error_count, the engine fields
+            user_id, session_id, environment, release, tags, error_count, engine_run_id
             and the fields with the prefix trace_ test the span's trace; the others test the
             span. status and trace_status are running, completed or failed. kind is llm,
             tool, chain, agent, retrieval, embedding, generation, evaluator, guardrail or
@@ -5658,15 +5595,6 @@ components:
             - model
             - provider
             - engine_run_id
-            - engine_parent_run_id
-            - engine_root_run_id
-            - engine_instance_key
-            - engine_definition_name
-            - engine_definition_version
-            - engine_run_status
-            - engine_child_key
-            - engine_child_depth
-            - engine_projection_state
             - trace_status
             - trace_name
             - trace_start_time

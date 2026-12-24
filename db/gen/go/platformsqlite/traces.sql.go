@@ -42,7 +42,7 @@ func (q *Queries) CountTracesBySession(ctx context.Context, arg CountTracesBySes
 }
 
 const getTrace = `-- name: GetTrace :one
-SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key, t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state, t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
+SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
 FROM traces t
 LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.id = ?1
@@ -92,22 +92,6 @@ func (q *Queries) GetTrace(ctx context.Context, arg GetTraceParams) (GetTraceRow
 		&i.Trace.SpanCostSum,
 		&i.Trace.FailedSpans,
 		&i.Trace.EngineRunID,
-		&i.Trace.EngineParentRunID,
-		&i.Trace.EngineRootRunID,
-		&i.Trace.EngineChildKey,
-		&i.Trace.EngineChildDepth,
-		&i.Trace.EngineInstanceKey,
-		&i.Trace.EngineDefinitionName,
-		&i.Trace.EngineDefinitionVersion,
-		&i.Trace.EngineRunStatus,
-		&i.Trace.EngineCustomStatus,
-		&i.Trace.EngineWaitState,
-		&i.Trace.EnginePendingActivityTasks,
-		&i.Trace.EnginePendingInboxItems,
-		&i.Trace.EngineProjectionState,
-		&i.Trace.EngineLatestHistoryID,
-		&i.Trace.EngineLastProjectedHistoryID,
-		&i.Trace.EngineProjectionUpdatedAt,
 		&i.Trace.InputTruncated,
 		&i.Trace.InputOriginalSizeBytes,
 		&i.Trace.InputTruncationReason,
@@ -120,7 +104,7 @@ func (q *Queries) GetTrace(ctx context.Context, arg GetTraceParams) (GetTraceRow
 }
 
 const getTraceByExternalID = `-- name: GetTraceByExternalID :one
-SELECT id, project_id, session_id, trace_id, name, name_source, user_id, tags, environment, "release", metadata, input, output, status, start_time, end_time, server_received_at, created_at, updated_at, version, duration_ms, total_spans, total_cost, total_tokens_in, total_tokens_out, error_count, span_cost_sum, failed_spans, engine_run_id, engine_parent_run_id, engine_root_run_id, engine_child_key, engine_child_depth, engine_instance_key, engine_definition_name, engine_definition_version, engine_run_status, engine_custom_status, engine_wait_state, engine_pending_activity_tasks, engine_pending_inbox_items, engine_projection_state, engine_latest_history_id, engine_last_projected_history_id, engine_projection_updated_at, input_truncated, input_original_size_bytes, input_truncation_reason, output_truncated, output_original_size_bytes, output_truncation_reason FROM traces WHERE project_id = ? AND trace_id = ?
+SELECT id, project_id, session_id, trace_id, name, name_source, user_id, tags, environment, "release", metadata, input, output, status, start_time, end_time, server_received_at, created_at, updated_at, version, duration_ms, total_spans, total_cost, total_tokens_in, total_tokens_out, error_count, span_cost_sum, failed_spans, engine_run_id, input_truncated, input_original_size_bytes, input_truncation_reason, output_truncated, output_original_size_bytes, output_truncation_reason FROM traces WHERE project_id = ? AND trace_id = ?
 `
 
 type GetTraceByExternalIDParams struct {
@@ -161,22 +145,6 @@ func (q *Queries) GetTraceByExternalID(ctx context.Context, arg GetTraceByExtern
 		&i.SpanCostSum,
 		&i.FailedSpans,
 		&i.EngineRunID,
-		&i.EngineParentRunID,
-		&i.EngineRootRunID,
-		&i.EngineChildKey,
-		&i.EngineChildDepth,
-		&i.EngineInstanceKey,
-		&i.EngineDefinitionName,
-		&i.EngineDefinitionVersion,
-		&i.EngineRunStatus,
-		&i.EngineCustomStatus,
-		&i.EngineWaitState,
-		&i.EnginePendingActivityTasks,
-		&i.EnginePendingInboxItems,
-		&i.EngineProjectionState,
-		&i.EngineLatestHistoryID,
-		&i.EngineLastProjectedHistoryID,
-		&i.EngineProjectionUpdatedAt,
 		&i.InputTruncated,
 		&i.InputOriginalSizeBytes,
 		&i.InputTruncationReason,
@@ -242,7 +210,7 @@ func (q *Queries) ListTraceSessionExternalIDs(ctx context.Context, arg ListTrace
 }
 
 const listTraces = `-- name: ListTraces :many
-SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key, t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state, t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
+SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
 FROM traces t
 LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.project_id = ?1
@@ -301,22 +269,6 @@ func (q *Queries) ListTraces(ctx context.Context, arg ListTracesParams) ([]ListT
 			&i.Trace.SpanCostSum,
 			&i.Trace.FailedSpans,
 			&i.Trace.EngineRunID,
-			&i.Trace.EngineParentRunID,
-			&i.Trace.EngineRootRunID,
-			&i.Trace.EngineChildKey,
-			&i.Trace.EngineChildDepth,
-			&i.Trace.EngineInstanceKey,
-			&i.Trace.EngineDefinitionName,
-			&i.Trace.EngineDefinitionVersion,
-			&i.Trace.EngineRunStatus,
-			&i.Trace.EngineCustomStatus,
-			&i.Trace.EngineWaitState,
-			&i.Trace.EnginePendingActivityTasks,
-			&i.Trace.EnginePendingInboxItems,
-			&i.Trace.EngineProjectionState,
-			&i.Trace.EngineLatestHistoryID,
-			&i.Trace.EngineLastProjectedHistoryID,
-			&i.Trace.EngineProjectionUpdatedAt,
 			&i.Trace.InputTruncated,
 			&i.Trace.InputOriginalSizeBytes,
 			&i.Trace.InputTruncationReason,
@@ -339,7 +291,7 @@ func (q *Queries) ListTraces(ctx context.Context, arg ListTracesParams) ([]ListT
 }
 
 const listTracesAsc = `-- name: ListTracesAsc :many
-SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key, t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state, t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
+SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
 FROM traces t
 LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.project_id = ?1
@@ -397,22 +349,6 @@ func (q *Queries) ListTracesAsc(ctx context.Context, arg ListTracesAscParams) ([
 			&i.Trace.SpanCostSum,
 			&i.Trace.FailedSpans,
 			&i.Trace.EngineRunID,
-			&i.Trace.EngineParentRunID,
-			&i.Trace.EngineRootRunID,
-			&i.Trace.EngineChildKey,
-			&i.Trace.EngineChildDepth,
-			&i.Trace.EngineInstanceKey,
-			&i.Trace.EngineDefinitionName,
-			&i.Trace.EngineDefinitionVersion,
-			&i.Trace.EngineRunStatus,
-			&i.Trace.EngineCustomStatus,
-			&i.Trace.EngineWaitState,
-			&i.Trace.EnginePendingActivityTasks,
-			&i.Trace.EnginePendingInboxItems,
-			&i.Trace.EngineProjectionState,
-			&i.Trace.EngineLatestHistoryID,
-			&i.Trace.EngineLastProjectedHistoryID,
-			&i.Trace.EngineProjectionUpdatedAt,
 			&i.Trace.InputTruncated,
 			&i.Trace.InputOriginalSizeBytes,
 			&i.Trace.InputTruncationReason,
@@ -435,7 +371,7 @@ func (q *Queries) ListTracesAsc(ctx context.Context, arg ListTracesAscParams) ([
 }
 
 const listTracesBySession = `-- name: ListTracesBySession :many
-SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key, t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state, t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
+SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
 FROM traces t
 LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.session_id = ?1
@@ -500,22 +436,6 @@ func (q *Queries) ListTracesBySession(ctx context.Context, arg ListTracesBySessi
 			&i.Trace.SpanCostSum,
 			&i.Trace.FailedSpans,
 			&i.Trace.EngineRunID,
-			&i.Trace.EngineParentRunID,
-			&i.Trace.EngineRootRunID,
-			&i.Trace.EngineChildKey,
-			&i.Trace.EngineChildDepth,
-			&i.Trace.EngineInstanceKey,
-			&i.Trace.EngineDefinitionName,
-			&i.Trace.EngineDefinitionVersion,
-			&i.Trace.EngineRunStatus,
-			&i.Trace.EngineCustomStatus,
-			&i.Trace.EngineWaitState,
-			&i.Trace.EnginePendingActivityTasks,
-			&i.Trace.EnginePendingInboxItems,
-			&i.Trace.EngineProjectionState,
-			&i.Trace.EngineLatestHistoryID,
-			&i.Trace.EngineLastProjectedHistoryID,
-			&i.Trace.EngineProjectionUpdatedAt,
 			&i.Trace.InputTruncated,
 			&i.Trace.InputOriginalSizeBytes,
 			&i.Trace.InputTruncationReason,
@@ -538,7 +458,7 @@ func (q *Queries) ListTracesBySession(ctx context.Context, arg ListTracesBySessi
 }
 
 const listTracesBySessionAsc = `-- name: ListTracesBySessionAsc :many
-SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.engine_parent_run_id, t.engine_root_run_id, t.engine_child_key, t.engine_child_depth, t.engine_instance_key, t.engine_definition_name, t.engine_definition_version, t.engine_run_status, t.engine_custom_status, t.engine_wait_state, t.engine_pending_activity_tasks, t.engine_pending_inbox_items, t.engine_projection_state, t.engine_latest_history_id, t.engine_last_projected_history_id, t.engine_projection_updated_at, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
+SELECT t.id, t.project_id, t.session_id, t.trace_id, t.name, t.name_source, t.user_id, t.tags, t.environment, t."release", t.metadata, t.input, t.output, t.status, t.start_time, t.end_time, t.server_received_at, t.created_at, t.updated_at, t.version, t.duration_ms, t.total_spans, t.total_cost, t.total_tokens_in, t.total_tokens_out, t.error_count, t.span_cost_sum, t.failed_spans, t.engine_run_id, t.input_truncated, t.input_original_size_bytes, t.input_truncation_reason, t.output_truncated, t.output_original_size_bytes, t.output_truncation_reason, s.external_id AS session_external_id
 FROM traces t
 LEFT JOIN sessions s ON s.id = t.session_id AND s.project_id = t.project_id
 WHERE t.session_id = ?1
@@ -603,22 +523,6 @@ func (q *Queries) ListTracesBySessionAsc(ctx context.Context, arg ListTracesBySe
 			&i.Trace.SpanCostSum,
 			&i.Trace.FailedSpans,
 			&i.Trace.EngineRunID,
-			&i.Trace.EngineParentRunID,
-			&i.Trace.EngineRootRunID,
-			&i.Trace.EngineChildKey,
-			&i.Trace.EngineChildDepth,
-			&i.Trace.EngineInstanceKey,
-			&i.Trace.EngineDefinitionName,
-			&i.Trace.EngineDefinitionVersion,
-			&i.Trace.EngineRunStatus,
-			&i.Trace.EngineCustomStatus,
-			&i.Trace.EngineWaitState,
-			&i.Trace.EnginePendingActivityTasks,
-			&i.Trace.EnginePendingInboxItems,
-			&i.Trace.EngineProjectionState,
-			&i.Trace.EngineLatestHistoryID,
-			&i.Trace.EngineLastProjectedHistoryID,
-			&i.Trace.EngineProjectionUpdatedAt,
 			&i.Trace.InputTruncated,
 			&i.Trace.InputOriginalSizeBytes,
 			&i.Trace.InputTruncationReason,
@@ -754,7 +658,7 @@ ON CONFLICT (project_id, trace_id) DO UPDATE SET
     -- updated_at never moves back, as in the span triggers of the baseline.
     updated_at = max(traces.updated_at, excluded.updated_at),
     version = traces.version + 1
-RETURNING id, project_id, session_id, trace_id, name, name_source, user_id, tags, environment, "release", metadata, input, output, status, start_time, end_time, server_received_at, created_at, updated_at, version, duration_ms, total_spans, total_cost, total_tokens_in, total_tokens_out, error_count, span_cost_sum, failed_spans, engine_run_id, engine_parent_run_id, engine_root_run_id, engine_child_key, engine_child_depth, engine_instance_key, engine_definition_name, engine_definition_version, engine_run_status, engine_custom_status, engine_wait_state, engine_pending_activity_tasks, engine_pending_inbox_items, engine_projection_state, engine_latest_history_id, engine_last_projected_history_id, engine_projection_updated_at, input_truncated, input_original_size_bytes, input_truncation_reason, output_truncated, output_original_size_bytes, output_truncation_reason
+RETURNING id, project_id, session_id, trace_id, name, name_source, user_id, tags, environment, "release", metadata, input, output, status, start_time, end_time, server_received_at, created_at, updated_at, version, duration_ms, total_spans, total_cost, total_tokens_in, total_tokens_out, error_count, span_cost_sum, failed_spans, engine_run_id, input_truncated, input_original_size_bytes, input_truncation_reason, output_truncated, output_original_size_bytes, output_truncation_reason
 `
 
 type UpsertTraceParams struct {
@@ -852,22 +756,6 @@ func (q *Queries) UpsertTrace(ctx context.Context, arg UpsertTraceParams) (Trace
 		&i.SpanCostSum,
 		&i.FailedSpans,
 		&i.EngineRunID,
-		&i.EngineParentRunID,
-		&i.EngineRootRunID,
-		&i.EngineChildKey,
-		&i.EngineChildDepth,
-		&i.EngineInstanceKey,
-		&i.EngineDefinitionName,
-		&i.EngineDefinitionVersion,
-		&i.EngineRunStatus,
-		&i.EngineCustomStatus,
-		&i.EngineWaitState,
-		&i.EnginePendingActivityTasks,
-		&i.EnginePendingInboxItems,
-		&i.EngineProjectionState,
-		&i.EngineLatestHistoryID,
-		&i.EngineLastProjectedHistoryID,
-		&i.EngineProjectionUpdatedAt,
 		&i.InputTruncated,
 		&i.InputOriginalSizeBytes,
 		&i.InputTruncationReason,

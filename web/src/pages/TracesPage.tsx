@@ -55,7 +55,7 @@ const DATE_INPUT_CLASS =
   'h-[30px] w-[132px] min-w-0 rounded-[3px] border border-line-strong bg-ground px-2 text-xs text-fg';
 
 type SetFilters = ReturnType<typeof useTracesSearchParams>['setFilters'];
-type DraftKey = 'q' | 'user_id' | 'engine_instance_key' | 'min_duration_ms';
+type DraftKey = 'q' | 'user_id' | 'min_duration_ms';
 
 function normalizeDuration(value: string): string {
   const parsed = Number(value.trim());
@@ -73,10 +73,6 @@ const DRAFT_FIELDS: Record<
   user_id: {
     normalize: (value) => value.trim(),
     toFilters: (userId) => ({ user_id: userId || undefined }),
-  },
-  engine_instance_key: {
-    normalize: (value) => value.trim(),
-    toFilters: (key) => ({ engine_instance_key: key || undefined }),
   },
   min_duration_ms: {
     normalize: normalizeDuration,
@@ -157,7 +153,6 @@ export function TracesPage() {
   const { filters, setFilters, clearAll, clearChip } = useTracesSearchParams();
   const search = useDraftFilter('q', filters, setFilters);
   const userId = useDraftFilter('user_id', filters, setFilters);
-  const engineInstanceKey = useDraftFilter('engine_instance_key', filters, setFilters);
   const minDuration = useDraftFilter('min_duration_ms', filters, setFilters);
   const searchRef = useRef<HTMLInputElement>(null);
   const [live, setLive] = useState(true);
@@ -303,10 +298,6 @@ export function TracesPage() {
       'push'
     );
   };
-
-  const engineDefinitionItems = filters.engine_definition_name
-    ? [filters.engine_definition_name]
-    : [];
 
   const now = summaryQuery.dataUpdatedAt || Date.now();
   const viewTabs = TRACE_VIEWS.map((view) => {
@@ -564,8 +555,6 @@ export function TracesPage() {
 
       {advancedOpen ? (
         <TracesAdvancedPanel
-          engineDefinitions={engineDefinitionItems}
-          engineInstanceKey={engineInstanceKey}
           filters={filters}
           id={ADVANCED_PANEL_ID}
           minDuration={minDuration}

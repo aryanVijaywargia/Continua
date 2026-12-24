@@ -808,25 +808,3 @@ func TestSearch_Pagination(t *testing.T) {
 		assert.False(t, allIDs[tr.ID], "page3 should not contain duplicates from previous pages")
 	}
 }
-
-func TestSearch_RejectsInvalidEngineFilters(t *testing.T) {
-	s := testutil.NewStore(t)
-	ctx := context.Background()
-	projectID := testutil.CreateProject(t, s).ID
-
-	_, err := s.ListTracesFiltered(ctx, store.TraceFilter{
-		Scope:           store.BoundScope(projectID),
-		EngineRunStatus: "not-a-status",
-		Limit:           10,
-	})
-	require.Error(t, err)
-	assert.ErrorAs(t, err, new(*store.TraceFilterValidationError))
-
-	_, err = s.ListTracesFiltered(ctx, store.TraceFilter{
-		Scope:                 store.BoundScope(projectID),
-		EngineProjectionState: "not-a-state",
-		Limit:                 10,
-	})
-	require.Error(t, err)
-	assert.ErrorAs(t, err, new(*store.TraceFilterValidationError))
-}

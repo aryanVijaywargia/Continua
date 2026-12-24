@@ -57,22 +57,18 @@ type SessionCompareSessionHeader struct {
 }
 
 type SessionCompareTraceHeader struct {
-	ID                      uuid.UUID
-	TraceID                 string
-	Name                    string
-	Status                  string
-	EngineRunID             *uuid.UUID
-	EngineDefinitionName    *string
-	EngineDefinitionVersion *string
-	EngineProjectionState   *string
-	UserID                  *string
-	StartedAt               time.Time
-	EndedAt                 *time.Time
-	DurationMs              *int64
-	ErrorCount              *int
-	TotalCostUsd            *float32
-	TotalTokensIn           *int64
-	TotalTokensOut          *int64
+	ID             uuid.UUID
+	TraceID        string
+	Name           string
+	Status         string
+	UserID         *string
+	StartedAt      time.Time
+	EndedAt        *time.Time
+	DurationMs     *int64
+	ErrorCount     *int
+	TotalCostUsd   *float32
+	TotalTokensIn  *int64
+	TotalTokensOut *int64
 }
 
 type SessionCompareSummary struct {

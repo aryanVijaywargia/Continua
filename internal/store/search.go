@@ -3,7 +3,6 @@ package store
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -12,30 +11,21 @@ import (
 
 // TraceFilter defines filter options for trace search.
 type TraceFilter struct {
-	Scope                   Scope      // Resolved read scope: the one project the request reads
-	Query                   string     // Full-text search query, at most MaxSearchText characters
-	Filters                 []Filter   // Typed filters; the trace must pass every one
-	Status                  string     // running, completed, failed
-	StartTimeFrom           *time.Time // Filter traces starting at or after this time
-	StartTimeTo             *time.Time // Filter traces starting at or before this time
-	UserID                  string     // Filter by user_id
-	SessionID               *uuid.UUID // Filter by session_id
-	EngineRunID             *uuid.UUID // Filter by engine_run_id
-	EngineInstanceKey       string     // Filter by engine_instance_key
-	EngineDefinitionName    string     // Filter by engine_definition_name
-	EngineDefinitionVersion string     // Filter by engine_definition_version
-	EngineRunStatus         string     // Filter by engine_run_status
-	EngineParentRunID       *uuid.UUID // Filter by engine_parent_run_id
-	EngineRootRunID         *uuid.UUID // Filter by engine_root_run_id
-	EngineChildKey          string     // Filter by engine_child_key
-	EngineChildDepth        *int32     // Filter by engine_child_depth
-	EngineProjectionState   string     // Filter by engine_projection_state
-	EngineOnly              bool       // Filter to engine-backed traces
-	HasErrors               *bool      // Filter to traces that failed or have failed spans
-	MinDurationMs           *int64     // Filter by duration in milliseconds
-	SortDir                 SortDirection
-	Limit                   int32
-	Offset                  int32
+	Scope         Scope      // Resolved read scope: the one project the request reads
+	Query         string     // Full-text search query, at most MaxSearchText characters
+	Filters       []Filter   // Typed filters; the trace must pass every one
+	Status        string     // running, completed, failed
+	StartTimeFrom *time.Time // Filter traces starting at or after this time
+	StartTimeTo   *time.Time // Filter traces starting at or before this time
+	UserID        string     // Filter by user_id
+	SessionID     *uuid.UUID // Filter by session_id
+	EngineRunID   *uuid.UUID // Filter by engine_run_id
+	EngineOnly    bool       // Filter to engine-backed traces
+	HasErrors     *bool      // Filter to traces that failed or have failed spans
+	MinDurationMs *int64     // Filter by duration in milliseconds
+	SortDir       SortDirection
+	Limit         int32
+	Offset        int32
 
 	// ByRank orders the traces that match the Query equally well (see
 	// sqlite.ListTracesFiltered) by rank rather than newest first. The Postgres store
@@ -78,25 +68,9 @@ type TracePosition struct {
 // ErrInvalidQuery reports a search query that is too long or has a NUL character.
 var ErrInvalidQuery = errors.New("invalid query")
 
-type TraceFilterValidationError struct {
-	Field string
-	Value string
-}
-
-func (e *TraceFilterValidationError) Error() string {
-	return fmt.Sprintf("invalid %s %q", e.Field, e.Value)
-}
-
-// Validate returns the conditions of f.Filters. It fails with ErrInvalidQuery, with a
-// *FilterError as ValidateTraceFilters does, and with a *TraceFilterValidationError when
-// the filter names an engine run status or projection state that does not exist.
+// Validate returns the conditions of f.Filters. It fails with ErrInvalidQuery, or with
+// a *FilterError as ValidateTraceFilters does.
 func (f *TraceFilter) Validate() ([]Condition, error) {
-	if f.EngineRunStatus != "" && !slices.Contains(engineRunStatuses, strings.ToLower(strings.TrimSpace(f.EngineRunStatus))) {
-		return nil, &TraceFilterValidationError{Field: "engine_run_status", Value: f.EngineRunStatus}
-	}
-	if f.EngineProjectionState != "" && !slices.Contains(engineProjectionStates, strings.TrimSpace(f.EngineProjectionState)) {
-		return nil, &TraceFilterValidationError{Field: "engine_projection_state", Value: f.EngineProjectionState}
-	}
 	if err := checkSearchText(f.Query); err != nil {
 		return nil, fmt.Errorf("%w: it %w", ErrInvalidQuery, err)
 	}

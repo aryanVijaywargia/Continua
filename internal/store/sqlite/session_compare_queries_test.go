@@ -24,15 +24,13 @@ func TestGetCompareValidation(t *testing.T) {
 
 	// The baseline has no start time and no stored duration: the duration comes from
 	// server_received_at to end_time, 2.5 ms rounded half away from zero. Its
-	// error_count is NULL. The candidate has a stored duration and an engine run.
+	// error_count is NULL. The candidate has a stored duration.
 	baseline := sessionTrace(t, q, projectID, session.ID, "baseline", "completed", nil, testutil.Ptr(t0+2500), t0)
 	candidate := sessionTrace(t, q, projectID, session.ID, "candidate", "failed", testutil.Ptr(t0), testutil.Ptr(t0+9000), t0)
 	elsewhere := sessionTrace(t, q, projectID, other.ID, "elsewhere", "completed", nil, nil, t0)
-	runID := newID()
 	_, err := db.ExecContext(ctx, "UPDATE traces SET error_count = NULL WHERE id = ?", baseline.ID)
 	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, "UPDATE traces SET duration_ms = 7, error_count = 2, engine_run_id = ?, engine_definition_name = 'wf' WHERE id = ?",
-		runID, candidate.ID)
+	_, err = db.ExecContext(ctx, "UPDATE traces SET duration_ms = 7, error_count = 2 WHERE id = ?", candidate.ID)
 	require.NoError(t, err)
 
 	row, err := q.GetCompareValidation(ctx, platformsqlite.GetCompareValidationParams{
@@ -46,8 +44,7 @@ func TestGetCompareValidation(t *testing.T) {
 		BaselineTotalCostUsd: testutil.Ptr(0.0),
 		CandidateID:          candidate.ID, CandidateTraceID: "candidate", CandidateStatus: "failed",
 		CandidateStartedAt: t0, CandidateEndedAt: candidate.EndTime, CandidateDurationMs: testutil.Ptr(int64(7)),
-		CandidateErrorCount: 2, CandidateTotalCostUsd: testutil.Ptr(0.0), CandidateEngineRunID: &runID,
-		CandidateEngineDefinitionName: testutil.Ptr("wf"),
+		CandidateErrorCount: 2, CandidateTotalCostUsd: testutil.Ptr(0.0),
 	}, row)
 
 	for name, params := range map[string]platformsqlite.GetCompareValidationParams{

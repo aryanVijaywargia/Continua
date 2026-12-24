@@ -245,7 +245,6 @@ func TestCall_RefusesASearchForARedactedValue(t *testing.T) {
 	}{
 		{"list_traces", map[string]any{"q": "ann@example.com"}},
 		{"list_traces", map[string]any{"user_id": "ann@example.com"}},
-		{"list_traces", map[string]any{"engine_instance_key": "ann@example.com"}},
 		{"list_sessions", map[string]any{"q": apiKey}},
 		{"list_sessions", map[string]any{"user_id": "ann@example.com"}},
 		{"search_traces", map[string]any{"query": apiKey}},

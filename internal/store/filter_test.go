@@ -116,9 +116,8 @@ func TestValidateTraceFiltersConverts(t *testing.T) {
 // filterSeed is a project with four traces, newest first: e (an engine run), c
 // (running, no spans), b (failed) and a (completed, in a session).
 type filterSeed struct {
-	scope                   store.Scope
-	sessionID               uuid.UUID
-	runID, parentID, rootID uuid.UUID
+	scope            store.Scope
+	sessionID, runID uuid.UUID
 }
 
 func seedFilterTraces(t *testing.T) (store.Store, filterSeed) {
@@ -126,7 +125,7 @@ func seedFilterTraces(t *testing.T) (store.Store, filterSeed) {
 	ctx := context.Background()
 	s, exec := testutil.NewStoreAndExec(t)
 	projectID := testutil.CreateProject(t, s).ID
-	seed := filterSeed{scope: store.BoundScope(projectID), runID: uuid.New(), parentID: uuid.New(), rootID: uuid.New()}
+	seed := filterSeed{scope: store.BoundScope(projectID), runID: uuid.New()}
 
 	require.NoError(t, s.WithTx(ctx, func(tx store.Tx) error {
 		session, err := tx.UpsertSessionContext(ctx, projectID, "sess-1", store.SessionContextParams{})
@@ -178,12 +177,8 @@ func seedFilterTraces(t *testing.T) (store.Store, filterSeed) {
 		}
 		return nil
 	}))
-	// No store.Tx method writes the engine columns: the engine projection does.
-	exec(`UPDATE traces SET engine_run_id = $1, engine_parent_run_id = $2, engine_root_run_id = $3,
-			engine_instance_key = 'inst-1', engine_definition_name = 'order', engine_definition_version = 'v2',
-			engine_run_status = 'waiting', engine_child_key = 'child-a', engine_child_depth = 1,
-			engine_projection_state = 'up_to_date'
-		WHERE project_id = $4 AND trace_id = 'e'`, seed.runID, seed.parentID, seed.rootID, projectID)
+	// No store.Tx method writes engine_run_id: the engine's journal does.
+	exec("UPDATE traces SET engine_run_id = $1 WHERE project_id = $2 AND trace_id = 'e'", seed.runID, projectID)
 	return s, seed
 }
 
@@ -268,52 +263,17 @@ func TestStores_TypedFilters(t *testing.T) {
 		{"error_count ne", []store.Filter{f(store.FieldErrorCount, store.OpNe, 0.0)}, []string{"b"}},
 		{"error_count lte", []store.Filter{f(store.FieldErrorCount, store.OpLte, 0.0)}, []string{"e", "c", "a"}},
 		{"error_count above an int4", []store.Filter{f(store.FieldErrorCount, store.OpLte, 3e9)}, []string{"e", "c", "b", "a"}},
-		{"engine_child_depth above an int4", []store.Filter{f(store.FieldEngineChildDepth, store.OpLte, 3e9)}, []string{"e"}},
 		{"model ne", []store.Filter{f(store.FieldModel, store.OpNe, "gpt-x")}, []string{"b", "a"}},
 		{"model in", []store.Filter{f(store.FieldModel, store.OpIn, []any{"gpt-x"})}, []string{"a"}},
 		{"provider eq", []store.Filter{f(store.FieldProvider, store.OpEq, "openai")}, []string{"a"}},
 		{"provider contains", []store.Filter{f(store.FieldProvider, store.OpContains, "OPEN")}, []string{"a"}},
 		{"provider exists", []store.Filter{f(store.FieldProvider, store.OpExists, true)}, []string{"a"}},
-		{"engine_child_depth eq", []store.Filter{f(store.FieldEngineChildDepth, store.OpEq, 1.0)}, []string{"e"}},
-		{"engine_child_depth ne", []store.Filter{f(store.FieldEngineChildDepth, store.OpNe, 1.0)}, []string{}},
-		{"engine_child_depth gte", []store.Filter{f(store.FieldEngineChildDepth, store.OpGte, 1.0)}, []string{"e"}},
-		{"engine_child_depth lte", []store.Filter{f(store.FieldEngineChildDepth, store.OpLte, 0.0)}, []string{}},
-	}
-	// e is the only engine run, and an engine field keeps engine runs only, also for ne
-	// and exists false: each op finds e or nothing.
-	engineFields := []struct {
-		field store.FilterField
-		value string
-		ops   []store.FilterOp // the ops besides eq, ne and in
-	}{
-		{store.FieldEngineRunID, seed.runID.String(), []store.FilterOp{store.OpExists}},
-		{store.FieldEngineParentRunID, seed.parentID.String(), []store.FilterOp{store.OpExists}},
-		{store.FieldEngineRootRunID, seed.rootID.String(), []store.FilterOp{store.OpExists}},
-		{store.FieldEngineInstanceKey, "inst-1", []store.FilterOp{store.OpContains, store.OpExists}},
-		{store.FieldEngineDefinitionName, "order", []store.FilterOp{store.OpContains, store.OpExists}},
-		{store.FieldEngineDefinitionVersion, "v2", []store.FilterOp{store.OpContains, store.OpExists}},
-		{store.FieldEngineChildKey, "child-a", []store.FilterOp{store.OpContains, store.OpExists}},
-		{store.FieldEngineRunStatus, "waiting", nil},
-		{store.FieldEngineProjectionState, "up_to_date", nil},
-	}
-	for _, ef := range engineFields {
-		for _, op := range append([]store.FilterOp{store.OpEq, store.OpNe, store.OpIn}, ef.ops...) {
-			value, want := any(ef.value), []string{"e"}
-			switch op {
-			case store.OpNe:
-				want = []string{}
-			case store.OpIn:
-				value = []any{ef.value}
-			case store.OpExists:
-				value = false
-				want = []string{}
-			}
-			tests = append(tests, struct {
-				name    string
-				filters []store.Filter
-				want    []string
-			}{string(ef.field) + " " + string(op), []store.Filter{f(ef.field, op, value)}, want})
-		}
+		// e is the only engine run, and a filter on its id keeps engine runs only, also for
+		// ne and exists false.
+		{"engine_run_id eq", []store.Filter{f(store.FieldEngineRunID, store.OpEq, seed.runID.String())}, []string{"e"}},
+		{"engine_run_id ne", []store.Filter{f(store.FieldEngineRunID, store.OpNe, seed.runID.String())}, []string{}},
+		{"engine_run_id in", []store.Filter{f(store.FieldEngineRunID, store.OpIn, []any{seed.runID.String()})}, []string{"e"}},
+		{"engine_run_id exists false", []store.Filter{f(store.FieldEngineRunID, store.OpExists, false)}, []string{}},
 	}
 	for _, tt := range tests {
 		result, err := s.ListTracesFiltered(ctx, store.TraceFilter{Scope: seed.scope, Filters: tt.filters, Limit: 10})

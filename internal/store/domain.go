@@ -61,24 +61,8 @@ type Trace struct {
 	TotalTokensOut int64
 	ErrorCount     *int32
 
-	// The engine run this trace projects. All nil on a trace that ingest wrote.
-	EngineRunID                  *uuid.UUID
-	EngineParentRunID            *uuid.UUID
-	EngineRootRunID              *uuid.UUID
-	EngineChildKey               *string
-	EngineChildDepth             *int32
-	EngineInstanceKey            *string
-	EngineDefinitionName         *string
-	EngineDefinitionVersion      *string
-	EngineRunStatus              *string
-	EngineCustomStatus           json.RawMessage
-	EngineWaitState              json.RawMessage
-	EnginePendingActivityTasks   *int64
-	EnginePendingInboxItems      *int64
-	EngineProjectionState        *string
-	EngineLatestHistoryID        *int64
-	EngineLastProjectedHistoryID *int64
-	EngineProjectionUpdatedAt    *time.Time
+	// The run of the engine's journal whose trace this is, if it has one.
+	EngineRunID *uuid.UUID
 }
 
 // TraceRead is a trace with the external id of its session, as the trace reads return
