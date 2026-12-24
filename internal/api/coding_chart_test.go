@@ -15,7 +15,7 @@ func TestCodingActivity(t *testing.T) {
 	for _, id := range []string{"s1", "s2", "s3"} {
 		storeCodingSession(t, section, id)
 	}
-	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7)
+	at := codingStart
 	period := url.Values{
 		"from": {at.Add(-time.Hour).Format(time.RFC3339)}, "to": {at.Add(2 * time.Hour).Format(time.RFC3339)},
 		"time_zone": {"UTC"}, "step": {"hour"},
