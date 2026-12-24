@@ -57,7 +57,7 @@ export function SuggestionsPage() {
         <PageTitle>Suggestions</PageTitle>
         <Purpose
           of="suggestions"
-          more="Continua looks for problems that happen in several of your sessions, and suggests a change for each. Under “Done” you see if your changes helped."
+          more="Continua looks for problems that happen in several of your sessions, and suggests what to change. Under “Done” you see if your changes helped."
         >
           What can you change, so that your agents work better?
         </Purpose>

@@ -42,7 +42,12 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
       <CardHead
         id="do-next"
         title="Do next"
-        note={<>What would help most, from Suggestions. {outdated ? <Updating /> : null}</>}
+        note={
+          <>
+            {problems.length > 0 ? 'What would help most, from Suggestions.' : null}{' '}
+            {outdated ? <Updating /> : null}
+          </>
+        }
       >
         {problems.length > SHOWN ? (
           <Link to={PATHS.suggestions} className={`-mr-2 ${QUIET_ACTION}`}>

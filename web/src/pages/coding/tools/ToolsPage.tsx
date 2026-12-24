@@ -138,7 +138,7 @@ export function ToolsPage() {
     />
   );
   return (
-    <div className={PAGE}>
+    <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Tools and MCP</PageTitle>
       <ForWhat />
       {/* The same box with and without a picked server, so that what is open stays open. */}
@@ -197,7 +197,7 @@ export function ToolsPage() {
             <Block
               icon={Wrench}
               title="Repair"
-              note="These fail often. Copy a prompt and paste it to your agent, which then looks for the reason."
+              note="Fails often. Copy the prompt and paste it to your agent, which then looks for the reason."
             >
               {failing.map((server) => (
                 <Item
@@ -228,7 +228,7 @@ export function ToolsPage() {
             <Block
               icon={Power}
               title="Consider switching off"
-              note="One of your agents loads these, but never used them."
+              note="Loaded in your sessions, but never used by the agent that is named here."
             >
               {idle.map((group) => (
                 <Item
@@ -262,7 +262,7 @@ export function ToolsPage() {
           ) : null}
           {servers.length > 0 ? (
             <LookUp
-              title={`All your MCP servers (${servers.length})`}
+              title={`Your MCP servers (${servers.length})`}
               note="Who added each one, and how often your agents used it. Click a name to see more."
             >
               {ORIGINS.map(({ has, note, title }) => (

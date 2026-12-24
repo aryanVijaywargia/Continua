@@ -66,7 +66,7 @@ export function PartHead({
 
 /** Only a box asks for something. Inside of `LookUp`, a list stands on the page itself. */
 const LookUpContext = createContext(false);
-const BOX = 'rounded-[10px] border border-line-strong bg-panel px-3 md:px-4';
+const BOX = 'rounded-[10px] border border-line bg-panel px-3 md:px-4';
 const PLAIN = 'border-t border-line px-1';
 
 /** Lists that ask for nothing: what is there, for a person who wants to know. */
@@ -109,17 +109,21 @@ const MARKS: Record<Mark, ReactNode> = {
 export function Block({
   children,
   icon: Icon,
+  isPlain: asksNothing = false,
   note,
   title,
 }: {
   children: ReactNode;
   /** Tells what the box asks for, before the title is read. */
   icon?: LucideIcon;
+  /** Without a box, as in `LookUp`, because it asks for nothing. */
+  isPlain?: boolean;
   note?: ReactNode;
   title: string;
 }) {
   const id = useId();
-  const isPlain = useContext(LookUpContext);
+  const isInLookUp = useContext(LookUpContext);
+  const isPlain = isInLookUp || asksNothing;
   return (
     <section
       aria-labelledby={id}
@@ -129,7 +133,7 @@ export function Block({
         {Icon ? (
           <Icon aria-hidden="true" strokeWidth={1.75} className="h-4 w-4 shrink-0 text-fg-2" />
         ) : null}
-        <SectionTitle as={isPlain ? 'h3' : 'h2'} id={id}>
+        <SectionTitle as={isInLookUp ? 'h3' : 'h2'} id={id}>
           {title}
         </SectionTitle>
       </div>

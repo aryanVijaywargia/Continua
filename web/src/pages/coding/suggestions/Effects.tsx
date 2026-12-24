@@ -40,6 +40,7 @@ export function Effects({ changes }: { changes: readonly CodingEffect[] }) {
         <Changes changes={known}>
           {(rows) => (
             <Block
+              isPlain
               title="Did it help?"
               note="Your sessions after each change, compared with those before. Other work can be a reason too."
             >

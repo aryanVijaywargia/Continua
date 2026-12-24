@@ -2853,7 +2853,7 @@ describe('the other pages', () => {
     ).not.toBeInTheDocument();
 
     expect(screen.queryByRole('list', { name: 'All skills' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^Show the list/ }));
+    await user.click(screen.getByRole('button', { name: /^Search in all of them/ }));
     const all = within(screen.getByRole('list', { name: 'All skills' }));
     expect(all.getAllByRole('listitem')).toHaveLength(7);
     expect(all.getByRole('link', { name: /^pdf-forms/ })).toHaveTextContent('Never used');
@@ -2876,7 +2876,7 @@ describe('the other pages', () => {
     expect(card).toHaveTextContent('This skill needs a repair.');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
     const asked = listExtensions.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: /^Show the list/ }));
+    await user.click(screen.getByRole('button', { name: /^Search in all of them/ }));
     await user.click(
       within(screen.getByRole('list', { name: 'All skills' })).getByRole('link', {
         name: /^pdf-forms/,
@@ -2940,6 +2940,9 @@ describe('the other pages', () => {
     [PATHS.settings, 'What may Continua read, keep and change?'],
   ])('says on %s what the page is for, before any number', async (path, purpose) => {
     open(path);
+    // Two pages have another branch for the time before their list is there.
+    if (path === PATHS.skills) await screen.findByRole('region', { name: /^Your skills/ });
+    if (path === PATHS.tools) await screen.findByRole('region', { name: /^Your MCP servers/ });
     const text = await screen.findByText(purpose);
     // Nothing on the page itself stands before it.
     const page = text.parentElement!.parentElement!;
@@ -2948,7 +2951,7 @@ describe('the other pages', () => {
 
   it('keeps the list of all servers apart from what can be done', async () => {
     open(PATHS.tools);
-    const all = await screen.findByRole('region', { name: /^All your MCP servers \(\d+\)$/ });
+    const all = await screen.findByRole('region', { name: /^Your MCP servers \(\d+\)$/ });
     expect(within(all).getByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
     expect(await screen.findByRole('region', { name: 'Consider switching off' })).toHaveTextContent(
       'calendar'

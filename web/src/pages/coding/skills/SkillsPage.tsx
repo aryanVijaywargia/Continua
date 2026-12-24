@@ -124,7 +124,11 @@ function AllSkills({ picked }: { picked?: string }) {
           title="Repair"
           note={
             helper && isReady ? (
-              `These have a fault. ${helperName} repairs them and shows you each change before it is saved. ${priceOf(helper)}`
+              `These have a fault. ${helperName} repairs them and shows you each change before it is saved. ${priceOf(helper)}${
+                repairs.every(({ kind }) => repairKindOf(kind))
+                  ? ''
+                  : ' Where there is no button for that, copy the prompt to your agent.'
+              }`
             ) : (
               <>
                 These have a fault. Copy a prompt and paste it to your agent. It makes the repair,
@@ -155,7 +159,7 @@ function AllSkills({ picked }: { picked?: string }) {
         <Block
           icon={Power}
           title="Consider removing"
-          note="You may not need these. Switched off, a skill is off in all your projects. Its files stay, and you can bring it back."
+          note="Your agent may work as well or better without these. Switched off, a skill is off in all your projects. Its files stay, and you can bring it back."
         >
           {canGo.map((task) => (
             <Task key={task.kind} task={task} />
@@ -165,8 +169,8 @@ function AllSkills({ picked }: { picked?: string }) {
       <Repaired />
       <ToTest skills={toTest} />
       {skills.length > 0 ? (
-        <LookUp title={`All your skills (${skills.length})`}>
-          <Fold title="Show the list" note="Search, and see how each one is used">
+        <LookUp title={`Your skills (${skills.length})`}>
+          <Fold title="Search in all of them" note="And see how each one is used">
             <SkillList picked={picked} replace={picked !== undefined} skills={skills} />
           </Fold>
         </LookUp>
@@ -175,7 +179,7 @@ function AllSkills({ picked }: { picked?: string }) {
     </div>
   );
   return (
-    <div className={PAGE}>
+    <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Skills</PageTitle>
       <ForWhat />
       {/* The same box with and without a picked skill, so that the open list stays open. */}

@@ -93,7 +93,15 @@ export function HomePage() {
       {isEmpty ? null : (
         <>
           <div className="-mb-3 mt-4">
-            <PartHead note="Click a number to see it in the chart.">What your agents did</PartHead>
+            <PartHead
+              note={
+                overviewQuery.isError && !overview
+                  ? undefined
+                  : 'Click a number to see it in the chart.'
+              }
+            >
+              What your agents did
+            </PartHead>
           </div>
           {overviewQuery.isError && !overview ? (
             <LoadError

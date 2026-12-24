@@ -17,7 +17,7 @@ export function DayStrip({
 }) {
   const { data, isError, isPlaceholderData } = useHomeChart('project');
   if (isError && !data) return null;
-  if (!data) return <Waiting className="h-[122px]" />;
+  if (!data) return <Waiting className="h-[138px] max-md:h-[156px]" />;
   if (data.slots.length < 2) return null;
   const { sessions, with_problems } = data.values;
   const most = Math.max(1, ...sessions);
