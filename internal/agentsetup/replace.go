@@ -10,14 +10,17 @@ import (
 	"unicode/utf8"
 )
 
-// Replacement is a file of a skill with another text.
+// Replacement is a file with another text.
 type Replacement struct {
-	File string
+	File string `json:"file"`
 	// Project is the folder that the file has to be in, or "" for a file of the user.
-	Project string
+	Project string `json:"project,omitempty"`
 	// Before is the text that the file has now, or nil when it is not there. After is nil to take a file away,
 	// which is only for one that a Replacement made.
-	Before, After *string
+	Before *string `json:"before"`
+	After  *string `json:"after"`
+	// Like is a file with the rights that a new one gets.
+	Like string `json:"like,omitempty"`
 }
 
 // Back is the replacement that undoes this one.
@@ -58,6 +61,13 @@ func IsInside(folder, path string) bool {
 	}
 	rel, err := filepath.Rel(folder, target)
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// removeEmpty removes a folder with nothing in it. A link to a folder is a file of the user.
+func removeEmpty(folder string) {
+	if info, err := os.Lstat(folder); err == nil && info.IsDir() {
+		_ = os.Remove(folder)
+	}
 }
 
 // IsDone reports whether the file has the new text already.
@@ -125,7 +135,7 @@ func (r *Replacement) write() (err error) {
 			return err
 		}
 		if filepath.Base(r.File) == "SKILL.md" {
-			_ = os.Remove(filepath.Dir(r.File)) // The folder of the skill, only when nothing else is in it.
+			removeEmpty(filepath.Dir(r.File)) // The folder of the skill.
 		}
 		return nil
 	}
@@ -133,6 +143,9 @@ func (r *Replacement) write() (err error) {
 	if r.Before == nil {
 		if err := os.MkdirAll(filepath.Dir(r.File), 0o755); err != nil { //nolint:gosec // G301: as above.
 			return err
+		}
+		if info, err := os.Stat(r.Like); err == nil {
+			mode = info.Mode().Perm()
 		}
 	} else if info, err := os.Stat(r.File); err == nil {
 		mode = info.Mode().Perm()

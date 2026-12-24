@@ -67,6 +67,7 @@ export const PATHS = {
   suggestions: '/agents/suggestions',
   done: '/agents/suggestions/done',
   switchOff: '/agents/suggestions#switch-off',
+  oneSetup: '/agents/one-setup',
   connect: '/agents/connect',
   settings: '/agents/settings',
 } as const;
@@ -314,6 +315,7 @@ export const testPath = (change: string) => `${PATHS.done}#${change}`;
 
 export const sessionPath = (id: string) => `${PATHS.sessions}/${encodeURIComponent(id)}`;
 export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent(name)}`;
+export const oneSetupPath = (project: string) => `${PATHS.oneSetup}/${encodeURIComponent(project)}`;
 export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;
 export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;
 

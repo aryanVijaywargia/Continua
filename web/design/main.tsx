@@ -16,19 +16,21 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <CodingApiContext.Provider
       value={createSampleApi({
-        firstVisit: true,
         withCopy: true,
         manySkills: true,
         fullSetup: true,
+        twoSetups: true,
         helper: 'ready',
       })}
     >
       <ThemeProvider>
-        <MemoryRouter initialEntries={['/agents']}>
+        <MemoryRouter initialEntries={['/agents/suggestions']}>
           <HistoryBridge />
-          <p className="m-0 border-b border-line bg-code px-5 py-1.5 text-xs text-fg-2">
-            <strong className="font-semibold text-fg">Made-up data.</strong> These sessions,
-            projects and numbers are invented to show the design.
+          <p className="m-0 bg-[#f5b301] px-5 py-2 text-center text-[14px] font-bold text-black">
+            MADE-UP DATA. These projects, rules, skills and numbers are invented. Nothing is saved.
+          </p>
+          <p className="pointer-events-none fixed bottom-3 right-3 z-[90] max-md:left-3 max-md:right-auto m-0 rounded-[6px] bg-[#f5b301] px-2.5 py-1 text-[12px] font-bold text-black shadow-lg">
+            Made-up data
           </p>
           <Routes>
             <Route path="/agents">{codingRoutes}</Route>

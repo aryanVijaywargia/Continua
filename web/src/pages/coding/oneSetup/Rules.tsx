@@ -1,0 +1,290 @@
+/** Who follows which rule of a project, and what the person decides about it. */
+
+import type { ReactNode } from 'react';
+import type {
+  CodingRulePick,
+  CodingRulePlace,
+  CodingSharedChoices,
+  CodingSharedRule,
+  CodingSharedSetup,
+} from '../../../api/coding';
+import { Card, Segmented } from '../kit';
+import { Fold } from '../simple';
+import { AGENT_NAMES, plural } from '../words';
+import { Group, LINK, RuleText } from './parts';
+import { agentWords } from './useOpenSetups';
+
+const CLAUDE = AGENT_NAMES.claude_code;
+
+const BECAUSE: Record<NonNullable<CodingSharedRule['because']>, string> = {
+  secret: 'It has a key or a password in it, so Continua never copies it.',
+  managed: 'Another program writes this part of the file, so it stays where it is.',
+  import: `It loads another file. Only ${CLAUDE} can do that.`,
+  names_claude: `It names something that only ${CLAUDE} has.`,
+  names_other: `It names an agent that is not ${CLAUDE}.`,
+  learned: `Continua added it because of problems in ${CLAUDE} sessions.`,
+};
+
+const CHOOSE = 'Choose who follows what from now on.';
+
+export function Rules({
+  choices,
+  onChoose,
+  setup,
+}: {
+  choices: CodingSharedChoices;
+  onChoose: (choices: CodingSharedChoices) => void;
+  setup: CodingSharedSetup;
+}) {
+  const { others_name, pairs = [], rules = [] } = setup;
+  const words = agentWords(setup);
+  const inPair = new Set(pairs.flatMap(({ claude, shared }) => [claude, shared]));
+  const single = rules.filter(({ id }) => !inPair.has(id));
+  const isFor = (place: CodingRulePlace) => (rule: CodingSharedRule) => rule.place === place;
+  const inOne = single.filter(({ in_claude, in_shared }) => in_claude !== in_shared);
+  const claude = inOne.filter(({ in_claude }) => in_claude);
+  const others = inOne.filter(({ in_claude }) => !in_claude);
+  const theirs = [...others, ...single.filter((rule) => rule.in_claude && rule.in_shared)].filter(
+    isFor('others')
+  );
+  const both = single.filter((rule) => rule.in_claude && rule.in_shared && rule.place !== 'others');
+  const setPlace = (id: string, place: CodingRulePlace) =>
+    onChoose({ ...choices, places: { ...choices.places, [id]: place } });
+  const row = (rule: CodingSharedRule) => (
+    <RuleRow
+      key={rule.id}
+      own={{
+        place: rule.in_claude ? 'claude' : 'others',
+        label: rule.in_claude ? `Only ${CLAUDE}` : words.onlyOthers,
+      }}
+      everyone={words.all}
+      onPlace={(place) => setPlace(rule.id, place)}
+      place={choices.places?.[rule.id] ?? rule.place}
+      rule={rule}
+    />
+  );
+  const these = (count: number) => (count === 1 ? 'this rule' : `these ${count} rules`);
+  const claudeOnly = claude.filter(isFor('all'));
+  const othersOnly = others.filter(isFor('all'));
+  const claudeOwn = claude.filter(isFor('claude'));
+  const own = (
+    <>
+      <Group
+        all={claudeOwn}
+        title={`${plural(claudeOwn.length, 'rule')} only for ${CLAUDE}`}
+        note="That stays so, unless you choose something else."
+      >
+        {row}
+      </Group>
+      <Group
+        all={theirs}
+        title={`${plural(theirs.length, 'rule')} only for ${words.others}`}
+        note={`AGENTS.md has a part for that, “${others_name}”. ${CLAUDE} reads that file too, and the heading tells it to leave that part out.`}
+      >
+        {row}
+      </Group>
+    </>
+  );
+
+  return (
+    <Card label="Who follows which rule">
+      <Pairs choices={choices} onChoose={onChoose} setup={setup} />
+      <Group
+        all={claudeOnly}
+        title={`Only ${CLAUDE} gets ${these(claudeOnly.length)} now`}
+        note={CHOOSE}
+      >
+        {row}
+      </Group>
+      <Group
+        all={othersOnly}
+        title={`${words.onlyOthers} ${words.isOne ? 'gets' : 'get'} ${these(othersOnly.length)} now`}
+        note={CHOOSE}
+      >
+        {row}
+      </Group>
+      {setup.state === 'drifted' && claudeOwn.length + theirs.length > 0 ? (
+        // The person decided about these when they shared the rules.
+        <div className="mt-3">
+          <Fold
+            isPlain
+            title={`${plural(claudeOwn.length + theirs.length, 'rule')} only for some agents`}
+          >
+            {own}
+          </Fold>
+        </div>
+      ) : (
+        own
+      )}
+      {both.length > 0 ? (
+        <div className="mt-3 first:mt-0">
+          <Fold isPlain title={`${words.all} agents get ${plural(both.length, 'rule')} already`}>
+            <ul className="m-0 list-none space-y-2 p-0 pl-[22px] text-fg-2">
+              {both.map(({ id, text }) => (
+                <li key={id} className="leading-[1.45]">
+                  <RuleText>{text}</RuleText>
+                </li>
+              ))}
+            </ul>
+          </Fold>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function RuleRow({
+  everyone,
+  onPlace,
+  own,
+  place,
+  rule: { because, is_fixed, section, text },
+}: {
+  everyone: string;
+  onPlace: (place: CodingRulePlace) => void;
+  /** What the choice is besides all agents. */
+  own: { place: CodingRulePlace; label: string };
+  place: CodingRulePlace;
+  rule: CodingSharedRule;
+}) {
+  const note: ReactNode = because ? BECAUSE[because] : section;
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5">
+      <div className="min-w-0 flex-[1_1_240px] leading-[1.45]">
+        <RuleText>{text}</RuleText>
+        {note ? <span className="block text-xs leading-[1.5] text-fg-3">{note}</span> : null}
+      </div>
+      {is_fixed ? null : (
+        <Segmented<CodingRulePlace>
+          label={`Who follows: ${text}`}
+          value={place}
+          onChange={onPlace}
+          options={[
+            { value: 'all', label: everyone },
+            { value: own.place, label: own.label },
+          ]}
+        />
+      )}
+    </li>
+  );
+}
+
+const PICKS: ReadonlyArray<{ value: 'claude' | 'shared'; label: string }> = [
+  { value: 'claude', label: 'CLAUDE.md has this one' },
+  { value: 'shared', label: 'AGENTS.md has this one' },
+];
+
+/** Two rules with nearly the same words say the same or contradict each other. Only a person can tell. */
+function Pairs({
+  choices,
+  onChoose,
+  setup: { pairs = [], rules = [] },
+}: {
+  choices: CodingSharedChoices;
+  onChoose: (choices: CodingSharedChoices) => void;
+  setup: CodingSharedSetup;
+}) {
+  const pick = (ids: readonly string[], value: CodingRulePick) =>
+    onChoose({
+      ...choices,
+      picks: { ...choices.picks, ...Object.fromEntries(ids.map((id) => [id, value])) },
+    });
+  const left = pairs.filter(({ id }) => !choices.picks?.[id]).map(({ id }) => id);
+  const ruleOf = (id: string) => rules.find((rule) => rule.id === id);
+  return (
+    <Group
+      all={pairs}
+      title={
+        pairs.length === 1
+          ? 'One rule is not the same in the two files'
+          : `${pairs.length} rules are not the same in the two files`
+      }
+      note="They can say the same in other words, or contradict each other. Pick what all agents follow."
+      extra={
+        left.length > 1 ? (
+          <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
+            For the {left.length} that are left:
+            <button type="button" className={LINK} onClick={() => pick(left, 'claude')}>
+              Take those of CLAUDE.md
+            </button>
+            <button type="button" className={LINK} onClick={() => pick(left, 'shared')}>
+              Take those of AGENTS.md
+            </button>
+          </p>
+        ) : null
+      }
+    >
+      {(pair) => {
+        const both = { claude: ruleOf(pair.claude), shared: ruleOf(pair.shared) };
+        // The same words below “Don’t” say something else.
+        const isApart = both.claude?.section !== both.shared?.section;
+        const picked = choices.picks?.[pair.id];
+        return (
+          <li key={pair.id} className="py-2.5">
+            <fieldset className="m-0 min-w-0 border-0 p-0">
+              <legend className="sr-only">Which rule stays?</legend>
+              <div className="grid gap-1.5 md:grid-cols-2">
+                {PICKS.map(({ label, value }) => {
+                  const one = both[value];
+                  return (
+                    <Choice
+                      key={value}
+                      isPicked={picked === value}
+                      name={pair.id}
+                      onPick={() => pick([pair.id], value)}
+                    >
+                      <RuleText>{one?.text ?? ''}</RuleText>
+                      <span className="block text-xs text-fg-3">
+                        {label}
+                        {isApart ? `, below “${one?.section || 'no heading'}”` : ''}
+                      </span>
+                    </Choice>
+                  );
+                })}
+                <Choice
+                  className="md:col-span-2"
+                  isPicked={picked === 'both'}
+                  name={pair.id}
+                  onPick={() => pick([pair.id], 'both')}
+                >
+                  Keep both. They are about different things.
+                </Choice>
+              </div>
+            </fieldset>
+          </li>
+        );
+      }}
+    </Group>
+  );
+}
+
+function Choice({
+  children,
+  className = '',
+  isPicked,
+  name,
+  onPick,
+}: {
+  children: ReactNode;
+  className?: string;
+  isPicked: boolean;
+  name: string;
+  onPick: () => void;
+}) {
+  return (
+    <label
+      className={`flex min-w-0 cursor-pointer gap-2.5 rounded-[8px] border px-3 py-2 leading-[1.45] ${
+        isPicked ? 'border-fg-3 bg-sel' : 'border-line hover:bg-hover'
+      } ${className}`}
+    >
+      <input
+        type="radio"
+        name={name}
+        checked={isPicked}
+        onChange={onPick}
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+      />
+      <span className="min-w-0">{children}</span>
+    </label>
+  );
+}

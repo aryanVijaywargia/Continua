@@ -27,6 +27,8 @@ import (
 var (
 	// ErrChanged reports that the file is not any more as it was, so the change does not fit.
 	ErrChanged = errors.New("the file was changed since")
+	// ErrLater reports that a later change of the same files has to be undone first.
+	ErrLater = errors.New("a later change has the same files")
 	// ErrUnknownForm reports a file that this package cannot change safely.
 	ErrUnknownForm = errors.New("the file has a form that Continua does not change")
 	// ErrAlready reports that it is switched off already.
@@ -52,6 +54,10 @@ const (
 	CutLines Form = "cut_lines"
 	// AddLines writes an advice into an instruction file.
 	AddLines Form = "add_lines"
+	// ReplaceFiles writes several files, or none.
+	ReplaceFiles Form = "replace_files"
+	// ShareSkills puts links to skills into the folder of the agents that miss them.
+	ShareSkills Form = "share_skills"
 )
 
 // Edit is one change of a file, with all that it takes to undo it.
@@ -72,6 +78,13 @@ type Edit struct {
 	// Copies is how many times the same lines were still in the file after the change.
 	Copies int `json:"copies,omitempty"`
 
+	// Files are those of ReplaceFiles. File is then the one to name.
+	Files []Replacement `json:"files,omitempty"`
+	// Links are those of ShareSkills, which can have new Files too.
+	Links []SkillLink `json:"links,omitempty"`
+	// Made are the folders that came with them, the outer one first.
+	Made []string `json:"made,omitempty"`
+
 	// Old is what the entry had, Known how many keys of the path were there, and IsNew is true when
 	// there was no file. Apply sets them.
 	Old   json.RawMessage `json:"old,omitempty"`
@@ -86,6 +99,15 @@ const (
 
 // Apply makes the change, and keeps in e what it takes to undo it.
 func (e *Edit) Apply() error {
+	if e.Form == ShareSkills {
+		return e.shareSkills()
+	}
+	if e.Form == ReplaceFiles {
+		if err := e.Try(); err != nil {
+			return err
+		}
+		return ReplaceAll(e.Files)
+	}
 	return e.rewrite(func(data []byte, isNew bool) (changed []byte, err error) {
 		e.IsNew = isNew
 		return e.do(data)
@@ -94,6 +116,12 @@ func (e *Edit) Apply() error {
 
 // Try is Apply that writes nothing.
 func (e *Edit) Try() error {
+	switch e.Form {
+	case ReplaceFiles:
+		return e.tryFiles()
+	case ShareSkills:
+		return e.tryLinks()
+	}
 	data, isNew, _, err := e.read()
 	if err != nil {
 		return err
@@ -101,6 +129,24 @@ func (e *Edit) Try() error {
 	e.IsNew = isNew
 	_, err = e.do(data)
 	return err
+}
+
+func (e *Edit) tryFiles() error {
+	isDone := true
+	for i := range e.Files {
+		file := &e.Files[i]
+		if file.IsDone() {
+			continue
+		}
+		isDone = false
+		if err := file.Try(); err != nil {
+			return err
+		}
+	}
+	if isDone {
+		return ErrAlready
+	}
+	return nil
 }
 
 func (e *Edit) do(data []byte) (changed []byte, err error) {
@@ -212,6 +258,22 @@ func (e *Edit) placeOf(text string) int {
 // It works too when the user changed something else in the file since, and changes nothing when the
 // entry is not there any more.
 func (e *Edit) Undo(later ...*Edit) error {
+	if e.Form == ShareSkills {
+		return e.unshareSkills(later)
+	}
+	if e.Form == ReplaceFiles {
+		if slices.ContainsFunc(later, func(other *Edit) bool { return other.Form == ReplaceFiles }) {
+			return ErrLater
+		}
+		back := make([]Replacement, len(e.Files))
+		for i := range e.Files {
+			back[i] = e.Files[i].Back()
+			if _, err := os.Lstat(back[i].File); errors.Is(err, fs.ErrNotExist) {
+				back[i].Before = nil // The user deleted it, so its old text overwrites nothing.
+			}
+		}
+		return ReplaceAll(back)
+	}
 	if _, err := os.Lstat(e.File); errors.Is(err, fs.ErrNotExist) && e.Form != CutLines {
 		return nil // Without the file, nothing is switched off in it.
 	}
@@ -270,6 +332,15 @@ func (e *Edit) undoBelow(data []byte, later []*Edit) []byte {
 // IsUndone is true when the file is as if the change was not there: the user took it back in the file.
 func (e *Edit) IsUndone() bool {
 	now := *e
+	if e.Form == ShareSkills {
+		return e.isUnshared()
+	}
+	if e.Form == ReplaceFiles {
+		return !slices.ContainsFunc(e.Files, func(file Replacement) bool { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+			back := file.Back()
+			return !back.IsDone()
+		})
+	}
 	if e.Form != CutLines {
 		return now.Try() == nil
 	}
