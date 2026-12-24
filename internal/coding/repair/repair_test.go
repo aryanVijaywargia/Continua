@@ -315,7 +315,7 @@ func TestRepair_Stop(t *testing.T) {
 	_, err := p.Start(t.Context(), "gone", p.targets)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoError(t, p.section.View(func(db *coding.DB) error {
-		_, err := db.StartRepair(t.Context(), "gone", []string{"tides"}, agentlog.ClaudeCode)
+		_, err := db.StartRepair(t.Context(), &coding.Repair{Kind: "gone", Skills: []string{"tides"}, Agent: agentlog.ClaudeCode})
 		return err
 	}))
 	next := New(p.section, p.agent)

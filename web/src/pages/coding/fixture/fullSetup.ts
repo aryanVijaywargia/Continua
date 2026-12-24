@@ -168,11 +168,32 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
         proof: [{ session_id: id, at: started_at }],
         ...(made.change && !isTask ? { where: 'CLAUDE.md' } : {}),
         can_add: made.change !== undefined && !isTask,
+        ...(isTask ? { can_write: true } : {}),
       })
     )
   );
-  return first ? [...problems, failingServer(first)] : problems;
+  return first ? [...problems, wrongCommand(first), failingServer(first)] : problems;
 }
+
+const wrongCommand = ({ id, repository, started_at }: BuiltSession['session']): CodingClaim => ({
+  id: `${CLAIM_PREFIX}failing_command-${repository.id}`,
+  kind: 'failing_command',
+  says: '`npm run check` failed in 7 of the 9 sessions that ran it: a command, script or target was not found.',
+  next: 'Find out why before you run it again. No other command worked after it in enough sessions to suggest one.',
+  change: 'Find out what to run in place of it, and write one line into CLAUDE.md that says it.',
+  agent,
+  scope: 'project',
+  repository,
+  times: 8,
+  sessions: 7,
+  of_sessions: 9,
+  first_seen_at: daysAgo(30),
+  last_seen_at: started_at,
+  still_true: 'yes',
+  proof: [{ session_id: id, at: started_at }],
+  can_add: false,
+  can_write: true,
+});
 
 const failingServer = ({ id, repository, started_at }: BuiltSession['session']): CodingClaim => ({
   id: `${FAILING_SERVER}tracker`,

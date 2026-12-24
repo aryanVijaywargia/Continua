@@ -107,10 +107,11 @@ func TestCodingRepairs(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte(before), 0o600))
 
 	refused(codingRequestTo(router, http.MethodPost, repairs, tides), http.StatusForbidden, "remote_change")
-	for _, body := range []string{`{"kind":"only_name","skills":["tides"]}`, `{"kind":"gone","skills":[]}`} {
+	for _, body := range []string{`{"kind":"only_name","skills":["tides"]}`, `{"kind":"gone","skills":[]}`, `{"kind":"gone"}`, `{"kind":"line","skills":["tides"]}`} {
 		refused(send(http.MethodPost, repairs, body), http.StatusBadRequest, "invalid_request")
 	}
 	refused(send(http.MethodPost, repairs, `{"kind":"gone","skills":["deploy"]}`), http.StatusConflict, "coding_nothing_to_repair")
+	refused(send(http.MethodPost, repairs, `{"kind":"line","claim":"claim_none"}`), http.StatusConflict, "coding_nothing_to_repair")
 	rec = send(http.MethodPost, repairs, tides)
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
 	started := decodeJSONBody[CodingRepair](t, rec)

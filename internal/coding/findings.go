@@ -123,6 +123,8 @@ type Finding struct {
 	cases      []*run
 	hint       string
 	answeredAs storedAs
+	// times are the newest ones of repeated work.
+	times []oneTime
 	// checks counts the runs of the check of an Unmarked until the change.
 	checks   CheckCount
 	measured *measured
@@ -286,6 +288,8 @@ type answers struct {
 	folders map[string][]string
 	// joined has those of them that the user can make a project of their own again.
 	joined map[string]bool
+	// isWorkedOn has the ids of the findings for which an agent works, or did something that is still there.
+	isWorkedOn map[string]bool
 }
 
 // storedAs is the id that finding_answers has for what the user said about a finding. The row stays
@@ -499,7 +503,14 @@ func (db *DB) answers(ctx context.Context) (said *answers, trial map[FindingKind
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the folders of the projects: %w", err)
 	}
-	said = &answers{byID: make(map[string]answer, len(rows)), folders: map[string][]string{}, joined: map[string]bool{}}
+	said = &answers{byID: make(map[string]answer, len(rows)), folders: map[string][]string{}, joined: map[string]bool{}, isWorkedOn: map[string]bool{}}
+	subjects, err := db.q.ListSubjects(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the findings that an agent works on: %w", err)
+	}
+	for _, subject := range subjects {
+		said.isWorkedOn[subject] = true
+	}
 	for _, row := range former {
 		said.folders[*row.Project] = append(said.folders[*row.Project], row.ID)
 	}

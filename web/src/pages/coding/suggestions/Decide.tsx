@@ -52,6 +52,7 @@ export function Decide({
               done={`Added to ${file}.`}
               ids={ids}
               label={`Add it to ${file}`}
+              shown={change}
             />
           ) : null}
           {change ? <CopyChange change={change} main={!file} /> : null}

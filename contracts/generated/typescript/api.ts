@@ -2944,9 +2944,9 @@ export interface paths {
         get: operations["listCodingRepairs"];
         put?: never;
         /**
-         * Let an agent repair skills
+         * Let an agent repair skills or write a line
          * @description Starts the user's own coding agent once, in the background. It works in copies of the
-         *     skills and can read the projects that they belong to. It gets no shell, no network and no
+         *     skills and can read the projects that they belong to. For a line, it reads the project. It gets no shell, no network and no
          *     MCP server, and it can't change the skills themselves: that needs `save` in
          *     `PUT /api/coding/repairs/{id}`. The run uses a part of the limit of the user's plan, or
          *     costs money with an API key.
@@ -2995,7 +2995,8 @@ export interface paths {
         /**
          * Save, discard, stop or undo a repair
          * @description `save` writes the changed files of a repair that is `ready`, and keeps the text that was
-         *     there before. It changes nothing when one of the files is another one now. `undo` puts that
+         *     there before. It changes nothing when one of the files is another one now. A line has no
+         *     `save`: `add_advice` in `PUT /api/coding/clean-up` writes it. `undo` puts that
          *     text back, unless somebody changed a file after that. `discard` is for a repair that is
          *     `ready`, and `stop` for one that is `working`.
          *
@@ -7313,11 +7314,19 @@ export interface components {
         };
         CodingRepairRequest: {
             /**
-             * @description The fault that the user saw. The agent repairs the other faults of the skills too.
+             * @description The fault that the user saw. The agent repairs the other faults of the skills too. With
+             *     `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+             *     that came back.
+             *
              * @enum {string}
              */
-            kind: "gone" | "command_fails" | "no_description";
-            skills: string[];
+            kind: "gone" | "command_fails" | "no_description" | "line" | "new_skill";
+            /** @description The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`
+             *     is for the kind `repeated`, and `line` for the others.
+             *      */
+            claim?: string;
+            /** @description The names of the skills, for the other kinds */
+            skills?: string[];
         };
         CodingRepairChange: {
             /** @enum {string} */
@@ -7331,7 +7340,13 @@ export interface components {
         CodingRepair: {
             id: string;
             /** @enum {string} */
-            kind: "gone" | "command_fails" | "no_description";
+            kind: "gone" | "command_fails" | "no_description" | "line" | "new_skill";
+            /** @description The id of the claim that asks for a line or a new skill */
+            claim?: string;
+            /** @description The line that the agent wrote. It is the `change` of the claim until the user discards
+             *     it, and `add_advice` writes it into the file.
+             *      */
+            line?: string;
             skills: string[];
             agent: components["schemas"]["CodingAgentId"];
             /**
@@ -7402,6 +7417,10 @@ export interface components {
              *     `switch_off_servers`, and the ids of claims or findings for `add_advice`.
              *      */
             ids: string[];
+            /** @description For `add_advice`, the `change` that the person saw. Continua adds nothing when the text
+             *     is another one since.
+             *      */
+            shown?: string;
         };
         CodingSetupResults: {
             results: components["schemas"]["CodingSetupResult"][];
@@ -7671,6 +7690,11 @@ export interface components {
              *     another place, and when it has the line already.
              *      */
             can_add: boolean;
+            /** @description Whether the user's agent can write the line or the skill that `change` asks for, with the
+             *     kind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,
+             *     and a skill waits in the repair.
+             *      */
+            can_write?: boolean;
             switch_off?: components["schemas"]["CodingServerOff"];
             /** @description The finding to draft from. Absent when there is none. */
             finding_id?: string;

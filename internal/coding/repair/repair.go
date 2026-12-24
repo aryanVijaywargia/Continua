@@ -1,5 +1,7 @@
-// Package repair lets the user's own coding agent repair skills. The agent works in copies, in a folder of Continua
-// that is gone afterwards. What it changed waits in the store until the user saves it (coding.DB.SaveRepair).
+// Package repair lets the user's own coding agent repair skills, or write a new one or a line for the instructions of a
+// project.
+// The agent works in copies, in a folder of Continua that is gone afterwards. What it changed waits in the store until
+// the user saves it (coding.DB.SaveRepair), and a line until the user adds it like any other advice of the setup.
 package repair
 
 import (
@@ -20,7 +22,7 @@ import (
 )
 
 var (
-	// ErrRunning reports that one of the skills is in another repair, which works or waits for the user.
+	// ErrRunning reports that one of the skills, or the line, is in another repair, which works or waits for the user.
 	ErrRunning = errors.New("one of these skills is in a repair already")
 	// ErrNothing reports that none of the skills has a fault that an agent can repair.
 	ErrNothing = errors.New("none of these skills has something to repair")
@@ -58,8 +60,17 @@ type Service struct {
 }
 
 type run struct {
-	skills []string
-	stop   context.CancelFunc
+	stop context.CancelFunc
+}
+
+// job is what the agent does in a repair.
+type job interface {
+	// prepare fills the folder in which the agent works.
+	prepare(folder string) error
+	// task says what to do there.
+	task(folder string) *helper.Task
+	// result takes from the folder what the agent did. says are its last words.
+	result(folder, says string) (*coding.Repair, error)
 }
 
 // New returns the repairs for the skills in this section.
@@ -96,6 +107,32 @@ func (s *Service) Start(ctx context.Context, kind string, targets []answers.Repa
 	if len(targets) == 0 {
 		return nil, ErrNothing
 	}
+	var skills []string
+	for i := range targets {
+		if !slices.Contains(skills, targets[i].Skill) {
+			skills = append(skills, targets[i].Skill)
+		}
+	}
+	return s.start(ctx, &coding.Repair{Kind: kind, Skills: skills}, &skillJob{targets: targets})
+}
+
+// StartLine lets the agent write a line in the background. target is from answers.LineTargetOf, and can be nil.
+func (s *Service) StartLine(ctx context.Context, target *answers.LineTarget) (*coding.Repair, error) {
+	if target == nil {
+		return nil, ErrNothing
+	}
+	return s.start(ctx, &coding.Repair{Kind: answers.KindLine, Subject: target.Subject}, &lineJob{target})
+}
+
+// StartSkill lets the agent write a new skill in the background. target is from answers.SkillTargetOf, and can be nil.
+func (s *Service) StartSkill(ctx context.Context, target *answers.SkillTarget) (*coding.Repair, error) {
+	if target == nil {
+		return nil, ErrNothing
+	}
+	return s.start(ctx, &coding.Repair{Kind: coding.KindNewSkill, Subject: target.Subject}, &newSkillJob{target})
+}
+
+func (s *Service) start(ctx context.Context, repair *coding.Repair, job job) (*coding.Repair, error) {
 	status, err := s.agent.Status(ctx)
 	if err != nil {
 		return nil, err
@@ -103,12 +140,7 @@ func (s *Service) Start(ctx context.Context, kind string, targets []answers.Repa
 	if status.State != helper.Ready {
 		return nil, helper.ErrNotReady
 	}
-	var skills []string
-	for i := range targets {
-		if !slices.Contains(skills, targets[i].Skill) {
-			skills = append(skills, targets[i].Skill)
-		}
-	}
+	repair.Agent = status.Agent
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -121,7 +153,9 @@ func (s *Service) Start(ctx context.Context, kind string, targets []answers.Repa
 	for i := range repairs {
 		r := &repairs[i]
 		isOpen := r.State == coding.RepairWorking || r.State == coding.RepairReady
-		if isOpen && slices.ContainsFunc(r.Skills, func(name string) bool { return slices.Contains(skills, name) }) {
+		isSame := r.Subject == repair.Subject && repair.Subject != "" ||
+			slices.ContainsFunc(r.Skills, func(name string) bool { return slices.Contains(repair.Skills, name) })
+		if isOpen && isSame {
 			return nil, ErrRunning
 		}
 	}
@@ -132,13 +166,11 @@ func (s *Service) Start(ctx context.Context, kind string, targets []answers.Repa
 	if err != nil {
 		return nil, err
 	}
-	copies, err := copySkills(targets, folder)
-	if err != nil {
+	if err := job.prepare(folder); err != nil {
 		return nil, errors.Join(err, os.RemoveAll(folder))
 	}
-	var repair *coding.Repair
 	err = s.section.View(func(db *coding.DB) error {
-		id, err := db.StartRepair(ctx, kind, skills, status.Agent)
+		id, err := db.StartRepair(ctx, repair)
 		if err == nil {
 			repair, err = db.Repair(ctx, id)
 		}
@@ -148,13 +180,13 @@ func (s *Service) Start(ctx context.Context, kind string, targets []answers.Repa
 		return nil, errors.Join(err, os.RemoveAll(folder))
 	}
 	working, stop := context.WithCancel(context.WithoutCancel(ctx)) // It goes on after the request.
-	s.running[repair.ID()] = &run{skills: skills, stop: stop}
+	s.running[repair.ID()] = &run{stop: stop}
 	s.ended.Add(1)
 	go func() {
 		defer s.ended.Done()
 		defer stop()
 		go s.keepAlive(working, repair.ID(), stop)
-		s.work(working, repair.ID(), folder, copies)
+		s.work(working, repair.ID(), folder, job)
 	}()
 	return repair, nil
 }
@@ -217,8 +249,8 @@ func forgetOld(parent string) {
 }
 
 // work runs the agent and stores what became of it.
-func (s *Service) work(ctx context.Context, id, folder string, copies []skillCopy) {
-	end := s.run(ctx, folder, copies)
+func (s *Service) work(ctx context.Context, id, folder string, job job) {
+	end := s.run(ctx, folder, job)
 	if err := os.RemoveAll(folder); err != nil {
 		slog.Warn("coding_repair_folder_stays", "path", folder, "err", err)
 	}
@@ -232,27 +264,20 @@ func (s *Service) work(ctx context.Context, id, folder string, copies []skillCop
 	}
 }
 
-func (s *Service) run(ctx context.Context, folder string, copies []skillCopy) *coding.Repair {
-	task := &helper.Task{Folder: folder, Prompt: promptFor(copies)}
-	for i := range copies {
-		for _, project := range copies[i].Read {
-			if place, err := filepath.EvalSymlinks(project); err == nil && !slices.Contains(task.Read, place) {
-				task.Read = append(task.Read, place)
-			}
+func (s *Service) run(ctx context.Context, folder string, job job) *coding.Repair {
+	task := job.task(folder)
+	task.Folder = folder
+	var read []string
+	for _, project := range task.Read {
+		if place, err := filepath.EvalSymlinks(project); err == nil && !slices.Contains(read, place) {
+			read = append(read, place)
 		}
 	}
+	task.Read = read
+	var end *coding.Repair
 	says, err := s.agent.Run(ctx, task)
-	end := &coding.Repair{State: coding.RepairReady, Says: shownPaths(says, copies)}
-	for i := range copies {
-		if err != nil {
-			break
-		}
-		var files []coding.RepairFile
-		files, err = copies[i].changed()
-		end.Files = append(end.Files, files...)
-	}
-	if err == nil && len(end.Files) > maxChanged {
-		err = helper.Problem(fmt.Sprintf("The agent changed %d files, which is too much for a repair, so Continua took nothing of it.", len(end.Files)))
+	if err == nil {
+		end, err = job.result(folder, says)
 	}
 	var problem helper.Problem
 	var quoted *helper.Quoted
@@ -268,8 +293,10 @@ func (s *Service) run(ctx context.Context, folder string, copies []skillCopy) *c
 	case err != nil:
 		slog.Error("coding_repair_failed", "err", err)
 		return &coding.Repair{State: coding.RepairFailed, Problem: "Continua had an error during the work of the agent."}
-	case len(end.Files) == 0:
+	case len(end.Files) == 0 && end.Line == "":
 		end.State = coding.RepairFailed
+	default:
+		end.State = coding.RepairReady
 	}
 	return end
 }

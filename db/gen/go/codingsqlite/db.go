@@ -306,6 +306,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.hideCommandsStmt, err = db.PrepareContext(ctx, hideCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query HideCommands: %w", err)
 	}
+	if q.hideNewFilesStmt, err = db.PrepareContext(ctx, hideNewFiles); err != nil {
+		return nil, fmt.Errorf("error preparing query HideNewFiles: %w", err)
+	}
 	if q.hideRepairsStmt, err = db.PrepareContext(ctx, hideRepairs); err != nil {
 		return nil, fmt.Errorf("error preparing query HideRepairs: %w", err)
 	}
@@ -549,6 +552,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listSubagentsOfStmt, err = db.PrepareContext(ctx, listSubagentsOf); err != nil {
 		return nil, fmt.Errorf("error preparing query ListSubagentsOf: %w", err)
 	}
+	if q.listSubjectsStmt, err = db.PrepareContext(ctx, listSubjects); err != nil {
+		return nil, fmt.Errorf("error preparing query ListSubjects: %w", err)
+	}
 	if q.listToolUsesStmt, err = db.PrepareContext(ctx, listToolUses); err != nil {
 		return nil, fmt.Errorf("error preparing query ListToolUses: %w", err)
 	}
@@ -572,6 +578,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listWorktreeCommandsStmt, err = db.PrepareContext(ctx, listWorktreeCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWorktreeCommands: %w", err)
+	}
+	if q.listWrittenLinesStmt, err = db.PrepareContext(ctx, listWrittenLines); err != nil {
+		return nil, fmt.Errorf("error preparing query ListWrittenLines: %w", err)
 	}
 	if q.listWrongOwnersStmt, err = db.PrepareContext(ctx, listWrongOwners); err != nil {
 		return nil, fmt.Errorf("error preparing query ListWrongOwners: %w", err)
@@ -1243,6 +1252,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing hideCommandsStmt: %w", cerr)
 		}
 	}
+	if q.hideNewFilesStmt != nil {
+		if cerr := q.hideNewFilesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hideNewFilesStmt: %w", cerr)
+		}
+	}
 	if q.hideRepairsStmt != nil {
 		if cerr := q.hideRepairsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hideRepairsStmt: %w", cerr)
@@ -1648,6 +1662,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listSubagentsOfStmt: %w", cerr)
 		}
 	}
+	if q.listSubjectsStmt != nil {
+		if cerr := q.listSubjectsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listSubjectsStmt: %w", cerr)
+		}
+	}
 	if q.listToolUsesStmt != nil {
 		if cerr := q.listToolUsesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listToolUsesStmt: %w", cerr)
@@ -1686,6 +1705,11 @@ func (q *Queries) Close() error {
 	if q.listWorktreeCommandsStmt != nil {
 		if cerr := q.listWorktreeCommandsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listWorktreeCommandsStmt: %w", cerr)
+		}
+	}
+	if q.listWrittenLinesStmt != nil {
+		if cerr := q.listWrittenLinesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listWrittenLinesStmt: %w", cerr)
 		}
 	}
 	if q.listWrongOwnersStmt != nil {
@@ -2146,6 +2170,7 @@ type Queries struct {
 	hasTextBeforeStmt             *sql.Stmt
 	hereHasNameStmt               *sql.Stmt
 	hideCommandsStmt              *sql.Stmt
+	hideNewFilesStmt              *sql.Stmt
 	hideRepairsStmt               *sql.Stmt
 	hideRepositoriesStmt          *sql.Stmt
 	hideSummariesStmt             *sql.Stmt
@@ -2227,6 +2252,7 @@ type Queries struct {
 	listSubagentRowsStmt          *sql.Stmt
 	listSubagentStartsStmt        *sql.Stmt
 	listSubagentsOfStmt           *sql.Stmt
+	listSubjectsStmt              *sql.Stmt
 	listToolUsesStmt              *sql.Stmt
 	listTypedCommandsStmt         *sql.Stmt
 	listTypedRequestsStmt         *sql.Stmt
@@ -2235,6 +2261,7 @@ type Queries struct {
 	listVersionsStmt              *sql.Stmt
 	listWorkElsewhereStmt         *sql.Stmt
 	listWorktreeCommandsStmt      *sql.Stmt
+	listWrittenLinesStmt          *sql.Stmt
 	listWrongOwnersStmt           *sql.Stmt
 	longestCommandStmt            *sql.Stmt
 	mayReadStmt                   *sql.Stmt
@@ -2400,6 +2427,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		hasTextBeforeStmt:             q.hasTextBeforeStmt,
 		hereHasNameStmt:               q.hereHasNameStmt,
 		hideCommandsStmt:              q.hideCommandsStmt,
+		hideNewFilesStmt:              q.hideNewFilesStmt,
 		hideRepairsStmt:               q.hideRepairsStmt,
 		hideRepositoriesStmt:          q.hideRepositoriesStmt,
 		hideSummariesStmt:             q.hideSummariesStmt,
@@ -2481,6 +2509,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listSubagentRowsStmt:          q.listSubagentRowsStmt,
 		listSubagentStartsStmt:        q.listSubagentStartsStmt,
 		listSubagentsOfStmt:           q.listSubagentsOfStmt,
+		listSubjectsStmt:              q.listSubjectsStmt,
 		listToolUsesStmt:              q.listToolUsesStmt,
 		listTypedCommandsStmt:         q.listTypedCommandsStmt,
 		listTypedRequestsStmt:         q.listTypedRequestsStmt,
@@ -2489,6 +2518,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listVersionsStmt:              q.listVersionsStmt,
 		listWorkElsewhereStmt:         q.listWorkElsewhereStmt,
 		listWorktreeCommandsStmt:      q.listWorktreeCommandsStmt,
+		listWrittenLinesStmt:          q.listWrittenLinesStmt,
 		listWrongOwnersStmt:           q.listWrongOwnersStmt,
 		longestCommandStmt:            q.longestCommandStmt,
 		mayReadStmt:                   q.mayReadStmt,
