@@ -253,7 +253,9 @@ describe('what is done', () => {
     const advice = 'No change has a clear answer. Change one thing.';
     api.listEffects = async () => ({ outdated: false, changes: early, advice });
     open(PATHS.done, api);
-    expect(await screen.findByText('Nobody can say yet if your changes helped')).toBeVisible();
+    expect(
+      await screen.findByText('Your sessions can’t say yet if your changes helped')
+    ).toBeVisible();
     expect(screen.getByText(advice)).toBeVisible();
   });
 
@@ -4009,6 +4011,80 @@ describe('the buttons that do it here', () => {
     expect(others).not.toHaveTextContent(text);
     await user.click(within(added).getByRole('button', { name: /^Undo: / }));
     await waitFor(() => expect(added).not.toBeInTheDocument());
+  });
+
+  /** An API where Continua added one line for an agent. */
+  const withLine = async (agent: 'claude_code' | 'codex') => {
+    const api = createSampleApi();
+    const list = api.listClaims.bind(api);
+    api.listClaims = async (query) => {
+      const found = await list(query);
+      return { ...found, claims: found.claims.map((claim) => ({ ...claim, agent })) };
+    };
+    const { claims } = await api.listClaims({});
+    await api.changeSetup({ action: 'add_advice', ids: [claims.find(({ where }) => where)!.id] });
+    return api;
+  };
+  const answer = {
+    headline: 'The line works: the problem was gone, and your earlier requests still work',
+    tone: 'good',
+    finished_at: new Date().toISOString(),
+  } as const;
+
+  it('offers a test right after a line is added, and says first how many runs it takes', async () => {
+    const api = createSampleApi();
+    const list = api.listClaims.bind(api);
+    api.listClaims = async (query) => {
+      const found = await list(query);
+      return { ...found, claims: found.claims.map((one) => ({ ...one, agent: 'claude_code' })) };
+    };
+    const { user } = open(PATHS.suggestions, api);
+    await user.click((await screen.findAllByRole('button', { name: /^Add it to / }))[0]);
+    await user.click(await screen.findByRole('link', { name: 'Test it' }));
+    const added = await screen.findByRole('region', { name: 'Added to your instructions' });
+    expect(await within(added).findByText('8 runs, at most 24.')).toBeVisible();
+    expect(within(added).getByText('continua changes test change_12')).toBeVisible();
+    expect(added).toHaveTextContent('4 of your earlier requests run again in copies');
+    expect(within(added).getAllByRole('link', { name: /^The first request of / })).toHaveLength(4);
+    expect(screen.queryByRole('link', { name: 'Test it' })).not.toBeInTheDocument();
+  });
+
+  it('shows what the test of a line came to', async () => {
+    const api = await withLine('claude_code');
+    const cleanUp = api.getCleanUp.bind(api);
+    api.getCleanUp = async (query) => {
+      const found = await cleanUp(query);
+      return { ...found, done: found.done.map((item) => ({ ...item, test: answer })) };
+    };
+    api.getChangeTest = async () => ({
+      why_not: 'You took it back.',
+      requests: [],
+      shows_problem: false,
+      result: {
+        answer,
+        says: ['A check hid its error in 4 of 4 requests without the line, and in 0 with it.'],
+        right_means: 'Right means: it passed.',
+        model: 'claude-opus-5-6',
+        runs: 8,
+        requests: [{ session_id: 's1', at: answer.finished_at, without: 'right', with: 'unclear' }],
+      },
+    });
+    const { user } = open(PATHS.done, api);
+    await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
+    expect(await screen.findByText(/The line works: the problem was gone/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Show the test: / }));
+    const row = await screen.findByRole('row', { name: /Right Not sure$/ });
+    expect(within(row).getByRole('link')).toHaveAttribute('href', '/agents/sessions/s1');
+    expect(screen.getByText(/hid its error in 4 of 4/)).toBeVisible();
+    expect(screen.getByText(/It can’t be tested again now\. You took it back\./)).toBeVisible();
+  });
+
+  it('says why a line can’t be tested, and offers nothing', async () => {
+    const api = await withLine('codex');
+    const { user } = open(PATHS.done, api);
+    await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
+    expect(await screen.findByText(/It can’t be tested\. This line is for Codex/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Test it/ })).not.toBeInTheDocument();
   });
 
   it('shows a key that the agent does not use, and what stays after all is deleted', async () => {

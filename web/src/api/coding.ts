@@ -20,6 +20,9 @@ export type CodingCheckCount = Schemas['CodingCheckCount'];
 export type CodingClaim = Schemas['CodingClaim'];
 export type CodingClaimList = Schemas['CodingClaimList'];
 export type CodingSameChange = Schemas['CodingSameChange'];
+export type CodingChangeTest = Schemas['CodingChangeTest'];
+export type CodingChangeTestAnswer = Schemas['CodingChangeTestAnswer'];
+export type CodingChangeTestResult = Schemas['CodingChangeTestResult'];
 export type CodingCleanUp = Schemas['CodingCleanUp'];
 export type CodingComparison = Schemas['CodingComparison'];
 export type CodingConsentRequest = Schemas['CodingConsentRequest'];
@@ -222,6 +225,8 @@ export interface CodingApi {
   getHealth(signal?: AbortSignal): Promise<CodingHealth>;
   /** Says for each change of the setup if it helped. */
   listEffects(query: CodingFilter, signal?: AbortSignal): Promise<CodingEffects>;
+  /** What a test of a line that Continua added would do, and what the last one showed. */
+  getChangeTest(change: string, signal?: AbortSignal): Promise<CodingChangeTest>;
   /** Reads the setup of the agents, for some projects and agents. */
   getCleanUp(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingCleanUp>;
   /** Changes one entry or adds one line in files of the person. */
@@ -298,6 +303,7 @@ export const codingServerApi: CodingApi = {
   listTools: (query, signal) => get('tools', query, signal),
   getHealth: (signal) => get('health', {}, signal),
   listEffects: (query, signal) => get('changes', query, signal),
+  getChangeTest: (change, signal) => get(`changes/${id(change)}/test`, {}, signal),
   getCleanUp: (query, signal) => get('clean-up', query, signal),
   changeSetup: (body) => send('PUT', 'clean-up', body),
   listHelpers: (signal) => get('helpers', {}, signal),

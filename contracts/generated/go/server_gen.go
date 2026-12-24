@@ -160,6 +160,20 @@ const (
 	Pi          CodingAgentId = "pi"
 )
 
+// Defines values for CodingChangeTestAnswerTone.
+const (
+	CodingChangeTestAnswerToneBad     CodingChangeTestAnswerTone = "bad"
+	CodingChangeTestAnswerToneGood    CodingChangeTestAnswerTone = "good"
+	CodingChangeTestAnswerToneNotSure CodingChangeTestAnswerTone = "not_sure"
+)
+
+// Defines values for CodingChangeTestWord.
+const (
+	CodingChangeTestWordRight   CodingChangeTestWord = "right"
+	CodingChangeTestWordUnclear CodingChangeTestWord = "unclear"
+	CodingChangeTestWordWrong   CodingChangeTestWord = "wrong"
+)
+
 // Defines values for CodingCheckVerdict.
 const (
 	CodingCheckVerdictFailed  CodingCheckVerdict = "failed"
@@ -472,12 +486,12 @@ const (
 
 // Defines values for CodingSetupRequestAction.
 const (
-	CodingSetupRequestActionAddAdvice        CodingSetupRequestAction = "add_advice"
-	CodingSetupRequestActionBringBack        CodingSetupRequestAction = "bring_back"
-	CodingSetupRequestActionKeep             CodingSetupRequestAction = "keep"
-	CodingSetupRequestActionSwitchOff        CodingSetupRequestAction = "switch_off"
-	CodingSetupRequestActionSwitchOffServers CodingSetupRequestAction = "switch_off_servers"
-	CodingSetupRequestActionSwitchOffSkills  CodingSetupRequestAction = "switch_off_skills"
+	AddAdvice        CodingSetupRequestAction = "add_advice"
+	BringBack        CodingSetupRequestAction = "bring_back"
+	Keep             CodingSetupRequestAction = "keep"
+	SwitchOff        CodingSetupRequestAction = "switch_off"
+	SwitchOffServers CodingSetupRequestAction = "switch_off_servers"
+	SwitchOffSkills  CodingSetupRequestAction = "switch_off_skills"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -551,10 +565,10 @@ const (
 
 // Defines values for CodingTextState.
 const (
-	Expired CodingTextState = "expired"
-	Hidden  CodingTextState = "hidden"
-	None    CodingTextState = "none"
-	Stored  CodingTextState = "stored"
+	CodingTextStateExpired CodingTextState = "expired"
+	CodingTextStateHidden  CodingTextState = "hidden"
+	CodingTextStateNone    CodingTextState = "none"
+	CodingTextStateStored  CodingTextState = "stored"
 )
 
 // Defines values for CodingUnknownLevel.
@@ -2057,6 +2071,66 @@ type CodingChange struct {
 	// Text The exact text for the user to copy
 	Text string `json:"text"`
 }
+
+// CodingChangeTest Has a `command` and `requests`, or else `why_not`. A `result` can be there with both.
+type CodingChangeTest struct {
+	// Command Starts the test in a terminal, or goes on with it. After a `result` it starts a new one
+	Command  *string `json:"command,omitempty"`
+	MostRuns *int    `json:"most_runs,omitempty"`
+
+	// Requests The earlier requests that would run again
+	Requests []CodingChangeTestRequest `json:"requests"`
+	Result   *CodingChangeTestResult   `json:"result,omitempty"`
+
+	// ShowsProblem False when no run can show the problem that the line is for
+	ShowsProblem bool `json:"shows_problem"`
+
+	// UsualRuns How often the test starts the agent, when no request has to run again
+	UsualRuns *int `json:"usual_runs,omitempty"`
+
+	// WhyNot Why no test is possible now
+	WhyNot *string `json:"why_not,omitempty"`
+}
+
+// CodingChangeTestAnswer The answer of the last test of an `advice`
+type CodingChangeTestAnswer struct {
+	FinishedAt time.Time                  `json:"finished_at"`
+	Headline   string                     `json:"headline"`
+	Tone       CodingChangeTestAnswerTone `json:"tone"`
+}
+
+// CodingChangeTestAnswerTone defines model for CodingChangeTestAnswer.Tone.
+type CodingChangeTestAnswerTone string
+
+// CodingChangeTestRequest defines model for CodingChangeTestRequest.
+type CodingChangeTestRequest struct {
+	At        time.Time `json:"at"`
+	SessionId string    `json:"session_id"`
+}
+
+// CodingChangeTestResult defines model for CodingChangeTestResult.
+type CodingChangeTestResult struct {
+	// Answer The answer of the last test of an `advice`
+	Answer     CodingChangeTestAnswer `json:"answer"`
+	Model      string                 `json:"model"`
+	Requests   []CodingChangeTestRow  `json:"requests"`
+	RightMeans string                 `json:"right_means"`
+	Runs       int                    `json:"runs"`
+
+	// Says The sentences below the headline
+	Says []string `json:"says"`
+}
+
+// CodingChangeTestRow The first run of a request on each side
+type CodingChangeTestRow struct {
+	At        time.Time            `json:"at"`
+	SessionId string               `json:"session_id"`
+	With      CodingChangeTestWord `json:"with"`
+	Without   CodingChangeTestWord `json:"without"`
+}
+
+// CodingChangeTestWord defines model for CodingChangeTestWord.
+type CodingChangeTestWord string
 
 // CodingCheck What the output of a test, build, lint or type check shows. Only a command that the
 // reader knows has one.
@@ -3597,6 +3671,9 @@ type CodingSetupItem struct {
 	// Name The name, or the text of a rule
 	Name string `json:"name"`
 
+	// NoTest Why no test can try this `advice`. Absent when `GET /api/coding/changes/{id}/test` says more
+	NoTest *string `json:"no_test,omitempty"`
+
 	// Reason - `unused`: no session used it
 	// - `double`: the same server or the same rule is there two times
 	// - `missing`: the program of the server is not there any more
@@ -3611,6 +3688,9 @@ type CodingSetupItem struct {
 	// Says Why it can go, or what was done, in plain sentences
 	Says  string                `json:"says"`
 	State *CodingSetupItemState `json:"state,omitempty"`
+
+	// Test The answer of the last test of an `advice`
+	Test *CodingChangeTestAnswer `json:"test,omitempty"`
 }
 
 // CodingSetupItemKind defines model for CodingSetupItem.Kind.
@@ -3641,6 +3721,9 @@ type CodingSetupRequestAction string
 
 // CodingSetupResult defines model for CodingSetupResult.
 type CodingSetupResult struct {
+	// CanTest True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test`
+	CanTest *bool `json:"can_test,omitempty"`
+
 	// Change The id to bring it back, after `switch_off` and `keep`
 	Change *string `json:"change,omitempty"`
 	Done   bool    `json:"done"`
@@ -8228,6 +8311,9 @@ type ServerInterface interface {
 	// Say for each change of the setup if it helped
 	// (GET /api/coding/changes)
 	ListCodingEffects(w http.ResponseWriter, r *http.Request, params ListCodingEffectsParams)
+	// Say how a line in the instructions can be tested, and what the test showed
+	// (GET /api/coding/changes/{id}/test)
+	GetCodingChangeTest(w http.ResponseWriter, r *http.Request, id string)
 	// List what the sessions show, in plain sentences
 	// (GET /api/coding/claims)
 	ListCodingClaims(w http.ResponseWriter, r *http.Request, params ListCodingClaimsParams)
@@ -8690,6 +8776,12 @@ func (_ Unimplemented) GetCodingHours(w http.ResponseWriter, r *http.Request, pa
 // Say for each change of the setup if it helped
 // (GET /api/coding/changes)
 func (_ Unimplemented) ListCodingEffects(w http.ResponseWriter, r *http.Request, params ListCodingEffectsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Say how a line in the instructions can be tested, and what the test showed
+// (GET /api/coding/changes/{id}/test)
+func (_ Unimplemented) GetCodingChangeTest(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10242,6 +10334,37 @@ func (siw *ServerInterfaceWrapper) ListCodingEffects(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCodingEffects(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCodingChangeTest operation middleware
+func (siw *ServerInterfaceWrapper) GetCodingChangeTest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCodingChangeTest(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -14824,6 +14947,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/changes", wrapper.ListCodingEffects)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/changes/{id}/test", wrapper.GetCodingChangeTest)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/claims", wrapper.ListCodingClaims)

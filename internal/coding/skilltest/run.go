@@ -46,7 +46,7 @@ func (j *Job) Start(ctx context.Context) (*Attempt, error) {
 		return nil, fmt.Errorf("%w: the output is in the folder of the run", ErrLock)
 	}
 	if !j.Expect.With && len(j.Expect.Lines) == 0 {
-		return nil, fmt.Errorf("%w: the skill has no line by which a run shows that it saw it", ErrLock)
+		return nil, fmt.Errorf("%w: the skill or the change has no line by which a run shows that it saw it", ErrLock)
 	}
 	temp, err := newTemp()
 	if err != nil {

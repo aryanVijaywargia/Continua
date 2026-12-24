@@ -105,7 +105,7 @@ func (s *Script) answer(w http.ResponseWriter, r *http.Request) {
 		block = map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d", turn), "name": is.Tool, "input": is.Input}
 		stop = "tool_use"
 	}
-	writeEvents(w, turn, stop, block)
+	WriteEvents(w, turn, stop, block)
 }
 
 // Around is what the model was told near a word.
@@ -118,8 +118,8 @@ func (s *Script) Around(word string) string {
 	return said[max(0, i-300):min(len(said), i+300)]
 }
 
-// writeEvents writes one message of the API with one block, as events.
-func writeEvents(w http.ResponseWriter, turn int, stop string, block map[string]any) {
+// WriteEvents writes one message of the API with one block, as events.
+func WriteEvents(w http.ResponseWriter, turn int, stop string, block map[string]any) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	event := func(kind string, fields map[string]any) {
 		fields["type"] = kind

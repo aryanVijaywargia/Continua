@@ -6,6 +6,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
+	"github.com/continua-ai/continua/internal/coding/changetest"
 )
 
 const maxCodingSetupIDs = 1000
@@ -31,7 +32,8 @@ func (s *Server) GetCodingCleanUp(w http.ResponseWriter, r *http.Request, params
 			other := func(item answers.SetupItem) bool { return !slices.Contains(wanted, CodingAgentId(item.Agent)) }
 			found.Items, found.Done = slices.DeleteFunc(found.Items, other), slices.DeleteFunc(found.Done, other)
 		}
-		return CodingCleanUp{Reading: scope.Reading, Items: mapAll(found.Items, codingSetupItem), Done: mapAll(found.Done, codingSetupItem)}, nil
+		done, err := s.codingTested(found.Done)
+		return CodingCleanUp{Reading: scope.Reading, Items: mapAll(found.Items, codingSetupItem), Done: done}, err
 	})
 }
 
@@ -56,9 +58,23 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		results, err := answers.ChangeSetup(r.Context(), db, scope, action, body.Ids)
-		return CodingSetupResults{Results: mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
+		if err != nil {
+			return nil, err
+		}
+		mapped := mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
 			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}
-		})}, err
+		})
+		for i := range mapped {
+			if action != answers.AddAdvice || !mapped[i].Done {
+				continue
+			}
+			change, err := db.SetupChange(r.Context(), results[i].Change)
+			if err != nil {
+				return nil, err
+			}
+			mapped[i].CanTest = present(changetest.CanTest(change) == nil)
+		}
+		return CodingSetupResults{Results: mapped}, nil
 	})
 }
 

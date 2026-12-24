@@ -29,7 +29,7 @@ func resetCmd() *cobra.Command {
 coding.db next to it, with the sessions that Continua read of your coding agents and your
 consent to read them. What you switched off in the setup of your agents stays off, and
 Continua cannot bring it back after that. The WAL and shared-memory files go too, and the
-results of your skill tests, and no other file: reset keeps those tests, the empty lock files, and the agents' own histories. The next start creates an empty
+results of the tests of your skills and of your instructions, and no other file: reset keeps the skill tests themselves, the empty lock files, and the agents' own histories. The next start creates an empty
 continua.db. reset asks first; --yes deletes without asking, and is needed when stdin is
 not a terminal. It refuses while a server or another program has one of the files open:
 stop it first. A file that is not an SQLite database goes too.
@@ -124,7 +124,7 @@ func runReset(ctx context.Context, in io.Reader, terminal bool, out io.Writer, y
 		return err
 	}
 	if tests.HasLeftovers() {
-		fmt.Fprintln(out, "Deleted the results of your skill tests. The tests themselves stay.")
+		fmt.Fprintln(out, "Deleted the results of your tests. The skill tests themselves stay.")
 	}
 	return nil
 }
@@ -147,7 +147,7 @@ func confirmReset(in io.Reader, out io.Writer, files []dataFile, hasResults bool
 		questions = append(questions, fmt.Sprintf("%s (%s) and %s", file.path, byteSize(size+wal), file.holds))
 	}
 	if hasResults {
-		questions = append(questions, "the results of your skill tests")
+		questions = append(questions, "the results of the tests of your skills and instructions")
 	}
 	fmt.Fprintf(out, "Delete %s? This cannot be undone. [y/N] ", strings.Join(questions, ", and "))
 	answer, err := bufio.NewReader(in).ReadString('\n')

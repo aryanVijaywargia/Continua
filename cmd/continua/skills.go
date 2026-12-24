@@ -161,23 +161,8 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 		return nil
 	}
 	describe(out, t, how.details)
-	if !how.yes {
-		if !isTerminal(in) {
-			return errors.New("a test asks before it starts, and stdin is not a terminal: --yes starts it without asking")
-		}
-		fmt.Fprint(out, "\nShall the runs start? [y/N] ")
-		isYes, err := answered(ctx, in)
-		if ctx.Err() != nil {
-			fmt.Fprintln(out, "\nNothing started.")
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !isYes {
-			fmt.Fprintln(out, "Nothing started.")
-			return nil
-		}
+	if isYes, err := mayStart(ctx, in, out, how.yes); err != nil || !isYes {
+		return err
 	}
 	report, err := t.Play(ctx)
 	switch {
@@ -195,6 +180,26 @@ func runSkillTest(ctx context.Context, cmd *cobra.Command, t *skillsuite.Test, n
 	}
 	fmt.Fprint(out, "\n", report.Text())
 	return nil
+}
+
+// mayStart asks the person, unless they said yes already.
+func mayStart(ctx context.Context, in io.Reader, out io.Writer, yes bool) (isYes bool, err error) {
+	if yes {
+		return true, nil
+	}
+	if !isTerminal(in) {
+		return false, errors.New("a test asks before it starts, and stdin is not a terminal: --yes starts it without asking")
+	}
+	fmt.Fprint(out, "\nShall the runs start? [y/N] ")
+	isYes, err = answered(ctx, in)
+	switch {
+	case ctx.Err() != nil:
+		fmt.Fprintln(out, "\nNothing started.")
+		return false, nil
+	case err == nil && !isYes:
+		fmt.Fprintln(out, "Nothing started.")
+	}
+	return isYes, err
 }
 
 // answered waits for a yes, or for Ctrl-C.
@@ -278,7 +283,7 @@ func dataFolder() (string, error) {
 		return "", err
 	}
 	if cfg.Database.Path == "" {
-		return "", errors.New("skills can't be tested while DATABASE_URL is set: the tests are beside the SQLite file")
+		return "", errors.New("nothing can be tested while DATABASE_URL is set: the tests are beside the SQLite file")
 	}
 	return filepath.Dir(cfg.Database.Path), nil
 }

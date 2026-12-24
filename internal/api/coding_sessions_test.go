@@ -144,7 +144,7 @@ func TestCodingSessions(t *testing.T) {
 
 	text := getCoding[CodingStepText](t, router, "/api/coding/steps/"+step.Id+"/text")
 	assert.Equal(t, "go test ./...", *text.Input.Text)
-	assert.Equal(t, None, text.Output.State)
+	assert.Equal(t, CodingTextStateNone, text.Output.State)
 	prompt := getCoding[CodingText](t, router, "/api/coding/requests/"+detail.Requests[0].Id+"/text")
 	assert.Equal(t, "Fix the <cart>", *prompt.Text)
 

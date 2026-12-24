@@ -238,3 +238,14 @@ func inlineScript(program string, args []string, input string) string {
 	}
 	return input
 }
+
+// temporary is where a line writes what it reads again soon.
+var temporary = regexp.MustCompile(`^["']?(/dev/|(/private)?/tmp/|(/private)?/var/folders/|\$\{?TMPDIR\b|\$\(mktemp)`)
+
+// EditsFiles reports whether the line changes a file in place or writes a text into one, as far as the line says it. A
+// temporary file does not count.
+func (l *Line) EditsFiles() bool {
+	return slices.ContainsFunc(l.Commands, func(c Command) bool {
+		return c.editsFiles() || slices.Contains([]string{"cat", "echo", "printf"}, c.Program) && isFile(c.writesTo) && !temporary.MatchString(c.writesTo)
+	})
+}
