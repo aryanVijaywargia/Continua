@@ -53,7 +53,7 @@ export function EvalsPage() {
       <PageTitle>Evals</PageTitle>
       <Purpose
         of="evals"
-        more="An eval does the same work with a skill and without it, and compares the results. Here you see which skills to keep."
+        more="An eval does the same work with a skill and without it, and compares the results."
       >
         Which skills make the work better?
       </Purpose>

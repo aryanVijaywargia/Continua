@@ -77,7 +77,8 @@ export function ToolsPage() {
       leftFor.current = undefined;
     }
   }, [isWide, wanted]);
-  if (!serversQuery.data) {
+  // All at once: what comes later would push the list down under the pointer.
+  if (!serversQuery.data || isFirstTry(claimsQuery) || isFirstTry(cleanUp)) {
     return (
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Tools and MCP</PageTitle>
@@ -305,10 +306,14 @@ export function ToolsPage() {
   );
 }
 
+/** Not after a failure, so that one part that fails does not hold back the others. */
+const isFirstTry = (query: { isFetched: boolean; failureCount: number }) =>
+  !query.isFetched && query.failureCount === 0;
+
 const ForWhat = () => (
   <Purpose
     of="tools"
-    more="An MCP server gives your agent more tools, such as a calendar or a database. Here you see which ones fail, which ones nobody uses, and who added each one."
+    more="An MCP server gives your agent more tools. See which ones fail, and which ones nobody uses."
   >
     Do your agent’s tools work, and does it need them all?
   </Purpose>
