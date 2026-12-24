@@ -789,10 +789,11 @@ func (in *Instructions) findPairs(found []RulePair) {
 // AlikeRules are the ids of a rule in a contradiction and of one with nearly the same words.
 type AlikeRules struct{ Compared, Other string }
 
-// areSame reports whether an agent compared the two and says that they are the same.
+// areSame reports whether an agent compared the two and says that they are the same, without a part of its own in each.
 func (in *Instructions) areSame(two AlikeRules) bool {
 	return slices.ContainsFunc(in.Found, func(pair RulePair) bool {
-		return pair.Claude == two.Compared && pair.Shared == two.Other || pair.Shared == two.Compared && pair.Claude == two.Other
+		isThis := pair.Claude == two.Compared && pair.Shared == two.Other || pair.Shared == two.Compared && pair.Claude == two.Other
+		return isThis && pair.More != PickBoth
 	})
 }
 

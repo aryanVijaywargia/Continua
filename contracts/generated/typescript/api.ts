@@ -7838,8 +7838,8 @@ export interface components {
              *     may not fit what the user picked.
              *      */
             alike: components["schemas"]["CodingRulesAlike"][];
-            /** @description How many rules stay beside another one that says the same */
-            repeated: number;
+            /** @description The ids of rules that stay beside one that the person picked, and say the same */
+            repeated: string[];
             all: number;
             only_claude: number;
             only_others: number;

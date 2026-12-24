@@ -4069,9 +4069,9 @@ type CodingSharedPlan struct {
 	// Open The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place
 	Open []string `json:"open"`
 
-	// Repeated How many rules stay beside another one that says the same
-	Repeated int    `json:"repeated"`
-	Token    string `json:"token"`
+	// Repeated The ids of rules that stay beside one that the person picked, and say the same
+	Repeated []string `json:"repeated"`
+	Token    string   `json:"token"`
 
 	// TooLong True when Codex would not read all of AGENTS.md
 	TooLong bool `json:"too_long"`

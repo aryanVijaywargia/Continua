@@ -15103,8 +15103,10 @@ components:
           items:
             $ref: '#/components/schemas/CodingRulesAlike'
         repeated:
-          type: integer
-          description: How many rules stay beside another one that says the same
+          type: array
+          description: The ids of rules that stay beside one that the person picked, and say the same
+          items:
+            type: string
         all:
           type: integer
         only_claude:

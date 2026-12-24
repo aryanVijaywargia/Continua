@@ -120,6 +120,11 @@ func TestCompare(t *testing.T) {
 	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
 	assert.Contains(t, stored(), `"kind":"against"`)
 	assert.NotContains(t, stored(), "rule_c2")
+	for i := range target.Known {
+		target.Known[i].More = agentsetup.PickBoth
+	}
+	run(`[{"claude":"C2","shared":"S2","kind":"same"}]`)
+	assert.Contains(t, stored(), "rule_c2", "nobody looks through the others")
 	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairAgainst, Why: "Before."}}
 	run("[]")
 

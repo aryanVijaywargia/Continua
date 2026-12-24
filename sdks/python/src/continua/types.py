@@ -5812,8 +5812,9 @@ class CodingSharedPlan(BaseModel):
         ...,
         description="Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule\nmay not fit what the user picked.\n",
     )
-    repeated: int = Field(
-        ..., description="How many rules stay beside another one that says the same"
+    repeated: list[str] = Field(
+        ...,
+        description="The ids of rules that stay beside one that the person picked, and say the same",
     )
     all: int
     only_claude: int

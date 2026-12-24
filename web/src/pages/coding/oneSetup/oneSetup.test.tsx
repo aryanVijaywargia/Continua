@@ -117,7 +117,7 @@ describe('one setup for all agents', () => {
     const dialog = screen.getByRole('dialog', { name: 'Save this change in quill-parser?' });
     expect(dialog).toHaveTextContent('Continua writes into this folder: ~/projects/quill-parser');
     expect(dialog).toHaveTextContent('~/projects/quill-parser/CLAUDE.md');
-    expect(dialog).not.toHaveTextContent('Other rules can still speak');
+    expect(dialog).toHaveTextContent('Other rules can still speak of the ones that go');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByRole('heading', {
@@ -216,13 +216,21 @@ describe('one setup for all agents', () => {
   });
 
   it('says before a save that other rules can still speak of one that goes', async () => {
-    const { pairs = [] } = await sample().getSharedSetup(quill.id);
+    const { pairs = [], rules = [] } = await sample().getSharedSetup(quill.id);
     const api = await withSetup({ pairs: pairs.map((pair) => ({ ...pair, found: 'against' })) });
     const plan = await api.planSharedSetup(quill.id, {});
-    api.planSharedSetup = async () => ({ ...plan, open: [], repeated: 2 });
+    api.planSharedSetup = async () => ({
+      ...plan,
+      open: [],
+      repeated: rules.slice(0, 4).map(({ id }) => id),
+    });
     const { user } = open(oneSetupPath(quill.id), api);
     await user.click(await screen.findByRole('radio', { name: /at most 100 characters/ }));
-    expect(await screen.findByText(/^2 more rules say the same as one that you/)).toBeVisible();
+    expect(
+      await screen.findByText(
+        /^4 more rules stay and say the same as one that you picked: “.*”, and 1 more\. Nothing/
+      )
+    ).toBeVisible();
     await user.click(await screen.findByRole('button', { name: 'Use one file' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Other rules can still speak of the ones');
   });

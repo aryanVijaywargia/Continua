@@ -94,7 +94,7 @@ func (s *Server) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, p
 			Against: mapAll(plan.Against, func(two *agentsetup.RulesAgainst) CodingRulesAgainst {
 				return CodingRulesAgainst{Picked: two.Picked, Other: two.Other}
 			}),
-			Repeated: plan.Repeated,
+			Repeated: append([]string{}, plan.Repeated...),
 			Alike: mapAll(plan.Alike, func(two *agentsetup.AlikeRules) CodingRulesAlike {
 				return CodingRulesAlike{Compared: two.Compared, Other: two.Other}
 			}),

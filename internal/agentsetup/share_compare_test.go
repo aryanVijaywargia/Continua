@@ -176,10 +176,30 @@ func TestShare_EachSaysMore(t *testing.T) {
 		assert.Contains(t, out["AGENTS.md"], text)
 	}
 	assert.NotContains(t, out["AGENTS.md"], "Few words")
-	assert.Equal(t, 1, plan.Repeated, "short answers are there beside it")
+	assert.Equal(t, []string{id("Short")}, plan.Repeated)
 	for _, pick := range []Pick{PickShared, PickBoth, ""} {
 		_, plan = after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: pick}})
-		assert.Zero(t, plan.Repeated, pick)
+		assert.Empty(t, plan.Repeated, pick)
+	}
+	in.Found[3].More = PickShared
+	_, plan = after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: PickClaude}})
+	assert.Empty(t, plan.Repeated, "it says more, so nobody should take it out")
+}
+
+// What says the same only in a part does not have to contradict what the other one contradicts.
+func TestShare_EachSaysMoreIsNotAgainst(t *testing.T) {
+	files := map[string]string{
+		"CLAUDE.md": "- Indent with tabs, and lint before you commit.\n",
+		"AGENTS.md": "- Two spaces for each level.\n- Check the style first, then run all tests.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	mine, spaces, style := ruleWith(t, in, "tabs").ID, ruleWith(t, in, "spaces").ID, ruleWith(t, in, "style").ID
+	for more, count := range map[Pick]int{PickBoth: 0, "": 1} {
+		in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{
+			{Claude: mine, Shared: spaces, Kind: PairAgainst}, {Claude: mine, Shared: style, Kind: PairSame, More: more},
+		}})
+		_, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickShared}})
+		assert.Len(t, plan.Against, count, more)
 	}
 }
 

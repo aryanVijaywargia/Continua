@@ -50,6 +50,9 @@ export function sayingMore(
   return { side: claude > shared ? 'claude' : 'shared', isSure: false };
 }
 
+/** So many of a long list a warning names. */
+const NAMED = 3;
+
 const LONGEST = 140;
 const quoted = (text = '') => {
   const plain = withoutComments(text)
@@ -58,12 +61,12 @@ const quoted = (text = '') => {
   return `“${plain.length > LONGEST ? `${plain.slice(0, LONGEST).trimEnd()}…` : plain}”`;
 };
 
-/** Whether the person picked one of two sides that contradict each other. */
+/** Whether a rule goes that says something else than the one that the person picked. */
 export const hasDecided = (
   { picks }: CodingSharedChoices,
   { pairs = [] }: CodingSharedSetup
 ): boolean =>
-  pairs.some(({ found, id }) => found === 'against' && picks?.[id] && picks[id] !== 'both');
+  pairs.some(({ found, id }) => found !== 'same' && picks?.[id] && picks[id] !== 'both');
 
 /** What the person should know about their picks before they save. */
 export function warningsOf(
@@ -82,9 +85,12 @@ export function warningsOf(
       `${rule?.in_claude ? claude_file : 'AGENTS.md'} has a rule that stays: ${quoted(rule?.text)} It has nearly the same words as ${quoted(ruleOf(compared)?.text)} Look if it still fits what you picked.`
     );
   }
-  if (repeated > 0) {
+  if (repeated.length > 0) {
+    const isOne = repeated.length === 1;
+    const named = repeated.slice(0, NAMED).map((id) => quoted(ruleOf(id)?.text));
+    const rest = repeated.length > NAMED ? `, and ${repeated.length - NAMED} more` : '';
     warnings.push(
-      `${plural(repeated, 'more rule')} ${repeated === 1 ? 'says' : 'say'} the same as one that you picked, and ${repeated === 1 ? 'stays' : 'stay'} too. Nothing is lost. You can take ${repeated === 1 ? 'it' : 'them'} out yourself later.`
+      `${plural(repeated.length, 'more rule')} ${isOne ? 'stays and says' : 'stay and say'} the same as one that you picked: ${named.join(', ')}${rest}. Nothing is lost, but your agents read it twice.`
     );
   }
   const less = pairs.filter((pair) => {
