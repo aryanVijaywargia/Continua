@@ -2,6 +2,7 @@ package repair
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,6 +65,7 @@ func TestCompare(t *testing.T) {
 	assert.Empty(t, task.Read, "it needs no file of the project")
 	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"against","why":"Tabs or two spaces, key [`)
 	assert.Contains(t, stored(), `{"claude":"rule_c2","shared":"rule_s2","kind":"same","why":"Both ask first."}]`)
+	assert.Equal(t, 2, strings.Count(stored(), `"kind"`))
 	assert.NotContains(t, stored(), "ghp_")
 
 	// A run that fails leaves the answer that is there. A new answer takes its place.
@@ -82,9 +84,18 @@ func TestCompare(t *testing.T) {
 	assert.Contains(t, stored(), `"pairs":[]`)
 	assert.Equal(t, coding.RepairDiscarded, p.ended(t, first.ID()).State)
 
-	// The pairs of before stay: the user can have picked a rule. Another one with a rule of them does not count.
+	// A rule can contradict two others, and one of two that say the same can say more.
+	run(`[
+		{"claude":"C1","shared":"S1","kind":"against","more":"shared"},{"claude":"C1","shared":"S2","kind":"against"},{"claude":"C1","shared":"S2","kind":"against"},
+		{"claude":"C2","shared":"S2","kind":"same","more":"shared"},{"claude":"C2","shared":"S1","kind":"same"}
+	]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"against"},{"claude":"rule_0123456789abcdef","shared":"rule_s2","kind":"against"},{"claude":"rule_c2","shared":"rule_s2","kind":"same","more":"shared"}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"same","more":"S2"}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"same"}]`)
+
+	// The pairs of before stay: the user can have picked a rule.
 	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairAgainst, Why: "Before."}}
-	run(`[{"claude":"C1","shared":"S2","kind":"against"}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"same"}]`)
 	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"against","why":"Before."}]`)
 	run(`[{"claude":"C1","shared":"S1","kind":"same"},{"claude":"S1","shared":"C1","kind":"same"}]`)
 	assert.Contains(t, stored(), `"why":"Before."},{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"same"}]`)

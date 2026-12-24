@@ -36,9 +36,11 @@ type SharePlan struct {
 	// Files are only those that change.
 	Files []Replacement
 	// Open are the ids of the pairs without a pick, and those of the rules in doubt without a place. A rule in a
-	// pair needs a place only when both rules stay. Both rules of such a
-	// pair are in the files.
+	// pair needs a place only when both sides stay. Both sides of such a pair are in the files.
 	Open []string
+	// Against are two rules each that contradict each other and that both stay: one that the user picked, and one that
+	// says the same as what they left out.
+	Against []RulesAgainst
 	// Twice is how many parts Claude Code gets two times, see Instructions.Twice.
 	Twice int
 	// All, Claude and Others are how many rules have each place, and Moved how many reach an agent that did not get them.
@@ -49,6 +51,9 @@ type SharePlan struct {
 	Token string
 }
 
+// RulesAgainst are the ids of two rules that nobody can follow both.
+type RulesAgainst struct{ Picked, Other string }
+
 // Plan says what the files become with these choices, and changes nothing.
 func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *Choices) (*SharePlan, error) {
 	if in.State == SharedByTool || in.State == SharedGone || in.Trouble != "" || in.claudeDoc == nil || in.claude == nil && in.shared == nil || in.State == SharedAlready && !in.hasImport {
@@ -57,30 +62,36 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 	plan := &SharePlan{Twice: in.Twice()}
 	goneClaude, goneShared, instead := map[int]bool{}, map[int]bool{}, map[int]string{}
 	var add, others, stay []*piece
-	paired, isWaiting := map[string]bool{}, map[string]bool{}
+	paired, isWaiting, isLeftOut := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	mark := func(marks map[string]bool, sides ...[]string) {
+		for _, id := range slices.Concat(sides...) {
+			marks[id] = true
+		}
+	}
 	for i := range in.Pairs {
 		pair := &in.Pairs[i]
-		claude, shared := &in.Rules[in.at(pair.Claude)], &in.Rules[in.at(pair.Shared)]
-		switch choices.Picks[pair.ID()] {
-		case PickClaude:
-			if mine := &in.claudeDoc.pieces[claude.inClaude]; samePath(mine.path, in.sharedDoc.pieces[shared.inShared].path) {
-				instead[shared.inShared] = mine.text
-			} else { // Below another heading, it would say something else.
-				goneShared[shared.inShared] = true
-				add = append(add, mine)
+		pick := choices.Picks[pair.ID()]
+		switch pick {
+		case PickClaude, PickShared:
+			mark(paired, pair.Claude, pair.Shared)
+			stays, goes := pair.Shared, pair.Claude
+			if pick == PickClaude {
+				stays, goes = goes, stays
+				add = append(add, in.takeClaude(pair, goneShared, instead)...)
 			}
-			fallthrough
-		case PickShared:
-			goneClaude[claude.inClaude] = true
-			paired[pair.Claude], paired[pair.Shared] = true, true
-			plan.All++
-			plan.Moved++
+			mark(isLeftOut, goes)
+			for _, id := range pair.Claude {
+				goneClaude[in.Rules[in.at(id)].inClaude] = true
+			}
+			plan.All += len(stays)
+			plan.Moved += len(stays)
 		case PickBoth:
 		default:
 			plan.Open = append(plan.Open, pair.ID())
-			isWaiting[pair.Claude], isWaiting[pair.Shared] = true, true
+			mark(isWaiting, pair.Claude, pair.Shared)
 		}
 	}
+	plan.Against = in.stillAgainst(isLeftOut)
 	for i := range in.Rules {
 		rule := &in.Rules[i]
 		if paired[rule.ID] {
@@ -187,6 +198,54 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 	}
 	plan.Token = hex.EncodeToString(sum.Sum(nil)[:12])
 	return plan, nil
+}
+
+// takeClaude puts the rules of CLAUDE.md into the place of those of the shared file, and returns those that have no place
+// there. Below another heading, a rule would say something else.
+func (in *Instructions) takeClaude(pair *RuleSides, goneShared map[int]bool, instead map[int]string) (add []*piece) {
+	left := map[int]bool{}
+	for _, id := range pair.Shared {
+		left[in.Rules[in.at(id)].inShared] = true
+	}
+	for _, id := range pair.Claude {
+		mine, at := &in.claudeDoc.pieces[in.Rules[in.at(id)].inClaude], -1
+		for i := range in.sharedDoc.pieces {
+			if at < 0 && left[i] && samePath(mine.path, in.sharedDoc.pieces[i].path) {
+				at = i
+			}
+		}
+		if at < 0 {
+			add = append(add, mine)
+			continue
+		}
+		instead[at] = mine.text
+		delete(left, at)
+	}
+	for at := range left {
+		goneShared[at] = true
+	}
+	return add
+}
+
+// stillAgainst finds what contradicts a rule that the user picked, and stays: one of the same file that says the same as
+// the rule that they left out.
+func (in *Instructions) stillAgainst(isLeftOut map[string]bool) (all []RulesAgainst) {
+	for _, pair := range in.Found {
+		if pair.Kind != PairAgainst || isLeftOut[pair.Claude] == isLeftOut[pair.Shared] {
+			continue
+		}
+		for _, same := range in.Found {
+			one := RulesAgainst{pair.Claude, same.Claude}
+			if isLeftOut[pair.Claude] {
+				one = RulesAgainst{pair.Shared, same.Shared}
+			}
+			isSame := same.Claude == pair.Claude || same.Shared == pair.Shared
+			if same.Kind == PairSame && isSame && one.Picked != one.Other && !isLeftOut[one.Other] && !slices.Contains(all, one) {
+				all = append(all, one)
+			}
+		}
+	}
+	return all
 }
 
 // hasAll checks the new files against the old ones: each rule is there, alone or with what it belongs to.

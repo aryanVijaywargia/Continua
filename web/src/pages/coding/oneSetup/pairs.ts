@@ -1,0 +1,74 @@
+/** Which of two sides says more, and what stays that contradicts a pick. */
+
+import type {
+  CodingRulePair,
+  CodingSharedChoices,
+  CodingSharedPlan,
+  CodingSharedRule,
+  CodingSharedSetup,
+} from '../../../api/coding';
+
+export type Side = 'claude' | 'shared';
+
+/** So much longer is a rule that it can ask for something more. */
+const MORE_WORDS = 4;
+const MORE_SHARE = 1.25;
+
+const wordsIn = (rules: readonly CodingSharedRule[]) =>
+  rules.reduce((sum, { text }) => sum + (text.match(/[\p{L}\p{N}][^\s]*/gu)?.length ?? 0), 0);
+
+/** The rules of a side, in the order of the file. */
+export const rulesOf = (
+  pair: CodingRulePair,
+  side: Side,
+  rules: readonly CodingSharedRule[]
+): CodingSharedRule[] => rules.filter(({ id }) => pair[side].includes(id));
+
+/**
+ * The side that says more, when the other one would lose something. An agent can miss it, so a much longer rule counts
+ * too. Of two sides that contradict each other, one has to go anyway.
+ */
+export function sayingMore(
+  pair: CodingRulePair,
+  rules: readonly CodingSharedRule[]
+): { side: Side; isSure: boolean } | undefined {
+  if (pair.found === 'against') return undefined;
+  if (pair.more) return { side: pair.more, isSure: true };
+  const claude = wordsIn(rulesOf(pair, 'claude', rules));
+  const shared = wordsIn(rulesOf(pair, 'shared', rules));
+  const least = Math.min(claude, shared);
+  if (Math.abs(claude - shared) < MORE_WORDS || Math.max(claude, shared) < least * MORE_SHARE) {
+    return undefined;
+  }
+  return { side: claude > shared ? 'claude' : 'shared', isSure: false };
+}
+
+const LONGEST = 140;
+const quoted = (text = '') => {
+  const plain = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/\s+/g, ' ');
+  return `“${plain.length > LONGEST ? `${plain.slice(0, LONGEST).trimEnd()}…` : plain}”`;
+};
+
+/** What the person should know about their picks before they save. */
+export function warningsOf(
+  { picks }: CodingSharedChoices,
+  { against }: CodingSharedPlan,
+  { claude_file, pairs = [], rules = [] }: CodingSharedSetup
+): string[] {
+  const ruleOf = (id: string) => rules.find((rule) => rule.id === id);
+  const warnings = against.map(({ other, picked }) => {
+    const rule = ruleOf(other);
+    return `${rule?.in_claude ? claude_file : 'AGENTS.md'} has one more rule that does not fit the one you picked: ${quoted(rule?.text)} It stays, beside ${quoted(ruleOf(picked)?.text)} Take one of them out of the file first, or your agents get both.`;
+  });
+  const less = pairs.filter((pair) => {
+    const more = sayingMore(pair, rules);
+    const pick = picks?.[pair.id];
+    return more && (pick === 'claude' || pick === 'shared') && pick !== more.side;
+  }).length;
+  if (less > 0) {
+    warnings.push(
+      `${less === 1 ? 'One rule that you picked says' : `${less} rules that you picked say`} less than the other one, or ${less === 1 ? 'is' : 'are'} much shorter. What only the other one says is gone after it. ${less === 1 ? 'It is' : 'They are'} marked in the list.`
+    );
+  }
+  return warnings;
+}

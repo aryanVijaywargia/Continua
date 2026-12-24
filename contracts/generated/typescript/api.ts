@@ -7537,7 +7537,7 @@ export interface components {
             kept?: string;
             rules?: components["schemas"]["CodingSharedRule"][];
             /** @description Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the
-             *     same or contradict each other, so the user picks.
+             *     same or contradict each other, so the user picks one side. No rule is in two of them.
              *      */
             pairs?: components["schemas"]["CodingRulePair"][];
             compared?: components["schemas"]["CodingComparedRules"];
@@ -7667,10 +7667,12 @@ export interface components {
         };
         CodingRulePair: {
             id: string;
-            /** @description The id of the rule in CLAUDE.md */
-            claude: string;
-            /** @description The id of the rule in AGENTS.md */
-            shared: string;
+            /** @description The ids of the rules in CLAUDE.md. There can be several on a side when they contradict each other, because a
+             *     file can say something in more than one place.
+             *      */
+            claude: string[];
+            /** @description The ids of the rules in AGENTS.md */
+            shared: string[];
             /**
              * @description What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
              *     Continua found them, because they have nearly the same words.
@@ -7678,6 +7680,11 @@ export interface components {
              * @enum {string}
              */
             found?: "against" | "same";
+            /**
+             * @description The side that also asks for something that the other one leaves out, when the agent says so
+             * @enum {string}
+             */
+            more?: "claude" | "shared";
             /** @description The words of the agent about it */
             why?: string;
         };
@@ -7727,11 +7734,20 @@ export interface components {
             /** @description The one of the plan for `save`, and that of the skills for `share_skills` */
             token?: string;
         };
+        /** @description The ids of two rules of one file that nobody can follow both */
+        CodingRulesAgainst: {
+            /** @description The one that the user picked */
+            picked: string;
+            /** @description It says the same as the rule that the user left out */
+            other: string;
+        };
         CodingSharedPlan: {
             /** @description Those that change, or none */
             files: components["schemas"]["CodingSharedFile"][];
             /** @description The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place */
             open: string[];
+            /** @description What still contradicts a rule that the user picked, because it stays too */
+            against: components["schemas"]["CodingRulesAgainst"][];
             all: number;
             only_claude: number;
             only_others: number;

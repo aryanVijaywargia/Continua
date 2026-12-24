@@ -97,12 +97,23 @@ type SharedRule struct {
 	inClaude, inShared int
 }
 
-// RulePair is two rules of different files that are about the same thing.
+// RulePair is two rules of different files that the user's agent found.
 type RulePair struct {
 	Claude, Shared string
-	// Kind and Why are what the user's agent says about them. Without it, they are alike.
-	Kind PairKind
+	Kind           PairKind
+	// More is the one of two rules of PairSame that asks for something beside it, or "".
+	More Pick
 	Why  string
+}
+
+// RuleSides are rules of the two files that are about the same thing, so the user picks one side. A side has several
+// rules when a file says the same thing in more than one place, and each of them contradicts one of the other side.
+type RuleSides struct {
+	Claude, Shared []string
+	// Kind, More and Why are what the user's agent says about them. Without it, two rules are alike.
+	Kind PairKind
+	More Pick
+	Why  []string
 }
 
 // PairKind is how two rules stand to each other.
@@ -114,8 +125,8 @@ const (
 	PairSame    PairKind = "same"
 )
 
-// ID is what a choice knows it by.
-func (p *RulePair) ID() string { return p.Claude + "-" + p.Shared }
+// ID is what a choice knows it by. With another rule on a side, it is another one.
+func (s *RuleSides) ID() string { return strings.Join(slices.Concat(s.Claude, s.Shared), "-") }
 
 // Trouble is why Continua does not change the files.
 type Trouble string
@@ -138,8 +149,10 @@ type Instructions struct {
 	// ClaudeFile is where Claude Code reads its rules, or would, and SharedFile where the others do.
 	ClaudeFile, SharedFile string
 	Rules                  []SharedRule
-	Pairs                  []RulePair
-	Trouble                Trouble
+	Pairs                  []RuleSides
+	// Found are the pairs of the user's agent that count.
+	Found   []RulePair
+	Trouble Trouble
 
 	project        string
 	others         string
@@ -681,7 +694,8 @@ func wordsOf(same string) map[string]bool {
 }
 
 // findPairs finds the rules of the two files that share most of their words: they say the same, or contradict each
-// other, and only a person can tell. The pairs that an agent found come first.
+// other, and only a person can tell. The pairs that an agent found come first, and of those the contradictions: each of
+// them counts, because a rule that nobody shows would still say the opposite after the user picked one.
 func (in *Instructions) findPairs(found []RulePair) {
 	if in.hasImport || in.claude == nil || in.shared == nil {
 		return
@@ -716,25 +730,74 @@ func (in *Instructions) findPairs(found []RulePair) {
 		}
 	}
 	slices.SortStableFunc(all, func(a, b candidate) int { return cmp.Compare(b.score, a.score) })
-	used := map[int]bool{}
 	for _, pair := range found {
-		i, j := in.at(pair.Claude), in.at(pair.Shared)
-		if i < 0 || j < 0 || used[i] || used[j] || !in.isOnlyIn(true, &in.Rules[i]) || !in.isOnlyIn(false, &in.Rules[j]) {
-			continue
+		if i, j := in.at(pair.Claude), in.at(pair.Shared); i >= 0 && j >= 0 && in.isOnlyIn(true, &in.Rules[i]) && in.isOnlyIn(false, &in.Rules[j]) {
+			in.Found = append(in.Found, pair)
 		}
-		used[i], used[j] = true, true
-		in.Pairs = append(in.Pairs, pair)
+	}
+	in.Pairs = in.contradictions()
+	used := map[string]bool{}
+	for _, one := range in.Pairs {
+		for _, id := range slices.Concat(one.Claude, one.Shared) {
+			used[id] = true
+		}
+	}
+	add := func(pair RulePair) {
+		if used[pair.Claude] || used[pair.Shared] {
+			return
+		}
+		used[pair.Claude], used[pair.Shared] = true, true
+		one := RuleSides{Claude: []string{pair.Claude}, Shared: []string{pair.Shared}, Kind: pair.Kind, More: pair.More}
+		if pair.Why != "" {
+			one.Why = []string{pair.Why}
+		}
+		in.Pairs = append(in.Pairs, one)
+	}
+	for _, pair := range in.Found {
+		if pair.Kind != PairAgainst {
+			add(pair)
+		}
 	}
 	for _, one := range all {
-		if used[one.claude] || used[one.shared] {
+		add(RulePair{Claude: in.Rules[one.claude].ID, Shared: in.Rules[one.shared].ID})
+	}
+	slices.SortStableFunc(in.Pairs, func(a, b RuleSides) int { //nolint:gocritic // hugeParam: slices.SortStableFunc takes it by value.
+		return cmp.Or(-cmpBool(a.Kind == PairAgainst, b.Kind == PairAgainst), cmp.Compare(in.at(a.Claude[0]), in.at(b.Claude[0])))
+	})
+}
+
+// contradictions puts the pairs of PairAgainst that have a rule in common together. Each rule of a side contradicts one
+// of the other side, so nothing goes for a rule that says something else.
+func (in *Instructions) contradictions() (all []RuleSides) {
+	for _, pair := range in.Found {
+		if pair.Kind != PairAgainst {
 			continue
 		}
-		used[one.claude], used[one.shared] = true, true
-		in.Pairs = append(in.Pairs, RulePair{Claude: in.Rules[one.claude].ID, Shared: in.Rules[one.shared].ID})
+		with := RuleSides{Claude: []string{pair.Claude}, Shared: []string{pair.Shared}, Kind: PairAgainst, Why: []string{pair.Why}}
+		all = slices.DeleteFunc(all, func(one RuleSides) bool { //nolint:gocritic // hugeParam: slices.DeleteFunc takes it by value.
+			if !slices.Contains(one.Claude, pair.Claude) && !slices.Contains(one.Shared, pair.Shared) {
+				return false
+			}
+			with.Claude, with.Shared, with.Why = append(one.Claude, with.Claude...), append(one.Shared, with.Shared...), append(one.Why, with.Why...)
+			return true
+		})
+		all = append(all, with)
 	}
-	slices.SortStableFunc(in.Pairs, func(a, b RulePair) int {
-		return cmp.Or(-cmpBool(a.Kind == PairAgainst, b.Kind == PairAgainst), cmp.Compare(in.at(a.Claude), in.at(b.Claude)))
-	})
+	for i := range all {
+		one := &all[i]
+		for _, side := range []*[]string{&one.Claude, &one.Shared} { // In the order of the files.
+			slices.SortFunc(*side, func(a, b string) int { return cmp.Compare(in.at(a), in.at(b)) })
+			*side = slices.Compact(*side)
+		}
+		var why []string
+		for _, text := range one.Why {
+			if text != "" && !slices.Contains(why, text) {
+				why = append(why, text)
+			}
+		}
+		one.Why = why
+	}
+	return all
 }
 
 func cmpBool(a, b bool) int {

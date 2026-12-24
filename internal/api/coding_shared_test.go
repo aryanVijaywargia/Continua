@@ -243,7 +243,7 @@ func TestCodingSharedSkills(t *testing.T) {
 	assert.Equal(t, []any{1, []string{".claude/settings.json"}, []string{"docs"}, []string{}},
 		[]any{setup.Nearby.Hooks, setup.Nearby.HookFiles, setup.Nearby.ClaudeServers, setup.Nearby.CodexServers})
 	assert.Equal(t, map[string]CodingSharedSkillState{
-		"check": Alone, "notes": Alone, "now": Stays, "other": Differs, "own": Stays,
+		"check": CodingSharedSkillStateAlone, "notes": CodingSharedSkillStateAlone, "now": CodingSharedSkillStateStays, "other": CodingSharedSkillStateDiffers, "own": CodingSharedSkillStateStays,
 	}, states(&setup))
 	own := setup.Skills.Items[4]
 	assert.Equal(t, []any{CodingSharedSkillBecauseInCodex, true, true, false}, []any{*own.Because, own.InCodex, own.InClaude, own.InShared})
@@ -269,8 +269,8 @@ func TestCodingSharedSkills(t *testing.T) {
 	require.True(t, saved.Done, saved.Problem)
 	setup = read()
 	assert.Equal(t, []any{false, 0, *saved.Change}, []any{setup.IsOpen, setup.OpenSkills, setup.Skills.Saved.Change})
-	assert.Equal(t, Shared, states(&setup)["check"])
-	assert.Equal(t, Shared, states(&setup)["other"])
+	assert.Equal(t, CodingSharedSkillStateShared, states(&setup)["check"])
+	assert.Equal(t, CodingSharedSkillStateShared, states(&setup)["other"])
 	assert.FileExists(t, file(".agents/skills/check/SKILL.md"))
 	assert.Equal(t, []bool{false, true}, []bool{setup.Skills.Items[0].IsLeft, setup.Skills.Items[1].IsLeft}, "the user shared it after all")
 

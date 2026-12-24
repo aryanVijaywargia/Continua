@@ -153,6 +153,57 @@ describe('one setup for all agents', () => {
     expect(within(first).getByRole('radio', { name: /Never push to/ })).not.toBeChecked();
     expect(second).toHaveTextContent('They say the same.');
     expect(screen.getByRole('button', { name: 'Compare again' })).toBeEnabled();
+
+    // AGENTS.md says it in two places, so both go together.
+    const both = within(first).getByRole('radio', { name: /Commit a small fix/ });
+    expect(both).toHaveAccessibleName(/below “Git”.*Push an urgent repair.*below “Release”/);
+    expect(both).toHaveAccessibleName(/AGENTS.md has these 2/);
+    await user.click(within(first).getByRole('radio', { name: /Never push to/ }));
+    const shared = screen.getByLabelText('AGENTS.md');
+    await waitFor(() => expect(shared).not.toHaveTextContent('urgent repair'));
+    expect(shared).not.toHaveTextContent('Commit a small fix');
+    expect(first).not.toHaveTextContent('says less');
+
+    // The rule of AGENTS.md says more, and nobody loses that without seeing it.
+    expect(second).toHaveTextContent('AGENTS.md has this one. It says more.');
+    await user.click(within(second).getByRole('radio', { name: /each change in/ }));
+    expect(within(second).getByRole('status')).toHaveTextContent(
+      'You picked the one that says less.'
+    );
+    expect(screen.getByText(/^One rule that you picked says less than/)).toBeInTheDocument();
+    await user.click(within(second).getByRole('radio', { name: /into your summary/ }));
+    expect(within(second).queryByRole('status')).toBeNull();
+    expect(screen.queryByText(/^One rule that you picked says less than/)).toBeNull();
+  });
+
+  it('says what still contradicts a pick in the new files', async () => {
+    const api = sample();
+    const plan = await api.planSharedSetup(quill.id, {});
+    api.planSharedSetup = async () => ({ ...plan, against: [{ picked: 'deps-x', other: 'rg' }] });
+    open(oneSetupPath(quill.id), api);
+    expect(
+      await screen.findByText(
+        /^AGENTS.md has one more rule that does not fit the one you picked: “Search with/
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('marks a much longer rule when the agent did not say that it says more', async () => {
+    const { pairs = [], rules = [] } = await sample().getSharedSetup(quill.id);
+    const long =
+      'Ask before you add a new dependency, and write down why it is needed and who uses it.';
+    const { user } = open(
+      oneSetupPath(quill.id),
+      await withSetup({
+        pairs: pairs.map((pair) => ({ ...pair, found: 'same' as const })),
+        rules: rules.map((rule) => (rule.id === 'deps' ? { ...rule, text: `- ${long}` } : rule)),
+      })
+    );
+    const [first, second] = await screen.findAllByRole('group', { name: 'Which rule stays?' });
+    expect(first).toHaveTextContent('CLAUDE.md has this one. It is longer and can say more.');
+    expect(second).not.toHaveTextContent('can say more');
+    await user.click(within(first).getByRole('radio', { name: /small dependency/ }));
+    expect(within(first).getByRole('status')).toHaveTextContent('You picked the shorter one.');
   });
 
   it('shows how the comparison goes, and what to do without an agent', async () => {

@@ -30,7 +30,7 @@ func TestShare_FoundPairs(t *testing.T) {
 	found := []RulePair{
 		{Claude: id("Never commit"), Shared: id("Somebody else"), Kind: PairSame, Why: "Both want a review."},
 		{Claude: id("tabs"), Shared: id("Two spaces"), Kind: PairAgainst, Why: "Tabs or spaces."},
-		{Claude: id("tabs"), Shared: id("120"), Kind: PairAgainst},
+		{Claude: id("tabs"), Shared: id("Somebody else"), Kind: PairSame},
 		{Claude: "rule_gone", Shared: id("120"), Kind: PairAgainst},
 		{Claude: id("ghp_"), Shared: id("120"), Kind: PairSame},
 		{Claude: id("Run the tests"), Shared: id("120"), Kind: PairSame},
@@ -38,7 +38,10 @@ func TestShare_FoundPairs(t *testing.T) {
 	}
 	in, _ = shareIn(t, files, &ShareWith{Found: found})
 	require.Len(t, in.Pairs, 3)
-	assert.Equal(t, []RulePair{found[1], found[0], {Claude: id("100"), Shared: id("120")}}, in.Pairs, "a contradiction comes first")
+	one := func(p RulePair) RuleSides {
+		return RuleSides{Claude: []string{p.Claude}, Shared: []string{p.Shared}, Kind: p.Kind, Why: []string{p.Why}}
+	}
+	assert.Equal(t, []RuleSides{one(found[1]), one(found[0]), {Claude: []string{id("100")}, Shared: []string{id("120")}}}, in.Pairs, "a contradiction comes first")
 
 	// The user has to pick, as with the others.
 	out, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickShared, in.Pairs[1].ID(): PickClaude, in.Pairs[2].ID(): PickBoth}})
@@ -74,7 +77,57 @@ func TestShare_FoundOtherWords(t *testing.T) {
 	require.Len(t, shared, 1)
 	found := RulePair{Claude: claude[0].ID, Shared: shared[0].ID, Kind: PairAgainst, Why: "One forbids what the other allows."}
 	in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{found}})
-	assert.Equal(t, []RulePair{found}, in.Pairs)
+	assert.Equal(t, []RulePair{found}, in.Found)
+	require.Len(t, in.Pairs, 1)
 	_, plan := after(t, in, nil)
-	assert.Equal(t, []string{found.ID()}, plan.Open, "the user picks one")
+	assert.Equal(t, []string{in.Pairs[0].ID()}, plan.Open, "the user picks one")
+}
+
+// A file can say something in two places. When the user picks the rule of the other file, both go.
+func TestShare_FoundTwoPlaces(t *testing.T) {
+	files := map[string]string{
+		"CLAUDE.md": "## Database\n\n- Existing migrations are immutable.\n- x\n",
+		"AGENTS.md": "## Database\n\n- You may rewrite the files in `db/schema` until the first release.\n- Be brief.\n\n## Release\n\n- Before the first release, change the old SQL file and add none.\n- Old SQL files stay as they are.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	id := func(text string) string { return ruleWith(t, in, text).ID }
+	mine, one, two, alike := id("immutable"), id("rewrite"), id("Before the first"), id("stay as they are")
+	found := []RulePair{
+		{Claude: mine, Shared: two, Kind: PairAgainst, Why: "B."},
+		{Claude: mine, Shared: one, Kind: PairAgainst, Why: "A."},
+		{Claude: mine, Shared: alike, Kind: PairSame, More: PickClaude},
+	}
+	in, _ = shareIn(t, files, &ShareWith{Found: found})
+	assert.Equal(t, []RuleSides{{Claude: []string{mine}, Shared: []string{one, two}, Kind: PairAgainst, Why: []string{"B.", "A."}}}, in.Pairs)
+	assert.Equal(t, found, in.Found)
+	pick := func(pick Pick) (map[string]string, *SharePlan) {
+		return after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): pick}})
+	}
+	out, plan := pick(PickClaude)
+	assert.Equal(t, "## Database\n\n- Existing migrations are immutable.\n- Be brief.\n- x\n\n## Release\n\n- Old SQL files stay as they are.\n", out["AGENTS.md"])
+	assert.Equal(t, []int{4, 4, 0}, []int{plan.All, plan.Moved, len(plan.Against)})
+	out, plan = pick(PickShared)
+	assert.NotContains(t, out["AGENTS.md"]+out["CLAUDE.md"], "immutable")
+	assert.Equal(t, []int{5, 5}, []int{plan.All, plan.Moved})
+	assert.ElementsMatch(t, []RulesAgainst{{one, alike}, {two, alike}}, plan.Against, "the shared file says the opposite itself")
+	out, plan = pick(PickBoth)
+	assert.Contains(t, out["AGENTS.md"], "immutable")
+	assert.Empty(t, plan.Against, "the user says that they fit together")
+	_, plan = after(t, in, nil)
+	assert.Equal(t, []string{in.Pairs[0].ID()}, plan.Open)
+
+	// The other way round, and with two rules that have one in common each.
+	turned := map[string]string{"CLAUDE.md": files["AGENTS.md"], "AGENTS.md": files["CLAUDE.md"]}
+	in, _ = shareIn(t, turned, nil)
+	mine, one, two, alike = id("immutable"), id("rewrite"), id("Before the first"), id("stay as they are")
+	other := id("- x")
+	in, _ = shareIn(t, turned, &ShareWith{Found: []RulePair{
+		{Claude: one, Shared: mine, Kind: PairAgainst}, {Claude: two, Shared: other, Kind: PairAgainst}, {Claude: two, Shared: mine, Kind: PairAgainst},
+		{Claude: alike, Shared: mine, Kind: PairSame},
+	}})
+	require.Len(t, in.Pairs, 1)
+	assert.Equal(t, [][]string{{one, two}, {mine, other}}, [][]string{in.Pairs[0].Claude, in.Pairs[0].Shared})
+	out, plan = pick(PickClaude)
+	assert.Equal(t, "## Database\n\n- You may rewrite the files in `db/schema` until the first release.\n- Be brief.\n\n## Release\n\n- Before the first release, change the old SQL file and add none.\n- Old SQL files stay as they are.\n", out["AGENTS.md"])
+	assert.ElementsMatch(t, []RulesAgainst{{one, alike}, {two, alike}}, plan.Against)
 }

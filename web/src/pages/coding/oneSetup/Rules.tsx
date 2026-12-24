@@ -14,6 +14,7 @@ import { Fold } from '../simple';
 import { AGENT_NAMES, plural } from '../words';
 import { Compare } from './Compare';
 import { Group, LINK, RuleText } from './parts';
+import { rulesOf, sayingMore, type Side } from './pairs';
 import { agentWords } from './useOpenSetups';
 
 const CLAUDE = AGENT_NAMES.claude_code;
@@ -40,12 +41,12 @@ export function Rules({
 }) {
   const { others_name, pairs = [], rules = [] } = setup;
   const words = agentWords(setup);
-  const inPair = new Set(pairs.flatMap(({ claude, shared }) => [claude, shared]));
+  const inPair = new Set(pairs.flatMap(({ claude, shared }) => [...claude, ...shared]));
   // A pick between two rules is a decision about both. When both stay, each one still needs its place.
   const stays = new Set(
     pairs
       .filter(({ id }) => choices.picks?.[id] === 'both')
-      .flatMap(({ claude, shared }) => [claude, shared])
+      .flatMap(({ claude, shared }) => [...claude, ...shared])
   );
   const unsure = rules.filter(({ id, in_doubt }) => in_doubt && (!inPair.has(id) || stays.has(id)));
   const single = rules.filter(({ id, in_doubt }) => !in_doubt && !inPair.has(id));
@@ -211,12 +212,15 @@ const FOUND: Record<NonNullable<CodingRulePair['found']>, string> = {
   same: 'They say the same.',
 };
 
-const PICKS: ReadonlyArray<{ value: 'claude' | 'shared'; label: string }> = [
-  { value: 'claude', label: 'CLAUDE.md has this one' },
-  { value: 'shared', label: 'AGENTS.md has this one' },
+const PICKS: ReadonlyArray<{ value: Side; file: string }> = [
+  { value: 'claude', file: 'CLAUDE.md' },
+  { value: 'shared', file: 'AGENTS.md' },
 ];
 
-/** Two rules with nearly the same words say the same or contradict each other. Only a person can tell. */
+/**
+ * Two rules with nearly the same words say the same or contradict each other. Only a person can tell. A side has several
+ * rules when its file says something in more than one place, so that none of them stays by mistake.
+ */
 function Pairs({
   choices,
   onChoose,
@@ -232,7 +236,6 @@ function Pairs({
       picks: { ...choices.picks, ...Object.fromEntries(ids.map((id) => [id, value])) },
     });
   const left = pairs.filter(({ id }) => !choices.picks?.[id]).map(({ id }) => id);
-  const ruleOf = (id: string) => rules.find((rule) => rule.id === id);
   return (
     <Group
       all={pairs}
@@ -257,10 +260,16 @@ function Pairs({
       }
     >
       {(pair) => {
-        const both = { claude: ruleOf(pair.claude), shared: ruleOf(pair.shared) };
+        const both = {
+          claude: rulesOf(pair, 'claude', rules),
+          shared: rulesOf(pair, 'shared', rules),
+        };
+        const all = [...both.claude, ...both.shared];
         // The same words below “Don’t” say something else.
-        const isApart = both.claude?.section !== both.shared?.section;
+        const isApart = all.some(({ section }) => section !== all[0].section);
         const picked = choices.picks?.[pair.id];
+        const more = sayingMore(pair, rules);
+        const isLess = more && (picked === 'claude' || picked === 'shared') && picked !== more.side;
         return (
           <li key={pair.id} className="py-2.5">
             <fieldset className="m-0 min-w-0 border-0 p-0">
@@ -271,8 +280,8 @@ function Pairs({
                 </p>
               ) : null}
               <div className="grid gap-1.5 md:grid-cols-2">
-                {PICKS.map(({ label, value }) => {
-                  const one = both[value];
+                {PICKS.map(({ file, value }) => {
+                  const side = both[value];
                   return (
                     <Choice
                       key={value}
@@ -280,10 +289,22 @@ function Pairs({
                       name={pair.id}
                       onPick={() => pick([pair.id], value)}
                     >
-                      <RuleText>{one?.text ?? ''}</RuleText>
+                      {side.map(({ id, section, text }) => (
+                        <span key={id} className="mb-1 block">
+                          <RuleText>{text}</RuleText>
+                          {isApart && side.length > 1 ? (
+                            <span className="block text-xs text-fg-3">{below(section)}</span>
+                          ) : null}
+                        </span>
+                      ))}
                       <span className="block text-xs text-fg-3">
-                        {label}
-                        {isApart ? `, below “${one?.section || 'no heading'}”` : ''}
+                        {file} has {side.length === 1 ? 'this one' : `these ${side.length}`}
+                        {isApart && side.length === 1 ? `, ${below(side[0].section)}` : ''}
+                        {more?.side === value ? (
+                          <b className="font-medium text-fg-2">
+                            {more.isSure ? '. It says more.' : '. It is longer and can say more.'}
+                          </b>
+                        ) : null}
                       </span>
                     </Choice>
                   );
@@ -294,9 +315,19 @@ function Pairs({
                   name={pair.id}
                   onPick={() => pick([pair.id], 'both')}
                 >
-                  Keep both. They are about different things.
+                  Keep {all.length > 2 ? 'all of them' : 'both'}. They are about different things.
                 </Choice>
               </div>
+              {isLess ? (
+                <p
+                  role="status"
+                  className="m-0 mt-1.5 rounded-[8px] bg-warn-bg px-3 py-2 text-xs leading-[1.5] text-fg"
+                >
+                  {more.isSure
+                    ? 'You picked the one that says less. What only the other one says is gone after it.'
+                    : 'You picked the shorter one. If the other one says something more, that is gone after it.'}
+                </p>
+              ) : null}
             </fieldset>
           </li>
         );
@@ -304,6 +335,8 @@ function Pairs({
     </Group>
   );
 }
+
+const below = (section: string) => `below “${section || 'no heading'}”`;
 
 function Choice({
   children,
