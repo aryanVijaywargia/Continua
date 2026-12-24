@@ -77,4 +77,10 @@ func TestLess(t *testing.T) {
 	} {
 		assert.Equal(t, want, less(&coding.Habit{Name: name}) != "", name)
 	}
+	for name, want := range map[string]bool{
+		"mcp__codex_apps__search_service.web_run": true, "mcp__codex_apps__search_service_web_run": true, "mcp__codex_apps__web_run": true,
+		"mcp__codex_apps__other": false, "mcp__docs__web_run": false,
+	} {
+		assert.Equal(t, want, strings.Contains(less(&coding.Habit{Name: name}), "`response_length` to `short`"), name)
+	}
 }

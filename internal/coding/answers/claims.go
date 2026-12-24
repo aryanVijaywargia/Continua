@@ -528,6 +528,9 @@ func less(h *coding.Habit) string {
 		}
 		return "Search it, or read the lines that you need."
 	}
+	if webSearch.MatchString(h.Name) {
+		return "Set its argument `response_length` to `short`, which often returns less, and ask for more only when that is not enough."
+	}
 	argument, isCode := narrowing(h.Arguments)
 	switch {
 	case argument == "":
@@ -545,6 +548,10 @@ var (
 	runsCode = regexp.MustCompile(`^(code|script|sql|expression)$`)
 	hump     = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
+
+// webSearch is the web search of Codex's own app server. In the histories only one value of its argument comes with
+// smaller results, so the line has to name it. The calls that Codex writes as code do not show that argument.
+var webSearch = regexp.MustCompile(`^mcp__codex_apps__(\w+[._])?web_run$`)
 
 // saysNothing finds the names of commands with which an agent does not know what was large, or that it has to read in
 // full: a part of a longer line or of a loop, a program that comes with the call, a folder that goes with the next
