@@ -70,8 +70,8 @@ const (
 	// the same name: it would show both.
 	StayCodex SkillStay = "in_codex"
 	StayHome  SkillStay = "in_home"
-	// StayCodexOnly is for one that Codex reads through .codex/skills when Antigravity, which does not read that folder,
-	// works in the project too. With a link for it, Codex could show the skill two times.
+	// StayCodexOnly is for one that is only in .codex/skills when Antigravity works in the project too. It does not read
+	// that folder, and one link gives the skill only to Claude Code.
 	StayCodexOnly SkillStay = "codex_folder"
 )
 
@@ -394,9 +394,10 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 		s.Stay = one.stay()
 	case with.isOff(s.Name, one):
 		s.Stay = StayOff
-	case (isCodexOnly || s.isInCodexToo(with)) && slices.Contains(with.agents, agentlog.Antigravity):
+	case isCodexOnly && slices.Contains(with.agents, agentlog.Antigravity):
 		s.Stay = StayCodexOnly
-	case s.claude != nil && with.stayFor(s.Name, one) != "":
+	// Codex shows a folder once, also when a link leads to it.
+	case s.claude != nil && !s.isInCodexToo(with) && with.stayFor(s.Name, one) != "":
 		s.Stay = with.stayFor(s.Name, one)
 	case !errors.Is(err, fs.ErrNotExist):
 		s.Stay = StayTaken

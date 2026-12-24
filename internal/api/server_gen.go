@@ -4175,8 +4175,8 @@ type CodingSharedSkill struct {
 	// other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
 	// (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
 	// off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
-	// (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
-	// does not read that folder, works here too (`codex_folder`)
+	// (`in_codex`) or for all projects (`in_home`), or it is only in `.codex/skills`, which Antigravity does not
+	// read, and that agent works here too (`codex_folder`)
 	Because     *CodingSharedSkillBecause `json:"because,omitempty"`
 	Description *string                   `json:"description,omitempty"`
 	InClaude    bool                      `json:"in_claude"`
@@ -4209,8 +4209,8 @@ type CodingSharedSkill struct {
 // other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
 // (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
 // off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
-// (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
-// does not read that folder, works here too (`codex_folder`)
+// (`in_codex`) or for all projects (`in_home`), or it is only in `.codex/skills`, which Antigravity does not
+// read, and that agent works here too (`codex_folder`)
 type CodingSharedSkillBecause string
 
 // CodingSharedSkillState - `shared`: all agents have it

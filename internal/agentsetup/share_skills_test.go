@@ -229,7 +229,7 @@ func TestShareSkills_OfCodex(t *testing.T) {
 		"alone": {SkillAlone, ""}, "trace": {SkillAlone, ""}, "linked": {SkillShared, ""}, "three": {SkillDiffers, ""},
 	}, read(twoAgents...))
 	three := read(agentlog.ClaudeCode, agentlog.Codex, agentlog.Antigravity)
-	assert.Equal(t, []is{{SkillStays, StayCodexOnly}, {SkillStays, StayCodexOnly}, {SkillStays, StayCodex}}, []is{three["linked"], three["trace"], three["review"]}, "Antigravity misses it, and Codex could see it twice")
+	assert.Equal(t, []is{{SkillAlone, ""}, {SkillStays, StayCodexOnly}, {SkillStays, StayCodex}}, []is{three["linked"], three["trace"], three["review"]}, "Antigravity misses the first two")
 	assert.Equal(t, map[string]is{
 		"review": {SkillAlone, ""}, "check": {SkillAlone, ""}, "notes": {SkillAlone, ""}, "mail": {SkillAlone, ""}, "alone": {SkillAlone, ""}, "linked": {SkillAlone, ""}, "three": {SkillDiffers, ""},
 	}, read(agentlog.ClaudeCode, agentlog.Antigravity), "only Codex reads its folder")
@@ -246,9 +246,17 @@ func TestShareSkills_OfCodex(t *testing.T) {
 	assert.Equal(t, []SkillStay{StayOff, StayHome, StayName, ""}, []SkillStay{skillNamed(t, of, "notes").Stay, skillNamed(t, of, "maker").Stay, skillNamed(t, of, "a").Stay, skillNamed(t, of, "b").Stay})
 
 	before := treeOf(t, project)
+	threeAgents := []agentlog.Agent{agentlog.ClaudeCode, agentlog.Codex, agentlog.Antigravity}
+	linked, err := ReadProjectSkills(places, project, threeAgents).Share([]string{"linked"}, nil)
+	require.NoError(t, err)
+	require.NoError(t, linked.Apply())
+	assert.Equal(t, "-> ../../.claude/skills/linked", treeOf(t, project)[".agents/skills/linked"])
+	assert.Equal(t, is{SkillShared, ""}, read(threeAgents...)["linked"])
+	require.NoError(t, linked.Undo())
+
 	all := ReadProjectSkills(places, project, twoAgents)
 	assert.True(t, skillNamed(t, all, "trace").InCodex)
-	_, err := all.Share([]string{"review"}, nil)
+	_, err = all.Share([]string{"review"}, nil)
 	require.ErrorIs(t, err, ErrCantShare)
 	edit, err := all.Share([]string{"alone", "trace"}, nil)
 	require.NoError(t, err)
