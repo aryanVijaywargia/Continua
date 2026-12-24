@@ -307,8 +307,8 @@ export function ToolsPage() {
 }
 
 /** Not after a failure, so that one part that fails does not hold back the others. */
-const isFirstTry = (query: { isPending: boolean; failureCount: number }) =>
-  query.isPending && query.failureCount === 0;
+const isFirstTry = (query: { isFetched: boolean; failureCount: number }) =>
+  !query.isFetched && query.failureCount === 0;
 
 const ForWhat = () => (
   <Purpose
