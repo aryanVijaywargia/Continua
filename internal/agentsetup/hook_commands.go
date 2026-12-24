@@ -1,10 +1,14 @@
 package agentsetup
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -40,11 +44,12 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 			}
 		}
 	}
-	plugins := map[string]bool{}
+	plugins, installed := map[string]bool{}, installedIn(places)
 	for _, file := range files {
 		var settings struct {
-			Hooks          map[string]json.RawMessage
-			EnabledPlugins map[string]any
+			Hooks                  map[string]json.RawMessage
+			EnabledPlugins         map[string]any
+			ExtraKnownMarketplaces map[string]any
 		}
 		text := textAt(file)
 		if text != nil && json.Unmarshal(text, &settings) != nil {
@@ -56,6 +61,11 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 			areAll = false
 		}
 		add(groups, "")
+		for market := range settings.ExtraKnownMarketplaces { // Claude Code installs from these too.
+			if _, isThere := installed.markets[market]; !isThere {
+				installed.markets[market] = ""
+			}
+		}
 		for key, on := range settings.EnabledPlugins {
 			plugins[key] = plugins[key] || on != false
 		}
@@ -64,8 +74,8 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 		if !plugins[key] {
 			continue
 		}
-		folders := pluginFolders(places, key)
-		areAll = areAll && len(folders) > 0
+		folders, isKnown := installed.folders(key)
+		areAll = areAll && isKnown
 		for _, folder := range folders {
 			var manifest pluginManifest
 			_ = json.Unmarshal(textAt(filepath.Join(folder, ".claude-plugin", "plugin.json")), &manifest) // A plugin needs none.
@@ -84,23 +94,58 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 	return commands, areAll
 }
 
-// pluginFolders are the places of an installed plugin, or none when nobody knows them.
-func pluginFolders(places *Places, key string) (folders []string) {
-	type place struct{ InstallPath string }
-	var installed struct{ Plugins map[string]json.RawMessage }
-	var all []place
-	_ = json.Unmarshal(textAt(filepath.Join(places.ClaudeFolder, "plugins", "installed_plugins.json")), &installed)
-	if json.Unmarshal(installed.Plugins[key], &all) != nil { // The older form has only one.
-		var one place
-		_ = json.Unmarshal(installed.Plugins[key], &one)
-		all = []place{one}
+// installedPlugins is what Claude Code has of the plugins that the settings switch on.
+type installedPlugins struct {
+	folder  string
+	entries map[string]json.RawMessage
+	markets map[string]string
+	// isWhole is false when one of its lists can't be read.
+	isWhole bool
+}
+
+func installedIn(places *Places) *installedPlugins {
+	p := &installedPlugins{folder: filepath.Join(places.ClaudeFolder, "plugins")}
+	var list struct{ Plugins map[string]json.RawMessage }
+	isListed := json.Unmarshal(textAt(filepath.Join(p.folder, "installed_plugins.json")), &list) == nil
+	markets, areAll := marketsIn(p.folder)
+	p.entries, p.markets, p.isWhole = list.Plugins, markets, isListed && areAll
+	return p
+}
+
+// notMarkets are what can stand for the marketplace of a plugin that comes from elsewhere.
+var notMarkets = []string{"builtin", "inline", "skills-dir"}
+
+// folders are the places from which a plugin can run. isKnown is false when it can have hooks that are not there.
+//
+// A plugin that the settings switch on runs without an entry too when its marketplace is known: Claude Code 2.1.358 then
+// installs it. Without both it does not run, as after its marketplace was removed.
+func (p *installedPlugins) folders(key string) (folders []string, isKnown bool) {
+	if !p.isWhole {
+		return nil, false
 	}
-	for _, at := range all {
-		if info, err := os.Stat(at.InstallPath); err == nil && info.IsDir() {
-			folders = append(folders, at.InstallPath)
-		}
+	name, market, _ := strings.Cut(key, "@")
+	place, isMarket := p.markets[market]
+	entry, isInstalled := p.entries[key]
+	if !isMarket {
+		_, err := os.Lstat(filepath.Join(p.folder, "marketplaces", market))
+		isMarket = !errors.Is(err, fs.ErrNotExist)
 	}
-	return folders
+	if !isInstalled && !isMarket {
+		return nil, !slices.Contains(notMarkets, market)
+	}
+	offer, source := offerOf(name, cmp.Or(place, filepath.Join(p.folder, "marketplaces", market)))
+	isKnown = offer["hooks"] == nil
+	if isInstalled {
+		folders = installPaths(entry)
+	}
+	if source != "" { // From a folder of the user, Claude Code runs it there and not in the copy.
+		folders = append(folders, source)
+	}
+	isThere := func(folder string) bool {
+		info, err := os.Stat(folder)
+		return err == nil && info.IsDir()
+	}
+	return folders, isKnown && len(folders) > 0 && !slices.ContainsFunc(folders, func(folder string) bool { return !isThere(folder) })
 }
 
 // isForShell reports whether a matcher, which can be a pattern, picks the tool for shell commands.

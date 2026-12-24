@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -223,6 +224,11 @@ func (s *Service) newFolder() (string, error) {
 	}
 	forgetOld(parent)
 	folder, err := os.MkdirTemp(parent, "r-")
+	if errors.Is(err, fs.ErrNotExist) { // Another server had the last run in it.
+		if parent, err = coding.MakeRepairsFolder(s.section.Folder()); err == nil {
+			folder, err = os.MkdirTemp(parent, "r-")
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("make a folder for the repair: %w", err)
 	}
@@ -251,6 +257,7 @@ func (s *Service) work(ctx context.Context, id, folder string, job job) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer delete(s.running, id)
+	_ = os.Remove(filepath.Dir(folder)) // It stays while another run is in it.
 	err := s.section.View(func(db *coding.DB) error { return db.EndRepair(context.WithoutCancel(ctx), id, end) })
 	if err != nil && !errors.Is(err, coding.ErrNoConsent) { // Else the user deleted everything in between.
 		slog.Error("coding_repair_not_stored", "id", id, "err", err)
