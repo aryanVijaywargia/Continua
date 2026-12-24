@@ -40,6 +40,8 @@ import type {
   CodingSkillList,
   CodingChangeTest,
   CodingSkillTestList,
+  CodingSkillUse,
+  CodingSkillUseList,
   CodingStatus,
   CodingStep,
   CodingText,
@@ -65,6 +67,7 @@ import { fullClaims, fullExtensions, fullSkills } from './fullSetup';
 import { moreServers, moreSkills, SERVER_ORIGINS } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
 import { findFindings, findingId, isAfter, type Found } from './findings';
+import { seenIn, usesInSessions, usesOfMade, withPlaces } from './skillPlaces';
 import { sampleMissed, sampleSkills } from './skills';
 import { factsOfTests, sampleSkillTests } from './skillTests';
 import { AGENTS, buildSession, stepRef, type BuiltSession } from './sessionBuilder';
@@ -887,6 +890,39 @@ class SampleApi implements CodingApi {
     return this.extensionsOf(query);
   }
 
+  /** The skills that are in no made-up session. */
+  private madeSkills(from?: string): CodingExtension[] {
+    return [
+      ...(this.manySkills ? moreSkills(from) : []),
+      ...(this.fullSetup ? fullExtensions() : []),
+    ];
+  }
+
+  async listSkillUses(query: CodingFilter): Promise<CodingSkillUseList> {
+    this.requireConsent();
+    const sessions = this.visible().filter(({ session }) => matches(session, query));
+    const off = this.setup.skillsOff();
+    const names = Object.values(LISTED_EXTENSIONS)
+      .flat()
+      .filter((key) => key.startsWith('Skill:'))
+      .map((key) => key.slice('Skill:'.length));
+    return {
+      session_count: sessions.length,
+      skills: [
+        ...[...new Set(names)].flatMap((name) =>
+          usesInSessions(
+            name,
+            sessions.filter(({ session }) =>
+              LISTED_EXTENSIONS[session.agent].includes(`Skill:${name}`)
+            ),
+            query.from
+          )
+        ),
+        ...this.madeSkills().flatMap((skill) => usesOfMade(skill, query)),
+      ].filter(({ name, sessions }) => sessions > 0 && !off.has(name)),
+    };
+  }
+
   /** Apart, so that a test can count what a page asks for. */
   private extensionsOf(query: CodingFilter) {
     this.requireConsent();
@@ -895,17 +931,23 @@ class SampleApi implements CodingApi {
     const extensions = keys
       .map((key) => extensionRow(key, sessions))
       .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
-    if (this.manySkills) extensions.push(...moreSkills(query.from), ...moreServers(query.from));
-    if (this.fullSetup) extensions.push(...fullExtensions());
+    if (this.manySkills) {
+      extensions.push(...moreServers(query.from).flatMap((server) => onlyIn(server, query)));
+    }
+    extensions.push(...this.madeSkills(query.from).flatMap((skill) => onlyIn(skill, query)));
     extensions.sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
     for (const one of extensions) {
-      if (one.kind === 'mcp_server') one.origin = SERVER_ORIGINS[one.name];
+      if (one.kind !== 'mcp_server') continue;
+      one.origin = SERVER_ORIGINS[one.name];
+      // The same as its claim says.
+      if (this.fullSetup && one.name === 'tracker') one.failed = one.uses;
     }
     return { extensions, session_count: sessions.length };
   }
 
   async listSkills({ agent, project }: CodingFilter): Promise<CodingSkillList> {
     const { extensions } = this.extensionsOf({ agent, project });
+    const made = new Map(this.madeSkills().map((skill) => [skill.name, skill]));
     const setup = await this.getCleanUp({ agent, project });
     const sessions = this.visible().filter(({ session }) => matches(session, { agent, project }));
     const own = this.fullSetup ? fullSkills() : [];
@@ -930,18 +972,26 @@ class SampleApi implements CodingApi {
       });
     return {
       ...list,
-      skills: there.map((skill) => {
-        const own = tests.filter((test) => test.skill === skill.name).map(({ name }) => name);
-        const tested = factsOfTests(tests, skill.name);
-        if (tested.length === 0) return { ...skill, tests: own };
-        const facts = [...tested, ...skill.facts.filter(({ kind }) => kind !== 'not_tested')];
-        return {
-          ...skill,
-          facts,
-          tests: own,
-          group: tested[0].do ? 'try_without' : 'fine',
-        };
-      }),
+      skills: there
+        .map(withPlaces)
+        .flatMap((skill) => {
+          const own = made.get(skill.name);
+          if (!own) return [skill];
+          const uses = usesOfMade(own, { agent, project });
+          return uses.length > 0 ? [{ ...skill, seen: seenIn(skill, uses) }] : [];
+        })
+        .map((skill) => {
+          const own = tests.filter((test) => test.skill === skill.name).map(({ name }) => name);
+          const tested = factsOfTests(tests, skill.name);
+          if (tested.length === 0) return { ...skill, tests: own };
+          const facts = [...tested, ...skill.facts.filter(({ kind }) => kind !== 'not_tested')];
+          return {
+            ...skill,
+            facts,
+            tests: own,
+            group: tested[0].do ? 'try_without' : 'fine',
+          };
+        }),
     };
   }
 
@@ -1274,6 +1324,34 @@ function overTime(steps: readonly CodingStep[]) {
   return [...uses]
     .sort(([a], [b]) => a - b)
     .map(([at, count]) => ({ at: new Date(at).toISOString(), uses: count }));
+}
+
+/** What the chosen projects and agents used of a skill that is in no made-up session. */
+function onlyIn(skill: CodingExtension, { agent, project }: CodingFilter): CodingExtension[] {
+  if (!agent && !project) return [skill];
+  const uses = usesOfMade(skill, { agent, project });
+  if (uses.length === 0) return [];
+  const sum = (of: (use: CodingSkillUse) => number) => uses.reduce((all, use) => all + of(use), 0);
+  const uses_over_time = uses
+    .flatMap((use) => use.uses_over_time)
+    .sort((a, b) => a.at.localeCompare(b.at));
+  const all = uses_over_time.reduce((all, { uses }) => all + uses, 0);
+  return [
+    {
+      ...skill,
+      tools: skill.tools?.map(({ count, value }) => ({
+        value,
+        count: Math.round((count * all) / Math.max(1, skill.uses)),
+      })),
+      listed_sessions: sum(({ sessions }) => sessions),
+      used_sessions: sum(({ opened_sessions }) => opened_sessions),
+      uses: all,
+      uses_over_time,
+      used_by: uses.flatMap(({ agent, models }) =>
+        models.map(({ model, opened_sessions }) => ({ agent, model, uses: opened_sessions }))
+      ),
+    },
+  ];
 }
 
 function extensionRow(key: string, sessions: readonly BuiltSession[]): CodingExtension {

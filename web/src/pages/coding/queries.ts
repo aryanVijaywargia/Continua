@@ -543,6 +543,17 @@ export function useCodingSkills(filter: CodingFilter) {
   });
 }
 
+/** How the sessions of the chosen time used each skill. */
+export function useCodingSkillUses(query: CodingFilter) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'skill-uses', query],
+    queryFn: ({ signal }) => api.listSkillUses(query, signal),
+    staleTime: FRESH_MS,
+    ...GROWS,
+  });
+}
+
 /** The tests are files that an agent and a terminal write, so no change of the stored data tells of them. */
 export function useCodingSkillTests() {
   const api = useCodingApi();

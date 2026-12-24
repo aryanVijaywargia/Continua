@@ -20,7 +20,15 @@ import { useCodingSkills } from '../queries';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { CopyForAgent, Fold } from '../simple';
 import { useAllTime } from '../view';
-import { AGENT_NAMES, modelName, PATHS, plural, proofPath } from '../words';
+import {
+  AGENT_NAMES,
+  modelName,
+  plural,
+  proofPath,
+  skillsPath,
+  SWITCH_OFF,
+  toDoPath,
+} from '../words';
 import { MissedRequests } from './MissedRequests';
 import { OnEachModel } from './SkillModelsOf';
 import { Command, PRICE, ResultPicture, SkillResults, WithTest } from './SkillTests';
@@ -42,10 +50,14 @@ import { repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { slotsOf, usesIn } from './uses';
 import { useEver } from './useEver';
+import { useKeepList } from '../useKeepList';
+import { useShow } from '../useShow';
 import { Spark } from './UseList';
 
 /** What is so for one skill, and the one thing to do. The proof is behind closed lines. */
 export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name: string }) {
+  const show = useShow();
+  const keep = useKeepList();
   const list = useCodingSkills(useAllTime());
   const { everOf, isPending } = useEver();
   const { failed, isReady, of } = useSkillTests();
@@ -56,7 +68,7 @@ export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name
 
   if (!isWaiting && !advice && !ever && found.tests.length === 0) {
     return (
-      <NotHere title={name} linkLabel="All skills" linkTo={PATHS.skills}>
+      <NotHere title={name} linkLabel="Skills" linkTo={keep(skillsPath(show))}>
         No session that you are looking at has this skill. Choose more projects at the top.
       </NotHere>
     );
@@ -102,7 +114,7 @@ export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name
   return (
     <div className={`${PAGE} ${STACK}`}>
       <InBar>
-        <BackLink to={PATHS.skills}>All skills</BackLink>
+        <BackLink to={keep(skillsPath(show))}>Skills</BackLink>
       </InBar>
       {page}
     </div>
@@ -350,7 +362,7 @@ function Verdict({
       <Says title="No session used this skill." why={<Sentence>{fact.do ?? fact.says}</Sentence>}>
         {advice.clean_up ? (
           <Actions>
-            <Link to={PATHS.switchOff} className={MAIN_ACTION}>
+            <Link to={toDoPath('skills', SWITCH_OFF)} className={MAIN_ACTION}>
               Switch it off
             </Link>
           </Actions>

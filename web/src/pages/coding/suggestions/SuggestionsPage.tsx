@@ -1,27 +1,49 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import type { CodingDecisionRequest } from '../../../api/coding';
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import type { CodingDecisionRequest, CodingSkillAdvice } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { zoomOf } from '../../../utils/zoomOf';
 import { ROOMY } from '../findings/look';
-import { Card, Dot, HERO, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, Waiting } from '../kit';
-import { OneSetupSuggestion } from '../oneSetup/SuggestionBox';
-import { useOpenSetups } from '../oneSetup/useOpenSetups';
+import {
+  Card,
+  HERO,
+  LoadError,
+  PAGE,
+  PageTitle,
+  QUIET_ACTION,
+  Sentence,
+  STACK,
+  Waiting,
+} from '../kit';
+import { SetupsBody } from '../oneSetup/SetupsBody';
 import { useDecideCoding } from '../queries';
-import { Answer, Purpose } from '../simple';
-import { PATHS, plainSentence, plural, shortText } from '../words';
+import { Answer, MarkDot, Purpose } from '../simple';
+import { skillsHeadline, tasksOf } from '../skills/skillWords';
+import {
+  AREAS,
+  PATHS,
+  plainSentence,
+  plural,
+  shortText,
+  SWITCH_OFF,
+  toDoPath,
+  type Area,
+} from '../words';
 import { Noted } from './Decided';
 import { Done } from './Done';
-import { placesOf, problemsOf, type Problem } from './kinds';
+import { KINDS, type Problem } from './kinds';
 import { BELOW_BAR, Linked, Updating } from './parts';
 import { SavedContext } from './saved';
+import { ServersBody } from './ServersBody';
 import { SetupResult } from './SetupResult';
+import { NotesBody, SkillsBody, TestsBody } from './SkillBodies';
 import { SuggestionDetail } from './SuggestionDetail';
-import { SwitchOff } from './SwitchOff';
+import { NothingToSwitchOff, SwitchOffList } from './SwitchOff';
+import { useToDo, type ToDo } from './toDo';
 import { useSetupChange, type SetupChange } from './useSetupChange';
-import { placeOf, useSuggestions, type Suggestion } from './useSuggestions';
+import { placeOf, type Suggestion } from './useSuggestions';
 
 /** From this width on, the open suggestion stands beside the list. */
 const WIDE = '(min-width: 1417px)';
@@ -31,8 +53,8 @@ const LIST_AND_ONE =
 /** What the person can change, and what came of what they changed. */
 export function SuggestionsPage() {
   useDocumentTitle('Suggestions');
-  const { hash, pathname } = useLocation();
-  const suggestions = useSuggestions();
+  const { pathname } = useLocation();
+  const toDo = useToDo();
   const change = useSetupChange();
   const [saved, setSaved] = useState<CodingDecisionRequest>();
   /** Only one message at a time, because both stand at the bottom of the window. */
@@ -44,7 +66,6 @@ export function SuggestionsPage() {
     },
   };
   const isDone = pathname === PATHS.done;
-  const isSwitchOff = hash === SWITCH_OFF || suggestions.unused.some((id) => hash === `#${id}`);
 
   return (
     <SavedContext.Provider
@@ -57,24 +78,21 @@ export function SuggestionsPage() {
         <PageTitle>Suggestions</PageTitle>
         <Purpose
           of="suggestions"
-          more="For problems that came up in several sessions. Under “Done” you see if your changes helped."
+          more="Repairs, things to remove, and habits that cost time. “Done” shows if your changes helped."
         >
           What can you change, so that your agents work better?
         </Purpose>
-        <nav aria-label="Suggestions" className="flex gap-1">
-          <Tab to={PATHS.suggestions}>To do</Tab>
-          <Tab to={PATHS.done}>Done</Tab>
-        </nav>
+        <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <nav aria-label="Suggestions" className="flex gap-1">
+            <Tab to={PATHS.suggestions}>To do</Tab>
+            <Tab to={PATHS.done}>Done</Tab>
+          </nav>
+          {isDone || toDo.isPending ? null : <Areas entries={toDo.entries} />}
+        </div>
         {isDone ? (
-          <Done findingsQuery={suggestions.findingsQuery} setup={setup} />
+          <Done findingsQuery={toDo.suggestions.findingsQuery} setup={setup} />
         ) : (
-          <>
-            <ToDo cleanUp={setup.cleanUp} suggestions={suggestions} />
-            <Linked isHere={isSwitchOff && !setup.cleanUp.isPending}>
-              <SwitchOff isLinked={isSwitchOff} setup={setup} />
-            </Linked>
-            <Noted claims={suggestions.noted} />
-          </>
+          <ToDoList setup={setup} toDo={toDo} />
         )}
         <SetupResult setup={setup} />
         {saved ? (
@@ -89,8 +107,6 @@ export function SuggestionsPage() {
   );
 }
 
-const SWITCH_OFF = new URL(PATHS.switchOff, 'http://continua').hash;
-
 const Tab = ({ children, to }: { children: string; to: string }) => (
   <NavLink
     end
@@ -101,16 +117,44 @@ const Tab = ({ children, to }: { children: string; to: string }) => (
   </NavLink>
 );
 
-function ToDo({
-  cleanUp,
-  suggestions: { claimsQuery, findingsQuery, open, outdated },
-}: {
-  cleanUp: SetupChange['cleanUp'];
-  suggestions: ReturnType<typeof useSuggestions>;
-}) {
+/** The part of the list that the person looks at, from the address. */
+function useArea(): Area | undefined {
+  const about = useSearchParams()[0].get('about');
+  return AREA_IDS.find((area) => area === about);
+}
+const AREA_IDS = Object.keys(AREAS) as Area[];
+
+function Areas({ entries }: { entries: readonly ToDo[] }) {
+  const area = useArea();
+  const chip = (name: string, count: number, own?: Area) => (
+    <Link
+      key={name}
+      to={toDoPath(own)}
+      aria-current={own === area ? 'true' : undefined}
+      className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[6px] border border-transparent px-2.5 text-xs font-medium text-fg-3 hover:text-fg aria-[current]:border-line-strong aria-[current]:bg-raised aria-[current]:text-fg max-md:min-h-[38px]"
+    >
+      {name} <span className="tabular-nums text-fg-3">{count}</span>
+    </Link>
+  );
+  return (
+    <nav
+      aria-label="What it is about"
+      className="flex flex-wrap gap-0.5 rounded-[8px] bg-soft p-0.5"
+    >
+      {chip('All', entries.length)}
+      {AREA_IDS.map((own) =>
+        chip(AREAS[own], entries.filter((entry) => entry.area === own).length, own)
+      )}
+    </nav>
+  );
+}
+
+function ToDoList({ setup, toDo }: { setup: SetupChange; toDo: ReturnType<typeof useToDo> }) {
+  const area = useArea();
+  const { hash } = useLocation();
+  const { cleanUp, isPending, skillsQuery, suggestions } = toDo;
+  const { claimsQuery, findingsQuery, noted, outdated, unused } = suggestions;
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
-  const problems = problemsOf(open);
-  const isTwoSetups = useOpenSetups().length > 0;
   if (failed?.error) {
     return (
       <LoadError
@@ -120,7 +164,7 @@ function ToDo({
       />
     );
   }
-  if (findingsQuery.isPending || claimsQuery.isPending) {
+  if (isPending) {
     return (
       <div className={LIST_AND_ONE}>
         <Waiting className="h-[430px]" />
@@ -128,54 +172,78 @@ function ToDo({
       </div>
     );
   }
-  if (problems.length === 0 && isTwoSetups) {
-    return (
-      <>
-        <Answer>1 thing to improve</Answer>
-        <OneSetupSuggestion />
-      </>
-    );
-  }
-  if (problems.length === 0) {
-    if (cleanUp.isPending) return <Waiting className="h-[72px]" />;
-    const canSwitchOff = Boolean(cleanUp.data?.items.length);
-    const isNothing = cleanUp.data && !cleanUp.data.reading && !canSwitchOff;
-    return (
-      <Answer
-        more={
-          canSwitchOff
-            ? 'There is only something in your setup that you could switch off.'
-            : cleanUp.data?.reading
-              ? 'Continua is still reading your sessions. What no session used shows up here after that.'
-              : 'A suggestion shows up here when a problem happens in several sessions of a project.'
-        }
-      >
-        {isNothing ? 'Nothing to change right now' : 'No repeated problem so far'}
-      </Answer>
-    );
-  }
+  const entries = toDo.entries.filter((entry) => !area || entry.area === area);
+  const isReading = Boolean(cleanUp.data?.reading || skillsQuery.data?.reading);
+  const wantsOff = hash === `#${SWITCH_OFF}` || unused.some(({ id }) => hash === `#${id}`);
+  const hasNothingOff = wantsOff && !entries.some(({ of }) => of.is === 'off');
   return (
     <>
-      <Answer
-        more={
-          <>
-            {problems.length === 1
-              ? 'It happened in several sessions.'
-              : 'Start with the first one.'}{' '}
-            {outdated ? <Updating /> : null}
-          </>
-        }
-      >
-        {plural(problems.length + (isTwoSetups ? 1 : 0), 'thing')} to improve
-      </Answer>
-      <OneSetupSuggestion />
-      <ToDecide problems={problems} />
+      {cleanUp.isError && !cleanUp.data ? (
+        <LoadError
+          title="Could not look at your setup."
+          error={cleanUp.error}
+          onRetry={() => void cleanUp.refetch()}
+        />
+      ) : null}
+      {skillsQuery.isError && !skillsQuery.data ? (
+        <LoadError
+          title="Could not look at your skills."
+          error={skillsQuery.error}
+          onRetry={() => void skillsQuery.refetch()}
+        />
+      ) : null}
+      {entries.length === 0 ? (
+        <Answer
+          more={
+            isReading
+              ? 'Continua is still reading your sessions. What no session used shows up here after that.'
+              : 'A suggestion shows up here when a problem happens in several sessions, or when something in your setup is broken or never used.'
+          }
+        >
+          {cleanUp.data && skillsQuery.data && !isReading
+            ? `Nothing to change ${area ? `in ${IN_AREA[area]} ` : ''}right now`
+            : 'Nothing found so far'}
+        </Answer>
+      ) : (
+        <>
+          <Answer more={outdated ? <Updating /> : undefined}>
+            {headlineOf(entries, area, skillsQuery.data?.skills ?? [])}
+          </Answer>
+          <ToDecide key={area} entries={entries} setup={setup} />
+        </>
+      )}
+      {hasNothingOff ? (
+        <Linked isHere>
+          <NothingToSwitchOff isReading={isReading} />
+        </Linked>
+      ) : isReading && entries.length > 0 ? (
+        <p role="status" className="m-0 px-1 text-fg-2">
+          Continua is still reading your sessions, so this list can grow.
+        </p>
+      ) : null}
+      <Noted claims={area ? noted.filter(({ kind }) => KINDS[kind].area === area) : noted} />
     </>
   );
 }
 
-/** So many problems are in view before the person asks for more. */
-const FIRST = 5;
+const IN_AREA: Record<Area, string> = {
+  skills: 'your skills',
+  tools: 'your tools',
+  instructions: 'your instructions',
+};
+
+/** What needs the person, with the same numbers as on the page of the area. */
+function headlineOf(
+  entries: readonly ToDo[],
+  area: Area | undefined,
+  skills: readonly CodingSkillAdvice[]
+): string {
+  const inSkills = area === 'skills' ? skillsHeadline(tasksOf(skills)) : undefined;
+  return inSkills ?? `${plural(entries.length, 'thing')} to improve`;
+}
+
+/** So many are in view before the person asks for more. */
+const FIRST = 8;
 
 /** Goes back up to the start of what is open, when that is out of view or behind the bar. */
 function showStart(article: HTMLElement | null) {
@@ -187,27 +255,28 @@ function showStart(article: HTMLElement | null) {
 /** Closes the open one, where it opens below its title. */
 const NONE = '';
 
-/** The problems, and the open one: beside them, or below its title when there is no room. */
-function ToDecide({ problems }: { problems: readonly Problem[] }) {
+/** All that can be done, and the open one: beside the list, or below its title when there is no room. */
+function ToDecide({ entries, setup }: { entries: readonly ToDo[]; setup: SetupChange }) {
   const isWide = useMediaQuery(WIDE);
   const [all, setAll] = useState(false);
   const { hash, search, state } = useLocation();
   const navigate = useNavigate();
-  const suggestions = problems.flatMap((problem) => problem.suggestions);
-  const linked = suggestions.find(({ id }) => `#${id}` === hash)?.id;
+  const has = (id: string | undefined) => (entry: ToDo) =>
+    id !== undefined && entry.ids.includes(id);
+  const wanted = decodeURIComponent(hash.slice(1));
+  const linked = entries.some(has(wanted)) ? wanted : undefined;
   // In the history, so that the way back from a proof finds it as it was.
   const picked = (state as { picked?: string } | null)?.picked ?? linked;
   // After a decision about one project, the next one with the same problem comes.
-  const [lastKind, setLastKind] = useState<Problem['kind']>();
-  const next = problems.find(({ kind }) => kind === lastKind)?.suggestions[0];
-  const shown =
-    picked === NONE || (picked === undefined && !isWide)
-      ? undefined
-      : (suggestions.find(({ id }) => id === picked) ??
-        next ??
-        (isWide ? suggestions[0] : undefined));
-  const isOpen = (problem: Problem) => shown !== undefined && problem.suggestions.includes(shown);
-  const openAt = problems.findIndex(isOpen);
+  const [lastKind, setLastKind] = useState<string>();
+  const next = entries.find((entry) => kindOf(entry) === lastKind);
+  const isClosed = picked === NONE || (picked === undefined && !isWide);
+  const entry = isClosed
+    ? undefined
+    : (entries.find(has(picked)) ?? next ?? (isWide ? entries[0] : undefined));
+  /** Of several suggestions in the entry, the one that is open. */
+  const shown = entry && (picked !== undefined && has(picked)(entry) ? picked : entry.ids[0]);
+  const openAt = entry ? entries.indexOf(entry) : -1;
   const hasClicked = useRef(false);
   const article = useRef<HTMLElement>(null);
   const row = useRef<HTMLButtonElement>(null);
@@ -221,7 +290,7 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
     if (isWide) showStart(article.current);
     // The one that closes above it can take the clicked title out of view.
     else row.current?.scrollIntoView({ block: 'nearest' });
-  }, [isWide, shown?.id]);
+  }, [isWide, shown]);
   // The browser looks for the place of a link before the suggestions are here.
   useEffect(() => {
     const place = linked ? document.getElementById(linked) : null;
@@ -230,60 +299,60 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
     place?.focus({ preventScroll: true });
   }, [linked]);
 
-  const problem = problems[openAt];
-  if (problem && problem.kind !== lastKind) setLastKind(problem.kind);
+  if (entry && kindOf(entry) !== lastKind) setLastKind(kindOf(entry));
   const detail =
-    shown && problem ? (
+    entry && shown ? (
       <article
-        key={problem.kind}
+        key={kindOf(entry)}
         ref={article}
-        id={shown.id}
+        id={shown}
         tabIndex={-1}
-        aria-label={problem.title}
+        aria-label={entry.title}
         className={isWide ? `min-w-0 rounded-[10px] ${BELOW_BAR}` : 'pb-5 pl-[17px]'}
       >
         {isWide ? (
           <Card className={ROOMY}>
-            <h2 className={HERO}>{problem.title}</h2>
-            <p className="m-0 mt-1 text-[15px] leading-[1.5] text-fg-2">{problem.why}</p>
-            <OneOf problem={problem} shown={shown} onPick={pick} />
+            <h2 className={HERO}>{entry.title}</h2>
+            <p className="m-0 mt-1 text-[15px] leading-[1.5] text-fg-2">
+              <Sentence>{entry.why}</Sentence>
+            </p>
+            <Body entry={entry} setup={setup} shown={shown} onPick={pick} />
           </Card>
         ) : (
-          <OneOf problem={problem} shown={shown} onPick={pick} />
+          <Body entry={entry} setup={setup} shown={shown} onPick={pick} />
         )}
       </article>
     ) : null;
-  const listed = all || openAt >= FIRST ? problems : problems.slice(0, FIRST);
+  const listed = all || openAt >= FIRST ? entries : entries.slice(0, FIRST);
 
   return (
     <div className={LIST_AND_ONE}>
       <section
-        aria-label="Problems"
+        aria-label="What you can do"
         className="min-w-0 rounded-[10px] border border-line bg-panel px-2 py-1"
       >
         <ul className="m-0 list-none divide-y divide-line p-0">
           {listed.map((one) => {
-            const isShown = isOpen(one);
-            const [first] = one.suggestions;
+            const isShown = one === entry;
             return (
-              <li key={one.kind} className={BELOW_BAR}>
+              <li key={kindOf(one)} className={BELOW_BAR}>
                 <button
                   ref={isShown ? row : undefined}
                   type="button"
-                  aria-controls={isShown ? shown?.id : undefined}
+                  aria-controls={isShown ? shown : undefined}
                   aria-current={isWide ? isShown : undefined}
                   aria-expanded={isWide ? undefined : isShown}
-                  onClick={() => pick(isShown && !isWide ? NONE : first.id)}
-                  className={`my-1 flex w-full gap-2.5 rounded-[6px] px-2 py-2.5 text-left leading-[1.45] ${BELOW_BAR} ${
+                  onClick={() => pick(isShown && !isWide ? NONE : one.ids[0])}
+                  className={`my-1 flex w-full gap-2.5 rounded-[6px] px-2 py-2 text-left leading-[1.45] ${BELOW_BAR} ${
                     isShown && isWide ? 'bg-sel' : 'hover:bg-hover'
                   }`}
                 >
                   <span className="flex h-[1.45em] items-center">
-                    <Dot color={one.mark === 'repair' ? undefined : 'var(--warn)'} />
+                    <MarkDot mark={one.mark} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">{one.title}</span>
-                    <span className="block text-xs text-fg-3">{placesOf(one)}</span>
+                    <span className="block truncate text-xs text-fg-3">{one.note}</span>
                   </span>
                   {isWide ? null : (
                     <ChevronDown
@@ -295,7 +364,9 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
                 </button>
                 {isShown && !isWide ? (
                   <>
-                    <p className="m-0 pl-[25px] text-fg-2">{one.why}</p>
+                    <p className="m-0 pl-[25px] text-fg-2">
+                      <Sentence>{one.why}</Sentence>
+                    </p>
                     {detail}
                   </>
                 ) : null}
@@ -303,9 +374,9 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
             );
           })}
         </ul>
-        {listed.length < problems.length ? (
+        {listed.length < entries.length ? (
           <button type="button" className={`my-1 ${QUIET_ACTION}`} onClick={() => setAll(true)}>
-            Show {problems.length - listed.length} more
+            Show {entries.length - listed.length} more
           </button>
         ) : null}
       </section>
@@ -314,11 +385,56 @@ function ToDecide({ problems }: { problems: readonly Problem[] }) {
   );
 }
 
-/** What to do about a problem. With several places, the person picks one of them. */
+/** Stays the same when a decision takes one suggestion of an entry away. */
+const kindOf = ({ id, of }: ToDo) => (of.is === 'problem' ? of.problem.kind : id);
+
+function Body({
+  entry: { area, of },
+  onPick,
+  setup,
+  shown,
+}: {
+  entry: ToDo;
+  onPick: (id: string) => void;
+  setup: SetupChange;
+  shown: string;
+}) {
+  switch (of.is) {
+    case 'problem': {
+      const { suggestions } = of.problem;
+      const suggestion = suggestions.find(({ id }) => id === shown) ?? suggestions[0];
+      return <OneOf problem={of.problem} shown={suggestion} onPick={onPick} />;
+    }
+    case 'setups':
+      return <SetupsBody setups={of.setups} />;
+    case 'servers':
+      return <ServersBody claims={of.claims} />;
+    case 'skills':
+      return <SkillsBody task={of.task} />;
+    case 'notes':
+      return <NotesBody notes={of.notes} />;
+    case 'tests':
+      return <TestsBody skills={of.skills} />;
+    case 'off':
+      return (
+        <>
+          <SwitchOffList
+            key={area}
+            isReading={Boolean(setup.cleanUp.data?.reading)}
+            items={of.items}
+            setup={setup}
+          />
+          {of.others ? <SkillsBody task={of.others} /> : null}
+        </>
+      );
+  }
+}
+
 /** How many letters of a suggestion a choice shows. The whole text is below it. */
 const LONG_OPTION = 70;
 const SHORT_OPTION = 40;
 
+/** What to do about a problem. With several places, the person picks one of them. */
 function OneOf({
   onPick,
   problem: { suggestions },

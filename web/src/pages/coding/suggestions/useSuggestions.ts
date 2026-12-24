@@ -96,6 +96,14 @@ export function useSuggestions() {
   const findings = findingsQuery.data?.findings ?? [];
   // A claim says only with its finding whether the person decided about it.
   const claims = findingsQuery.data ? (claimsQuery.data?.claims ?? []) : [];
+  const withoutChange = claims.filter(
+    (claim) =>
+      !claim.change &&
+      !claim.finding_id &&
+      (claim.kind === 'failing_extension'
+        ? failsNow(claim, scope.project)
+        : claim.still_true !== 'no')
+  );
   return {
     claimsQuery,
     findings,
@@ -110,24 +118,26 @@ export function useSuggestions() {
             claim.kind !== 'unused_extension'
       )
     ),
-    /** The ids of what no session used, which old links name. */
+    /** What no session used, whose ids old links name. */
     unused: claims
       .filter(
         ({ change, kind, still_true }) =>
           kind === 'unused_extension' && change !== undefined && still_true !== 'no'
       )
-      .flatMap(({ id, same_change = [] }) => [id, ...same_change.map((one) => one.id)]),
+      .flatMap(({ extension, id, same_change = [] }) =>
+        [{ extension, id }, ...same_change].flatMap((one) =>
+          one.extension ? [{ id: one.id, kind: one.extension.kind }] : []
+        )
+      ),
     openFindings: findings.filter(asksForSomething),
     /** The agents did something since the last search, and the next answer comes soon. */
     outdated: Boolean(findingsQuery.data?.outdated || claimsQuery.data?.outdated),
+    /** What the sessions show about the MCP servers that fail. */
+    failingServers: withoutChange.filter(isServer),
     /** What came back, and has no change that Continua can name. */
-    noted: claims.filter(
-      (claim) =>
-        !claim.change &&
-        !claim.finding_id &&
-        (claim.kind === 'failing_extension'
-          ? failsNow(claim, scope.project)
-          : claim.still_true !== 'no')
-    ),
+    noted: withoutChange.filter((claim) => !isServer(claim)),
   };
 }
+
+const isServer = ({ extension, kind }: CodingClaim) =>
+  kind === 'failing_extension' && extension?.kind === 'mcp_server';

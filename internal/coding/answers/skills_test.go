@@ -18,6 +18,7 @@ import (
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentlog/claudecode"
 	"github.com/continua-ai/continua/internal/agentlog/samplekit"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/skillsuite"
 	"github.com/continua-ai/continua/internal/coding/verdict"
@@ -205,6 +206,9 @@ func TestSkills_Commands(t *testing.T) {
 	require.NotNil(t, skills["plan:good"])
 	assert.Equal(t, SkillFine, skills["plan:good"].Group)
 	assert.Equal(t, []string{"~/.claude/commands/plan/good.md"}, skills["plan:good"].Files)
+	assert.Equal(t, &SkillOrigin{}, skills["plan:good"].Origin)
+	require.Len(t, apply.Origin.Projects, 1)
+	assert.Equal(t, scope.Projects[0].ID, apply.Origin.Projects[0].ID)
 	assert.ElementsMatch(t, []string{"artifact-design", "anthropic-skills:pdf"}, list.BuiltIn)
 }
 
@@ -227,6 +231,49 @@ func TestSkills_TwoAgents(t *testing.T) {
 	assert.Len(t, codex.Facts, 1)
 }
 
+func TestStartTokens(t *testing.T) {
+	item := func(skill *agentsetup.Skill) *agentsetup.Item {
+		skill.Description = "Writes the notes of a release."
+		return &agentsetup.Item{Name: "notes", Skill: skill}
+	}
+	onlyName := func(model string) *coding.SkillSeen {
+		return &coding.SkillSeen{OnlyName: []coding.OnlyName{{Model: model}}}
+	}
+	for _, tt := range []struct {
+		name string
+		item *agentsetup.Item
+		seen *coding.SkillSeen
+		want int
+	}{
+		{"name and description", item(&agentsetup.Skill{}), &coding.SkillSeen{}, 9},
+		{"only the user starts it", item(&agentsetup.Skill{OnlyUser: true}), &coding.SkillSeen{}, 0},
+		{"the user wants only the name", item(&agentsetup.Skill{OnlyName: true}), &coding.SkillSeen{}, 2},
+		{"all sessions had only the name", item(&agentsetup.Skill{}), onlyName(""), 2},
+		{"one model had only the name", item(&agentsetup.Skill{}), onlyName("small"), 9},
+	} {
+		assert.Equal(t, tt.want, startTokens(tt.item, tt.seen), tt.name)
+	}
+}
+
+// The user's own skill goes before that of a project, and no file is known for one of a plugin.
+func TestOrigins(t *testing.T) {
+	const agent = agentlog.ClaudeCode
+	a := adviser{projects: map[string]coding.Repository{"/shop": {ID: "shop"}, "/shop-tree": {ID: "shop"}}, byName: map[string]*SkillAdvice{}}
+	for _, name := range []string{"both", "off", "tree", "kit:logo", "gone"} {
+		a.of(name)
+	}
+	a.origins(map[skillOf][]*agentsetup.Item{
+		{agent, "both"}:          {{Project: "/shop"}},
+		{agentlog.Codex, "both"}: {{}},
+		{agent, "off"}:           {{IsOff: true}, {Project: "/shop"}},
+		{agent, "tree"}:          {{Project: "/shop"}, {Project: "/shop-tree"}},
+	})
+	shop := &SkillOrigin{Projects: []coding.Repository{{ID: "shop"}}}
+	for name, want := range map[string]*SkillOrigin{"both": {}, "off": shop, "tree": shop, "kit:logo": {Plugin: "kit"}, "gone": nil} {
+		assert.Equal(t, want, a.byName[name].Origin, name)
+	}
+}
+
 // Two projects can have a skill of the same name, and only one of them is broken.
 func TestSkills_TwoProjects(t *testing.T) {
 	ctx := context.Background()
@@ -241,6 +288,7 @@ func TestSkills_TwoProjects(t *testing.T) {
 	byName := skillsNamed(list)
 	twin := byName["twin"]
 	assert.Equal(t, []string{"~/harbor/.claude/skills/twin/SKILL.md", "~/quay/.claude/skills/twin/SKILL.md"}, twin.Files)
+	assert.Len(t, twin.Origin.Projects, 2)
 	assert.Equal(t, SkillGone, twin.Facts[0].Kind)
 	assert.Equal(t, "Correct line 4 of `~/quay/.claude/skills/twin/SKILL.md`, or ask your agent to do it.", twin.Facts[0].Do)
 	assert.NotEqual(t, SkillGone, twin.Facts[1].Kind)
@@ -253,6 +301,8 @@ func TestSkills_TwoProjects(t *testing.T) {
 	list, err = Skills(ctx, db, scope, &coding.Filter{}, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, SkillFine, skillsNamed(list)["lost-too"].Group)
+	assert.True(t, skillsNamed(list)["lost-too"].HiddenUse)
+	assert.False(t, twin.HiddenUse)
 	assert.Contains(t, skillsNamed(list)["lost-too"].Facts[0].Says, "but a hook, a subagent or your instructions can load it")
 	cleaning, err := CleanUp(ctx, db, scope)
 	require.NoError(t, err)

@@ -24,13 +24,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       })}
     >
       <ThemeProvider>
-        <MemoryRouter initialEntries={['/agents/suggestions']}>
+        <MemoryRouter initialEntries={['/agents/skills']}>
           <HistoryBridge />
-          <p className="m-0 bg-[#f5b301] px-5 py-2 text-center text-[14px] font-bold text-black">
-            MADE-UP DATA. These projects, rules, skills and numbers are invented. Nothing is saved.
-          </p>
-          <p className="pointer-events-none fixed bottom-3 right-3 z-[90] max-md:left-3 max-md:right-auto m-0 rounded-[6px] bg-[#f5b301] px-2.5 py-1 text-[12px] font-bold text-black shadow-lg">
-            Made-up data
+          {/* Always in view, and it takes no room from the page, so that a page is as high as the real one. */}
+          <p className="pointer-events-none fixed left-1/2 top-[400px] z-50 m-0 -translate-x-1/2 md:left-[148px] whitespace-nowrap rounded-full bg-[#f5b83d] px-3.5 py-1 text-[13px] font-semibold text-[#1c1400] shadow-lg max-md:bottom-3 max-md:top-auto">
+            Made-up data, not yours
           </p>
           <Routes>
             <Route path="/agents">{codingRoutes}</Route>

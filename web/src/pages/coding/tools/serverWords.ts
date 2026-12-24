@@ -9,7 +9,7 @@ import type {
 } from '../../../api/coding';
 import { fullName } from '../projectLook';
 import type { Mark } from '../simple';
-import { AGENT_NAMES, plainSentence, plural, serverName } from '../words';
+import { AGENT_NAMES, hasNoName, plainSentence, plural } from '../words';
 
 /** One server with what decides where it stands on the page. */
 export interface Server {
@@ -22,32 +22,17 @@ export interface Server {
   off?: { change: string; request: CodingSetupRequest; where: string };
 }
 
-export const ORIGINS: ReadonlyArray<{
-  title: string;
-  note: string;
-  has: (origin: CodingExtension['origin']) => boolean;
-}> = [
-  {
-    title: 'Added by you',
-    note: 'They are in your setup, in a project, or came with a plugin that you installed.',
-    has: (origin) => origin === 'user' || origin === 'project' || origin === 'plugin',
-  },
-  {
-    title: 'From your provider',
-    note: 'Connectors of your Claude or ChatGPT account, and servers that the app brings itself.',
-    has: (origin) => origin === 'provider',
-  },
-  {
-    title: 'From another app',
-    note: 'An app that starts your agents gives them these, such as T3 Code.',
-    has: (origin) => origin === 'other_app',
-  },
-  {
-    title: 'Not known',
-    note: 'Continua did not find who added these.',
-    has: (origin) => origin === undefined,
-  },
-];
+/** The id of its link in the table. */
+export const idOf = (name: string) => `server-${name}`;
+
+/** Where a server comes from, in the table and above it. */
+export const ORIGIN_NAMES: Record<NonNullable<CodingExtension['origin']>, string> = {
+  user: 'Yours',
+  project: 'Project',
+  plugin: 'Plugin',
+  provider: 'Your provider',
+  other_app: 'Another app',
+};
 
 /** The sentence below the name of one server. */
 export const ORIGIN_TEXT: Record<NonNullable<CodingExtension['origin']>, string> = {
@@ -56,6 +41,15 @@ export const ORIGIN_TEXT: Record<NonNullable<CodingExtension['origin']>, string>
   plugin: 'It came with a plugin.',
   provider: 'It comes from your provider: a connector of your account, or a part of the app.',
   other_app: 'Another app gives it to your agent.',
+};
+
+/** The same in a word or two, after a name. */
+export const ORIGIN_WORDS: Record<NonNullable<CodingExtension['origin']>, string> = {
+  user: 'yours',
+  project: 'project',
+  plugin: 'plugin',
+  provider: 'provider',
+  other_app: 'other app',
 };
 
 const RECENT_MS = 30 * 24 * 3_600_000;
@@ -134,6 +128,40 @@ export function serversOf(
     .sort((a, b) => b.row.uses - a.row.uses || a.row.name.localeCompare(b.row.name));
 }
 
+/** How the chosen time used each server. What asks for something comes first, then the most used one. */
+export function serverRows(servers: readonly Server[], inPeriod: readonly CodingExtension[]) {
+  const byName = new Map(
+    inPeriod.filter(({ kind }) => kind === 'mcp_server').map((row) => [row.name, row])
+  );
+  // Those without a name and those of temporary folders tell the least.
+  const rank = ({ claims, idleFor, row }: Server) =>
+    claims.length > 0
+      ? 0
+      : idleFor.length > 0
+        ? 1
+        : row.only_temporary || hasNoName(row.name)
+          ? 3
+          : 2;
+  return servers
+    .map((server) => {
+      const row = byName.get(server.row.name);
+      return {
+        server,
+        had: row ? Math.max(row.listed_sessions, row.used_sessions) : 0,
+        used: row?.used_sessions ?? 0,
+        calls: row?.uses ?? 0,
+        failed: row?.failed ?? 0,
+      };
+    })
+    .sort(
+      (a, b) =>
+        rank(a.server) - rank(b.server) ||
+        b.used - a.used ||
+        b.had - a.had ||
+        a.server.row.name.localeCompare(b.server.row.name)
+    );
+}
+
 export const markOf = ({ claims, idleFor }: Server): Mark =>
   claims.length > 0 ? 'repair' : idleFor.length > 0 ? 'decide' : 'plain';
 
@@ -187,13 +215,4 @@ export function repairPrompt(server: Server): string {
     ? 'Find out why its calls fail and correct what is wrong in the setup. If the fault is in the server itself, tell me what I can do. Then call it one time to check it.'
     : 'My account or an app manages it, so change no setup file. Read the errors of its last calls, call it one time, and tell me why it fails and what I can do, such as to sign in again.';
   return [`This is about my MCP server ${row.name}.`, ...says, ask].join(' ');
-}
-
-/** "calendar, mail and 2 more" */
-export function namesOf(servers: readonly Server[]): string {
-  const names = servers.map(({ row }) => serverName(row.name));
-  if (names.length === 1) return names[0];
-  const shown = names.length > 4 ? names.slice(0, 3) : names.slice(0, -1);
-  const last = names.length > 4 ? `${names.length - 3} more` : names.at(-1);
-  return `${shown.join(', ')} and ${last}`;
 }

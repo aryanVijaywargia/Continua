@@ -7,7 +7,8 @@ import { SessionsWith } from '../sessions/SessionsWith';
 import { Spark } from '../skills/UseList';
 import { CopyForAgent } from '../simple';
 import { barsOfUsers, slotsOf, usesIn } from '../skills/uses';
-import { ageText, PATHS, plural, serverName } from '../words';
+import { SERVERS_OFF } from '../suggestions/toDo';
+import { ageText, plural, serverName, toDoPath } from '../words';
 import { Failures } from './Failures';
 import { ServerOff } from './ServerOff';
 import {
@@ -87,7 +88,7 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
           <ServerOff main server={server} />
         </div>
       ) : idleFor.length > 0 ? (
-        <Link to={PATHS.switchOff} className={`mt-3.5 ${SECOND_ACTION}`}>
+        <Link to={toDoPath('tools', SERVERS_OFF)} className={`mt-3.5 ${SECOND_ACTION}`}>
           See what you can switch off
         </Link>
       ) : null}

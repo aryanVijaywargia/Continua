@@ -3482,6 +3482,43 @@ class Group(Enum):
 
 class Kind8(Enum):
     """
+    - `user`: it is in the user's own setup, for all projects
+    - `project`: it is in the folder of a project
+    - `plugin`: it came with a plugin
+
+    """
+
+    user = "user"
+    project = "project"
+    plugin = "plugin"
+
+
+class CodingSkillOrigin(BaseModel):
+    """
+    Where a skill comes from. The same name in several places is one skill: the user's own skills go
+    before those of a project. Absent when neither a file nor a plugin with it is there any more.
+
+    """
+
+    kind: Kind8 = Field(
+        ...,
+        description="- `user`: it is in the user's own setup, for all projects\n- `project`: it is in the folder of a project\n- `plugin`: it came with a plugin\n",
+    )
+    plugin: str | None = Field(None, description="The name of the plugin")
+    repository: CodingRepository | None = Field(
+        None, description="The project. Absent when several projects have the skill."
+    )
+
+
+class CodingSkillInProject(BaseModel):
+    repository: CodingRepository
+    opened_sessions: int = Field(
+        ..., description="How many sessions of the project opened it"
+    )
+
+
+class Kind9(Enum):
+    """
     - `gone`: it names a file, a target or a script that is not there
     - `command_fails`: a command that it says to run does not work
     - `only_name`: the agent sees its name without its description
@@ -3620,7 +3657,7 @@ class CodingMissedRequest(BaseModel):
     words: list[str] = Field(..., description="The words that it shares with the skill")
 
 
-class Kind9(Enum):
+class Kind10(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
     plugin = "plugin"
@@ -3761,7 +3798,7 @@ class CodingHelperKey(BaseModel):
     )
 
 
-class Kind10(Enum):
+class Kind11(Enum):
     """
     The fault that the user saw. The agent repairs the other faults of the skills too. With
     `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
@@ -3779,7 +3816,7 @@ class Kind10(Enum):
 
 
 class CodingRepairRequest(BaseModel):
-    kind: Kind10 = Field(
+    kind: Kind11 = Field(
         ...,
         description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back. With `compare_rules`, it finds the rules in the two instruction files of a\nproject that do not fit together. They are the `pairs` of its shared setup then.\n",
     )
@@ -3814,7 +3851,7 @@ class CodingRepairChange(BaseModel):
     )
 
 
-class Kind11(Enum):
+class Kind12(Enum):
     gone = "gone"
     command_fails = "command_fails"
     no_description = "no_description"
@@ -4436,7 +4473,7 @@ class StillTrue(Enum):
     unknown = "unknown"
 
 
-class Kind12(Enum):
+class Kind13(Enum):
     skill = "skill"
     mcp_server = "mcp_server"
 
@@ -4446,7 +4483,7 @@ class CodingClaimExtension(BaseModel):
     The skill or the MCP server that the claim is about. Absent when it is about none.
     """
 
-    kind: Kind12
+    kind: Kind13
     name: str = Field(
         ...,
         description="The name of a skill of a plugin starts with that of the plugin and a colon",
@@ -5496,8 +5533,30 @@ class CodingEffect(BaseModel):
     )
 
 
+class CodingSkillUse(BaseModel):
+    agent: CodingAgentId
+    name: str
+    sessions: int = Field(..., description="How many sessions had it")
+    opened_sessions: int = Field(..., description="How many opened it in the period")
+    by_user: int = Field(..., description="In how many sessions the user started it")
+    by_agent: int = Field(
+        ..., description="In how many sessions the agent opened it itself"
+    )
+    models: list[CodingSkillOnModel] = Field(
+        ..., description="The same per model that did most of the work of a session"
+    )
+    used_in: list[CodingSkillInProject] = Field(
+        ...,
+        description="The projects whose sessions opened it, the one with the most first",
+    )
+    uses_over_time: list[CodingUsesAt] = Field(
+        ...,
+        description="A row for each quarter of an hour with a use, the first one first",
+    )
+
+
 class CodingSkillFact(BaseModel):
-    kind: Kind8 = Field(
+    kind: Kind9 = Field(
         ...,
         description="- `gone`: it names a file, a target or a script that is not there\n- `command_fails`: a command that it says to run does not work\n- `only_name`: the agent sees its name without its description\n- `no_description`: it has no description\n- `unused`: no session used it\n- `not_tested`: agents open it often, and nothing says whether it helps\n- `user_starts`: the user starts it\n- `kept`: no session used it, and the user keeps it\n- `too_early`: too few sessions had it\n- `not_opened`: nobody opened it so far\n- `in_use`: it was opened now and then\n- `test_helps`, `test_hurts`, `test_not_needed`, `test_cant_tell`: what a test of the skill as it is\n  now showed for one model\n",
     )
@@ -5591,7 +5650,7 @@ class CodingSetupItem(BaseModel):
     """
 
     id: str
-    kind: Kind9
+    kind: Kind10
     reason: Reason3 | None = Field(
         None,
         description="- `unused`: no session used it\n- `double`: the same server or the same rule is there two times\n- `missing`: the program of the server is not there any more\n- `old_rule`: the rule names a command or a file that the project does not have any\n  more. It can be better to correct it than to take it out\n",
@@ -5637,7 +5696,7 @@ class CodingHelperList(BaseModel):
 
 class CodingRepair(BaseModel):
     id: str
-    kind: Kind11
+    kind: Kind12
     claim: str | None = Field(
         None, description="The id of the claim that asks for a line or a new skill"
     )
@@ -5862,7 +5921,7 @@ class CodingToolList(BaseModel):
 
 
 class CodingExtension(BaseModel):
-    kind: Kind12
+    kind: Kind13
     name: str
     listed_sessions: int = Field(
         ..., description="In how many sessions the agent could use it"
@@ -6274,6 +6333,23 @@ class CodingSkillAdvice(BaseModel):
     can_test: bool = Field(
         ...,
         description="False when Continua can't test it yet, such as a skill of a plugin or of Codex",
+    )
+    origin: CodingSkillOrigin | None = None
+    start_tokens: int | None = Field(
+        None,
+        description="About how many tokens its name and description take at the start of each session that has it.\nContinua counts them in the file, with 4 bytes for a token, and counts only the name when the last\nsessions showed the agent no more. Absent for a skill of a plugin, and for one that only the user can\nstart.\n",
+    )
+    hidden_use: bool | None = Field(
+        None,
+        description="True when a hook, a subagent or the instructions of the user can load it. No session shows such a\nuse, so a skill without uses can be in use all the same.\n",
+    )
+
+
+class CodingSkillUseList(BaseModel):
+    session_count: int = Field(..., description="How many sessions the filters match")
+    skills: list[CodingSkillUse] = Field(
+        ...,
+        description="One entry for each skill of each agent that these sessions had",
     )
 
 

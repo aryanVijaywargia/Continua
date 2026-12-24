@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { STEPS, usualMost } from './usualMost';
 
 export interface HeatCell {
   sessions: number;
@@ -13,7 +14,6 @@ export interface HeatCell {
 /** What the color of a square says. */
 export type HeatBy = 'sessions' | 'problems';
 
-const STEPS = 4;
 const PROBLEM_STEPS = [0.2, 0.4, 0.6];
 const WEEKDAYS = ['Mon', '', 'Wed', '', 'Fri', '', 'Sun'];
 
@@ -26,14 +26,6 @@ function heatColor({ sessions, withProblems }: HeatCell, by: HeatBy, most: numbe
   if (withProblems === 0) return 'var(--bar)';
   const step = PROBLEM_STEPS.findIndex((share) => withProblems / sessions <= share);
   return `var(--hurt-${step === -1 ? STEPS : step + 1})`;
-}
-
-/** One very busy day must not make all the others pale, so the strongest color starts earlier. */
-function usualMost(cells: readonly HeatCell[]): number {
-  const counts = cells
-    .flatMap(({ sessions }) => (sessions > 0 ? [sessions] : []))
-    .sort((a, b) => a - b);
-  return Math.max(STEPS, counts[Math.floor((counts.length - 1) * 0.95)] ?? 0);
 }
 
 /** How many days each arrow key goes on. The weeks are columns. */
@@ -66,7 +58,7 @@ export function DayMap({
   }>;
 }) {
   const all = weeks.flatMap(({ days }) => days);
-  const most = usualMost(all);
+  const most = usualMost(all.map(({ sessions }) => sessions));
   const [picked, setPicked] = useState<string>();
   const links = all.flatMap(({ name, to }) => (to ? name : []));
   const stop = picked !== undefined && links.includes(picked) ? picked : links.at(-1);
@@ -142,7 +134,7 @@ export function HourMap({
   days: ReadonlyArray<readonly HeatCell[]>;
   label: string;
 }) {
-  const most = usualMost(days.flat());
+  const most = usualMost(days.flat().map(({ sessions }) => sessions));
   return (
     <>
       <div role="img" aria-label={label} className="text-[11px] text-fg-3">

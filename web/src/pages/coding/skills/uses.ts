@@ -9,6 +9,8 @@ import { AGENT_NAMES, dayText, modelName } from '../words';
 
 const MOST_DAYS = 31;
 
+type Used = Pick<CodingExtension, 'uses_over_time'>;
+
 export interface UseSlots {
   step: 'hour' | 'day' | 'week';
   starts: number[];
@@ -18,7 +20,7 @@ export interface UseSlots {
 
 /** The columns from the start of the chosen time until now. */
 export function slotsOf(
-  extensions: readonly CodingExtension[],
+  extensions: readonly Used[],
   period: Period,
   from: string | undefined,
   now = new Date()
@@ -74,7 +76,7 @@ export const barsOfUsers = (
   }));
 
 /** How often one was used in each column. */
-export function usesIn({ uses_over_time }: CodingExtension, { end, starts }: UseSlots) {
+export function usesIn({ uses_over_time }: Used, { end, starts }: UseSlots) {
   const counts = starts.map(() => 0);
   let slot = 0;
   // The first use comes first.
@@ -88,7 +90,7 @@ export function usesIn({ uses_over_time }: CodingExtension, { end, starts }: Use
 }
 
 /** How often any of them was used in each column. */
-export function allUsesIn(extensions: readonly CodingExtension[], slots: UseSlots) {
+export function allUsesIn(extensions: readonly Used[], slots: UseSlots) {
   const counts = slots.starts.map(() => 0);
   for (const extension of extensions) {
     usesIn(extension, slots).forEach((uses, slot) => {

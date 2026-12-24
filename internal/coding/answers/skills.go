@@ -77,6 +77,14 @@ type SkillAdvice struct {
 	Seen []coding.SkillSeen
 	// Files says where it is. A skill of a plugin has none.
 	Files []string
+	// Origin says where it comes from. It is nil when neither a file nor a plugin with it is there any more.
+	Origin *SkillOrigin
+	// HiddenUse is true when something loads it in one of the projects that no session shows, so that no count
+	// says that nobody uses it.
+	HiddenUse bool
+	// StartTokens is about how many tokens it takes at the start of each session. It is 0 for a skill of a
+	// plugin, whose text is not read, and for one that only the user can start.
+	StartTokens int
 	// CleanUp is true when the clean-up can switch it off.
 	CleanUp bool
 	// Tests has the names of its tests. CanTest is false when Continua can't test it yet, such as a skill of a plugin.
@@ -85,8 +93,14 @@ type SkillAdvice struct {
 
 	// wantsOnlyName is true when the user took the description out of the list.
 	wantsOnlyName bool
-	// loadsUnseen is true when something loads it in one of the projects, so that no count says that nobody uses it.
-	loadsUnseen bool
+}
+
+// SkillOrigin is the place of a skill: a plugin, the folder of a project, or the user's own setup when both
+// are empty.
+type SkillOrigin struct {
+	Plugin string
+	// Projects has one project, or several when each has a skill with this name.
+	Projects []coding.Repository
 }
 
 // SkillList is the answer to what to do with all skills.
@@ -163,6 +177,7 @@ func skillsWithFiles(ctx context.Context, db *coding.DB, scope *SetupScope, filt
 		return nil, nil, err
 	}
 	a.notes()
+	a.origins(files)
 	return a.list(), files, nil
 }
 
@@ -180,6 +195,38 @@ type adviser struct {
 	byName   map[string]*SkillAdvice
 	// loadsUnseen is LoadsUnseen of the setup.
 	loadsUnseen func(*agentsetup.Item) bool
+}
+
+// origins says where each skill comes from. The user's own skill goes before that of a project, because all
+// projects have it.
+func (a *adviser) origins(files map[skillOf][]*agentsetup.Item) {
+	for name, advice := range a.byName {
+		var projects []coding.Repository
+		isUsers := false
+		for of, items := range files {
+			if of.name != name {
+				continue
+			}
+			for _, item := range items {
+				switch project := a.projects[item.Project]; {
+				case item.IsOff:
+				case item.Project == "":
+					isUsers = true
+				case !slices.ContainsFunc(projects, func(p coding.Repository) bool { return p.ID == project.ID }): //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+					projects = append(projects, project)
+				}
+			}
+		}
+		plugin, _, isNamedSo := strings.Cut(name, ":")
+		switch {
+		case isUsers:
+			advice.Origin = &SkillOrigin{}
+		case len(projects) > 0:
+			advice.Origin = &SkillOrigin{Projects: projects}
+		case isNamedSo: // No file is listed for a plugin, but its name is always in front.
+			advice.Origin = &SkillOrigin{Plugin: plugin}
+		}
+	}
 }
 
 // placeOf returns the words for a project. With only one project everybody knows which one it is.
@@ -235,6 +282,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 			continue
 		}
 		skill, where := item.Skill, fileOf(item)
+		advice.StartTokens = max(advice.StartTokens, startTokens(item, seen))
 		project := a.placeOf(item.Project)
 		onlyUser, onlyNameWanted = onlyUser && skill.OnlyUser, onlyNameWanted || skill.OnlyName
 		described = described || skill.Description != ""
@@ -268,7 +316,7 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 		}
 	}
 	loadsUnseen := slices.ContainsFunc(files, func(item *agentsetup.Item) bool { return !item.IsOff && a.loadsUnseen(item) })
-	advice.loadsUnseen = advice.loadsUnseen || loadsUnseen
+	advice.HiddenUse = advice.HiddenUse || loadsUnseen
 	advice.wantsOnlyName = advice.wantsOnlyName || onlyNameWanted
 	if !onlyNameWanted && !onlyUser && seen.Agent == agentlog.ClaudeCode {
 		a.onlyName(seen, described, behindComment, add)
@@ -291,6 +339,19 @@ func (a *adviser) skill(seen *coding.SkillSeen, files []*agentsetup.Item) {
 	default:
 		add(SkillNotOpened, fmt.Sprintf("Nobody opened it in %s since %s. Agents can overlook a skill, so that does not make it a bad one.", sessions(seen.Listed), day(seen.FirstListed)), "")
 	}
+}
+
+// startTokens is about how much of a skill the agent reads before it opens one: the name and the
+// description, or only the name when the user wants that or the last sessions had no more.
+func startTokens(item *agentsetup.Item, seen *coding.SkillSeen) int {
+	bytes := len(item.Name)
+	switch skill := item.Skill; {
+	case skill.OnlyUser:
+		return 0
+	case !skill.OnlyName && !slices.ContainsFunc(seen.OnlyName, func(only coding.OnlyName) bool { return only.Model == "" }):
+		bytes += len(skill.Description)
+	}
+	return (bytes + bytesPerToken - 1) / bytesPerToken
 }
 
 // nobodyHadIt is about a skill in no session of the filter. Other sessions can have it.
@@ -378,7 +439,7 @@ func (a *adviser) about(item *SetupItem) (skills []*SkillAdvice) {
 	for name, advice := range a.byName {
 		isIt := item.Kind == string(agentlog.Skill) && name == item.Name ||
 			item.Kind == KindPlugin && agentsetup.IsOfPlugin(item.Name, agentlog.Skill, name)
-		if isIt && !advice.loadsUnseen && a.isPicked(item.Agent) && slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == item.Agent }) {
+		if isIt && !advice.HiddenUse && a.isPicked(item.Agent) && slices.ContainsFunc(advice.Facts, func(f SkillFact) bool { return f.Agent == item.Agent }) {
 			skills = append(skills, advice)
 		}
 	}
