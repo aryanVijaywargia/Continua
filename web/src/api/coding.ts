@@ -54,6 +54,7 @@ export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
 export type CodingMissedList = Schemas['CodingMissedList'];
 export type CodingOverview = Schemas['CodingOverview'];
+export type CodingRulePair = Schemas['CodingRulePair'];
 export type CodingRulePick = Schemas['CodingRulePick'];
 export type CodingRulePlace = Schemas['CodingRulePlace'];
 export type CodingSharedChange = Schemas['CodingSharedChange'];

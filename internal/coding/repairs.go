@@ -34,6 +34,18 @@ const (
 // KindNewSkill is the kind of the repair in which an agent writes a skill for work that came back.
 const KindNewSkill = "new_skill"
 
+// KindCompareRules is the kind of the repair in which an agent says which rules of two files do not fit together. It
+// has that in its Line, and is ready as long as nobody asks again.
+const KindCompareRules = "compare_rules"
+
+const compareSubject = "rules:"
+
+// CompareSubject is the Subject of that work in a project.
+func CompareSubject(project string) string { return compareSubject + project }
+
+// ComparedProject is the project of such a Subject.
+func ComparedProject(subject string) string { return strings.TrimPrefix(subject, compareSubject) }
+
 // ErrRepairState reports that a repair is in another state than the user saw.
 var ErrRepairState = errors.New("the repair is in another state")
 
@@ -242,6 +254,11 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(state), Skills: skills, Says: words(end.Says), Line: line, Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
 		if err != nil || n == 0 {
 			return err
+		}
+		if state == RepairReady { // The older answer about the same rules is out of date.
+			if err := q.DiscardOlderCompared(ctx, codingsqlite.DiscardOlderComparedParams{Now: &now, ID: number}); err != nil {
+				return err
+			}
 		}
 		for i := range files {
 			file := &files[i]

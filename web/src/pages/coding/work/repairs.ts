@@ -26,6 +26,10 @@ export function useRepairOf(skills: readonly string[]): CodingRepair | undefined
 /** The same for the line or the skill that a claim asks for. */
 export const useWorkFor = (claim: string) => useNewest((repair) => repair.claim === claim);
 
+/** The same for the comparison of the rules of a project. */
+export const useCompareOf = (project: string) =>
+  useNewest((repair) => repair.kind === 'compare_rules' && repair.project === project);
+
 function useNewest(isIt: (repair: CodingRepair) => boolean): CodingRepair | undefined {
   const newest = useCodingRepairs().data?.repairs.find(isIt);
   return newest && ['working', 'ready', 'failed'].includes(newest.state) ? newest : undefined;

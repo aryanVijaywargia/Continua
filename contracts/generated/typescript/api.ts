@@ -7407,15 +7407,18 @@ export interface components {
             /**
              * @description The fault that the user saw. The agent repairs the other faults of the skills too. With
              *     `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
-             *     that came back.
+             *     that came back. With `compare_rules`, it finds the rules in the two instruction files of a
+             *     project that do not fit together. They are the `pairs` of its shared setup then.
              *
              * @enum {string}
              */
-            kind: "gone" | "command_fails" | "no_description" | "line" | "new_skill";
+            kind: "gone" | "command_fails" | "no_description" | "line" | "new_skill" | "compare_rules";
             /** @description The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`
              *     is for the kind `repeated`, and `line` for the others.
              *      */
             claim?: string;
+            /** @description The id of the project, only for `compare_rules` */
+            project?: string;
             /** @description The names of the skills, for the other kinds */
             skills?: string[];
         };
@@ -7431,9 +7434,11 @@ export interface components {
         CodingRepair: {
             id: string;
             /** @enum {string} */
-            kind: "gone" | "command_fails" | "no_description" | "line" | "new_skill";
+            kind: "gone" | "command_fails" | "no_description" | "line" | "new_skill" | "compare_rules";
             /** @description The id of the claim that asks for a line or a new skill */
             claim?: string;
+            /** @description The id of the project whose rules the agent compares. The setup of that project has the result. */
+            project?: string;
             /** @description The line that the agent wrote. It is the `change` of the claim until the user discards
              *     it, and `add_advice` writes it into the file.
              *      */
@@ -7531,9 +7536,11 @@ export interface components {
             /** @description The id of the change with which the user left the files as they are */
             kept?: string;
             rules?: components["schemas"]["CodingSharedRule"][];
-            /** @description Rules of the two files with nearly the same words. They say the same or contradict each other, so the user picks.
+            /** @description Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the
+             *     same or contradict each other, so the user picks.
              *      */
             pairs?: components["schemas"]["CodingRulePair"][];
+            compared?: components["schemas"]["CodingComparedRules"];
             nearby?: components["schemas"]["CodingSharedNearby"];
             skills?: components["schemas"]["CodingSharedSkills"];
         };
@@ -7642,12 +7649,29 @@ export interface components {
          * @enum {string}
          */
         CodingRulePick: "claude" | "shared" | "both";
+        /** @description Whether an agent looked for rules that do not fit together */
+        CodingComparedRules: {
+            /** @description True when each of the two files has rules that the other one does not have */
+            can_start: boolean;
+            is_done: boolean;
+            /** @description True when the rules are other ones since then */
+            is_old: boolean;
+        };
         CodingRulePair: {
             id: string;
             /** @description The id of the rule in CLAUDE.md */
             claude: string;
             /** @description The id of the rule in AGENTS.md */
             shared: string;
+            /**
+             * @description What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
+             *     Continua found them, because they have nearly the same words.
+             *
+             * @enum {string}
+             */
+            found?: "against" | "same";
+            /** @description The words of the agent about it */
+            why?: string;
         };
         /** @description More rules that Continua does not share, and what to know before */
         CodingSharedNearby: {

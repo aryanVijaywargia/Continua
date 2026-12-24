@@ -14280,15 +14280,20 @@ components:
             - no_description
             - line
             - new_skill
+            - compare_rules
           description: |
             The fault that the user saw. The agent repairs the other faults of the skills too. With
             `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
-            that came back.
+            that came back. With `compare_rules`, it finds the rules in the two instruction files of a
+            project that do not fit together. They are the `pairs` of its shared setup then.
         claim:
           type: string
           description: |
             The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`
             is for the kind `repeated`, and `line` for the others.
+        project:
+          type: string
+          description: The id of the project, only for `compare_rules`
         skills:
           type: array
           description: The names of the skills, for the other kinds
@@ -14344,9 +14349,13 @@ components:
             - no_description
             - line
             - new_skill
+            - compare_rules
         claim:
           type: string
           description: The id of the claim that asks for a line or a new skill
+        project:
+          type: string
+          description: The id of the project whose rules the agent compares. The setup of that project has the result.
         line:
           type: string
           description: |
@@ -14521,9 +14530,12 @@ components:
         pairs:
           type: array
           description: |
-            Rules of the two files with nearly the same words. They say the same or contradict each other, so the user picks.
+            Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the
+            same or contradict each other, so the user picks.
           items:
             $ref: '#/components/schemas/CodingRulePair'
+        compared:
+          $ref: '#/components/schemas/CodingComparedRules'
         nearby:
           $ref: '#/components/schemas/CodingSharedNearby'
         skills:
@@ -14722,6 +14734,22 @@ components:
         - claude
         - shared
         - both
+    CodingComparedRules:
+      type: object
+      description: Whether an agent looked for rules that do not fit together
+      required:
+        - can_start
+        - is_done
+        - is_old
+      properties:
+        can_start:
+          type: boolean
+          description: True when each of the two files has rules that the other one does not have
+        is_done:
+          type: boolean
+        is_old:
+          type: boolean
+          description: True when the rules are other ones since then
     CodingRulePair:
       type: object
       required:
@@ -14737,6 +14765,17 @@ components:
         shared:
           type: string
           description: The id of the rule in AGENTS.md
+        found:
+          type: string
+          enum:
+            - against
+            - same
+          description: |
+            What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
+            Continua found them, because they have nearly the same words.
+        why:
+          type: string
+          description: The words of the agent about it
     CodingSharedNearby:
       type: object
       description: More rules that Continua does not share, and what to know before

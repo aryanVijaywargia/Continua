@@ -32,9 +32,14 @@ func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, pr
 	places := s.setupScope().Places
 	s.withSharedSetup(w, r, project, func(_ *coding.DB, setup *answers.SharedSetup) (any, error) {
 		mapped := codingSharedSetup(setup)
+		isDone, isOld := setup.Compared()
+		mapped.Compared = &CodingComparedRules{CanStart: setup.ToCompare() != nil, IsDone: isDone, IsOld: isOld}
 		rules := mapAll(setup.Rules.Rules, codingSharedRule)
 		pairs := mapAll(setup.Rules.Pairs, func(pair *agentsetup.RulePair) CodingRulePair {
-			return CodingRulePair{Id: pair.ID(), Claude: pair.Claude, Shared: pair.Shared}
+			return CodingRulePair{
+				Id: pair.ID(), Claude: pair.Claude, Shared: pair.Shared,
+				Found: present(CodingRulePairFound(pair.Kind)), Why: present(pair.Why),
+			}
 		})
 		mapped.Rules, mapped.Pairs = &rules, &pairs
 		if setup.Rules.State != agentsetup.SharedByTool {

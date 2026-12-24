@@ -611,6 +611,20 @@ export function useSharedSetup(project: string) {
   });
 }
 
+/** For pairs of rules that an agent found: they are in the setup and in the plan then. */
+export function useRefreshSharedSetup(project: string) {
+  const client = useQueryClient();
+  return useCallback(
+    () =>
+      Promise.all(
+        ['shared-setup', 'shared-plan'].map((of) =>
+          client.invalidateQueries({ queryKey: [...CODING_KEY, of, project] })
+        )
+      ),
+    [client, project]
+  );
+}
+
 /** What the files become. The last answer stays while the next one is on its way. */
 export function useSharedPlan(project: string, choices: CodingSharedChoices) {
   const api = useCodingApi();

@@ -1,5 +1,5 @@
 // Package repair lets the user's own coding agent repair skills, or write a new one or a line for the instructions of a
-// project.
+// project. It can also say which rules of two instruction files do not fit together.
 // The agent works in copies, in a folder of Continua that is gone afterwards. What it changed waits in the store until
 // the user saves it (coding.DB.SaveRepair), and a line until the user adds it like any other advice of the setup.
 package repair
@@ -133,6 +133,14 @@ func (s *Service) StartSkill(ctx context.Context, target *answers.SkillTarget) (
 	return s.start(ctx, &coding.Repair{Kind: coding.KindNewSkill, Subject: target.Subject}, &newSkillJob{target})
 }
 
+// StartCompare lets the agent compare the rules of a project in the background. target can be nil.
+func (s *Service) StartCompare(ctx context.Context, target *answers.RulesTarget) (*coding.Repair, error) {
+	if target == nil {
+		return nil, ErrNothing
+	}
+	return s.start(ctx, &coding.Repair{Kind: coding.KindCompareRules, Subject: target.Subject()}, &compareJob{target})
+}
+
 func (s *Service) start(ctx context.Context, repair *coding.Repair, job job) (*coding.Repair, error) {
 	status, err := s.agent.Status(ctx)
 	if err != nil {
@@ -156,6 +164,9 @@ func (s *Service) start(ctx context.Context, repair *coding.Repair, job job) (*c
 		isOpen := r.State == coding.RepairWorking || r.State == coding.RepairReady
 		isSame := r.Subject == repair.Subject && repair.Subject != "" ||
 			slices.ContainsFunc(r.Skills, func(name string) bool { return slices.Contains(repair.Skills, name) })
+		if r.Kind == coding.KindCompareRules && r.State == coding.RepairReady { // Its answer counts until there is a new one.
+			continue
+		}
 		if isOpen && isSame {
 			return nil, ErrRunning
 		}

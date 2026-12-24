@@ -124,6 +124,85 @@ describe('one setup for all agents', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Use one file' })).toBeEnabled());
   });
 
+  it('lets the agent of the person find rules that do not fit together', async () => {
+    const { user } = open(
+      oneSetupPath(quill.id),
+      createSampleApi({ twoSetups: true, helper: 'ready', repairMs: 0 })
+    );
+    expect(await screen.findByText(/uses a part of your plan’s limit/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Let Claude Code compare the rules' }));
+    expect(
+      await screen.findByText(
+        'Claude Code compared the rules and found 1 contradiction and 1 rule that both files have in other words.',
+        {},
+        { timeout: 5000 }
+      )
+    ).toBeInTheDocument();
+    expect(await screen.findByText('First pick one of the two rules in 4 places.')).toBeVisible();
+    const [first, second] = screen.getAllByRole('group', { name: 'Which rule stays?' });
+    expect(first).toHaveTextContent('They contradict each other. One wants a pull request');
+    expect(within(first).getByRole('radio', { name: /Never push to/ })).not.toBeChecked();
+    expect(second).toHaveTextContent('They say the same.');
+    expect(screen.getByRole('button', { name: 'Compare again' })).toBeEnabled();
+  });
+
+  it('shows how the comparison goes, and what to do without an agent', async () => {
+    const api = createSampleApi({ twoSetups: true, helper: 'ready', repairMs: 60_000 });
+    const { user } = open(oneSetupPath(quill.id), api);
+    await user.click(await screen.findByRole('button', { name: /compare the rules/ }));
+    expect(await screen.findByText('Claude Code works on it')).toBeInTheDocument();
+    const [work] = (await api.listRepairs()).repairs;
+    const failed = { ...work, state: 'failed' as const, problem: 'No list came.' };
+    api.changeRepair = async () => {
+      api.listRepairs = async () => ({ repairs: [failed] });
+      return failed;
+    };
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(await screen.findByText('No list came.')).toBeInTheDocument();
+    const start = vi.spyOn(api, 'startRepair');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(start).toHaveBeenCalledWith({ kind: 'compare_rules', project: quill.id });
+  });
+
+  it('has a prompt for the comparison when no agent can start here', async () => {
+    open(oneSetupPath(quill.id), createSampleApi({ twoSetups: true, helper: 'signed_out' }));
+    expect(await screen.findByRole('button', { name: 'Do it here instead' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Copy prompt.*Compare the rules/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Let Claude Code/ })).toBeNull();
+  });
+
+  it('does not offer the comparison again before it shows the result', async () => {
+    const api = createSampleApi({ twoSetups: true, helper: 'ready', repairMs: 0 });
+    const read = api.getSharedSetup.bind(api);
+    const { user } = open(oneSetupPath(quill.id), api);
+    const button = await screen.findByRole('button', { name: /compare the rules/ });
+    let answer = () => {};
+    api.getSharedSetup = async (id, signal) => {
+      if ((await api.listRepairs()).repairs.some(({ state }) => state === 'ready')) {
+        await new Promise<void>((resolve) => (answer = resolve));
+      }
+      return read(id, signal);
+    };
+    await user.click(button);
+    expect(await screen.findByText(/Loading what it found/, {}, { timeout: 5000 })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /[Cc]ompare/ })).toBeNull();
+    answer();
+    expect(await screen.findByText(/found 1 contradiction/)).toBeInTheDocument();
+  });
+
+  it('says nothing of a comparison when there is nothing to compare', async () => {
+    const compared = { can_start: false, is_done: true, is_old: false };
+    open(oneSetupPath(quill.id), await withSetup({ compared }));
+    await screen.findByRole('button', { name: 'Use one file' });
+    expect(screen.queryByText(/compared the rules/)).toBeNull();
+  });
+
+  it('says when the rules changed after the comparison', async () => {
+    const compared = { can_start: true, is_done: true, is_old: true };
+    open(oneSetupPath(quill.id), await withSetup({ compared }));
+    expect(await screen.findByText(/The rules changed after/)).toBeInTheDocument();
+  });
+
   it('lets a rule stay with one agent, but never moves a key', async () => {
     const { user } = open(oneSetupPath(harbor.id));
     await screen.findByRole('heading', { name: 'Codex gets no rules in harbor-api' });
