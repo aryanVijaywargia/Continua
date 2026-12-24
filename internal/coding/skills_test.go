@@ -61,6 +61,57 @@ func TestSkillsSeen_Counts(t *testing.T) {
 	assert.Equal(t, []SkillOnModel{{Model: "model", Sessions: 4, Opened: 3}}, notes.Models)
 }
 
+func TestSkillsSeen_Projects(t *testing.T) {
+	db := openTestDB(t)
+	elsewhere := newHistory("/home/dev/harbor", day(5, "").at).prompt("d").answer(1).shows("notes", true).opens("notes", false)
+	storeAll(t, db,
+		day(9, "a").shows("notes", true).opens("notes", false).opens("notes", false),
+		day(8, "b").shows("notes", true).opens("notes", true),
+		day(7, "c").shows("notes", true).shows("quiet", true),
+		elsewhere)
+	skills := skillsSeen(t, db)
+	in := skills["claude_code notes"].Projects
+	require.Len(t, in, 2)
+	assert.Equal(t, []any{"shop", 2, "harbor", 1}, []any{in[0].Repository.Name, in[0].Opened, in[1].Repository.Name, in[1].Opened})
+	assert.Empty(t, skills["claude_code quiet"].Projects)
+}
+
+// Of a session that is longer than the period, only the uses in it count. Without a period, the counts are
+// those of SkillsSeen.
+func TestSkillUses(t *testing.T) {
+	db := openTestDB(t)
+	long := day(9, "a").shows("notes", true).shows("quiet", true).opens("notes", false)
+	long.at = day(2, "").at
+	long.prompt("more").answer(1).opens("notes", true).opens("notes", true)
+	storeAll(t, db, long, day(8, "b").shows("notes", true).opens("notes", false))
+
+	all, sessions, err := db.SkillUses(context.Background(), &Filter{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, sessions)
+	seen := skillsSeen(t, db)
+	require.Len(t, all, len(seen))
+	for i := range all {
+		use := &all[i]
+		was := seen["claude_code "+use.Name]
+		assert.Equal(t, []any{was.Listed, was.Opened, was.ByUser, was.ByAgent, was.Models, was.Projects, was.LastOpened},
+			[]any{use.Listed, use.Opened, use.ByUser, use.ByAgent, use.Models, use.Projects, use.LastOpened}, use.Name)
+	}
+
+	lately, sessions, err := db.SkillUses(context.Background(), &Filter{From: day(3, "").at})
+	require.NoError(t, err)
+	assert.Equal(t, 1, sessions)
+	require.Len(t, lately, 2)
+	notes, quiet := lately[0], lately[1]
+	assert.Equal(t, []any{"notes", 1, 1, 1, 0}, []any{notes.Name, notes.Listed, notes.Opened, notes.ByUser, notes.ByAgent})
+	uses := int64(0)
+	for _, at := range notes.OverTime {
+		uses += at.Uses
+	}
+	assert.EqualValues(t, 2, uses)
+	assert.Equal(t, []any{"quiet", 1, 0}, []any{quiet.Name, quiet.Listed, quiet.Opened})
+	assert.Empty(t, quiet.OverTime)
+}
+
 // A session in which no model answered, only Claude Code itself, counts for the skill but for no model.
 func TestSkillsSeen_NoModel(t *testing.T) {
 	db := openTestDB(t)

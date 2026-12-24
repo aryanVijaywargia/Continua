@@ -22,9 +22,15 @@ const NAMED = 3;
 /** The title of the page, and what every number on it is about. */
 export function TopBar({ place }: { place: Ref<HTMLDivElement> }) {
   const { advanced, agent, period, setAgent, setPeriod } = useCodingView();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const isHere = (path: string) => pathname === path || pathname.startsWith(`${path}/`);
   const agents = (useCodingFacets().data?.agents ?? []).map(({ value }) => value as CodingAgentId);
+  // The lists of these pages are about all sessions, and their overviews about the chosen time.
+  const isAllTime =
+    ALL_TIME.some(isHere) ||
+    ([PATHS.skills, PATHS.tools].some((path) => path === pathname)
+      ? /[?&]show=all\b/.test(search)
+      : !advanced && isHere(PATHS.skills));
   const hasFilters = !NO_FILTERS.some(isHere);
 
   return (
@@ -48,7 +54,7 @@ export function TopBar({ place }: { place: Ref<HTMLDivElement> }) {
               ]}
             />
           ) : null}
-          {ALL_TIME.some(isHere) || (!advanced && [PATHS.skills, PATHS.tools].some(isHere)) ? (
+          {isAllTime ? (
             <span className="text-xs text-fg-3">All time</span>
           ) : (
             <Segmented

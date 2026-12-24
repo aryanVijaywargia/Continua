@@ -56,11 +56,12 @@ async function withSetup(part: Partial<CodingSharedSetup>) {
 describe('one setup for all agents', () => {
   it('starts at the suggestions', async () => {
     const { router, user } = open(PATHS.suggestions);
-    const box = await screen.findByRole('region', {
-      name: 'You use several agents in the same project',
-    });
-    expect(box).toHaveTextContent('Your agents follow different rules in 3 projects');
-    await user.click(within(box).getByRole('link', { name: 'See the differences' }));
+    const title = 'Your agents follow different rules in 3 projects';
+    await user.click(await screen.findByRole('button', { name: new RegExp(`^${title}`) }));
+    const entry = screen.getByRole('article', { name: title });
+    await user.click(
+      within(entry).getByRole('link', { name: 'See the differences in quill-parser' })
+    );
     expect(router.state.location.pathname).toBe(oneSetupPath(quill.id));
     expect(
       await screen.findByRole('heading', {
@@ -69,14 +70,26 @@ describe('one setup for all agents', () => {
     ).toBeInTheDocument();
   });
 
+  it.each([true, false])('counts as one thing to do, when it is there: %s', async (twoSetups) => {
+    open(PATHS.suggestions, createSampleApi({ twoSetups }));
+    const areas = await screen.findByRole('navigation', { name: 'What it is about' });
+    const count = Number(
+      /\d+/.exec(within(areas).getByRole('link', { name: /^All/ }).textContent!)
+    );
+    const entries = within(screen.getByRole('region', { name: 'What you can do' }));
+    const about = entries.queryAllByRole('button', { name: /^Your agents follow different rules/ });
+    expect(about).toHaveLength(twoSetups ? 1 : 0);
+    expect(screen.getByRole('link', { name: `Suggestions ${count}` })).toBeInTheDocument();
+  });
+
   it('suggests nothing for a project that is not chosen', async () => {
     sessionStorage.setItem('continua_coding_scope', JSON.stringify({ projects: [ferry.id] }));
     const api = sample();
     const list = vi.spyOn(api, 'listSharedSetups');
     open(PATHS.suggestions, api);
     await waitFor(() => expect(list).toHaveBeenCalled());
-    expect(await screen.findByText(/to improve|No repeated problem/)).toBeInTheDocument();
-    expect(screen.queryByText('You use several agents in the same project')).toBeNull();
+    await screen.findByRole('navigation', { name: 'What it is about' });
+    expect(screen.queryByText(/^Your agents follow different rules/)).toBeNull();
   });
 
   it('waits for a decision about rules that are not the same, then saves and takes it back', async () => {
@@ -427,13 +440,17 @@ describe('one setup for all agents', () => {
     });
     api.listSharedSetups = async () => ({ projects: [await api.getSharedSetup(quill.id)] });
     const { user } = open(PATHS.suggestions, api);
-    await screen.findByText('4 skills do not reach all your agents in quill-parser');
+    await user.click(
+      await screen.findByRole('button', {
+        name: /^4 skills do not reach all your agents in quill-parser/,
+      })
+    );
     await user.click(screen.getByRole('link', { name: 'See the differences' }));
     expect(await screen.findByLabelText('Who has which skill')).toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Part of the setup' })).toBeNull();
   });
 
-  it('names only projects with rules when it is about rules', async () => {
+  it('counts only projects with rules when it is about rules, and leads to all', async () => {
     const api = sample();
     const { projects } = await api.listSharedSetups();
     api.listSharedSetups = async () => ({
@@ -443,12 +460,14 @@ describe('one setup for all agents', () => {
           index === 0 ? one : { ...one, state: 'no_rules', has_open_rules: false, open_skills: 2 }
         ),
     });
-    open(PATHS.suggestions, api);
-    const box = await screen.findByRole('region', {
-      name: 'You use several agents in the same project',
-    });
-    expect(box).toHaveTextContent('Your agents follow different rules in quill-parser');
-    expect(box).toHaveTextContent('8 skills can be shared too.');
+    const { user } = open(PATHS.suggestions, api);
+    const title = 'Your agents follow different rules in quill-parser';
+    await user.click(await screen.findByRole('button', { name: new RegExp(`^${title}`) }));
+    const entry = screen.getByRole('article', { name: title });
+    expect(entry).toHaveTextContent('8 skills can be shared too.');
+    const [first, second] = within(entry).getAllByRole('listitem');
+    expect(first).toHaveTextContent('quill-parserDifferent rules and 4 skills not shared');
+    expect(second).toHaveTextContent('2 skills not shared');
   });
 
   it('says who can use a skill, and warns only of links that lead nowhere for others', async () => {

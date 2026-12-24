@@ -43,8 +43,17 @@ const USED: Sample[] = [
     [['claude-opus-5-6', 1]],
   ],
 ];
+/** The weeks before the days above, a bit quieter. */
+for (const [name, days] of USED) {
+  if (name === 'database-change') continue;
+  const before = Array.from({ length: 54 }, (_, day) => {
+    const uses = days[(day * 7 + 3) % days.length];
+    return name === 'review-diff' ? uses + (day % 3 === 0 ? 1 : 0) : Math.max(0, uses - (day % 2));
+  });
+  days.unshift(...before);
+}
 const UNUSED =
-  'api-docs brand-voice bundle-size chart-maker code-of-conduct csv-tools dark-mode-check deploy-notes design-tokens docker-tips email-draft error-pages form-builder git-bisect i18n-check image-optimizer incident-report invoice-text landing-page load-test logo-pack meeting-notes onboarding-guide poster-maker pricing-table regex-helper screen-reader-check seo-audit slide-deck style-guide weekly-report'.split(
+  'api-docs marketing-kit:brand-voice bundle-size chart-maker code-of-conduct csv-tools dark-mode-check deploy-notes design-tokens docker-tips marketing-kit:email-draft error-pages form-builder git-bisect i18n-check image-optimizer incident-report marketing-kit:invoice-text marketing-kit:landing-page load-test marketing-kit:logo-pack meeting-notes onboarding-guide marketing-kit:poster-maker marketing-kit:pricing-table regex-helper screen-reader-check marketing-kit:seo-audit marketing-kit:slide-deck style-guide weekly-report'.split(
     ' '
   );
 

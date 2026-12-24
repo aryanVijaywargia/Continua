@@ -7,6 +7,7 @@ import { useCodingClaims, useCodingEffects, type useCodingFindings } from '../qu
 import { Answer, Fold } from '../simple';
 import { useAllTime } from '../view';
 import { plural } from '../words';
+import { Repaired } from '../work/Repaired';
 import { DecidedGroups, NotSeenAgain } from './Decided';
 import { useDecidedGroups } from './decidedGroups';
 import { Effects } from './Effects';
@@ -70,6 +71,7 @@ export function Done({
           <Effects changes={changes} />
         </>
       )}
+      <Repaired />
       <NotSeenAgain findings={findings} />
       {failed[0]?.error ? (
         <LoadError

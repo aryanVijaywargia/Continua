@@ -31,6 +31,18 @@ func (s *Server) ListCodingSkills(w http.ResponseWriter, r *http.Request, params
 	})
 }
 
+// ListCodingSkillUses handles GET /api/coding/skill-uses.
+func (s *Server) ListCodingSkillUses(w http.ResponseWriter, r *http.Request, params ListCodingSkillUsesParams) {
+	s.readCoding(w, func(db *coding.DB) (any, error) {
+		filter := codingFilter(params.Project, params.Agent, params.Machine, params.From, params.To)
+		skills, sessions, err := db.SkillUses(r.Context(), &filter)
+		if err != nil {
+			return nil, err
+		}
+		return CodingSkillUseList{SessionCount: sessions, Skills: mapAll(skills, codingSkillUse)}, nil
+	})
+}
+
 // ListCodingMissedSkill handles GET /api/coding/skills/{name}/missed.
 func (s *Server) ListCodingMissedSkill(w http.ResponseWriter, r *http.Request, name string, params ListCodingMissedSkillParams) {
 	s.readCoding(w, func(db *coding.DB) (any, error) {
@@ -66,7 +78,24 @@ func codingSkillAdvice(skill *answers.SkillAdvice) CodingSkillAdvice {
 		Name: skill.Name, Group: CodingSkillAdviceGroup(skill.Group), CleanUp: skill.CleanUp, Files: append([]string{}, skill.Files...),
 		Tests: append([]string{}, skill.Tests...), CanTest: skill.CanTest,
 		Facts: mapAll(skill.Facts, codingSkillFact), Seen: mapAll(skill.Seen, codingSkillSeen),
+		Origin: codingSkillOrigin(skill.Origin), HiddenUse: present(skill.HiddenUse), StartTokens: present(skill.StartTokens),
 	}
+}
+func codingSkillOrigin(origin *answers.SkillOrigin) *CodingSkillOrigin {
+	switch {
+	case origin == nil:
+		return nil
+	case origin.Plugin != "":
+		return &CodingSkillOrigin{Kind: CodingSkillOriginKindPlugin, Plugin: &origin.Plugin}
+	case len(origin.Projects) == 0:
+		return &CodingSkillOrigin{Kind: CodingSkillOriginKindUser}
+	}
+	mapped := &CodingSkillOrigin{Kind: CodingSkillOriginKindProject}
+	if len(origin.Projects) == 1 {
+		repository := codingRepository(&origin.Projects[0])
+		mapped.Repository = &repository
+	}
+	return mapped
 }
 
 func codingSkillFact(fact *answers.SkillFact) CodingSkillFact {
@@ -82,8 +111,21 @@ func codingSkillSeen(seen *coding.SkillSeen) CodingSkillSeen {
 	return CodingSkillSeen{
 		Agent: CodingAgentId(seen.Agent), Sessions: seen.Listed, OpenedSessions: seen.Opened, ByUser: seen.ByUser, ByAgent: seen.ByAgent,
 		FirstListedAt: seen.FirstListed, LastOpenedAt: present(seen.LastOpened),
-		Models: mapAll(seen.Models, func(on *coding.SkillOnModel) CodingSkillOnModel {
-			return CodingSkillOnModel{Model: on.Model, Sessions: on.Sessions, OpenedSessions: on.Opened}
-		}),
+		Models: mapAll(seen.Models, codingSkillOnModel),
 	}
+}
+
+func codingSkillUse(use *coding.SkillUse) CodingSkillUse {
+	return CodingSkillUse{
+		Agent: CodingAgentId(use.Agent), Name: use.Name, Sessions: use.Listed, OpenedSessions: use.Opened, ByUser: use.ByUser, ByAgent: use.ByAgent,
+		Models: mapAll(use.Models, codingSkillOnModel),
+		UsedIn: mapAll(use.Projects, func(in *coding.SkillInProject) CodingSkillInProject {
+			return CodingSkillInProject{Repository: codingRepository(&in.Repository), OpenedSessions: in.Opened}
+		}),
+		UsesOverTime: mapAll(use.OverTime, func(uses *coding.UsesAt) CodingUsesAt { return CodingUsesAt{At: uses.At, Uses: int(uses.Uses)} }),
+	}
+}
+
+func codingSkillOnModel(on *coding.SkillOnModel) CodingSkillOnModel {
+	return CodingSkillOnModel{Model: on.Model, Sessions: on.Sessions, OpenedSessions: on.Opened}
 }

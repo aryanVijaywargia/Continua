@@ -21,11 +21,23 @@ import { setMatchMediaMatches } from '../../test/matchMedia';
 import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
+import { REPOSITORIES } from './fixture/plans';
 import { createSampleApi } from './fixture/sampleApi';
 import { sampleSkillTests } from './fixture/skillTests';
 import { StartPage } from './StartPage';
 import { periodStart, type Period } from './view';
-import { draftPath, findingPath, PATHS, plainSentence, sessionPath, stepPath } from './words';
+import {
+  draftPath,
+  findingPath,
+  PATHS,
+  plainSentence,
+  sessionPath,
+  serverPath,
+  toDoPath,
+  toolsPath,
+  stepPath,
+} from './words';
+import { FAILING_SERVERS, SERVERS_OFF, SKILL_TESTS } from './suggestions/toDo';
 
 // jsdom has no layout, so no way to scroll.
 const scrollIntoView = vi.fn();
@@ -286,67 +298,61 @@ describe('what can be switched off', () => {
       .filter(Boolean);
 
   it('switches off what is ticked with one click, and brings it back', async () => {
-    const { api, user } = open(PATHS.switchOff);
-    expect(await screen.findByRole('button', { name: 'Switch off 6' })).toBeEnabled();
-    // A rule that can be corrected is not ticked, and what is in no file has no tick.
-    expect(ticks()).toEqual([
-      'whiteboard',
-      'Run the linter before each commit and fix what it finds.',
-      'calendar',
-      'pdf-forms',
-      'brand-colors',
-      'design-kit',
-    ]);
+    const { api, user } = open(toDoPath('tools', SERVERS_OFF));
+    expect(await screen.findByRole('button', { name: 'Switch off 3' })).toBeEnabled();
+    // What is in no file has no tick.
+    expect(ticks()).toEqual(['whiteboard', 'calendar', 'design-kit']);
     const byHand = screen.getByRole('region', {
       name: 'Only you can switch these off',
     });
     expect(byHand).toHaveTextContent('/mcp');
 
-    await user.click(screen.getByRole('checkbox', { name: 'pdf-forms' }));
+    await user.click(screen.getByRole('checkbox', { name: 'design-kit' }));
     const change = vi.spyOn(api, 'changeSetup');
-    await user.click(screen.getByRole('button', { name: 'Switch off 5' }));
+    await user.click(screen.getByRole('button', { name: 'Switch off 2' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Switched off 5. New sessions start without them.'
+      'Switched off 2. New sessions start without them.'
     );
     expect(change).toHaveBeenCalledWith({
       action: 'switch_off',
-      ids: [
-        'setup-whiteboard',
-        'setup-rule-tabs',
-        'setup-calendar',
-        'setup-brand-colors',
-        'setup-design-kit',
-      ],
+      ids: ['setup-whiteboard', 'setup-calendar'],
     });
     await user.click(screen.getByRole('link', { name: 'Done' }));
     await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
     const off = screen.getByRole('region', { name: 'Switched off' });
-    expect(within(off).getAllByRole('listitem')).toHaveLength(5);
+    expect(within(off).getAllByRole('listitem')).toHaveLength(2);
     await user.click(within(off).getByRole('button', { name: 'Bring back: calendar' }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('It is back'));
     await user.click(screen.getByRole('link', { name: 'To do' }));
-    await user.click(await screen.findByRole('button', { name: /^4 things you could switch off/ }));
+    await user.click(
+      await screen.findByRole('button', {
+        name: /^You could switch off 1 MCP|^You could switch off 2 MCP/,
+      })
+    );
     expect(screen.getByRole('checkbox', { name: 'calendar' })).toBeInTheDocument();
   });
 
-  it('is behind one line, and open for a link and for the old address', async () => {
-    const { router } = open(PATHS.suggestions);
-    const line = await screen.findByRole('button', { name: /^8 things you could switch off/ });
-    expect(line).toHaveAttribute('aria-expanded', 'false');
+  it('has an entry for each kind, and opens one for the old address', async () => {
+    const { router, user } = open(PATHS.suggestions);
+    await user.click(await screen.findByRole('button', { name: 'Show 1 more' }));
+    await user.click(screen.getByRole('button', { name: /^You could remove 2 rules/ }));
+    // A rule that can be corrected is not ticked.
+    expect(ticks()).toEqual(['Run the linter before each commit and fix what it finds.']);
+    expect(screen.queryByRole('checkbox', { name: 'calendar' })).not.toBeInTheDocument();
     await act(() => router.navigate('/agents/changes'));
     expect(router.state.location.pathname).toBe(PATHS.done);
     await act(() => router.navigate('/agents/clean-up'));
-    expect(await screen.findByRole('checkbox', { name: 'calendar' })).toBeVisible();
+    expect(await screen.findByRole('checkbox', { name: 'pdf-forms' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'To do' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('takes the whole change back', async () => {
     const { api, user } = open(PATHS.switchOff);
-    await user.click(await screen.findByRole('button', { name: 'Switch off 6' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch off 2' }));
     const change = vi.spyOn(api, 'changeSetup');
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
-    expect(await screen.findByRole('button', { name: 'Switch off 6' })).toBeInTheDocument();
-    expect(change.mock.calls[0][0].ids[0]).toBe('change-setup-whiteboard');
+    expect(await screen.findByRole('button', { name: 'Switch off 2' })).toBeInTheDocument();
+    expect(change.mock.calls[0][0].ids[0]).toBe('change-setup-pdf-forms');
   });
 
   it('keeps what the person wants to keep', async () => {
@@ -378,7 +384,7 @@ describe('what can be switched off', () => {
       throw new Error('The server is gone.');
     };
     const looks = look.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: 'Switch off 5' }));
+    await user.click(screen.getByRole('button', { name: 'Switch off 1' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The server is gone.');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
     await waitFor(() => expect(look.mock.calls.length).toBeGreaterThan(looks));
@@ -395,7 +401,7 @@ describe('what can be switched off', () => {
       })),
     });
     const { user } = open(PATHS.switchOff, api);
-    await user.click(await screen.findByRole('button', { name: 'Switch off 6' }));
+    await user.click(await screen.findByRole('button', { name: 'Switch off 2' }));
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('Nothing is changed.');
     expect(status).toHaveTextContent('calendar: The file has other text there now');
@@ -404,8 +410,8 @@ describe('what can be switched off', () => {
 
   it('shows only the setup of the chosen project and the whole one', async () => {
     keepView({ projects: ['r-91c2aa'] });
-    open(PATHS.switchOff);
-    expect(await screen.findByRole('button', { name: 'Switch off 5' })).toBeEnabled();
+    const { user } = open(toDoPath('instructions'));
+    await user.click(await screen.findByRole('button', { name: /^You could remove 1 rule/ }));
     expect(screen.getByRole('checkbox', { name: /db:seed/ })).not.toBeChecked();
     expect(screen.queryByRole('checkbox', { name: /linter/ })).not.toBeInTheDocument();
   });
@@ -430,7 +436,7 @@ describe('Home', () => {
     api.getOverview = never;
     open('/agents', api);
     const next = await screen.findByRole('region', { name: 'Do next' });
-    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(await within(next).findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
     expect(screen.queryByText(/sessions had a problem/)).not.toBeInTheDocument();
   });
 
@@ -531,13 +537,13 @@ describe('Home', () => {
       .spyOn(api, 'listClaims')
       .mockResolvedValueOnce({ claims: [], total: 0, outdated: true })
       .mockResolvedValue(list);
-    api.getCleanUp = async () => ({ items: [], done: [], reading: false });
+    await withoutSetup(api);
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
     expect(await screen.findByText(/Nothing to change right now/)).toBeInTheDocument();
     expect(screen.getByText('Updating')).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(5000));
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
     expect(screen.queryByText('Updating')).not.toBeInTheDocument();
     const asked = listClaims.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
@@ -555,7 +561,7 @@ describe('Home', () => {
     const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     keepView({ advanced: false, period: 'all' });
     open('/agents', api);
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
     await later(1000);
     const asked = getOverview.mock.calls.length;
     const askedClaims = listClaims.mock.calls.length;
@@ -748,43 +754,43 @@ describe('Home', () => {
     expect(
       await within(next).findByText('A check fails, but your agent sees no error')
     ).toBeVisible();
-    await user.click(within(next).getByRole('link', { name: /^All 5/ }));
+    await user.click(within(next).getByRole('link', { name: /^All 9/ }));
     expect(router.state.location.pathname).toBe(PATHS.suggestions);
   });
 
-  it('says how much could be switched off, with the numbers of Tools and MCP', async () => {
+  it('says the same number of things to do in the menu, on Home and on each page', async () => {
     keepView({ advanced: false });
-    const api = createSampleApi();
-    const { client } = open('/agents', api);
-    const link = await screen.findByRole('link', { name: /^You could switch off/ });
-    expect(link).toHaveTextContent(
-      /^You could switch off 2 skills, 2 MCP servers, and 1 pluginNo Claude Code session used them$/
+    const { router } = open('/agents');
+    expect(await screen.findByRole('link', { name: /^All 9/ })).toBeInTheDocument();
+    const menu = within(screen.getByRole('navigation', { name: 'Sections' }));
+    expect(menu.getByRole('link', { name: /^Suggestions/ })).toHaveTextContent('9');
+    await act(() => router.navigate(PATHS.skills));
+    const inSkills = await screen.findByRole('link', { name: /^To do ?3/ });
+    expect(inSkills).toHaveAttribute('href', toDoPath('skills'));
+    await act(() => router.navigate(PATHS.tools));
+    expect(await screen.findByRole('link', { name: /^To do ?1/ })).toHaveAttribute(
+      'href',
+      toDoPath('tools')
     );
-    expect(link).toHaveAttribute('href', PATHS.switchOff);
-    const calendar = (await api.getCleanUp({})).items.find(({ name }) => name === 'calendar')!;
-    // The same server for two agents is one server.
-    const items = [calendar, { ...calendar, id: 'other', agent: 'codex' as const }];
-    api.getCleanUp = async () => ({ items, done: [], reading: false });
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText('You could switch off 1 MCP server')).toBeInTheDocument();
-    expect(screen.getByText('No Claude Code or Codex session used it')).toBeInTheDocument();
-    // Claude Code can use the one that Codex never used.
-    items[1].name = 'tracker';
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText('You could switch off 2 MCP servers')).toBeInTheDocument();
-    expect(screen.queryByText(/^No Claude Code or Codex/)).not.toBeInTheDocument();
-    items.splice(0, 2, { ...calendar, reason: 'missing' });
-    await act(() => client.invalidateQueries());
-    expect(await screen.findByText('You could switch off 1 thing')).toBeInTheDocument();
+    await act(() => router.navigate(PATHS.suggestions));
+    const about = await screen.findByRole('navigation', { name: 'What it is about' });
+    expect(
+      within(about)
+        .getAllByRole('link')
+        .map((link) => link.textContent)
+    ).toEqual(['All 9', 'Skills 3', 'Tools and MCP 1', 'Instructions and habits 5']);
   });
 
   it('shows the suggestions without what could be switched off when that does not load', async () => {
     const api = createSampleApi();
+    const { getCleanUp } = api;
     api.getCleanUp = async () => Promise.reject(new Error('Broken'));
     const { client } = open('/agents', api);
-    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(3);
+    expect(await screen.findAllByRole('link', { name: /^Open: / })).toHaveLength(4);
     expect(screen.queryByText(/^You could switch off/)).not.toBeInTheDocument();
     api.listClaims = async () => ({ claims: [], total: 0, outdated: false });
+    api.getCleanUp = getCleanUp;
+    await withoutSetup(api);
     api.getCleanUp = async () => ({ items: [], done: [], reading: true });
     await act(() => client.invalidateQueries());
     expect(
@@ -2227,14 +2233,28 @@ describe('a session', () => {
   });
 });
 
-/** The rows of the list of problems, when the open one stands beside it. */
+/** Leaves only what came up in the sessions, and nothing about the skills and the setup. */
+async function withoutSetup(api: CodingApi) {
+  const list = await api.listSkills({});
+  vi.spyOn(api, 'listSkills').mockResolvedValue({ ...list, skills: [], notes: [] });
+  vi.spyOn(api, 'getCleanUp').mockResolvedValue({ items: [], done: [], reading: false });
+}
+
+/** Leaves out what came up in the sessions. */
+async function withoutClaims(api: CodingApi) {
+  vi.spyOn(api, 'listClaims').mockResolvedValue({ claims: [], total: 0, outdated: false });
+  const findings = await api.listFindings({});
+  vi.spyOn(api, 'listFindings').mockResolvedValue({ ...findings, findings: [] });
+}
+
+/** The rows of the list, when the open one stands beside it. */
 const toDecide = async () =>
-  within(await screen.findByRole('region', { name: 'Problems' }))
+  within(await screen.findByRole('region', { name: 'What you can do' }))
     .getAllByRole('button')
     .filter((button) => button.hasAttribute('aria-current'));
 
 /** Those that are in view before the person asks for more. */
-const FIRST = 5;
+const FIRST = 8;
 
 describe('the suggestions', () => {
   it('says how many problems there are, and shows the first ones', async () => {
@@ -2246,10 +2266,10 @@ describe('the suggestions', () => {
       claims: [...list.claims, { ...long, id: 'claim_cache', kind: 'lost_cache' }],
     });
     const { user } = open(PATHS.suggestions, api);
-    expect(await screen.findByText('6 things to improve')).toBeInTheDocument();
+    expect(await screen.findByText('10 things to improve')).toBeInTheDocument();
     expect(await toDecide()).toHaveLength(FIRST);
-    await user.click(screen.getByRole('button', { name: 'Show 1 more' }));
-    expect(await toDecide()).toHaveLength(6);
+    await user.click(screen.getByRole('button', { name: 'Show 2 more' }));
+    expect(await toDecide()).toHaveLength(10);
   });
 
   it('has a problem of several projects once, and the change of each of them', async () => {
@@ -2292,7 +2312,7 @@ describe('the suggestions', () => {
     await user.click(within(screen.getByRole('article')).getByRole('button', { name: 'Dismiss' }));
     await user.type(screen.getByLabelText('Why is this not useful?'), 'I read the output myself');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
-    expect(await screen.findByText('4 things to improve')).toBeInTheDocument();
+    expect(await screen.findByText('8 things to improve')).toBeInTheDocument();
     await user.click(screen.getByRole('link', { name: 'Done' }));
     const line = await screen.findByRole('button', { name: /^What you decided/ });
     expect(screen.queryByRole('region', { name: 'Not useful for you' })).not.toBeInTheDocument();
@@ -2338,7 +2358,7 @@ describe('the suggestions', () => {
 
     it('opens one at a time below its title, and closes it', async () => {
       const { user } = open(PATHS.suggestions);
-      const list = within(await screen.findByRole('region', { name: 'Problems' }));
+      const list = within(await screen.findByRole('region', { name: 'What you can do' }));
       // The titles alone fit on a phone, so none is open at first.
       const closed = list.getAllByRole('button', { expanded: false });
       expect(closed).toHaveLength(FIRST);
@@ -2397,10 +2417,10 @@ describe('the suggestions', () => {
     const saved = await screen.findByRole('status');
     expect(saved).toHaveTextContent('You find it under “Done”');
     expect(saved).toHaveFocus();
-    expect(await screen.findByText('4 things to improve')).toBeInTheDocument();
+    expect(await screen.findByText('8 things to improve')).toBeInTheDocument();
     expect(screen.queryByRole('article', { name: title })).not.toBeInTheDocument();
     await user.click(within(saved).getByRole('button', { name: 'Undo' }));
-    expect(await screen.findByText('5 things to improve')).toBeInTheDocument();
+    expect(await screen.findByText('9 things to improve')).toBeInTheDocument();
     expect((await toDecide())[0]).toHaveTextContent(title);
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
@@ -2426,8 +2446,7 @@ describe('the suggestions', () => {
   it('says what came back without a change to suggest', async () => {
     const api = createSampleApi();
     const { claims, total } = await api.listClaims({ grouped: true });
-    const says =
-      'The MCP server `tracker` failed 6 of 8 times, in 3 of the 5 sessions that used it.';
+    const says = 'The skill `sql-review` failed 6 of 8 times, in 3 of the 5 sessions that used it.';
     vi.spyOn(api, 'listClaims').mockImplementation(async ({ decided }) =>
       decided
         ? { claims: [], total: 0, outdated: false }
@@ -2441,6 +2460,7 @@ describe('the suggestions', () => {
                 says,
                 change: undefined,
                 finding_id: undefined,
+                extension: { kind: 'skill', name: 'sql-review' },
               },
             ],
             total: total + 1,
@@ -2449,35 +2469,33 @@ describe('the suggestions', () => {
     );
     const { user } = open(PATHS.suggestions, api);
     // It is no problem of the list, because there is nothing to do about it.
-    expect(await screen.findByText('5 things to improve')).toBeInTheDocument();
+    expect(await screen.findByText('9 things to improve')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Also seen 1 thing/ }));
-    expect(screen.getByText(/failed 6 of 8 times/)).toHaveTextContent('The MCP server tracker');
+    expect(screen.getByText(/failed 6 of 8 times/)).toHaveTextContent('The skill sql-review');
   });
 
-  it('has what no session used only in the line of what can be switched off', async () => {
+  it('has what no session used in the entry of what can go', async () => {
     const api = createSampleApi();
     const { claims } = await api.listClaims({ grouped: true });
     const { id } = claims.find(({ kind }) => kind === 'unused_extension')!;
     open(`${PATHS.suggestions}#${id}`, api);
-    expect(await screen.findByRole('button', { name: /could switch off/ })).toHaveAttribute(
-      'aria-expanded',
-      'true'
-    );
+    expect(
+      await screen.findByRole('article', { name: '5 skills were never used' })
+    ).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'pdf-forms' })).toBeInTheDocument();
-    expect((await toDecide()).filter((row) => /never used/.test(row.textContent!))).toHaveLength(0);
+    expect((await toDecide()).filter((row) => /never used/.test(row.textContent!))).toHaveLength(1);
   });
 
   it('says only what is known when no problem is left', async () => {
     const api = createSampleApi();
     vi.spyOn(api, 'listClaims').mockResolvedValue({ claims: [], total: 0, outdated: false });
-    const cleanUp = await api.getCleanUp({});
-    const getCleanUp = vi.spyOn(api, 'getCleanUp').mockResolvedValue({ ...cleanUp, items: [] });
+    await withoutSetup(api);
     const { client } = open(PATHS.suggestions, api);
     expect(await screen.findByText('Nothing to change right now')).toBeInTheDocument();
 
-    getCleanUp.mockResolvedValue({ ...cleanUp, items: [], reading: true });
+    vi.mocked(api.getCleanUp).mockResolvedValue({ items: [], done: [], reading: true });
     await act(() => client.invalidateQueries());
-    expect(await screen.findByText('No repeated problem so far')).toBeInTheDocument();
+    expect(await screen.findByText('Nothing found so far')).toBeInTheDocument();
     expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
   });
 
@@ -2495,9 +2513,10 @@ describe('the suggestions', () => {
   it('keeps the focus on the tab, and shows one message at a time', async () => {
     const { user } = open(PATHS.suggestions);
     await toDecide();
-    await user.click(await screen.findByRole('button', { name: /could switch off/ }));
-    await user.click(screen.getByRole('button', { name: 'Keep calendar' }));
+    await user.click(await screen.findByRole('button', { name: /^5 skills were never used/ }));
+    await user.click(screen.getByRole('button', { name: 'Keep pdf-forms' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Saved.');
+    await user.click((await toDecide())[0]);
     await user.click(
       within(screen.getByRole('article')).getByRole('button', { name: 'I did this' })
     );
@@ -2509,7 +2528,7 @@ describe('the suggestions', () => {
     expect(tab).toHaveFocus();
   });
 
-  it('says of one problem that it happened, and names a second case of a project in short', async () => {
+  it('names a second case of a project in short', async () => {
     const api = createSampleApi();
     const list = await api.listClaims({ grouped: true });
     const [first, second] = list.claims.filter(({ kind }) => kind === 'unmarked_failures');
@@ -2529,9 +2548,9 @@ describe('the suggestions', () => {
       total: 3,
       outdated: false,
     });
+    await withoutSetup(api);
     open(PATHS.suggestions, api);
     expect(await screen.findByText('1 thing to improve')).toBeInTheDocument();
-    expect(screen.getByText('It happened in several sessions.')).toBeInTheDocument();
     expect((await toDecide())[0]).toHaveTextContent('2 projects, 4 cases');
     const options = screen.getAllByRole('option').map((option) => option.textContent!);
     expect(options).toHaveLength(3);
@@ -2554,6 +2573,7 @@ describe('the suggestions', () => {
       can_add: false,
     };
     vi.spyOn(api, 'listClaims').mockResolvedValue({ claims: [claim], total: 1, outdated: false });
+    await withoutSetup(api);
     const { user } = open(PATHS.suggestions, api);
     const writeText = vi.spyOn(navigator.clipboard, 'writeText');
     await user.click(await screen.findByRole('button', { name: 'Copy prompt' }));
@@ -2680,6 +2700,7 @@ describe('the suggestions', () => {
         total: 1,
         outdated: false,
       });
+      await withoutSetup(api);
       return {
         api,
         count: checks.length,
@@ -2704,7 +2725,7 @@ describe('the suggestions', () => {
       const item = within(await screen.findByRole('article', { name: title }));
       await user.click(item.getByRole('button', { name: 'I did this' }));
       await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
-      expect(await screen.findByText('No repeated problem so far')).toBeInTheDocument();
+      expect(await screen.findByText('Nothing to change right now')).toBeInTheDocument();
       await user.click(screen.getByRole('link', { name: 'Done' }));
       await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
       const done = screen.getByRole('region', { name: 'You made the change' });
@@ -2942,55 +2963,149 @@ describe('a draft', () => {
 });
 
 describe('the other pages', () => {
-  it('says what to do with the skills, and has all of them behind one line', async () => {
-    const api = createSampleApi();
-    const { router, user } = open(PATHS.skills, api);
+  it('has what to do with the skills in Suggestions, and all of them in a table', async () => {
+    const { router, user } = open(toDoPath('skills'));
     expect(
       await screen.findByText('1 skill needs a repair, and you could remove 5')
     ).toBeInTheDocument();
-    expect(
-      screen.getByText(/^Continua found no fault in the other 1 of your 7 skills so far\./)
-    ).toBeInTheDocument();
-    const repair = screen.getByRole('region', { name: 'Repair' });
-    expect(repair).toHaveTextContent('It says to run npm run changelog, which failed.');
-    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
-    await user.click(
-      within(repair).getByRole('button', { name: /^Copy repair prompt ?: release-notes$/ })
+    const repair = within(
+      screen.getByRole('article', { name: 'The skill release-notes needs a repair' })
     );
+    expect(repair.getByText(/^It says to run/)).toHaveTextContent(
+      'It says to run npm run changelog, which failed.'
+    );
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(repair.getByRole('button', { name: /^Copy repair prompt/ }));
     expect(writeText.mock.calls[0][0]).toMatch(/^This is about my skill release-notes \(.+\)\. /);
     expect(writeText.mock.calls[0][0]).toContain('correct the skill');
 
     // Skills with the same fault are one thing to do.
-    const remove = within(screen.getByRole('region', { name: 'Consider removing' }));
-    expect(remove.getByText('5 skills were never used')).toBeInTheDocument();
-    expect(remove.queryByRole('link', { name: 'pdf-forms' })).not.toBeInTheDocument();
-    await user.click(remove.getByRole('button', { name: /^Show them/ }));
-    expect(remove.getByRole('link', { name: 'pdf-forms' })).toBeInTheDocument();
-    expect(remove.getByRole('link', { name: 'Choose which to switch off' })).toHaveAttribute(
+    await user.click(screen.getByRole('button', { name: /^5 skills were never used/ }));
+    const remove = within(screen.getByRole('article', { name: '5 skills were never used' }));
+    expect(remove.getByRole('checkbox', { name: 'pdf-forms' })).toBeChecked();
+    // Those of a plugin only go with all of it, so no button here can switch them off.
+    expect(remove.getByRole('link', { name: 'design-kit:icons' })).toBeInTheDocument();
+    expect(remove.queryByRole('button', { name: /^Switch (it|them) off/ })).toBeNull();
+    expect(remove.getByRole('link', { name: 'Look at the plugin' })).toHaveAttribute(
       'href',
-      PATHS.switchOff
+      toDoPath('tools', SERVERS_OFF)
     );
-    expect(
-      screen.queryByRole('region', { name: 'Find out if these help' })
-    ).not.toBeInTheDocument();
 
-    expect(screen.queryByRole('list', { name: 'All skills' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^Search in all of them/ }));
-    const all = within(screen.getByRole('list', { name: 'All skills' }));
-    expect(all.getAllByRole('listitem')).toHaveLength(7);
-    expect(all.getByRole('link', { name: /^pdf-forms/ })).toHaveTextContent('Never used');
+    await act(() => router.navigate(PATHS.skills));
+    await user.click(await screen.findByRole('link', { name: /^All skills/ }));
+    const all = within(screen.getByRole('table', { name: 'All skills' }));
+    expect(all.getAllByRole('rowheader')).toHaveLength(7);
+    const row = all.getByRole('link', { name: 'pdf-forms' }).closest('tr')!;
+    expect(within(row).getByRole('link', { name: /^Never used/ })).toHaveAttribute(
+      'href',
+      toDoPath('skills', 'skills-unused')
+    );
     await user.type(screen.getByRole('textbox', { name: 'Find a skill' }), 'SQL');
-    await waitFor(() => expect(all.getAllByRole('listitem')).toHaveLength(1));
-    await user.click(all.getByRole('link', { name: /^sql-review/ }));
+    await waitFor(() => expect(all.getAllByRole('rowheader')).toHaveLength(1));
+    await user.click(all.getByRole('link', { name: 'sql-review' }));
     expect(router.state.location.pathname).toBe('/agents/skills/sql-review');
-    // The list stays as it is beside the skill, with the focus.
-    expect(all.getByRole('link', { name: /^sql-review/ })).toHaveFocus();
+    // The table stays as it is beside the skill, with the focus.
+    expect(all.getAllByRole('rowheader')).toHaveLength(1);
+    expect(all.getByRole('link', { name: 'sql-review' })).toHaveFocus();
+  });
+
+  it('leads to the plugin of a skill that no session used', async () => {
+    const api = createSampleApi();
+    const cleanUp = await api.getCleanUp({});
+    const items = cleanUp.items.filter(({ kind }) => kind === 'plugin');
+    api.getCleanUp = async () => ({ ...cleanUp, items });
+    const { user } = open('/agents/skills/design-kit:icons', api);
+    await user.click(await screen.findByRole('link', { name: 'Switch the plugin off' }));
+    const plugin = await screen.findByRole('article', { name: 'You could switch off 1 plugin' });
+    expect(within(plugin).getByRole('checkbox', { name: 'design-kit' })).toBeChecked();
+  });
+
+  it('keeps what it knows in view when a part does not load', async () => {
+    const api = createSampleApi();
+    api.listClaims = async () => Promise.reject(new Error('It broke'));
+    open(PATHS.suggestions, api);
+    expect(await screen.findByText('Could not load all suggestions.')).toBeVisible();
+    const rows = await toDecide();
+    expect(rows.length).toBeGreaterThan(1);
+    expect(screen.getByRole('link', { name: `Suggestions ${rows.length}` })).toBeInTheDocument();
+  });
+
+  it('opens with a hash that is no text', async () => {
+    open(`${PATHS.suggestions}#100%`);
+    expect((await toDecide()).length).toBeGreaterThan(1);
+  });
+
+  it('does not say that one project only uses a skill when others are left out', async () => {
+    const projects = [REPOSITORIES.harbor.id, REPOSITORIES.quill.id];
+    sessionStorage.setItem('continua_coding_scope', JSON.stringify({ projects }));
+    open(PATHS.skills);
+    expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Which belong in one project?' })).toBeNull();
+  });
+
+  it('does not say 0 while it still looks for what can go', async () => {
+    const api = createSampleApi();
+    const listSkills = api.listSkills.bind(api);
+    let answer = () => {};
+    const wait = new Promise<void>((resolve) => (answer = resolve));
+    api.listSkills = async (query) => {
+      await wait;
+      return listSkills(query);
+    };
+    open(PATHS.tools, api);
+    const tile = await screen.findByRole('link', { name: /could be switched off/ });
+    expect(tile).toHaveTextContent('–');
+    await act(async () => answer());
+    await waitFor(() => expect(tile).toHaveTextContent(/[1-9]/));
+  });
+
+  it('sorts a table by each column, and shows only what comes from one place', async () => {
+    const { router, user } = open(toolsPath('all'));
+    const table = within(await screen.findByRole('table', { name: 'MCP servers' }));
+    const names = () => table.getAllByRole('rowheader').map((cell) => cell.textContent);
+    const all = names();
+    // What asks for something is first.
+    expect(all[0]).toBe('calendar');
+    await user.click(table.getByRole('button', { name: 'Server' }));
+    expect(names()).toEqual([...all].sort((a, b) => a!.localeCompare(b!)));
+    expect(table.getByRole('columnheader', { name: 'Server' })).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    );
+    await user.click(table.getByRole('button', { name: 'Server' }));
+    expect(names()).toEqual([...all].sort((a, b) => b!.localeCompare(a!)));
+    // What nobody knows is at the end, both ways.
+    for (let clicks = 0; clicks < 2; clicks += 1) {
+      await user.click(table.getByRole('button', { name: 'Last use' }));
+      expect(table.getAllByRole('row').at(-1)!.querySelectorAll('td')[4]).toHaveTextContent('–');
+    }
+    await user.click(screen.getByRole('button', { name: /^Your provider/ }));
+    expect(names()).toContain('browser');
+    expect(names()).not.toContain('calendar');
+    // The way back from another page finds it as it was.
+    expect(router.state.location.search).toContain('from=provider');
+    await act(() => router.navigate(PATHS.home));
+    await act(() => router.navigate(-1));
+    await screen.findByRole('table', { name: 'MCP servers' });
+    expect(screen.getByRole('button', { name: /^Your provider/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  it.each([
+    [`${PATHS.skills}?show=to-do`, 'skills'],
+    [`${PATHS.tools}?show=to-do`, 'tools'],
+  ] as const)('leads from the old address %s to Suggestions', async (path, area) => {
+    const { router } = open(path);
+    await waitFor(() => expect(router.state.location.pathname).toBe(PATHS.suggestions));
+    expect(router.state.location.search).toBe(`?about=${area}`);
   });
 
   it('shows the picked skill beside the page when there is room', async () => {
     const api = createSampleApi();
     const listExtensions = vi.spyOn(api, 'listExtensions');
-    const { user } = open(PATHS.skills, api);
+    const { user } = open(`${PATHS.skills}?show=all`, api);
     const link = await screen.findByRole('link', { name: 'release-notes' });
     expect(screen.queryByRole('region', { name: /^The skill / })).not.toBeInTheDocument();
     await user.click(link);
@@ -2998,10 +3113,9 @@ describe('the other pages', () => {
     expect(card).toHaveTextContent('This skill needs a repair.');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
     const asked = listExtensions.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: /^Search in all of them/ }));
     await user.click(
-      within(screen.getByRole('list', { name: 'All skills' })).getByRole('link', {
-        name: /^pdf-forms/,
+      within(screen.getByRole('table', { name: 'All skills' })).getByRole('link', {
+        name: 'pdf-forms',
       })
     );
     expect(screen.getByRole('region', { name: 'The skill pdf-forms' })).toHaveTextContent(
@@ -3012,13 +3126,13 @@ describe('the other pages', () => {
 
   it('gives a skill a page of its own where there is no room beside the list', async () => {
     setMatchMediaMatches(false);
-    const { router, user } = open(PATHS.skills);
+    const { router, user } = open(`${PATHS.skills}?show=all&q=notes`);
     await user.click(await screen.findByRole('link', { name: 'release-notes' }));
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('release-notes');
-    expect(screen.queryByRole('region', { name: 'Repair' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('link', { name: 'All skills' }));
+    expect(screen.queryByRole('table', { name: 'All skills' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Skills' }));
     expect(router.state.location.pathname).toBe(PATHS.skills);
-    expect(await screen.findByRole('region', { name: 'Repair' })).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'Find a skill' })).toHaveValue('notes');
   });
 
   it('leads from a skill to its proof and to the sessions that used it', async () => {
@@ -3041,14 +3155,75 @@ describe('the other pages', () => {
     expect(router.state.location.search).toBe('');
   });
 
-  it('has the chart and the models of the skills only in the advanced view', async () => {
+  it('starts with pictures of the skills, and leads from each number to its list', async () => {
+    keepView({ advanced: false });
+    const { router, user } = open(PATHS.skills);
+    const used = within(await screen.findByRole('region', { name: 'Which skills are used?' }));
+    expect(used.getAllByRole('link').length).toBeGreaterThan(1);
+    // A bar says in words what it shows.
+    expect(used.getAllByRole('img')[0]).toHaveAccessibleName(
+      /^Started by the agent in \d+ sessions?, by you in \d+$/
+    );
+    for (const title of [
+      'Which ones get no use, and what do they cost?',
+      'What is broken?',
+      'Do they help?',
+      'Which belong in one project?',
+    ]) {
+      expect(screen.getByRole('region', { name: title })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('link', { name: /needs? a repair/ }));
+    expect(router.state.location.pathname).toBe(PATHS.suggestions);
+    expect(router.state.location.search).toBe('?about=skills');
+    expect(
+      await screen.findByRole('article', { name: 'The skill release-notes needs a repair' })
+    ).toBeInTheDocument();
+  });
+
+  it('asks for the chosen time in the pictures, and not in the lists', async () => {
+    keepView({ advanced: false, period: '7d' });
+    const api = createSampleApi();
+    const uses = vi.spyOn(api, 'listSkillUses');
+    const { user } = open(PATHS.skills, api);
+    await screen.findByRole('region', { name: 'What is broken?' });
+    // What belongs in one project is about all time.
+    expect(uses.mock.calls.map(([{ from }]) => Boolean(from)).sort()).toEqual([false, true]);
+    expect(screen.getByRole('link', { name: /used in the last 7 days$/ })).toBeInTheDocument();
+    const period = within(screen.getByRole('group', { name: 'Period' }));
+    await user.click(period.getByRole('button', { name: 'All' }));
+    expect(await screen.findByRole('link', { name: /of \d+ skills used$/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: /^All skills/ }));
+    expect(screen.queryByRole('group', { name: 'Period' })).not.toBeInTheDocument();
+    expect(screen.getByText('All time')).toBeInTheDocument();
+  });
+
+  it('asks what belongs in one project only while no project is chosen', async () => {
+    keepView({ advanced: false, projects: ['r-91c2aa'] });
+    open(PATHS.skills);
+    expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Which belong in one project?' })
+    ).not.toBeInTheDocument();
+  });
+
+  it('says so when the uses do not load', async () => {
+    const api = createSampleApi();
+    vi.spyOn(api, 'listSkillUses').mockRejectedValueOnce(new Error('Broken'));
+    const { user } = open(PATHS.skills, api);
+    expect(await screen.findByText('Could not look at how your skills are used.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /again/i }));
+    expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
+  });
+
+  it('has the uses and the models over time only in the advanced view', async () => {
     const { user } = open(PATHS.skills);
+    await user.click(await screen.findByRole('link', { name: 'Over time' }));
     expect(await screen.findByText('How often your skills were opened')).toBeInTheDocument();
     expect(screen.getByText('Which model opens which skill')).toBeInTheDocument();
     await user.click(screen.getByRole('switch', { name: /Advanced/ }));
     expect(screen.queryByText('How often your skills were opened')).not.toBeInTheDocument();
-    expect(screen.queryByText('Which model opens which skill')).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Repair' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Over time' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
   });
 
   it.each([
@@ -3063,40 +3238,68 @@ describe('the other pages', () => {
   ])('says on %s what the page is for, before any number', async (path, purpose) => {
     open(path);
     // Two pages have another branch for the time before their list is there.
-    if (path === PATHS.skills) await screen.findByRole('region', { name: /^Your skills/ });
-    if (path === PATHS.tools) await screen.findByRole('region', { name: /^Your MCP servers/ });
+    if (path === PATHS.skills) await screen.findByRole('region', { name: 'What is broken?' });
+    if (path === PATHS.tools) await screen.findByRole('region', { name: /^Which servers work/ });
     const text = await screen.findByText(purpose);
     // Nothing on the page itself stands before it.
     const page = text.parentElement!.parentElement!;
     expect(page.previousElementSibling).toBeNull();
   });
 
-  it('keeps the list of all servers apart from what can be done', async () => {
-    open(PATHS.tools);
-    const all = await screen.findByRole('region', { name: /^Your MCP servers \(\d+\)$/ });
-    expect(within(all).getByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
-    expect(await screen.findByRole('region', { name: 'Consider switching off' })).toHaveTextContent(
-      'calendar'
+  it('starts with the servers in one list, those with a next step first', async () => {
+    keepView({ advanced: false });
+    const { router, user } = open(PATHS.tools);
+    const servers = within(await screen.findByRole('region', { name: /^Which servers work/ }));
+    const rows = servers.getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('Not used: calendar');
+    expect(rows.at(-1)).not.toHaveTextContent('Not used');
+    expect(await screen.findByRole('region', { name: /^Which commands fail/ })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /own tools fail\?$/ })).toBeInTheDocument();
+    expect(servers.getByRole('link', { name: /^Not used ?: calendar/ })).toHaveAttribute(
+      'href',
+      toDoPath('tools', SERVERS_OFF)
     );
-    expect(within(all).queryByRole('region', { name: 'Consider switching off' })).toBeNull();
+    await user.click(servers.getByRole('link', { name: 'calendar' }));
+    expect(await screen.findByRole('region', { name: 'The server calendar' })).toBeInTheDocument();
+    // It stands where the commands were.
+    expect(screen.queryByRole('region', { name: /^Which commands fail/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Back to commands and tools' }));
+    expect(await screen.findByRole('region', { name: /^Which commands fail/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: /could be switched off/ }));
+    expect(router.state.location.pathname).toBe(PATHS.suggestions);
+    expect(await screen.findByRole('checkbox', { name: 'calendar' })).toBeInTheDocument();
+  });
+
+  it('asks for the chosen time in the overview of the tools, and not in the lists', async () => {
+    keepView({ advanced: false, period: '7d' });
+    const api = createSampleApi();
+    const tools = vi.spyOn(api, 'listTools');
+    const { user } = open(PATHS.tools, api);
+    await screen.findByRole('region', { name: /^Which commands fail/ });
+    expect(tools.mock.lastCall![0].from).toBeDefined();
+    await user.click(screen.getByRole('link', { name: 'All tools' }));
+    expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Period' })).not.toBeInTheDocument();
+    expect(screen.getByText('All time')).toBeInTheDocument();
   });
 
   it('shows the commands that fail most and the built-in tools', async () => {
     const api = createSampleApi();
     const listTools = api.listTools.bind(api);
     const fail = vi.spyOn(api, 'listTools').mockRejectedValueOnce(new Error('Broken'));
-    const { router, user } = open(PATHS.tools, api);
-    expect(await screen.findByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
+    const { router, user } = open(toolsPath('all'), api);
+    // One part that fails does not hide the others.
+    expect(await screen.findByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Built-in tools/ }));
     await user.click(await screen.findByRole('button', { name: /again/i }));
     expect(fail).toHaveBeenCalledTimes(2);
     const { built_in, commands } = await listTools({});
-    await user.click(await screen.findByRole('button', { name: /^Built-in tools/ }));
-    const tools = screen.getByRole('table', { name: 'Built-in tools' });
+    const tools = await screen.findByRole('table', { name: 'Built-in tools' });
     expect(within(tools).getAllByRole('rowheader')[0]).toHaveTextContent(built_in[0].name);
-    await user.click(screen.getByRole('button', { name: /^Commands that fail most/ }));
-    const list = within(screen.getByRole('list', { name: 'Commands that fail most' }));
+    await user.click(screen.getByRole('button', { name: /^Commands/ }));
+    const list = within(screen.getByRole('table', { name: 'Commands that failed' }));
     const [first] = list.getAllByRole('link');
-    expect(first).toHaveTextContent(`${commands[0].name}${commands[0].failed} of`);
+    expect(first).toHaveTextContent(commands[0].name);
     await user.click(first);
     expect(router.state.location.pathname).toContain(PATHS.sessions);
     expect(router.state.location.search).toContain('step=');
@@ -3124,14 +3327,17 @@ describe('the other pages', () => {
         },
       ],
     });
-    const { router, user } = open(PATHS.skills, api);
-    const toTest = within(await screen.findByRole('region', { name: 'Find out if these help' }));
+    const { router, user } = open(toDoPath('skills', SKILL_TESTS), api);
+    const toTest = within(
+      await screen.findByRole('article', { name: 'Find out if 1 skill helps' })
+    );
     expect(toTest.getAllByRole('listitem')).toHaveLength(1);
     expect(toTest.getByText('Used in 11 of 20 sessions')).toBeInTheDocument();
     expect(await toTest.findByRole('link', { name: /^How to test it/ })).toHaveAttribute(
       'href',
       `/agents/skills/${skill.name}`
     );
+    await user.click(screen.getByRole('button', { name: /does not see all that your skills say/ }));
     expect(screen.getByText('Only the name of 3 skills.')).toBeInTheDocument();
     expect(screen.getByText(/still reading your sessions/)).toBeInTheDocument();
 
@@ -3144,9 +3350,9 @@ describe('the other pages', () => {
     api.listSkills = listSkills;
     await user.click(again);
     expect(await screen.findByText(/^1 (more )?skill is used often and not tested/)).toBeVisible();
-    expect(screen.getByRole('link', { name: 'See it in Skills' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'See it in Suggestions' })).toHaveAttribute(
       'href',
-      PATHS.skills
+      toDoPath('skills', SKILL_TESTS)
     );
   });
 
@@ -3156,11 +3362,15 @@ describe('the other pages', () => {
     const skills = list.skills.filter(({ group }) => group === 'fine');
     const note = { kind: 'only_name', says: 'Only the names.', do: 'Pick good names.' } as const;
     api.listSkills = async () => ({ ...list, skills, notes: [{ ...note, agent: 'codex' }] });
-    open(PATHS.skills, api);
-    expect(await screen.findByText('Your skills need nothing right now')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Good to know' })).toHaveTextContent(
-      'Only the names.'
-    );
+    await withoutClaims(api);
+    api.getCleanUp = async () => ({ items: [], done: [], reading: false });
+    const { router, user } = open(toDoPath('skills'), api);
+    expect(
+      await screen.findByText('Nothing to change in your skills right now')
+    ).toBeInTheDocument();
+    await act(() => router.navigate(`${PATHS.skills}?show=all`));
+    await user.click(await screen.findByRole('button', { name: 'Good to know' }));
+    expect(screen.getByText(/^Only the names\./)).toBeInTheDocument();
   });
 
   it('does not say that all is well when Claude Code cuts the list of skills', async () => {
@@ -3169,7 +3379,7 @@ describe('the other pages', () => {
     const skills = list.skills.filter(({ group }) => group === 'fine');
     const note = { kind: 'only_name', says: 'Only the names.', do: 'Make room.' } as const;
     api.listSkills = async () => ({ ...list, skills, notes: [{ ...note, agent: 'claude_code' }] });
-    open(PATHS.skills, api);
+    open(toDoPath('skills'), api);
     expect(await screen.findByText(/does not see all that your skills say/)).toBeInTheDocument();
     expect(screen.queryByText(/found no fault/)).not.toBeInTheDocument();
   });
@@ -3319,10 +3529,11 @@ describe('the other pages', () => {
         { ...helps, name: 'good', skill: 'folder' },
       ],
     });
-    const { router, user } = open(PATHS.skills, api);
+    const { router, user } = open(toDoPath('skills'), api);
     expect(await screen.findByText('1 skill needs a repair')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Repair' })).toHaveTextContent('It has 1 more fault');
-    expect(screen.queryByRole('region', { name: 'Consider removing' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /release-notes needs a repair/ }));
+    expect(screen.getByRole('article').closest('li')).toHaveTextContent('It has 1 more fault');
+    expect(screen.queryByText(/could remove|may not need/)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('link', { name: 'release-notes' }));
     const card = await screen.findByRole('region', { name: 'The skill release-notes' });
@@ -3438,10 +3649,10 @@ describe('the other pages', () => {
         },
       ],
     });
-    const { user } = open(PATHS.skills, api);
-    expect(await screen.findByText(/^It points to/)).toHaveTextContent(
-      'It points to a.md, which is not there.'
-    );
+    const { user } = open(toDoPath('skills'), api);
+    const row = await screen.findByRole('button', { name: /brand-new needs a repair/ });
+    expect(row).toHaveTextContent('It points to a.md, which is not there.');
+    await user.click(row);
     await user.click(screen.getByRole('link', { name: 'brand-new' }));
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('brand-new');
     expect(screen.getByRole('region', { name: 'The skill brand-new' })).toHaveTextContent(
@@ -3502,15 +3713,14 @@ describe('the other pages', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('no-such-skill');
   });
 
-  it('groups the servers by who added them, and has the rest of each behind its name', async () => {
+  it('says who added each server, and has the rest behind its name', async () => {
     keepView({ advanced: false });
-    const { user } = open(PATHS.tools);
-    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
-    expect(own.getByRole('link', { name: 'calendar' })).toBeInTheDocument();
-    const provider = within(screen.getByRole('region', { name: /^From your provider/ }));
-    expect(provider.getByRole('link', { name: 'browser' })).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    await user.click(own.getByRole('link', { name: 'tracker' }));
+    const { user } = open(toolsPath('all'));
+    const table = within(await screen.findByRole('table', { name: 'MCP servers' }));
+    const row = (name: string) => table.getByRole('link', { name }).closest('tr');
+    expect(row('calendar')).toHaveTextContent('Yours');
+    expect(row('browser')).toHaveTextContent('Your provider');
+    await user.click(table.getByRole('link', { name: 'tracker' }));
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(server).toHaveTextContent(/Used in \d+ of \d+ sessions/);
     expect(server).toHaveTextContent('It is in the setup of a project.');
@@ -3523,12 +3733,9 @@ describe('the other pages', () => {
     const calendar = items.find(({ name }) => name === 'calendar')!;
     const idle = { ...calendar, id: 'idle', name: 'tracker', agent: 'codex' as const };
     api.getCleanUp = async () => ({ items: [idle], done: [], reading: false });
-    open(PATHS.tools, api);
-    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
-    expect(await own.findByText('No Codex session used it.')).toBeInTheDocument();
-    expect(own.getByText('No Codex session used it.').closest('li')).toHaveTextContent(
-      /tracker.*Used in \d+ of \d+ sessions/
-    );
+    open(toolsPath('all'), api);
+    const state = await screen.findByRole('link', { name: /^Not used by Codex ?: tracker/ });
+    expect(state.closest('tr')).toHaveTextContent(/tracker.*Claude Code.*\d+ of \d+/);
   });
 
   it('shows the last sessions with a server also when all are from before the chosen period', async () => {
@@ -3545,7 +3752,7 @@ describe('the other pages', () => {
     expect(within(last).queryByRole('link', { name: /^All / })).not.toBeInTheDocument();
   });
 
-  it('has servers without a name, and those of temporary folders, on one line each', async () => {
+  it('has servers without a name, and those of temporary folders, last and by themselves', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();
     const { listExtensions } = api;
@@ -3560,35 +3767,37 @@ describe('the other pages', () => {
       ];
       return { ...list, extensions: [...list.extensions, ...more] };
     };
-    const { user } = open(PATHS.tools, api);
-    expect(
-      within(await screen.findByRole('region', { name: 'From another app (1)' })).getByText(
-        't3-code'
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/3f0c2a91/)).not.toBeInTheDocument();
-    expect(screen.queryByText('fake')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^1 connector without a name/ }));
-    expect(screen.getByRole('link', { name: /3f0c2a91/ })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^1 server of temporary folders/ }));
-    expect(screen.getByRole('link', { name: 'fake' })).toBeInTheDocument();
+    const { user } = open(toolsPath('all'), api);
+    const table = within(await screen.findByRole('table', { name: 'MCP servers' }));
+    const names = () => table.getAllByRole('rowheader').map((cell) => cell.textContent);
+    expect(names().slice(-2)).toEqual(['claude.ai connector 3f0c2a91…', 'fake']);
+    expect(table.getByRole('link', { name: 't3-code' }).closest('tr')).toHaveTextContent(
+      'Another app'
+    );
+    await user.click(screen.getByRole('button', { name: /^Without a name/ }));
+    expect(names()).toEqual(['claude.ai connector 3f0c2a91…']);
+    await user.click(screen.getByRole('button', { name: /^Temporary folders/ }));
+    expect(names()).toEqual(['fake']);
   });
 
   it('calls no server unused before all sessions are read', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();
     const { getCleanUp } = api;
-    const { client } = open(PATHS.tools, api);
-    expect(await screen.findByText('You could switch off 2 servers')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Choose which to switch off' })).toBeInTheDocument();
+    const { client, router } = open(toDoPath('tools'), api);
+    expect(
+      await screen.findByRole('button', { name: /^You could switch off 3 MCP servers/ })
+    ).toBeInTheDocument();
     api.getCleanUp = async (query) => ({
       ...(await getCleanUp.call(api, query)),
       items: [],
       reading: true,
     });
     await act(() => client.invalidateQueries());
-    expect(await screen.findByText(/can’t say yet which ones/)).toBeInTheDocument();
+    expect(await screen.findByText('Nothing found so far')).toBeInTheDocument();
     expect(screen.queryByText(/^You could switch off/)).not.toBeInTheDocument();
+    await act(() => router.navigate(PATHS.tools));
+    expect(await screen.findByText(/can’t say yet which ones/)).toBeInTheDocument();
   });
 
   it('names no server that is switched off already, and counts a plugin with its server', async () => {
@@ -3596,7 +3805,7 @@ describe('the other pages', () => {
     const api = createSampleApi();
     const { items } = await api.getCleanUp({});
     const calendar = items.find(({ name }) => name === 'calendar')!;
-    const whiteboard = items.find(({ name }) => name === 'claude_ai_Whiteboard')!;
+    const others = items.filter(({ kind }) => kind === 'mcp_server' || kind === 'plugin');
     const { listExtensions } = api;
     api.listExtensions = async (query) => {
       const list = await listExtensions.call(api, query);
@@ -3605,29 +3814,34 @@ describe('the other pages', () => {
       return { ...list, extensions: [...list.extensions, plugin] };
     };
     await api.changeSetup({ action: 'switch_off', ids: [calendar.id] });
-    await api.changeSetup({ action: 'keep', ids: [whiteboard.id] });
+    await api.changeSetup({ action: 'keep', ids: others.map(({ id }) => id) });
     const { getCleanUp } = api;
-    const { client } = open(PATHS.tools, api);
-    expect(await screen.findByText(/^No fault found/)).toBeInTheDocument();
+    const { client, router } = open(toDoPath('tools'), api);
+    expect(
+      await screen.findByText('Nothing to change in your tools right now')
+    ).toBeInTheDocument();
     api.getCleanUp = async (query) => ({
       ...(await getCleanUp.call(api, query)),
       items: [{ ...calendar, id: 'setup-kit', kind: 'plugin', name: 'my.kit@shop' }],
     });
     await act(() => client.invalidateQueries());
-    expect(await screen.findByText('You could switch off 1 server')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Consider switching off' })).toHaveTextContent(
-      'my kit boards (plugin)'
-    );
+    const row = await screen.findByRole('button', { name: /^You could switch off 1 plugin/ });
+    expect(row).toHaveTextContent('my.kit@shop');
+    await act(() => router.navigate(toolsPath('all')));
+    expect(
+      await screen.findByRole('link', { name: /^Not used by Claude Code ?: my kit boards/ })
+    ).toHaveAttribute('href', toDoPath('tools', SERVERS_OFF));
   });
 
   it('shows the servers and what to switch off at once, so that no list is pushed down', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();
     const cleanUp = await api.getCleanUp({});
-    let answer = () => {};
+    // The list of the skills looks at the setup too.
+    const answers: Array<() => void> = [];
     const looking = vi
       .spyOn(api, 'getCleanUp')
-      .mockImplementation(() => new Promise((resolve) => (answer = () => resolve(cleanUp))));
+      .mockImplementation(() => new Promise((resolve) => answers.push(() => resolve(cleanUp))));
     const { client } = open(PATHS.tools, api);
     await waitFor(() => {
       expect(looking).toHaveBeenCalled();
@@ -3635,23 +3849,23 @@ describe('the other pages', () => {
         client.isFetching({ predicate: ({ queryKey }) => queryKey.includes('extensions') })
       ).toBe(0);
     });
-    expect(screen.queryByRole('region', { name: /^Your MCP servers/ })).toBeNull();
-    act(() => answer());
-    expect(await screen.findByRole('region', { name: /^Your MCP servers/ })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Consider switching off' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /^Which servers work/ })).toBeNull();
+    act(() => answers.forEach((answer) => answer()));
+    expect(await screen.findByRole('region', { name: /^Which servers work/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Not used ?: calendar/ })).toBeInTheDocument();
   });
 
   it('keeps the servers in view while a part that failed is tried again', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();
     const looking = vi.spyOn(api, 'getCleanUp').mockRejectedValue(new Error('Broken'));
-    const { user } = open(PATHS.tools, api);
+    const { user } = open(toolsPath('all'), api);
     const retry = await screen.findByRole('button', { name: 'Try again' });
     const before = looking.mock.calls.length;
     looking.mockImplementation(() => new Promise(() => {}));
     await user.click(retry);
     await waitFor(() => expect(looking.mock.calls.length).toBeGreaterThan(before));
-    expect(screen.getByRole('region', { name: /^Your MCP servers/ })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'MCP servers' })).toBeInTheDocument();
   });
 
   it('says of no server that it has no fault when that is not known', async () => {
@@ -3659,25 +3873,25 @@ describe('the other pages', () => {
     const api = createSampleApi();
     api.listClaims = async () => Promise.reject(new Error('Broken'));
     api.getCleanUp = async () => Promise.reject(new Error('Broken'));
-    open(`${PATHS.tools}?server=gone`, api);
+    open(serverPath('gone', 'all'), api);
     expect(await screen.findByText('Could not look for servers that fail.')).toBeInTheDocument();
     expect(screen.getByText('Could not look for servers that are never used.')).toBeInTheDocument();
-    expect(screen.getByText(/^\d MCP servers$/)).toBeInTheDocument();
+    expect(screen.queryByText(/no fault/i)).not.toBeInTheDocument();
     expect(screen.getByText(/^gone is in no session/)).toBeInTheDocument();
   });
 
   it('shows one server on a page of its own without room beside the list', async () => {
     setMatchMediaMatches(false);
-    const { user } = open(PATHS.tools);
-    const own = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    const { user } = open(toolsPath('all'));
+    const own = within(await screen.findByRole('table', { name: 'MCP servers' }));
     await user.click(own.getByRole('link', { name: 'tracker' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'tracker' })).toHaveFocus();
     await user.click(screen.getByRole('link', { name: 'All servers' }));
-    const again = within(await screen.findByRole('region', { name: /^Added by you/ }));
+    const again = within(await screen.findByRole('table', { name: 'MCP servers' }));
     expect(again.getByRole('link', { name: 'tracker' })).toHaveFocus();
   });
 
-  it('is back at a server without a name, whose line is still open', async () => {
+  it('is back at a server without a name, in the same part of the table', async () => {
     keepView({ advanced: false });
     setMatchMediaMatches(false);
     const api = createSampleApi();
@@ -3688,11 +3902,12 @@ describe('the other pages', () => {
       const name = '3f0c2a91-5b7d-4e18-9a46-d2c8e1b07f35';
       return { ...list, extensions: [...list.extensions, { ...row, name }] };
     };
-    const { user } = open(PATHS.tools, api);
-    await user.click(await screen.findByRole('button', { name: /^1 connector without a name/ }));
+    const { user } = open(toolsPath('all'), api);
+    await user.click(await screen.findByRole('button', { name: /^Without a name/ }));
     await user.click(screen.getByRole('link', { name: /3f0c2a91/ }));
     await user.click(await screen.findByRole('link', { name: 'All servers' }));
     expect(await screen.findByRole('link', { name: /3f0c2a91/ })).toHaveFocus();
+    expect(screen.getAllByRole('rowheader')).toHaveLength(1);
   });
 
   it('marks a server that fails often, and links to the proof', async () => {
@@ -3705,6 +3920,8 @@ describe('the other pages', () => {
           kind: 'failing_extension' as const,
           still_true: 'yes' as const,
           says: '4 of 9 calls failed.',
+          change: undefined,
+          finding_id: undefined,
           switch_off: { change: 'Continua switches it off in a file.', all_projects: false },
           extension: { kind: 'mcp_server' as const, name: 'tracker' },
           proof: [{ session_id: 'one', at: '2026-12-01T10:00:00Z' }],
@@ -3724,7 +3941,7 @@ describe('the other pages', () => {
     const change = vi
       .spyOn(api, 'changeSetup')
       .mockResolvedValue({ results: [{ id: claim.id, done: true, change: 'change-1' }] });
-    const { user } = open(`${PATHS.tools}?server=tracker`, api);
+    const { router, user } = open(serverPath('tracker', 'all'), api);
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect((await within(server).findAllByText(/4 of 9 calls failed/))[0]).toBeInTheDocument();
     expect(server).toHaveTextContent(`In ${claim.repository!.name}, with Claude Code: 4 of 9`);
@@ -3732,12 +3949,10 @@ describe('the other pages', () => {
       'href',
       sessionPath('one')
     );
-    expect(
-      screen.getByText(/^1 server fails often, and you could switch off 2/)
-    ).toBeInTheDocument();
-    const todo = screen.getByRole('region', { name: 'Repair' });
-    expect(todo).toHaveTextContent('tracker');
-    expect(within(todo).getByRole('button', { name: /^Switch it off ?: tracker/ })).toBeVisible();
+    expect(screen.getByRole('link', { name: /^Fails in .+: tracker/ })).toHaveAttribute(
+      'href',
+      toDoPath('tools', FAILING_SERVERS)
+    );
     expect(server).toHaveTextContent(
       `In ${claim.repository!.name}: Continua switches it off in a file. And in another one.`
     );
@@ -3749,19 +3964,22 @@ describe('the other pages', () => {
     expect(
       await screen.findByText(/^tracker is switched off in .* and all projects of Codex\./)
     ).toBeVisible();
+
+    await act(() => router.navigate(toDoPath('tools', FAILING_SERVERS)));
+    const todo = await screen.findByRole('article', { name: 'The MCP server tracker fails often' });
+    expect(within(todo).getByRole('link', { name: 'tracker' })).toBeInTheDocument();
+    expect(within(todo).getByRole('button', { name: /^Copy repair prompt/ })).toBeVisible();
+    expect(within(todo).getByRole('button', { name: /^Switch it off ?: tracker/ })).toBeVisible();
+    expect(todo).toHaveTextContent('all projects of Codex.');
   });
 
-  it('says for which projects the switch of the only unused server is', async () => {
-    const api = createSampleApi();
-    const { getCleanUp } = api;
-    api.getCleanUp = async (query) => {
-      const list = await getCleanUp.call(api, query);
-      return { ...list, items: list.items.filter(({ name }) => name === 'calendar') };
-    };
-    open(PATHS.tools, api);
-    const todo = within(await screen.findByRole('region', { name: 'Consider switching off' }));
-    expect(todo.getByRole('button', { name: /^Switch it off ?: calendar/ })).toBeVisible();
-    expect(todo.getByText('“Switch it off” is for all projects of Claude Code.')).toBeVisible();
+  it('says for which projects it switches a server off', async () => {
+    const { user } = open(toDoPath('tools', SERVERS_OFF));
+    const box = await screen.findByRole('checkbox', { name: 'calendar' });
+    const row = box.closest('li')!;
+    expect(row).toHaveTextContent('Your whole setup · Claude Code');
+    await user.click(within(row).getByText('Details'));
+    expect(row).toHaveTextContent('Continua');
   });
 
   it('switches off a server that nobody used, and brings it back', async () => {
@@ -3934,8 +4152,8 @@ describe('the other pages', () => {
 describe('the buttons that do it here', () => {
   it('has a prompt without an agent, and repairs here after the person gave a key', async () => {
     const api = createSampleApi({ helper: 'signed_out', repairMs: 0 });
-    const { user } = open(PATHS.skills, api);
-    const repairs = await screen.findByRole('region', { name: 'Repair' });
+    const { user } = open(toDoPath('skills'), api);
+    const repairs = await screen.findByRole('article', { name: /release-notes needs a repair/ });
     expect(within(repairs).getAllByRole('button', { name: /^Copy repair prompt/ })).not.toEqual([]);
     expect(within(repairs).queryByRole('button', { name: /^Repair / })).not.toBeInTheDocument();
     await user.click(await within(repairs).findByRole('button', { name: 'Do it here instead' }));
@@ -3962,8 +4180,8 @@ describe('the buttons that do it here', () => {
       fullSetup: true,
     });
     const changeRepair = vi.spyOn(api, 'changeRepair');
-    const { user } = open(PATHS.skills, api);
-    const repairs = await screen.findByRole('region', { name: 'Repair' });
+    const { client, user } = open(toDoPath('skills'), api);
+    const repairs = await screen.findByRole('article', { name: /have no description/ });
     await waitFor(() =>
       expect(repairs).toHaveTextContent('It runs Sonnet and uses a part of your plan’s limit.')
     );
@@ -3996,11 +4214,19 @@ describe('the buttons that do it here', () => {
     expect(action).toBe('save');
     expect(skills!.length).toBeLessThan((await api.getRepair(id)).skills.length);
     const notice = (await screen.findByText('Saved. New sessions use it.')).parentElement!;
-    expect(screen.getByRole('button', { name: /^Repaired here/ })).toBeInTheDocument();
     await user.click(within(notice).getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Undone. It is as it was before.')).toBeVisible();
     expect(changeRepair).toHaveBeenLastCalledWith(id, { action: 'undo' });
-    expect(screen.queryByRole('button', { name: /^Repaired here/ })).not.toBeInTheDocument();
+
+    // Later, the way back is under "Done".
+    await api.changeRepair(id, { action: 'save', skills });
+    await act(() => client.invalidateQueries());
+    await user.click(screen.getByRole('link', { name: 'Done' }));
+    await user.click(await screen.findByRole('button', { name: /^Repaired here/ }));
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Repaired here/ })).not.toBeInTheDocument()
+    );
   });
 
   it('says that it still looks if Git has the text of a skill', async () => {
