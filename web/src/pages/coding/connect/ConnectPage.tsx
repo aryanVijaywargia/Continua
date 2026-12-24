@@ -18,7 +18,7 @@ import {
   TEXT_LINK,
 } from '../kit';
 import { useCodingStatus } from '../queries';
-import { COLUMNS, Fold, Group, Row } from '../Row';
+import { Fold, Group, Row } from '../Row';
 import { Purpose } from '../simple';
 import { AGENT_NAMES, LIST, PATHS } from '../words';
 import { AGENTS, commandFor, type ConnectAgent } from './agents';
@@ -34,84 +34,89 @@ export function ConnectPage() {
       <PageTitle>Connect an agent</PageTitle>
       <Purpose
         of="connect"
-        more="Your agent can then look up what went wrong before, which skills are really used and what to change. You ask it, and need not read these pages."
+        more="It then looks up by itself what went wrong before, so you need not read these pages."
       >
         Let your agent ask Continua
       </Purpose>
-      <div className="grid items-stretch gap-3 min-[1417px]:grid-cols-2">
-        <Card labelledBy="command" className="!px-5 !pb-5 !pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
-            <h2 id="command" className={HERO}>
-              1. Connect it
-            </h2>
-            <Segmented
-              label="Your coding agent"
-              value={agent}
-              onChange={setAgent}
-              options={[
-                { value: 'claude_code', label: 'Claude Code' },
-                { value: 'codex', label: 'Codex' },
-              ]}
-            />
-          </div>
-          <p className="max-w-[76ch] m-0 mb-3 mt-1.5 text-fg-2">
-            Run this once in a terminal, for all your projects:
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line-strong bg-code py-2 pl-3 pr-2">
-            <code className="min-w-0 flex-[1_1_220px] font-mono text-xs leading-[1.55] text-fg [overflow-wrap:anywhere]">
-              {command}
-            </code>
-            <Copy what="the command" text={command} className={`min-w-[72px] ${MAIN_ACTION}`} />
-          </div>
-          <div className="mt-1.5">
-            <Fold
-              summary={
-                <span>
-                  If the terminal does not find <Code>continua</Code>, or you use your own{' '}
-                  <Code>CONTINUA_HOME</Code>
-                </span>
-              }
-            >
-              <p className="m-0 text-fg-2">
-                Write the full path of the program after <Code>--</Code> in the place of{' '}
-                <Code>continua</Code>. If you start Continua with your own{' '}
-                <Code>CONTINUA_HOME</Code>, add <Code>--env CONTINUA_HOME=…</Code> before{' '}
-                <Code>--</Code>, so that both use the same data.
-              </p>
-            </Fold>
-          </div>
-        </Card>
+      <div className="grid items-start gap-3 min-[1417px]:grid-cols-2">
+        <div className={STACK}>
+          <Card labelledBy="command" className="!px-5 !pb-5 !pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-1">
+              <h2 id="command" className={HERO}>
+                1. Connect it
+              </h2>
+              <Segmented
+                label="Your coding agent"
+                value={agent}
+                onChange={setAgent}
+                options={[
+                  { value: 'claude_code', label: 'Claude Code' },
+                  { value: 'codex', label: 'Codex' },
+                ]}
+              />
+            </div>
+            <p className="max-w-[76ch] m-0 mb-3 mt-1.5 text-fg-2">
+              Run this once in a terminal, for all your projects:
+            </p>
+            <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line-strong bg-code py-2 pl-3 pr-2">
+              <code className="min-w-0 flex-[1_1_220px] font-mono text-xs leading-[1.55] text-fg [overflow-wrap:anywhere]">
+                {command}
+              </code>
+              <Copy what="the command" text={command} className={`min-w-[72px] ${MAIN_ACTION}`} />
+            </div>
+            <div className="mt-1.5">
+              <Fold
+                summary={
+                  <span>
+                    If the terminal does not find <Code>continua</Code>, or you use your own{' '}
+                    <Code>CONTINUA_HOME</Code>
+                  </span>
+                }
+              >
+                <p className="m-0 text-fg-2">
+                  Write the full path of the program after <Code>--</Code> in the place of{' '}
+                  <Code>continua</Code>. If you start Continua with your own{' '}
+                  <Code>CONTINUA_HOME</Code>, add <Code>--env CONTINUA_HOME=…</Code> before{' '}
+                  <Code>--</Code>, so that both use the same data.
+                </p>
+              </Fold>
+            </div>
+          </Card>
 
-        <Example name={name} ask={ask} file={file} />
-      </div>
-      <div className={COLUMNS}>
-        <Group title="2. Ask your agent" note={`Start ${name} again in the folder of a project.`}>
-          <Row
-            title={prompts ? <Code>{ask}</Code> : ask}
-            help="First, for a check-up: it says what came back most, and what you can ask next."
-          >
-            <Copy what={`“${ask}”`} text={ask} />
-          </Row>
-          {QUESTIONS.map(({ prompt, text }) => (
+          <Example name={name} ask={ask} file={file} />
+        </div>
+        <div className={STACK}>
+          <Group title="2. Ask your agent" note={`Start ${name} again in the folder of a project.`}>
             <Row
-              key={text}
-              title={text}
-              help={
-                prompts && prompt ? (
-                  <>
-                    or <span className="font-mono">{`/mcp__continua__${prompt}`}</span>
-                  </>
-                ) : null
-              }
+              title={prompts ? <Code>{ask}</Code> : ask}
+              help="First, for a check-up: it says what came back most, and what you can ask next."
             >
-              <Copy what={`“${text}”`} text={text} />
+              <Copy what={`“${ask}”`} text={ask} />
             </Row>
-          ))}
-        </Group>
-
+            {QUESTIONS.map(({ prompt, text }) => (
+              <Row
+                key={text}
+                title={text}
+                help={
+                  prompts && prompt ? (
+                    <>
+                      or <span className="font-mono">{`/mcp__continua__${prompt}`}</span>
+                    </>
+                  ) : null
+                }
+              >
+                <Copy what={`“${text}”`} text={text} />
+              </Row>
+            ))}
+          </Group>
+          <Permission name={name} />
+        </div>
+      </div>
+      <div className="grid items-start gap-3 min-[1417px]:grid-cols-2">
         <Group
+          isPlain
           title="When your agent asks Continua by itself"
-          note="Not at the start of every task. The agent decides."
+          note="It decides, task by task."
         >
           <Row
             title="A command failed twice"
@@ -127,9 +132,7 @@ export function ConnectPage() {
           />
         </Group>
 
-        <Permission name={name} />
-
-        <Group title="What your agent can see and do">
+        <Group isPlain title="What your agent can see and do">
           <Row
             title="Only the project it works in"
             help="Of your other projects it gets numbers, models, and the skills and servers that this project has too."
@@ -163,9 +166,9 @@ const FOUND = [
 /** What a check-up looks like in the terminal. */
 function Example({ ask, file, name }: { ask: string; file: string; name: string }) {
   return (
-    <Card labelledBy="example" className="flex flex-col !px-5 !pb-5 !pt-4">
+    <section aria-labelledby="example" className="min-w-0 px-1 pt-1">
       <CardHead id="example" title="What you get" note={`an example in ${name}`} />
-      <div className="flex-1 rounded-[8px] border border-line bg-code px-4 py-3 font-mono text-xs leading-[1.7]">
+      <div className="rounded-[8px] border border-line bg-code px-4 py-3 font-mono text-xs leading-[1.7]">
         <p className="m-0 text-fg">
           <span className="select-none text-accent">&gt; </span>
           {ask}
@@ -185,7 +188,7 @@ function Example({ ask, file, name }: { ask: string; file: string; name: string 
           Shall I add one line to {file} for the first one, so a failed test always shows?
         </p>
       </div>
-    </Card>
+    </section>
   );
 }
 
@@ -215,7 +218,7 @@ function Permission({ name }: { name: string }) {
     );
   }
   return (
-    <Group title="Continua looks at the project">
+    <Group isPlain title="Continua looks at the project">
       <Text>
         You let Continua read the sessions of {LIST.format(read)} already, so it does not ask again.
         To end that, delete all sessions in the <SettingsLink />.

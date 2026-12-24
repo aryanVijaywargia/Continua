@@ -3523,6 +3523,40 @@ describe('the other pages', () => {
     );
   });
 
+  it('shows the servers and what to switch off at once, so that no list is pushed down', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const cleanUp = await api.getCleanUp({});
+    let answer = () => {};
+    const looking = vi
+      .spyOn(api, 'getCleanUp')
+      .mockImplementation(() => new Promise((resolve) => (answer = () => resolve(cleanUp))));
+    const { client } = open(PATHS.tools, api);
+    await waitFor(() => {
+      expect(looking).toHaveBeenCalled();
+      expect(
+        client.isFetching({ predicate: ({ queryKey }) => queryKey.includes('extensions') })
+      ).toBe(0);
+    });
+    expect(screen.queryByRole('region', { name: /^Your MCP servers/ })).toBeNull();
+    act(() => answer());
+    expect(await screen.findByRole('region', { name: /^Your MCP servers/ })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Consider switching off' })).toBeInTheDocument();
+  });
+
+  it('keeps the servers in view while a part that failed is tried again', async () => {
+    keepView({ advanced: false });
+    const api = createSampleApi();
+    const looking = vi.spyOn(api, 'getCleanUp').mockRejectedValue(new Error('Broken'));
+    const { user } = open(PATHS.tools, api);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    const before = looking.mock.calls.length;
+    looking.mockImplementation(() => new Promise(() => {}));
+    await user.click(retry);
+    await waitFor(() => expect(looking.mock.calls.length).toBeGreaterThan(before));
+    expect(screen.getByRole('region', { name: /^Your MCP servers/ })).toBeInTheDocument();
+  });
+
   it('says of no server that it has no fault when that is not known', async () => {
     keepView({ advanced: false });
     const api = createSampleApi();

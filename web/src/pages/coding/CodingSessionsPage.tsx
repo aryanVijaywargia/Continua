@@ -93,7 +93,7 @@ export function CodingSessionsPage() {
       <PageTitle>Sessions</PageTitle>
       <Purpose
         of="sessions"
-        more="A session is one chat with a coding agent. Open one to see what the agent did and what went wrong, or search in all of the time that you choose at the top."
+        more="A session is one chat with a coding agent. Open one to see what it did and what went wrong."
       >
         What did your agents do?
       </Purpose>

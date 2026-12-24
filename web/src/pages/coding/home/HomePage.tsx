@@ -65,7 +65,7 @@ export function HomePage() {
       <PageTitle>Home</PageTitle>
       <Purpose
         of="home"
-        more="What went wrong in the chosen time, what you can do about it, and how much your agents worked and cost."
+        more="What went wrong, what you can do about it, and how much your agents worked and cost."
       >
         How is it going with your coding agents?
       </Purpose>
