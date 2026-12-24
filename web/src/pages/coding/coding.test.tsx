@@ -3815,6 +3815,34 @@ describe('the buttons that do it here', () => {
     expect(screen.queryByRole('button', { name: /^Repaired here/ })).not.toBeInTheDocument();
   });
 
+  it('says that it still looks if Git has the text of a skill', async () => {
+    const api = createSampleApi({ helper: 'ready' });
+    const { listRepairFiles } = api;
+    let answer: () => void = () => {};
+    api.listRepairFiles = async (names) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return listRepairFiles.call(api, names);
+    };
+    open('/agents/skills/release-notes', api);
+    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
+    expect(await within(card).findByRole('button', { name: 'Repair it' })).toBeVisible();
+    expect(card).toHaveTextContent('Looking at the file…');
+    act(() => answer());
+    await waitFor(() => expect(card).toHaveTextContent('Git does not have the present text'));
+    expect(card).not.toHaveTextContent('Looking at the file…');
+  });
+
+  it('says when it can’t tell if Git has the text of a skill', async () => {
+    const api = createSampleApi({ helper: 'ready' });
+    api.listRepairFiles = () => Promise.reject(new Error('no answer'));
+    open('/agents/skills/release-notes', api);
+    const card = await screen.findByRole('region', { name: 'The skill release-notes' });
+    await waitFor(() =>
+      expect(card).toHaveTextContent('Continua could not find out if Git has the present text')
+    );
+    expect(within(card).getByRole('button', { name: 'Repair it' })).toBeVisible();
+  });
+
   it('says why an agent changed nothing, and can stop one', async () => {
     const api = createSampleApi({ helper: 'ready' });
     const { user } = open('/agents/skills/release-notes', api);
