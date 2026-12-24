@@ -5,6 +5,7 @@ import type { CodingRepair } from '../../../api/coding';
 import { Action, QUIET_ACTION } from '../kit';
 import { useChangeRepair, useCodingRepair, useRepairFiles, useStartRepair } from '../queries';
 import { AGENT_NAMES, plural } from '../words';
+import { ConnectLink } from './ConnectHelper';
 import { FileChanges } from './FileChanges';
 import { priceOf, useHelper } from './helper';
 import type { RepairKind } from './repairs';
@@ -151,7 +152,17 @@ export function SkillNotInGit({ name }: { name: string }) {
 }
 
 /** From the start of the agent to the yes or no of the person. */
-export function RepairPanel({ children, repair }: { children?: ReactNode; repair: CodingRepair }) {
+export function RepairPanel({
+  canRetry = true,
+  children,
+  repair,
+}: {
+  /** False when there is nothing to do for the agent any more. */
+  canRetry?: boolean;
+  children?: ReactNode;
+  repair: CodingRepair;
+}) {
+  const { helper, isReady } = useHelper();
   const { state } = repair;
   if (state === 'working') return <Working repair={repair} />;
   if (state === 'ready') return <Ready repair={repair} />;
@@ -167,14 +178,20 @@ export function RepairPanel({ children, repair }: { children?: ReactNode; repair
         </p>
       ) : null}
       <div className={BUTTONS}>
-        <RepairButton
-          claim={repair.claim}
-          kind={repair.kind}
-          label="Try again"
-          skills={repair.skills}
-        />
+        {canRetry && isReady ? (
+          <RepairButton
+            claim={repair.claim}
+            kind={repair.kind}
+            label="Try again"
+            skills={repair.skills}
+          />
+        ) : null}
         {children}
+        {canRetry && helper && !isReady ? <ConnectLink helper={helper} /> : null}
       </div>
+      {canRetry && isReady && helper ? (
+        <p className="m-0 mt-2 max-w-[76ch] text-xs text-fg-3">{priceOf(helper)}</p>
+      ) : null}
     </div>
   );
 }

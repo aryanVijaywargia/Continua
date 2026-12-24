@@ -609,7 +609,10 @@ export function useCodingRepairs() {
     queryFn: ({ signal }) => api.listRepairs(signal),
     staleTime: FRESH_MS,
     refetchInterval: ({ state }) =>
-      state.data?.repairs.some((repair) => repair.state === 'working') ? REPAIR_POLL_MS : false,
+      state.data?.repairs.some((repair) => repair.state === 'working')
+        ? REPAIR_POLL_MS
+        : GROWS.refetchInterval,
+    meta: GROWS.meta, // Another window can start or end one.
   });
 }
 
@@ -645,7 +648,7 @@ function showRepair(client: QueryClient, repair: CodingRepair) {
 export function useRefreshClaims() {
   const client = useQueryClient();
   return useCallback(
-    () => void client.invalidateQueries({ queryKey: [...CODING_KEY, 'claims'] }),
+    () => client.invalidateQueries({ queryKey: [...CODING_KEY, 'claims'] }),
     [client]
   );
 }

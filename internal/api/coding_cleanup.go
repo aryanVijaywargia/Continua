@@ -55,7 +55,12 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 		if scope.Projects, err = db.SetupProjects(r.Context()); err != nil {
 			return nil, err
 		}
-		results, err := answers.ChangeSetup(r.Context(), db, scope, action, body.Ids)
+		var results []answers.SetupResult
+		if shown := valueOf(body.Shown); action == answers.AddAdvice && shown != "" {
+			results, err = answers.AddLines(r.Context(), db, scope, body.Ids, func(text string) bool { return homePaths(text) == shown })
+		} else {
+			results, err = answers.ChangeSetup(r.Context(), db, scope, action, body.Ids)
+		}
 		return CodingSetupResults{Results: mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
 			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}
 		})}, err

@@ -3654,6 +3654,10 @@ type CodingSetupRequest struct {
 	// names of skills for `switch_off_skills`, the ids of claims with `switch_off` for
 	// `switch_off_servers`, and the ids of claims or findings for `add_advice`.
 	Ids []string `json:"ids"`
+
+	// Shown For `add_advice`, the `change` that the person saw. Continua adds nothing when the text
+	// is another one since.
+	Shown *string `json:"shown,omitempty"`
 }
 
 // CodingSetupRequestAction defines model for CodingSetupRequest.Action.

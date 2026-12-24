@@ -3881,6 +3881,10 @@ class CodingSetupRequest(BaseModel):
         max_length=1000,
         min_length=1,
     )
+    shown: str | None = Field(
+        None,
+        description="For `add_advice`, the `change` that the person saw. Continua adds nothing when the text\nis another one since.\n",
+    )
 
 
 class CodingSetupResult(BaseModel):

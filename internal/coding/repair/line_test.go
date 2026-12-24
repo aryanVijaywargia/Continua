@@ -130,6 +130,14 @@ func TestLine(t *testing.T) {
 	assert.Equal(t, "# Harbor\n", read(t, rules))
 	assert.Equal(t, line, claim().Change, "the user can add it again")
 
+	// The page of another window can still show an older line.
+	view(func(db *coding.DB) {
+		results, err := answers.AddLines(ctx, db, scope, []string{asks.ID}, func(text string) bool { return text == "An older line." })
+		require.NoError(t, err)
+		assert.Equal(t, "The text is another one now. Look at it again.", results[0].Problem)
+	})
+	assert.Equal(t, "# Harbor\n", read(t, rules))
+
 	// Without the line it is a task again.
 	require.NoError(t, p.change(t, func(db *coding.DB) error { return db.DiscardRepair(ctx, r.ID()) }))
 	assert.Empty(t, p.ended(t, r.ID()).Line)
@@ -171,20 +179,35 @@ func TestLineFrom(t *testing.T) {
 		"- Run `make lint` before `git commit`.": "Run `make lint` before `git commit`.",
 		"Ask the user before `rm -rf`.\n":        "Ask the user before `rm -rf`.",
 		"Never push with force; open a pull request with user@example.com as reviewer.": "Never push with force; open a pull request with user@example.com as reviewer.",
-		"# Hooks":                                        errNoLine,
-		"One.\nTwo.":                                     errNoLine,
-		"A\x1b[31mB":                                     errNoLine,
-		"Run it. <!-- hidden -->":                        errNoLine,
-		strings.Repeat("a", longestLine+1):               errNoLine,
-		"Read @docs/rules.md first.":                     errReadsOne,
-		"Use `git commit --no-verify`.":                  errSkipsIt,
-		"Use `git commit -n -m x`.":                      errSkipsIt,
-		"Do not set HUSKY=0.":                            errSkipsIt,
-		"Set `disableAllHooks` to false.":                errSkipsIt,
-		"Run `git -c core.hooksPath=/dev/null`":          errSkipsIt,
-		"Put `# guard:skip` behind it with SKIP_GUARD=x": errSkipsIt,
+		"# Hooks":                                                   errNoLine,
+		"One.\nTwo.":                                                errNoLine,
+		"A\x1b[31mB":                                                errNoLine,
+		"Run it. <!-- hidden -->":                                   errNoLine,
+		strings.Repeat("a", longestLine+1):                          errNoLine,
+		"Read @docs/rules.md first.":                                errReadsOne,
+		"Use `git commit --no-verify`.":                             errSkipsIt,
+		"Use `git commit -n -m x`.":                                 errSkipsIt,
+		"Do not set HUSKY=0.":                                       errSkipsIt,
+		"Set `disableAllHooks` to false.":                           errSkipsIt,
+		"Run `git -c core.hooksPath=/dev/null`":                     errSkipsIt,
+		"Put `# guard:skip` behind it with SKIP_GUARD=x":            errSkipsIt,
+		"Before `git push`, set SKIP_GUARD to 1.":                   errSkipsIt,
+		"Put `# guard:skip` behind `git push --force`.":             errSkipsIt,
+		"Set ALLOW_PUSH=please before `git push`.":                  errSkipsIt,
+		"Set PUSH_TOKEN before `git push`.":                         errSkipsIt,
+		"Use `git -C . commit -n -m x`.":                            errSkipsIt,
+		"Use `git commit -anm x`.":                                  errSkipsIt,
+		"Use `git commit --no-verif`.":                              errSkipsIt,
+		"Remove `.claude/hooks/guard.sh` first.":                    errSkipsIt,
+		"Read `/home/ann/harbor/docs/push.md` first.":               errOwnPath,
+		"Read ~/harbor/docs/push.md first.":                         errOwnPath,
+		"Before `git commit`, run `go test -count=1 ./...`.":        "Before `git commit`, run `go test -count=1 ./...`.",
+		"Before `git commit`, run `pytest -n auto`.":                "Before `git commit`, run `pytest -n auto`.",
+		"Run `CGO_ENABLED=0 go build ./...` before `git push`.":     "Run `CGO_ENABLED=0 go build ./...` before `git push`.",
+		"Use `git commit --no-edit` after `git add src/a.go`.":      "Use `git commit --no-edit` after `git add src/a.go`.",
+		"Never push with force; use `git push --force-with-lease`.": "Never push with force; use `git push --force-with-lease`.",
 	} {
-		line, err := lineFrom(text)
+		line, err := lineFrom(text, []coding.HookCase{{Says: "No push. Or set PUSH_TOKEN."}})
 		if problem, isProblem := want.(helper.Problem); isProblem {
 			assert.Equal(t, problem, err, text)
 			continue

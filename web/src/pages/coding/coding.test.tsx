@@ -2584,7 +2584,26 @@ describe('the suggestions', () => {
 
     await user.click(await article.findByRole('button', write));
     await user.click(await article.findByRole('button', add, { timeout: 5000 }));
-    expect(changeSetup).toHaveBeenCalledWith({ action: 'add_advice', ids: [id] });
+    expect(changeSetup).toHaveBeenCalledWith({
+      action: 'add_advice',
+      ids: [id],
+      shown: expect.stringContaining('open a pull request'),
+    });
+  });
+
+  it('has a way on when the written line is not there', async () => {
+    const api = createSampleApi({ fullSetup: true, helper: 'ready', repairMs: 0 });
+    const list = await api.listClaims({ grouped: true });
+    const { id } = list.claims.find(({ can_write }) => can_write)!;
+    vi.spyOn(api, 'listClaims').mockResolvedValue(list);
+    const { user } = open(`${PATHS.suggestions}#${id}`, api);
+    const write = { name: 'Let Claude Code write the line' };
+    await user.click(await screen.findByRole('button', write));
+    expect(
+      await screen.findByText(/Continua can’t show it here/, {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Discard the line' }));
+    expect(await screen.findByRole('button', write)).toBeInTheDocument();
   });
 
   describe('with one change for several checks', () => {

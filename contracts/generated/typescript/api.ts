@@ -7340,6 +7340,10 @@ export interface components {
              *     `switch_off_servers`, and the ids of claims or findings for `add_advice`.
              *      */
             ids: string[];
+            /** @description For `add_advice`, the `change` that the person saw. Continua adds nothing when the text
+             *     is another one since.
+             *      */
+            shown?: string;
         };
         CodingSetupResults: {
             results: components["schemas"]["CodingSetupResult"][];

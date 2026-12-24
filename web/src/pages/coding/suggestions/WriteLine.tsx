@@ -1,6 +1,6 @@
 /** The line that a suggestion asks for, when somebody has to write it first: the person's agent can. */
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { CodingClaim, CodingRepair } from '../../../api/coding';
 import { QUIET_ACTION } from '../kit';
 import { useChangeRepair, useRefreshClaims } from '../queries';
@@ -28,18 +28,36 @@ export function WriteLine({
   const refresh = useRefreshClaims();
   const isDone = repair?.state === 'ready';
   // The claim has the line only when it is read again.
+  const [isLate, setIsLate] = useState(false);
   useEffect(() => {
-    if (isDone) refresh();
+    if (!isDone) return;
+    let isGone = false;
+    void refresh().then(() => {
+      if (!isGone) setIsLate(true);
+    });
+    return () => {
+      isGone = true;
+      setIsLate(false);
+    };
   }, [isDone, refresh]);
   if (repair) {
     return (
       <>
-        {isDone ? (
+        {isDone && isLate ? (
+          <div role="status" className="mt-4 max-w-[76ch] leading-[1.5] text-fg-2">
+            {AGENT_NAMES[repair.agent]} wrote a line, but Continua can’t show it here. Perhaps the
+            hook says something else now.{' '}
+            <button type="button" className={QUIET_ACTION} onClick={() => void refresh()}>
+              Look again
+            </button>{' '}
+            <DiscardLine id={repair.id} />
+          </div>
+        ) : isDone ? (
           <p role="status" className="m-0 mt-4 text-fg-2">
             {AGENT_NAMES[repair.agent]} is done. Loading the line…
           </p>
         ) : (
-          <RepairPanel repair={repair}>
+          <RepairPanel canRetry={Boolean(can_write)} repair={repair}>
             <CopyForAgent quiet text={prompt} />
           </RepairPanel>
         )}
@@ -73,10 +91,18 @@ const Small = ({ children }: { children: ReactNode }) => (
 
 /** Who wrote the line that the person looks at, and the way to get rid of it. */
 export function WrittenBy({ repair: { agent, id, says } }: { repair: CodingRepair }) {
-  const change = useChangeRepair(id);
   return (
     <div className="mt-2.5 max-w-[76ch] leading-[1.5] text-fg-2">
-      {AGENT_NAMES[agent]} wrote this line. {says}{' '}
+      {AGENT_NAMES[agent]} wrote this line. Read it before you add it, because your agent follows it
+      in each session. {says} <DiscardLine id={id} />
+    </div>
+  );
+}
+
+function DiscardLine({ id }: { id: string }) {
+  const change = useChangeRepair(id);
+  return (
+    <>
       <button
         type="button"
         disabled={change.isPending}
@@ -90,6 +116,6 @@ export function WrittenBy({ repair: { agent, id, says } }: { repair: CodingRepai
           {change.error.message}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
