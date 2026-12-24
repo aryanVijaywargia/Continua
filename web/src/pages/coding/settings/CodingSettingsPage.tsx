@@ -15,6 +15,7 @@ import {
   useTakeBackPermission,
 } from '../queries';
 import { COLUMNS, Group, Problem, Row } from '../Row';
+import { Purpose } from '../simple';
 import { useCodingView } from '../view';
 import { AGENT_MARKS, AGENT_NAMES, AGENT_NOTES, plural } from '../words';
 import { AgentHealth } from './AgentHealth';
@@ -32,6 +33,12 @@ export function CodingSettingsPage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Settings</PageTitle>
+      <Purpose
+        of="settings"
+        more="See which agents it reads and what it may change on this computer, and choose how long it keeps the text of your sessions."
+      >
+        What may Continua read, keep and change?
+      </Purpose>
       <Agents status={status} />
       <div className={COLUMNS}>
         <Group title="View">

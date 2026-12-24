@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Hourglass, Scale } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { CodingFinding, CodingSkillTest } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
@@ -15,7 +16,7 @@ import {
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
 import { useCodingSkills } from '../queries';
-import { Answer, Block, Fold, Item, type Mark } from '../simple';
+import { Answer, Block, Fold, Item, Purpose, type Mark } from '../simple';
 import { ResultPicture } from '../skills/SkillTests';
 import { ADVICE, answerOf, useSkillTests, waitingOf, type TestsOfSkill } from '../skills/testWords';
 import { useSuggestions } from '../suggestions/useSuggestions';
@@ -50,6 +51,12 @@ export function EvalsPage() {
   return (
     <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Evals</PageTitle>
+      <Purpose
+        of="evals"
+        more="An eval does the same work with a skill and without it, and compares the results. Here you see which skills to keep."
+      >
+        Which skills make the work better?
+      </Purpose>
       {failed ? (
         <LoadError
           title="Could not load the tests of your skills."
@@ -60,13 +67,13 @@ export function EvalsPage() {
         <Waiting className="h-[320px]" />
       ) : (
         <>
-          <Answer more="An eval does the same work with a skill and without it, and compares the results.">
+          <Answer>
             {tested.length > 0
               ? `${plural(tested.length, 'skill')} tested: ${countsOf(tested)}`
               : 'No skill is tested yet'}
           </Answer>
           {waiting.length > 0 ? (
-            <Block title="Not finished">
+            <Block icon={Hourglass} title="Not finished" note="These tests have no answer yet.">
               {waiting.map(({ name, test }) => (
                 <Unfinished key={name} name={name} test={test} />
               ))}
@@ -74,6 +81,7 @@ export function EvalsPage() {
           ) : null}
           {tested.length > 0 ? (
             <Block
+              icon={Scale}
               title="Results"
               note="How often the result was right, with the skill and without it."
             >

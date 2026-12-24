@@ -25,6 +25,7 @@ const ROW = 'flex flex-wrap items-center gap-x-4 gap-y-0.5 border-t border-line 
 export function Noted({ claims }: { claims: readonly CodingClaim[] }) {
   return claims.length > 0 ? (
     <Fold
+      isPlain
       title="Also seen"
       note={`${plural(claims.length, 'thing')} that happened often, but Continua knows no change that helps`}
     >
@@ -77,6 +78,7 @@ export function NotSeenAgain({ findings }: { findings: readonly CodingFinding[] 
   );
   return gone.length > 0 ? (
     <Fold
+      isPlain
       title={`${plural(gone.length, 'problem')} not seen again`}
       note="The last sessions did not have it"
     >

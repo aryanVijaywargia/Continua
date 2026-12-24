@@ -2529,7 +2529,7 @@ describe('the suggestions', () => {
     });
     open(PATHS.suggestions, api);
     expect(await screen.findByText('1 thing to improve')).toBeInTheDocument();
-    expect(screen.getByText('This happened in several sessions.')).toBeInTheDocument();
+    expect(screen.getByText('It happened in several sessions.')).toBeInTheDocument();
     expect((await toDecide())[0]).toHaveTextContent('2 projects, 4 cases');
     const options = screen.getAllByRole('option').map((option) => option.textContent!);
     expect(options).toHaveLength(3);
@@ -2873,10 +2873,12 @@ describe('the other pages', () => {
       'href',
       PATHS.switchOff
     );
-    expect(screen.queryByRole('region', { name: /^Used often/ })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('region', { name: 'Find out if these help' })
+    ).not.toBeInTheDocument();
 
     expect(screen.queryByRole('list', { name: 'All skills' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^All 7 skills/ }));
+    await user.click(screen.getByRole('button', { name: /^Search in all of them/ }));
     const all = within(screen.getByRole('list', { name: 'All skills' }));
     expect(all.getAllByRole('listitem')).toHaveLength(7);
     expect(all.getByRole('link', { name: /^pdf-forms/ })).toHaveTextContent('Never used');
@@ -2899,7 +2901,7 @@ describe('the other pages', () => {
     expect(card).toHaveTextContent('This skill needs a repair.');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Skills');
     const asked = listExtensions.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: /^All 7 skills/ }));
+    await user.click(screen.getByRole('button', { name: /^Search in all of them/ }));
     await user.click(
       within(screen.getByRole('list', { name: 'All skills' })).getByRole('link', {
         name: /^pdf-forms/,
@@ -2952,6 +2954,36 @@ describe('the other pages', () => {
     expect(screen.getByRole('region', { name: 'Repair' })).toBeInTheDocument();
   });
 
+  it.each([
+    [PATHS.home, 'How is it going with your coding agents?'],
+    [PATHS.sessions, 'What did your agents do?'],
+    [PATHS.skills, 'Do your skills help your agent?'],
+    [PATHS.tools, 'Do your agent’s tools work, and does it need them all?'],
+    [PATHS.evals, 'Which skills make the work better?'],
+    [PATHS.suggestions, 'What can you change, so that your agents work better?'],
+    [PATHS.connect, 'Let your agent ask Continua'],
+    [PATHS.settings, 'What may Continua read, keep and change?'],
+  ])('says on %s what the page is for, before any number', async (path, purpose) => {
+    open(path);
+    // Two pages have another branch for the time before their list is there.
+    if (path === PATHS.skills) await screen.findByRole('region', { name: /^Your skills/ });
+    if (path === PATHS.tools) await screen.findByRole('region', { name: /^Your MCP servers/ });
+    const text = await screen.findByText(purpose);
+    // Nothing on the page itself stands before it.
+    const page = text.parentElement!.parentElement!;
+    expect(page.previousElementSibling).toBeNull();
+  });
+
+  it('keeps the list of all servers apart from what can be done', async () => {
+    open(PATHS.tools);
+    const all = await screen.findByRole('region', { name: /^Your MCP servers \(\d+\)$/ });
+    expect(within(all).getByRole('region', { name: /^Added by you/ })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Consider switching off' })).toHaveTextContent(
+      'calendar'
+    );
+    expect(within(all).queryByRole('region', { name: 'Consider switching off' })).toBeNull();
+  });
+
   it('shows the commands that fail most and the built-in tools', async () => {
     const api = createSampleApi();
     const listTools = api.listTools.bind(api);
@@ -2996,7 +3028,7 @@ describe('the other pages', () => {
       ],
     });
     const { router, user } = open(PATHS.skills, api);
-    const toTest = within(await screen.findByRole('region', { name: /^Used often/ }));
+    const toTest = within(await screen.findByRole('region', { name: 'Find out if these help' }));
     expect(toTest.getAllByRole('listitem')).toHaveLength(1);
     expect(toTest.getByText('Used in 11 of 20 sessions')).toBeInTheDocument();
     expect(await toTest.findByRole('link', { name: /^How to test it/ })).toHaveAttribute(
@@ -3486,7 +3518,7 @@ describe('the other pages', () => {
     });
     await act(() => client.invalidateQueries());
     expect(await screen.findByText('You could switch off 1 server')).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'What you can do' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: 'Consider switching off' })).toHaveTextContent(
       'my kit boards (plugin)'
     );
   });
@@ -3572,7 +3604,7 @@ describe('the other pages', () => {
     expect(
       screen.getByText(/^1 server fails often, and you could switch off 2/)
     ).toBeInTheDocument();
-    const todo = screen.getByRole('region', { name: 'What you can do' });
+    const todo = screen.getByRole('region', { name: 'Repair' });
     expect(todo).toHaveTextContent('tracker');
     expect(within(todo).getByRole('button', { name: /^Switch it off ?: tracker/ })).toBeVisible();
     expect(server).toHaveTextContent(
@@ -3596,7 +3628,7 @@ describe('the other pages', () => {
       return { ...list, items: list.items.filter(({ name }) => name === 'calendar') };
     };
     open(PATHS.tools, api);
-    const todo = within(await screen.findByRole('region', { name: 'What you can do' }));
+    const todo = within(await screen.findByRole('region', { name: 'Consider switching off' }));
     expect(todo.getByRole('button', { name: /^Switch it off ?: calendar/ })).toBeVisible();
     expect(todo.getByText('“Switch it off” is for all projects of Claude Code.')).toBeVisible();
   });

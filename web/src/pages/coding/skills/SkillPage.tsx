@@ -79,12 +79,12 @@ export function SkillPage({ isBeside = false, name }: { isBeside?: boolean; name
         <Verdict advice={advice} ever={ever} found={found} name={name} />
       </Card>
       {found.results.length > 0 ? (
-        <Fold title="The test" note={noteOf(found.results[0])}>
+        <Fold isPlain title="The test" note={noteOf(found.results[0])}>
           <SkillResults advice={advice} results={found.results} tests={found.tests} />
         </Fold>
       ) : null}
       {ever || advice?.seen.length ? (
-        <Fold title="How it is used" note={advice ? usedText(advice) : undefined}>
+        <Fold isPlain title="How it is used" note={advice ? usedText(advice) : undefined}>
           {ever && ever.uses > 0 ? <UseOverTime ever={ever} /> : null}
           {advice ? <OnEachModel seen={advice.seen} /> : null}
           {ever && ever.uses > 0 ? <SessionsWith extension={ever} /> : null}

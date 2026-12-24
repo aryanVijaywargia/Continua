@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FlaskConical, Info, Power, Wrench } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import type { CodingSkillAdvice } from '../../../api/coding';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
@@ -17,7 +18,7 @@ import {
   Waiting,
 } from '../kit';
 import { useCodingSkills } from '../queries';
-import { Answer, Block, CopyForAgent, Fold, Item } from '../simple';
+import { Answer, Block, CopyForAgent, Fold, Item, LookUp, Purpose } from '../simple';
 import { useAllTime, useCodingView } from '../view';
 import { PATHS, plural, skillPath } from '../words';
 import { ConnectLink } from '../work/ConnectHelper';
@@ -65,6 +66,7 @@ function AllSkills({ picked }: { picked?: string }) {
     return (
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Skills</PageTitle>
+        <ForWhat />
         {list.isError ? (
           <LoadError
             title="Could not look at your skills."
@@ -118,14 +120,20 @@ function AllSkills({ picked }: { picked?: string }) {
       ) : null}
       {repairs.length > 0 ? (
         <Block
+          icon={Wrench}
           title="Repair"
           note={
             helper && isReady ? (
-              `${helperName} does the work and shows you each change before it is saved. ${priceOf(helper)}`
+              `These have a fault. ${helperName} repairs them and shows you each change before it is saved. ${priceOf(helper)}${
+                repairs.every(({ kind }) => repairKindOf(kind))
+                  ? ''
+                  : ' Where there is no button for that, copy the prompt to your agent.'
+              }`
             ) : (
               <>
-                Copy a prompt and paste it to your agent. It makes the repair, or first shows you
-                what it would change. {helper ? <ConnectLink helper={helper} /> : null}
+                These have a fault. Copy a prompt and paste it to your agent. It makes the repair,
+                or first shows you what it would change.{' '}
+                {helper ? <ConnectLink helper={helper} /> : null}
               </>
             )
           }
@@ -136,7 +144,7 @@ function AllSkills({ picked }: { picked?: string }) {
         </Block>
       ) : null}
       {notes.length > 0 ? (
-        <Block title={isCut ? 'Your list of skills' : 'Good to know'}>
+        <Block icon={Info} title={isCut ? 'Your list of skills' : 'Good to know'}>
           {notes.map(({ agent, do: help, says }) => (
             <Item
               key={says}
@@ -149,8 +157,9 @@ function AllSkills({ picked }: { picked?: string }) {
       ) : null}
       {canGo.length > 0 ? (
         <Block
+          icon={Power}
           title="Consider removing"
-          note="Switched off, a skill is off in all your projects. Its files stay, and you can bring it back."
+          note="Your agent may work as well or better without these. Switched off, a skill is off in all your projects. Its files stay, and you can bring it back."
         >
           {canGo.map((task) => (
             <Task key={task.kind} task={task} />
@@ -160,16 +169,19 @@ function AllSkills({ picked }: { picked?: string }) {
       <Repaired />
       <ToTest skills={toTest} />
       {skills.length > 0 ? (
-        <Fold title={`All ${skills.length} skills`} note="Search, and see how each one is used">
-          <SkillList picked={picked} replace={picked !== undefined} skills={skills} />
-        </Fold>
+        <LookUp title={`Your skills (${skills.length})`}>
+          <Fold title="Search in all of them" note="And see how each one is used">
+            <SkillList picked={picked} replace={picked !== undefined} skills={skills} />
+          </Fold>
+        </LookUp>
       ) : null}
       {advanced ? <SkillCharts /> : null}
     </div>
   );
   return (
-    <div className={PAGE}>
+    <div className={`${PAGE} ${STACK}`}>
       <PageTitle>Skills</PageTitle>
+      <ForWhat />
       {/* The same box with and without a picked skill, so that the open list stays open. */}
       <div
         className={
@@ -188,6 +200,15 @@ function AllSkills({ picked }: { picked?: string }) {
     </div>
   );
 }
+
+const ForWhat = () => (
+  <Purpose
+    of="skills"
+    more="A skill is a file of instructions that your agent opens when a task needs it. Here you repair the ones with a fault, and remove the ones you don’t need."
+  >
+    Do your skills help your agent?
+  </Purpose>
+);
 
 /** "15 skills need a repair, and you could remove 2" */
 function headlineOf(
@@ -328,8 +349,9 @@ function ToTest({ skills }: { skills: readonly CodingSkillAdvice[] }) {
   if (skills.length === 0) return null;
   return (
     <Block
-      title="Used often, but no current test"
-      note="Nobody knows if these help. Only a test can show it."
+      icon={FlaskConical}
+      title="Find out if these help"
+      note="Your agent uses them often, but nobody knows if they make its work better. Only a test can show it."
     >
       {skills.slice(0, all ? undefined : FIRST).map((skill) => {
         const { results, tests } = of(skill.name);

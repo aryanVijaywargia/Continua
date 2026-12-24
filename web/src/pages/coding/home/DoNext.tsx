@@ -39,7 +39,16 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
   const items = cleanUp.data?.items ?? [];
   return (
     <Card labelledBy="do-next">
-      <CardHead id="do-next" title="Do next" note={outdated ? <Updating /> : null}>
+      <CardHead
+        id="do-next"
+        title="Do next"
+        note={
+          <>
+            {problems.length > 0 ? 'What would help most, from Suggestions.' : null}{' '}
+            {outdated ? <Updating /> : null}
+          </>
+        }
+      >
         {problems.length > SHOWN ? (
           <Link to={PATHS.suggestions} className={`-mr-2 ${QUIET_ACTION}`}>
             All {problems.length}
