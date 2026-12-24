@@ -167,15 +167,16 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONRequest(w, r, &body) {
 		return
 	}
-	skills, isLine := valueOf(body.Skills), string(body.Kind) == answers.KindLine
+	skills, isLine, isNew := valueOf(body.Skills), string(body.Kind) == answers.KindLine, string(body.Kind) == coding.KindNewSkill
+	ofClaim := isLine || isNew
 	switch {
-	case !isLine && !answers.CanRepair(string(body.Kind)):
-		writeError(w, http.StatusBadRequest, "invalid_request", "kind is gone, command_fails, no_description or line.")
+	case !ofClaim && !answers.CanRepair(string(body.Kind)):
+		writeError(w, http.StatusBadRequest, "invalid_request", "kind is gone, command_fails, no_description, line or new_skill.")
 		return
-	case isLine && valueOf(body.Claim) == "":
-		writeError(w, http.StatusBadRequest, "invalid_request", "claim has the id of the claim that asks for a line.")
+	case ofClaim && valueOf(body.Claim) == "":
+		writeError(w, http.StatusBadRequest, "invalid_request", "claim has the id of the claim that asks for it.")
 		return
-	case !isLine && (len(skills) == 0 || len(skills) > maxRepairSkills):
+	case !ofClaim && (len(skills) == 0 || len(skills) > maxRepairSkills):
 		writeError(w, http.StatusBadRequest, "invalid_request", "skills has 1 to 50 names.")
 		return
 	case s.helpers == nil:
@@ -183,8 +184,11 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := s.startRepair
-	if isLine {
+	switch {
+	case isLine:
 		start = s.startLine
+	case isNew:
+		start = s.startSkill
 	}
 	started, err := start(r, &body)
 	if err != nil {
@@ -206,22 +210,35 @@ func (s *Server) startRepair(r *http.Request, body *CodingRepairRequest) (*codin
 }
 
 func (s *Server) startLine(r *http.Request, body *CodingRepairRequest) (*coding.Repair, error) {
-	var target *answers.LineTarget
-	err := s.coding.View(func(db *coding.DB) error {
-		scope, err := s.scopeOf(r, db, nil)
-		if err != nil {
-			return err
-		}
-		target, err = answers.LineTargetOf(r.Context(), db, scope, *body.Claim)
-		if errors.Is(err, coding.ErrNotFound) {
-			return repair.ErrNothing
-		}
-		return err
-	})
+	target, err := targetOf(s, r, *body.Claim, answers.LineTargetOf)
 	if err != nil {
 		return nil, err
 	}
 	return s.helpers.repairs.StartLine(r.Context(), target)
+}
+
+func (s *Server) startSkill(r *http.Request, body *CodingRepairRequest) (*coding.Repair, error) {
+	target, err := targetOf(s, r, *body.Claim, answers.SkillTargetOf)
+	if err != nil {
+		return nil, err
+	}
+	return s.helpers.repairs.StartSkill(r.Context(), target)
+}
+
+// targetOf reads what an agent has to know for a claim.
+func targetOf[T any](s *Server, r *http.Request, claim string, read func(context.Context, *coding.DB, *answers.SetupScope, string) (*T, error)) (target *T, err error) {
+	err = s.coding.View(func(db *coding.DB) error {
+		scope, err := s.scopeOf(r, db, nil)
+		if err != nil {
+			return err
+		}
+		target, err = read(r.Context(), db, scope, claim)
+		if errors.Is(err, coding.ErrNotFound) || errors.Is(err, coding.ErrTextMissing) {
+			return repair.ErrNothing
+		}
+		return err
+	})
+	return target, err
 }
 
 func (s *Server) repairTargets(r *http.Request, skills []string) (targets []answers.RepairTarget, linked []string, err error) {

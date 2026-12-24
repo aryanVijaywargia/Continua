@@ -8,6 +8,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding"
+	"github.com/continua-ai/continua/internal/coding/shell"
 )
 
 // For a hook with one message for many programs, the message is the reason and no list of programs.
@@ -42,5 +43,28 @@ func TestRefused_BrokenHook(t *testing.T) {
 		c.refused(&coding.Habit{ByHook: true, Name: "git push", HookSays: says, Agent: agentlog.ClaudeCode})
 		assert.Equal(t, isBroken, strings.HasPrefix(c.Change, "Repair the hook"), says)
 		assert.Equal(t, isBroken, strings.Contains(c.Says, "looks like an error of the hook itself"), says)
+	}
+}
+
+func TestNeedsLine(t *testing.T) {
+	for name, tt := range map[string]struct {
+		habit coding.Habit
+		want  bool
+	}{
+		"a hook":            {coding.Habit{Kind: coding.HabitRefused, Name: "git push", ByHook: true, HookSays: "Open a pull request."}, true},
+		"a broken hook":     {coding.Habit{Kind: coding.HabitRefused, Name: "git push", ByHook: true, HookSays: "sh: guard: not found"}, false},
+		"the user":          {coding.Habit{Kind: coding.HabitRefused, Name: "git push"}, false},
+		"a wrong command":   {coding.Habit{Kind: coding.HabitFailing, Name: "make lnt", Class: shell.NotFound}, true},
+		"a wrong option":    {coding.Habit{Kind: coding.HabitFailing, Name: "go test", Class: shell.UnknownFlag}, true},
+		"a refused way":     {coding.Habit{Kind: coding.HabitFailing, Name: "make lnt", Class: shell.NotFound, Refused: true}, false},
+		"a missing file":    {coding.Habit{Kind: coding.HabitFailing, Name: "cat", Class: shell.NoSuchFile}, false},
+		"it takes too long": {coding.Habit{Kind: coding.HabitFailing, Name: "make", Class: shell.Timeout}, false},
+	} {
+		tt.habit.Agent = agentlog.ClaudeCode
+		claim := ofHabit(&tt.habit)
+		assert.Equal(t, tt.want, claim.needsLine(), name)
+		if tt.habit.Kind == coding.HabitFailing {
+			assert.Equal(t, tt.want, claim.Change != "", name)
+		}
 	}
 }

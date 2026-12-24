@@ -306,6 +306,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.hideCommandsStmt, err = db.PrepareContext(ctx, hideCommands); err != nil {
 		return nil, fmt.Errorf("error preparing query HideCommands: %w", err)
 	}
+	if q.hideNewFilesStmt, err = db.PrepareContext(ctx, hideNewFiles); err != nil {
+		return nil, fmt.Errorf("error preparing query HideNewFiles: %w", err)
+	}
 	if q.hideRepairsStmt, err = db.PrepareContext(ctx, hideRepairs); err != nil {
 		return nil, fmt.Errorf("error preparing query HideRepairs: %w", err)
 	}
@@ -380,6 +383,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.listCommandsAfterSkillsStmt, err = db.PrepareContext(ctx, listCommandsAfterSkills); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandsAfterSkills: %w", err)
+	}
+	if q.listCommandsOfRequestStmt, err = db.PrepareContext(ctx, listCommandsOfRequest); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCommandsOfRequest: %w", err)
 	}
 	if q.listConsentsStmt, err = db.PrepareContext(ctx, listConsents); err != nil {
 		return nil, fmt.Errorf("error preparing query ListConsents: %w", err)
@@ -1240,6 +1246,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing hideCommandsStmt: %w", cerr)
 		}
 	}
+	if q.hideNewFilesStmt != nil {
+		if cerr := q.hideNewFilesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing hideNewFilesStmt: %w", cerr)
+		}
+	}
 	if q.hideRepairsStmt != nil {
 		if cerr := q.hideRepairsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing hideRepairsStmt: %w", cerr)
@@ -1363,6 +1374,11 @@ func (q *Queries) Close() error {
 	if q.listCommandsAfterSkillsStmt != nil {
 		if cerr := q.listCommandsAfterSkillsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCommandsAfterSkillsStmt: %w", cerr)
+		}
+	}
+	if q.listCommandsOfRequestStmt != nil {
+		if cerr := q.listCommandsOfRequestStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCommandsOfRequestStmt: %w", cerr)
 		}
 	}
 	if q.listConsentsStmt != nil {
@@ -2138,6 +2154,7 @@ type Queries struct {
 	hasTextBeforeStmt             *sql.Stmt
 	hereHasNameStmt               *sql.Stmt
 	hideCommandsStmt              *sql.Stmt
+	hideNewFilesStmt              *sql.Stmt
 	hideRepairsStmt               *sql.Stmt
 	hideRepositoriesStmt          *sql.Stmt
 	hideSummariesStmt             *sql.Stmt
@@ -2163,6 +2180,7 @@ type Queries struct {
 	listCommandRunsStmt           *sql.Stmt
 	listCommandUsesStmt           *sql.Stmt
 	listCommandsAfterSkillsStmt   *sql.Stmt
+	listCommandsOfRequestStmt     *sql.Stmt
 	listConsentsStmt              *sql.Stmt
 	listDeletedStmt               *sql.Stmt
 	listExtensionUsesStmt         *sql.Stmt
@@ -2391,6 +2409,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		hasTextBeforeStmt:             q.hasTextBeforeStmt,
 		hereHasNameStmt:               q.hereHasNameStmt,
 		hideCommandsStmt:              q.hideCommandsStmt,
+		hideNewFilesStmt:              q.hideNewFilesStmt,
 		hideRepairsStmt:               q.hideRepairsStmt,
 		hideRepositoriesStmt:          q.hideRepositoriesStmt,
 		hideSummariesStmt:             q.hideSummariesStmt,
@@ -2416,6 +2435,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listCommandRunsStmt:           q.listCommandRunsStmt,
 		listCommandUsesStmt:           q.listCommandUsesStmt,
 		listCommandsAfterSkillsStmt:   q.listCommandsAfterSkillsStmt,
+		listCommandsOfRequestStmt:     q.listCommandsOfRequestStmt,
 		listConsentsStmt:              q.listConsentsStmt,
 		listDeletedStmt:               q.listDeletedStmt,
 		listExtensionUsesStmt:         q.listExtensionUsesStmt,

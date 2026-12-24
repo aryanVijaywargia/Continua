@@ -88,12 +88,13 @@ func (q *Queries) DeleteRepairFiles(ctx context.Context, repair int64) error {
 }
 
 const endRepair = `-- name: EndRepair :execrows
-UPDATE repairs SET state = ?1, says = ?2, line = ?3, problem = ?4, quote = ?5, ended_at = ?6
-WHERE id = ?7 AND state = 'working'
+UPDATE repairs SET state = ?1, skills = coalesce(?2, skills), says = ?3, line = ?4, problem = ?5, quote = ?6, ended_at = ?7
+WHERE id = ?8 AND state = 'working'
 `
 
 type EndRepairParams struct {
 	State   string
+	Skills  *string
 	Says    *string
 	Line    *string
 	Problem *string
@@ -105,6 +106,7 @@ type EndRepairParams struct {
 func (q *Queries) EndRepair(ctx context.Context, arg EndRepairParams) (int64, error) {
 	result, err := q.exec(ctx, q.endRepairStmt, endRepair,
 		arg.State,
+		arg.Skills,
 		arg.Says,
 		arg.Line,
 		arg.Problem,
@@ -153,8 +155,18 @@ func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
 	return i, err
 }
 
+const hideNewFiles = `-- name: HideNewFiles :exec
+DELETE FROM repair_files WHERE repair IN (SELECT id FROM repairs WHERE state = 'ready' AND subject IS NOT NULL)
+`
+
+// What an agent wrote because of a finding has words of the sessions. Undo needs the text of a saved one.
+func (q *Queries) HideNewFiles(ctx context.Context) error {
+	_, err := q.exec(ctx, q.hideNewFilesStmt, hideNewFiles)
+	return err
+}
+
 const hideRepairs = `-- name: HideRepairs :exec
-UPDATE repairs SET says = NULL, quote = NULL, line = NULL, state = iif(line IS NOT NULL AND state = 'ready', 'discarded', state)
+UPDATE repairs SET says = NULL, quote = NULL, line = NULL, state = iif(subject IS NOT NULL AND state = 'ready', 'discarded', state)
 `
 
 func (q *Queries) HideRepairs(ctx context.Context) error {

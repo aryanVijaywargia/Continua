@@ -170,7 +170,7 @@ func Grouped(claims []Claim) []Claim {
 			if c.Change != "" {
 				key.kind, key.text = c.Kind, ""
 			}
-		case string(coding.FindingRepeated), string(coding.HabitRefused):
+		case string(coding.FindingRepeated), string(coding.HabitRefused), string(coding.HabitFailing):
 			key.text = "" // Each one asks for a skill or a line of its own.
 		}
 		if key.kind == "" && key.text == "" {
@@ -458,6 +458,9 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Next = "Find out why before you run it again. No other command worked after it in enough sessions to suggest one."
 		if h.Refused {
 			c.Next = "Ask the user how to go on. A command for this work was refused in this project, so none is suggested in its place."
+		}
+		if isWrongCommand(h) {
+			c.Change = "Find out what to run in place of it, and write one line into " + InstructionFile(h.Agent) + " that says it."
 		}
 	case coding.HabitSaidPassed:
 		c.Says = fmt.Sprintf("The agent said in %s that the tests pass, and in %d of them no test run showed it: %s.",

@@ -432,7 +432,7 @@ func changeSettings(ctx context.Context, q *codingsqlite.Queries, change Setting
 		return q.ReadAllAgain(ctx)
 	}
 	// The rebuild cannot be part of this transaction. The flag makes Open do it after a crash.
-	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.HideRepairs(ctx), q.NoteRemoval(ctx))
+	return errors.Join(q.HideTexts(ctx), q.HideCommands(ctx), q.HideSummaries(ctx), q.HideRepositories(ctx), q.HideNewFiles(ctx), q.HideRepairs(ctx), q.NoteRemoval(ctx))
 }
 
 // finishRemoval rebuilds the file when text was removed from its tables, whose bytes are

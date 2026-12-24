@@ -392,6 +392,7 @@ const (
 	CodingRepairKindCommandFails  CodingRepairKind = "command_fails"
 	CodingRepairKindGone          CodingRepairKind = "gone"
 	CodingRepairKindLine          CodingRepairKind = "line"
+	CodingRepairKindNewSkill      CodingRepairKind = "new_skill"
 	CodingRepairKindNoDescription CodingRepairKind = "no_description"
 )
 
@@ -419,6 +420,7 @@ const (
 	CodingRepairRequestKindCommandFails  CodingRepairRequestKind = "command_fails"
 	CodingRepairRequestKindGone          CodingRepairRequestKind = "gone"
 	CodingRepairRequestKindLine          CodingRepairRequestKind = "line"
+	CodingRepairRequestKindNewSkill      CodingRepairRequestKind = "new_skill"
 	CodingRepairRequestKindNoDescription CodingRepairRequestKind = "no_description"
 )
 
@@ -2108,8 +2110,9 @@ type CodingClaim struct {
 	// another place, and when it has the line already.
 	CanAdd bool `json:"can_add"`
 
-	// CanWrite Whether the user's agent can write the line that `change` asks for, with the kind `line`
-	// of `POST /api/coding/repairs`. After it, `change` is that line.
+	// CanWrite Whether the user's agent can write the line or the skill that `change` asks for, with the
+	// kind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,
+	// and a skill waits in the repair.
 	CanWrite *bool `json:"can_write,omitempty"`
 
 	// Change What makes it better for good. Absent when the histories do not show it.
@@ -3179,7 +3182,7 @@ type CodingRepair struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
 
-	// Claim The id of the claim that asks for a line
+	// Claim The id of the claim that asks for a line or a new skill
 	Claim *string `json:"claim,omitempty"`
 
 	// DecidedAt When the user saved, discarded, stopped or undid it
@@ -3281,11 +3284,13 @@ type CodingRepairPlace struct {
 
 // CodingRepairRequest defines model for CodingRepairRequest.
 type CodingRepairRequest struct {
-	// Claim The id of the claim, only for `line`. Its `can_write` is true.
+	// Claim The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`
+	// is for the kind `repeated`, and `line` for the others.
 	Claim *string `json:"claim,omitempty"`
 
 	// Kind The fault that the user saw. The agent repairs the other faults of the skills too. With
-	// `line`, it writes the line that a claim asks for.
+	// `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+	// that came back.
 	Kind CodingRepairRequestKind `json:"kind"`
 
 	// Skills The names of the skills, for the other kinds
@@ -3293,7 +3298,8 @@ type CodingRepairRequest struct {
 }
 
 // CodingRepairRequestKind The fault that the user saw. The agent repairs the other faults of the skills too. With
-// `line`, it writes the line that a claim asks for.
+// `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+// that came back.
 type CodingRepairRequestKind string
 
 // CodingRepeated Has either `commands` or `request`

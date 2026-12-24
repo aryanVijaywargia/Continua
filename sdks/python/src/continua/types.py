@@ -3761,7 +3761,8 @@ class CodingHelperKey(BaseModel):
 class Kind10(Enum):
     """
     The fault that the user saw. The agent repairs the other faults of the skills too. With
-    `line`, it writes the line that a claim asks for.
+    `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+    that came back.
 
     """
 
@@ -3769,16 +3770,17 @@ class Kind10(Enum):
     command_fails = "command_fails"
     no_description = "no_description"
     line = "line"
+    new_skill = "new_skill"
 
 
 class CodingRepairRequest(BaseModel):
     kind: Kind10 = Field(
         ...,
-        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for.\n",
+        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back.\n",
     )
     claim: str | None = Field(
         None,
-        description="The id of the claim, only for `line`. Its `can_write` is true.",
+        description="The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`\nis for the kind `repeated`, and `line` for the others.\n",
     )
     skills: list[str] | None = Field(
         None,
@@ -3809,6 +3811,7 @@ class Kind11(Enum):
     command_fails = "command_fails"
     no_description = "no_description"
     line = "line"
+    new_skill = "new_skill"
 
 
 class State7(Enum):
@@ -5311,7 +5314,7 @@ class CodingRepair(BaseModel):
     id: str
     kind: Kind11
     claim: str | None = Field(
-        None, description="The id of the claim that asks for a line"
+        None, description="The id of the claim that asks for a line or a new skill"
     )
     line: str | None = Field(
         None,
@@ -5429,7 +5432,7 @@ class CodingClaim(BaseModel):
     )
     can_write: bool | None = Field(
         None,
-        description="Whether the user's agent can write the line that `change` asks for, with the kind `line`\nof `POST /api/coding/repairs`. After it, `change` is that line.\n",
+        description="Whether the user's agent can write the line or the skill that `change` asks for, with the\nkind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,\nand a skill waits in the repair.\n",
     )
     switch_off: CodingServerOff | None = None
     finding_id: str | None = Field(

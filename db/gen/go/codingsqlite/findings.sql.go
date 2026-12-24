@@ -209,6 +209,54 @@ func (q *Queries) ListCommandRuns(ctx context.Context, sessions []int64) ([]List
 	return items, nil
 }
 
+const listCommandsOfRequest = `-- name: ListCommandsOfRequest :many
+SELECT CAST(commands.command AS TEXT) AS command, CAST(coalesce(steps.mark, '') <> 'ok' AS INTEGER) AS failed
+FROM steps
+JOIN commands ON commands.source = steps.source AND commands.seq = steps.seq
+WHERE steps.source = ?1 AND steps.request = ?2 AND commands.command IS NOT NULL
+  AND steps.seq < (SELECT coalesce(min(blocked.seq), 9223372036854775807)
+      FROM steps AS blocked
+      LEFT JOIN commands AS refused ON refused.source = blocked.source AND refused.seq = blocked.seq
+      WHERE blocked.source = ?1 AND blocked.request = ?2
+        AND (blocked.mark IN ('denied', 'hook_blocked') OR refused.error_class = 'permission'))
+ORDER BY steps.seq LIMIT ?3
+`
+
+type ListCommandsOfRequestParams struct {
+	Source  int64
+	Request int64
+	Most    int64
+}
+
+type ListCommandsOfRequestRow struct {
+	Command string
+	Failed  int64
+}
+
+// The commands of the agent for a request, without what came after a refused call: that can be a way around it.
+func (q *Queries) ListCommandsOfRequest(ctx context.Context, arg ListCommandsOfRequestParams) ([]ListCommandsOfRequestRow, error) {
+	rows, err := q.query(ctx, q.listCommandsOfRequestStmt, listCommandsOfRequest, arg.Source, arg.Request, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCommandsOfRequestRow{}
+	for rows.Next() {
+		var i ListCommandsOfRequestRow
+		if err := rows.Scan(&i.Command, &i.Failed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRequestStarts = `-- name: ListRequestStarts :many
 SELECT sources.session, requests.started_at
 FROM requests

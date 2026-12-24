@@ -111,11 +111,11 @@ func (g *group) setHook(h *Habit) {
 	}
 }
 
-// HookCase is a command that a hook blocked, and all that the hook said about it, as far as it is stored.
-type HookCase struct{ Command, Says string }
+// CaseText is a command of a habit, and what came back, as far as it is stored: for a blocked one the words of the hook.
+type CaseText struct{ Command, Says string }
 
-// HookCases returns some cases of a habit that a hook made, the newest first, and each message once.
-func (db *DB) HookCases(ctx context.Context, h *Habit, limit int) (cases []HookCase, err error) {
+// CasesWithText returns some cases of a habit, the newest first, and each message once.
+func (db *DB) CasesWithText(ctx context.Context, h *Habit, limit int) (cases []CaseText, err error) {
 	const longest = 1500
 	seen := map[string]bool{}
 	for _, r := range h.cases {
@@ -130,7 +130,7 @@ func (db *DB) HookCases(ctx context.Context, h *Habit, limit int) (cases []HookC
 			continue
 		}
 		seen[output.Text] = true
-		cases = append(cases, HookCase{Command: shorten(lineOf(r.text), longest), Says: shorten(output.Text, longest)})
+		cases = append(cases, CaseText{Command: shorten(lineOf(r.text), longest), Says: shorten(output.Text, longest)})
 	}
 	return cases, nil
 }

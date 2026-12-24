@@ -13228,13 +13228,16 @@ components:
       properties:
         kind:
           type: string
-          enum: [gone, command_fails, no_description, line]
+          enum: [gone, command_fails, no_description, line, new_skill]
           description: |
             The fault that the user saw. The agent repairs the other faults of the skills too. With
-            `line`, it writes the line that a claim asks for.
+            `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+            that came back.
         claim:
           type: string
-          description: The id of the claim, only for `line`. Its `can_write` is true.
+          description: |
+            The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`
+            is for the kind `repeated`, and `line` for the others.
         skills:
           type: array
           description: The names of the skills, for the other kinds
@@ -13274,10 +13277,10 @@ components:
           type: string
         kind:
           type: string
-          enum: [gone, command_fails, no_description, line]
+          enum: [gone, command_fails, no_description, line, new_skill]
         claim:
           type: string
-          description: The id of the claim that asks for a line
+          description: The id of the claim that asks for a line or a new skill
         line:
           type: string
           description: |
@@ -13858,8 +13861,9 @@ components:
         can_write:
           type: boolean
           description: |
-            Whether the user's agent can write the line that `change` asks for, with the kind `line`
-            of `POST /api/coding/repairs`. After it, `change` is that line.
+            Whether the user's agent can write the line or the skill that `change` asks for, with the
+            kind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,
+            and a skill waits in the repair.
         switch_off:
           $ref: '#/components/schemas/CodingServerOff'
         finding_id:

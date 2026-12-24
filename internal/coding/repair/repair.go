@@ -1,4 +1,5 @@
-// Package repair lets the user's own coding agent repair skills, or write a line for the instructions of a project.
+// Package repair lets the user's own coding agent repair skills, or write a new one or a line for the instructions of a
+// project.
 // The agent works in copies, in a folder of Continua that is gone afterwards. What it changed waits in the store until
 // the user saves it (coding.DB.SaveRepair), and a line until the user adds it like any other advice of the setup.
 package repair
@@ -121,6 +122,14 @@ func (s *Service) StartLine(ctx context.Context, target *answers.LineTarget) (*c
 		return nil, ErrNothing
 	}
 	return s.start(ctx, &coding.Repair{Kind: answers.KindLine, Subject: target.Subject}, &lineJob{target})
+}
+
+// StartSkill lets the agent write a new skill in the background. target is from answers.SkillTargetOf, and can be nil.
+func (s *Service) StartSkill(ctx context.Context, target *answers.SkillTarget) (*coding.Repair, error) {
+	if target == nil {
+		return nil, ErrNothing
+	}
+	return s.start(ctx, &coding.Repair{Kind: coding.KindNewSkill, Subject: target.Subject}, &newSkillJob{target})
 }
 
 func (s *Service) start(ctx context.Context, repair *coding.Repair, job job) (*coding.Repair, error) {

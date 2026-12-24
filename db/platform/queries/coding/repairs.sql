@@ -9,8 +9,12 @@ UPDATE repairs SET alive_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND state = 
 UPDATE repairs SET state = 'stopped', ended_at = sqlc.arg(now), decided_at = sqlc.arg(now)
 WHERE state = 'working' AND alive_at <= sqlc.arg(before);
 
+-- name: HideNewFiles :exec
+-- What an agent wrote because of a finding has words of the sessions. Undo needs the text of a saved one.
+DELETE FROM repair_files WHERE repair IN (SELECT id FROM repairs WHERE state = 'ready' AND subject IS NOT NULL);
+
 -- name: HideRepairs :exec
-UPDATE repairs SET says = NULL, quote = NULL, line = NULL, state = iif(line IS NOT NULL AND state = 'ready', 'discarded', state);
+UPDATE repairs SET says = NULL, quote = NULL, line = NULL, state = iif(subject IS NOT NULL AND state = 'ready', 'discarded', state);
 
 -- name: ForgetWordsOfRepair :exec
 UPDATE repairs SET says = NULL, line = NULL WHERE id = ?;
@@ -40,7 +44,7 @@ DELETE FROM repair_files WHERE repair = ?;
 UPDATE repair_files SET saved = sqlc.arg(saved) WHERE repair = sqlc.arg(repair) AND place = sqlc.arg(place);
 
 -- name: EndRepair :execrows
-UPDATE repairs SET state = sqlc.arg(state), says = sqlc.arg(says), line = sqlc.arg(line), problem = sqlc.arg(problem), quote = sqlc.arg(quote), ended_at = sqlc.arg(now)
+UPDATE repairs SET state = sqlc.arg(state), skills = coalesce(sqlc.narg(skills), skills), says = sqlc.arg(says), line = sqlc.arg(line), problem = sqlc.arg(problem), quote = sqlc.arg(quote), ended_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND state = 'working';
 
 -- name: DecideRepair :exec

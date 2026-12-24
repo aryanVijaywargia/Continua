@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/continua-ai/continua/db/gen/go/codingsqlite"
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -67,7 +68,7 @@ func (db *DB) Draft(ctx context.Context, id string, kind DraftKind) (*Draft, err
 	lesson := f.lesson()
 	if kind == SkillDraft {
 		return &Draft{
-			Kind: kind, Folder: skillFolder(f.Agent) + "/" + lesson.name,
+			Kind: kind, Folder: SkillFolder(f.Agent) + "/" + lesson.name,
 			Files: []DraftFile{{Path: "SKILL.md", Text: lesson.skill()}},
 		}, nil
 	}
@@ -91,7 +92,47 @@ func (db *DB) Draft(ctx context.Context, id string, kind DraftKind) (*Draft, err
 	return &Draft{Kind: kind, Folder: "evals/" + lesson.name, Files: lesson.eval(newest.session, prompt)}, nil
 }
 
-func skillFolder(agent agentlog.Agent) string {
+// Repetition is one time that the work of a finding came back.
+type Repetition struct {
+	// Request is what the user asked for.
+	Request string
+	// Commands are what the agent ran for it, with a note behind one that failed.
+	Commands []string
+}
+
+// Repetitions returns the newest times of repeated work, with the masked text that is stored.
+func (db *DB) Repetitions(ctx context.Context, f *Finding, limit int) (times []Repetition, err error) {
+	const most, longest = 40, 1500
+	for _, r := range f.cases {
+		if len(times) == limit {
+			break
+		}
+		if r.request == 0 || r.nearBlock {
+			continue
+		}
+		request, err := db.promptOf(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		one := Repetition{Request: shorten(request, longest)}
+		commands, err := db.q.ListCommandsOfRequest(ctx, codingsqlite.ListCommandsOfRequestParams{Source: r.source, Request: r.request, Most: most})
+		if err != nil {
+			return nil, fmt.Errorf("read the commands of a request: %w", err)
+		}
+		for _, command := range commands {
+			text := shorten(command.Command, longest)
+			if command.Failed == 1 {
+				text += "  (this one failed)"
+			}
+			one.Commands = append(one.Commands, text)
+		}
+		times = append(times, one)
+	}
+	return times, nil
+}
+
+// SkillFolder is where the agent looks for the skills of a project.
+func SkillFolder(agent agentlog.Agent) string {
 	switch agent {
 	case agentlog.ClaudeCode:
 		return ".claude/skills"

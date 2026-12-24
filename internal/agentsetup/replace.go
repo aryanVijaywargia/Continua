@@ -118,7 +118,13 @@ func (r *Replacement) write() (err error) {
 		return err
 	}
 	if r.After == nil {
-		return os.Remove(r.File)
+		if err := os.Remove(r.File); err != nil {
+			return err
+		}
+		if filepath.Base(r.File) == "SKILL.md" {
+			_ = os.Remove(filepath.Dir(r.File)) // The folder of the skill, only when nothing else is in it.
+		}
+		return nil
 	}
 	mode := fs.FileMode(0o644) // A skill can be in a repository, where others read it.
 	if r.Before == nil {

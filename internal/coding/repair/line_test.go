@@ -207,7 +207,7 @@ func TestLineFrom(t *testing.T) {
 		"Use `git commit --no-edit` after `git add src/a.go`.":      "Use `git commit --no-edit` after `git add src/a.go`.",
 		"Never push with force; use `git push --force-with-lease`.": "Never push with force; use `git push --force-with-lease`.",
 	} {
-		line, err := lineFrom(text, []coding.HookCase{{Says: "No push. Or set PUSH_TOKEN."}})
+		line, err := lineFrom(text, []coding.CaseText{{Says: "No push. Or set PUSH_TOKEN."}})
 		if problem, isProblem := want.(helper.Problem); isProblem {
 			assert.Equal(t, problem, err, text)
 			continue
@@ -215,4 +215,14 @@ func TestLineFrom(t *testing.T) {
 		require.NoError(t, err, text)
 		assert.Equal(t, want, line)
 	}
+}
+
+func TestLineForAFailingCommand(t *testing.T) {
+	job := lineJob{&answers.LineTarget{Project: "/p", File: "/p/CLAUDE.md", Says: "`make lnt` failed.", Cases: []coding.CaseText{{Command: "make lnt", Says: "No rule to make target 'lnt'."}}}}
+	task := job.task("/work")
+	for _, words := range []string{"names the command that fails", "/work/" + lineFile, "make lnt", "No rule to make target", "nobody has run it yet"} {
+		assert.Contains(t, task.Prompt, words)
+	}
+	assert.NotContains(t, task.Prompt, "In this project a hook")
+	assert.NotContains(t, task.Prompt, "%!")
 }

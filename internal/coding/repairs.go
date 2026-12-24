@@ -34,6 +34,9 @@ const (
 	RepairFailed    RepairState = "failed"
 )
 
+// KindNewSkill is the kind of the repair in which an agent writes a skill for work that came back.
+const KindNewSkill = "new_skill"
+
 // ErrRepairState reports that a repair is in another state than the user saw.
 var ErrRepairState = errors.New("the repair is in another state")
 
@@ -43,8 +46,8 @@ type Repair struct {
 	// Kind is the fault that the user saw.
 	Kind   string
 	Skills []string
-	// Subject is the id of the finding or the habit that asks for a line, and Line what the agent wrote. The line is no
-	// file: the change of the instructions is an advice of the setup.
+	// Subject is the id of the finding or the habit that asks for a line or a new skill. Line is what the agent wrote,
+	// and no file: the change of the instructions is an advice of the setup.
 	Subject, Line string
 	Agent         agentlog.Agent
 	State         RepairState
@@ -226,15 +229,25 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 			return orNull(cleanAnswer(text).text)
 		}
 		state, line := end.State, words(end.Line)
-		if end.Line != "" && line == nil { // The user hides texts since the start.
-			state = RepairStopped
+		files := end.Files
+		if settings.HideText == 1 && (end.Line != "" || end.Kind == KindNewSkill) { // The user hides texts since the start.
+			state, files = RepairStopped, nil
 		}
-		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(state), Says: words(end.Says), Line: line, Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
+		var skills *string
+		if len(end.Skills) > 0 {
+			names, err := json.Marshal(end.Skills)
+			if err != nil {
+				return err
+			}
+			text := string(names)
+			skills = &text
+		}
+		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(state), Skills: skills, Says: words(end.Says), Line: line, Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
 		if err != nil || n == 0 {
 			return err
 		}
-		for i := range end.Files {
-			file := &end.Files[i]
+		for i := range files {
+			file := &files[i]
 			if err := q.AddRepairFile(ctx, codingsqlite.AddRepairFileParams{
 				Repair: number, Place: int64(i), Skill: file.Skill, File: file.File, Project: file.Project, Before: file.Before, After: *file.After,
 			}); err != nil {
@@ -278,7 +291,26 @@ func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error 
 		none := func(*RepairFile) bool { return false }
 		err = errors.Join(err, db.markRepair(ctx, id, none, func(*Repair) error { return nil }))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return db.answerRepair(ctx, id, DecisionApplied)
+}
+
+// answerRepair notes for the finding that asked for a new skill that it is there, or gone again.
+func (db *DB) answerRepair(ctx context.Context, id string, state DecisionState) error {
+	r, err := db.Repair(ctx, id)
+	if err != nil || r.Kind != KindNewSkill {
+		return err
+	}
+	decision := &Decision{State: state}
+	if state == DecisionApplied && len(r.Skills) == 1 {
+		decision.Skill = r.Skills[0]
+	}
+	if err := db.Decide(ctx, []string{r.Subject}, decision); !errors.Is(err, ErrNotFound) { // Else its sessions were deleted.
+		return err
+	}
+	return nil
 }
 
 // markRepair stores which files of a ready repair are about to change, and brings those back that a SaveRepair before
@@ -331,7 +363,7 @@ func (r *Repair) bringBack() error {
 
 // UndoRepair writes the text that was there before, and forgets the changes.
 func (db *DB) UndoRepair(ctx context.Context, id string) error {
-	return db.decideRepair(ctx, id, RepairSaved, RepairUndone, func(q *codingsqlite.Queries, r *Repair) error {
+	err := db.decideRepair(ctx, id, RepairSaved, RepairUndone, func(q *codingsqlite.Queries, r *Repair) error {
 		files := r.saved()
 		for i := range files {
 			files[i] = files[i].Back()
@@ -341,6 +373,10 @@ func (db *DB) UndoRepair(ctx context.Context, id string) error {
 		}
 		return forgetFiles(ctx, q, r)
 	})
+	if err != nil {
+		return err
+	}
+	return db.answerRepair(ctx, id, DecisionOpen)
 }
 
 // forgetFiles takes away the text of the user's files, which nobody needs any more, and what the agent said of it.
