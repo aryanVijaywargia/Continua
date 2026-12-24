@@ -531,7 +531,7 @@ func secretsIn(d *document) map[int]bool {
 func countSecrets(text string) int {
 	secrets := redact.NewSecrets()
 	secrets.Redact(text)
-	return secrets.Count() + len(secretValues(strings.SplitAfter(text, "\n")))
+	return secrets.Count() + len(loginsIn(text)) + len(secretValues(strings.SplitAfter(text, "\n")))
 }
 
 // loadsFile reports whether Claude Code loads another file for this text.

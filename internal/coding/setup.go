@@ -145,6 +145,9 @@ func (db *DB) SwitchOff(ctx context.Context, change *SetupChange) (id string, er
 	var applyErr error
 	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
 		if applyErr = change.Edit.Apply(); applyErr != nil {
+			if change.Edit.IsHalfDone() {
+				return setSetupEdit(ctx, q, row, change.Edit)
+			}
 			return q.DeleteSetupChange(ctx, row)
 		}
 		// Something else in the file can be different since.

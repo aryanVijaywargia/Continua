@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -132,12 +133,15 @@ type SkillLink struct {
 	Target string `json:"target"`
 	// Files are those of the folder that stood there before, or none.
 	Files []FileCopy `json:"files,omitempty"`
+	// Aside is the folder beside the link where they wait until all links stand.
+	Aside string `json:"aside,omitempty"`
 }
 
 const (
 	claudeSkills = ".claude/skills"
 	sharedSkills = ".agents/skills"
 	policyFile   = "agents/openai.yaml"
+	asidePrefix  = ".continua-"
 	// onlyUserPolicy is what says to Codex the same as `disable-model-invocation: true`.
 	onlyUserPolicy = "policy:\n  allow_implicit_invocation: false\n"
 	mostSkillFiles = 200
@@ -151,8 +155,8 @@ var (
 	runsCommands = regexp.MustCompile("(?m)(^|\\s)!`[^`]+`|^\\s*```+!")
 	fillsIn      = regexp.MustCompile(`\$ARGUMENTS\b|\$\{CLAUDE_\w+\}`)
 	// secretFile and mayBeSecret are what no copy of Continua has, even when it is harmless.
-	secretFile  = regexp.MustCompile(`(?i)^\.env|^\.?netrc$|^\.npmrc$|^\.pypirc$|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|jks|keystore)$`)
-	mayBeSecret = regexp.MustCompile(`(?im)^\s*(export\s+)?\w*(PASS|PWD|SECRET|TOKEN|API_?KEY)\w*=[^\s$<]`)
+	secretFile  = regexp.MustCompile(`(?i)(^|\.)env(\.|$)|^\.?netrc$|^\.npmrc$|^\.pypirc$|credentials|^secrets?\.|service[-_]?account.*\.json$|^id_(rsa|dsa|ecdsa|ed25519)|\.(pem|key|p12|pfx|jks|keystore)$`)
+	mayBeSecret = regexp.MustCompile(`(?im)^\s*(export\s+)?\w*(PASS|PWD|SECRET|TOKEN|API_?KEY|_PAT)\w*=[^\s$<]|--password[= ]['"]?[^\s$<{\['"]|\bsshpass\s+-p|\b(mysql|mysqldump|mysqladmin|mariadb)\b.*\s-p[^\s$<{]|\blogin\b.*\s-p\s*[^\s$<{]|^\s*password\s+\S*\d`)
 	// deniesSkill finds the name in a rule such as `Skill(name)` or `Skill(name:*)`.
 	deniesSkill = regexp.MustCompile(`^Skill(?:\(([^)]*?)[: ]*\*?\))?$`)
 )
@@ -209,6 +213,62 @@ type skillsOf struct {
 	inClaude, inShared map[string]*sharedFolder
 	// claudeOff and codexOff report whether the settings of an agent switch a skill off or forbid it.
 	claudeOff, codexOff func(name string, folder *sharedFolder) bool
+	// links are the places that a link in one of the skills leads to, or nil before somebody asks.
+	links   []linkInSkill
+	hasRead bool
+	isCut   bool
+}
+
+// linkInSkill is a link in the folders of the skills, with real paths.
+type linkInSkill struct{ path, target string }
+
+func (w *skillsOf) isOff(name string, folders ...*sharedFolder) bool {
+	return slices.ContainsFunc(folders, func(one *sharedFolder) bool { return w.claudeOff(name, one) || w.codexOff(name, one) })
+}
+
+// isPartOfAnother reports whether a link in another skill leads into this folder, so that it would lead nowhere when the
+// folder goes. It is true too when there is too much to look at.
+func (w *skillsOf) isPartOfAnother(folder string) bool {
+	if !w.hasRead {
+		w.hasRead = true
+		w.readLinks()
+	}
+	folder, err := filepath.EvalSymlinks(folder)
+	if err != nil || w.isCut {
+		return true
+	}
+	isIn := func(path string) bool {
+		rel, err := filepath.Rel(folder, path)
+		return err == nil && filepath.IsLocal(rel)
+	}
+	return slices.ContainsFunc(w.links, func(link linkInSkill) bool { return isIn(link.target) && !isIn(link.path) })
+}
+
+func (w *skillsOf) readLinks() {
+	entries := 0
+	for _, place := range []string{claudeSkills, sharedSkills} {
+		folder, err := filepath.EvalSymlinks(filepath.Join(w.project, filepath.FromSlash(place)))
+		if err != nil {
+			continue
+		}
+		err = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			entries++
+			if entries > mostSkillEntries {
+				return errCantCopy
+			}
+			if entry.Type()&fs.ModeSymlink == 0 {
+				return nil
+			}
+			if target, err := filepath.EvalSymlinks(path); err == nil { // Else it leads nowhere already.
+				w.links = append(w.links, linkInSkill{path, target})
+			}
+			return nil
+		})
+		w.isCut = w.isCut || err != nil
+	}
 }
 
 func (s *ProjectSkill) settle(with *skillsOf) {
@@ -218,19 +278,22 @@ func (s *ProjectSkill) settle(with *skillsOf) {
 	case s.claude != nil && s.shared != nil && os.SameFile(s.claude.info, s.shared.info), s.shared == nil && !readsShared:
 		s.State = SkillShared
 	case s.claude != nil && s.shared != nil:
-		s.settleTwo(with.project)
+		s.settleTwo(with)
 	default:
 		s.settleOne(with)
 	}
 }
 
 // settleTwo looks at two folders with the same name.
-func (s *ProjectSkill) settleTwo(project string) {
-	s.takeClaude, s.takeShared = s.shared.canGo && !leadsInto(s.claude.path, s.shared.path), s.claude.canGo && !leadsInto(s.shared.path, s.claude.path)
+func (s *ProjectSkill) settleTwo(with *skillsOf) {
+	project := with.project
+	s.takeClaude, s.takeShared = s.shared.canGo && !with.isPartOfAnother(s.shared.path), s.claude.canGo && !with.isPartOfAnother(s.claude.path)
 	onlyUser, claudePolicy := s.claude.head.OnlyUser, onlyUserStarts(s.claude.path)
 	s.Stay = cmp.Or(s.claude.stay(), s.shared.stay())
 	switch {
 	case s.Stay != "":
+	case with.isOff(s.Name, s.claude, s.shared):
+		s.Stay = StayOff
 	case !IsInside(project, s.claude.path) || !IsInside(project, s.shared.path):
 		s.Stay = StayLink
 	case s.shared.head.OnlyUser != onlyUser || onlyUserStarts(s.shared.path) != onlyUser || claudePolicy && !onlyUser || onlyUser && !claudePolicy && !s.claude.canHavePolicy():
@@ -256,7 +319,7 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 	switch {
 	case one.stay() != "":
 		s.Stay = one.stay()
-	case with.claudeOff(s.Name, one) || with.codexOff(s.Name, one):
+	case with.isOff(s.Name, one):
 		s.Stay = StayOff
 	case !errors.Is(err, fs.ErrNotExist):
 		s.Stay = StayTaken
@@ -281,37 +344,7 @@ func (f *sharedFolder) canHavePolicy() bool {
 	return errors.Is(err, fs.ErrNotExist) && (errors.Is(folderErr, fs.ErrNotExist) || folderErr == nil && info.IsDir())
 }
 
-// leadsInto reports whether something in the folder is a link into the other one, so that it would lead nowhere when
-// that one goes. A link that leads nowhere already, or too much to look at, is one too.
-func leadsInto(folder, goes string) bool {
-	goes, err := filepath.EvalSymlinks(goes)
-	if err != nil {
-		return true
-	}
-	if folder, err = filepath.EvalSymlinks(folder); err != nil || IsInside(goes, folder) || IsInside(folder, goes) {
-		return true
-	}
-	entries := 0
-	err = filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		entries++
-		if entries > mostSkillEntries {
-			return errCantCopy
-		}
-		if entry.Type()&fs.ModeSymlink == 0 {
-			return nil
-		}
-		if _, err := os.Stat(path); err != nil || IsInside(goes, path) {
-			return errCantCopy
-		}
-		return nil
-	})
-	return err != nil
-}
-
-// claudeOffIn reads which skills the settings of Claude Code switch off, hide from the agent or forbid.
+// claudeOffIn reads which skills the settings of Claude Code switch off, hide from the agent, forbid, or ask about first.
 func claudeOffIn(places *Places, project string) func(string, *sharedFolder) bool {
 	names, allOff := map[string]bool{}, false
 	for _, file := range []string{
@@ -321,10 +354,10 @@ func claudeOffIn(places *Places, project string) func(string, *sharedFolder) boo
 		if !filepath.IsAbs(file) {
 			continue // This agent has no folder here.
 		}
-		var settings struct{ Permissions struct{ Deny []string } }
+		var settings struct{ Permissions struct{ Deny, Ask []string } }
 		text := textAt(file)
 		_ = json.Unmarshal(text, &settings) // A file that nobody can read forbids nothing.
-		for _, rule := range settings.Permissions.Deny {
+		for _, rule := range slices.Concat(settings.Permissions.Deny, settings.Permissions.Ask) {
 			if m := deniesSkill.FindStringSubmatch(rule); len(m) > 0 {
 				names[m[1]] = true
 				allOff = allOff || m[1] == ""
@@ -524,6 +557,7 @@ func (all *ProjectSkills) Share(names []string, picks map[string]Pick) (*Edit, e
 				stays, goes = skill.shared, skill.claude
 			}
 			link.Path, link.Files = goes.path, goes.files
+			link.Aside = filepath.Join(filepath.Dir(goes.path), asidePrefix+rand.Text())
 		}
 		var err error
 		if link.Target, err = linkTo(link.Path, stays.path); err != nil {
@@ -593,7 +627,10 @@ func (l *SkillLink) check(project string) error {
 	return nil
 }
 
-// make puts the link there. A folder in its place goes only once the link stands.
+// old is where the folder waits that stood in the place of the link.
+func (l *SkillLink) old() string { return filepath.Join(l.Aside, "old") }
+
+// make puts the link there. A folder in its place only moves aside: it goes when all links stand.
 func (l *SkillLink) make(project string) error {
 	if err := l.check(project); err != nil {
 		return err
@@ -604,43 +641,58 @@ func (l *SkillLink) make(project string) error {
 	if len(l.Files) == 0 {
 		return os.Symlink(l.Target, l.Path)
 	}
-	aside, err := os.MkdirTemp(filepath.Dir(l.Path), ".continua-*")
+	for _, file := range l.Files {
+		if file.Mode.IsDir() {
+			if err := canWrite(filepath.Join(l.Path, filepath.FromSlash(file.Path))); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Mkdir(l.Aside, 0o700); err != nil {
+		return err
+	}
+	if err := os.Rename(l.Path, l.old()); err != nil {
+		return errors.Join(err, os.Remove(l.Aside))
+	}
+	err := os.Symlink(l.Target, l.Path)
+	if err == nil {
+		if files, isWhole := copyFolder(l.old()); isWhole && slices.Equal(files, l.Files) {
+			return nil
+		}
+		err = errors.Join(ErrChanged, os.Remove(l.Path)) // Somebody wrote into it in this moment.
+	}
+	return errors.Join(err, os.Rename(l.old(), l.Path), os.Remove(l.Aside))
+}
+
+// canWrite tries whether what is in a folder can go. Its rights alone do not say who may do that.
+func canWrite(folder string) error {
+	file, err := os.CreateTemp(folder, asidePrefix+"*")
 	if err != nil {
 		return err
 	}
-	old := filepath.Join(aside, "old")
-	if err := os.Rename(l.Path, old); err != nil {
-		return errors.Join(err, os.Remove(aside))
-	}
-	if err := os.Symlink(l.Target, l.Path); err != nil {
-		return errors.Join(err, os.Rename(old, l.Path), os.Remove(aside))
-	}
-	if files, isWhole := copyFolder(old); !isWhole || !slices.Equal(files, l.Files) { // Somebody wrote into it in this moment.
-		return errors.Join(ErrChanged, os.Remove(l.Path), os.Rename(old, l.Path), os.Remove(aside))
-	}
-	_ = os.RemoveAll(aside) // The link stands, and the store has what is in it.
-	return nil
+	return errors.Join(file.Close(), os.Remove(file.Name()))
 }
 
-// isBack reports whether the place is as it was before the link.
-func (l *SkillLink) isBack() bool {
+// clean removes the folder that stood in the place of the link. The store has what was in it.
+func (l *SkillLink) clean() {
+	if l.Aside != "" && strings.HasPrefix(filepath.Base(l.Aside), asidePrefix) {
+		_ = os.RemoveAll(l.Aside)
+	}
+}
+
+// isUndone reports whether nothing of the link is left. When it stands in the place of a folder, that is only so with a
+// folder there: until then, only Continua has the files.
+func (l *SkillLink) isUndone() bool {
 	if len(l.Files) == 0 {
-		return isMissing(l.Path)
+		return !l.isDone()
 	}
 	info, err := os.Lstat(l.Path)
-	if err != nil || !info.IsDir() {
-		return false
-	}
-	files, isWhole := copyFolder(l.Path)
-	return isWhole && slices.Equal(files, l.Files)
+	return err == nil && info.IsDir()
 }
 
 // undo takes the link away, and brings the folder back that stood there.
 func (l *SkillLink) undo(project string) error {
-	switch {
-	case l.isBack():
-		return nil
-	case !l.isDone() && !isMissing(l.Path):
+	if !l.isDone() && !isMissing(l.Path) {
 		return ErrChanged
 	}
 	nearest, _, err := existing(filepath.Dir(l.Path))
@@ -653,33 +705,18 @@ func (l *SkillLink) undo(project string) error {
 	if len(l.Files) == 0 {
 		return os.Remove(l.Path)
 	}
-	if err := os.MkdirAll(filepath.Dir(l.Path), 0o755); err != nil { //nolint:gosec // G301: as above.
-		return err
-	}
-	aside, err := os.MkdirTemp(filepath.Dir(l.Path), ".continua-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.RemoveAll(aside) }() // It has only copies.
-	folder := filepath.Join(aside, "new")
-	for _, file := range l.Files { // A folder comes before what is in it.
-		path := filepath.Join(folder, filepath.FromSlash(file.Path))
-		if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
-			return ErrOutside
-		}
-		if file.Mode.IsDir() {
-			if err := os.Mkdir(path, 0o700); err != nil {
-				return err
-			}
-			if err := os.Chmod(path, file.Mode.Perm()); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := os.WriteFile(path, []byte(file.Text), 0o600); err != nil {
+	folder := l.old()
+	if files, isWhole := copyFolder(folder); !isWhole || !slices.Equal(files, l.Files) {
+		if err := os.MkdirAll(filepath.Dir(l.Path), 0o755); err != nil { //nolint:gosec // G301: as above.
 			return err
 		}
-		if err := os.Chmod(path, file.Mode); err != nil {
+		aside, err := os.MkdirTemp(filepath.Dir(l.Path), asidePrefix+"*")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(aside) }() // It has only copies.
+		folder = filepath.Join(aside, "new")
+		if err := l.write(folder); err != nil {
 			return err
 		}
 	}
@@ -688,6 +725,30 @@ func (l *SkillLink) undo(project string) error {
 	}
 	if err := os.Rename(folder, l.Path); err != nil {
 		return errors.Join(err, os.Symlink(l.Target, l.Path))
+	}
+	l.clean()
+	return nil
+}
+
+// write makes the folder with its files again.
+func (l *SkillLink) write(folder string) error {
+	for _, file := range l.Files { // A folder comes before what is in it.
+		path := filepath.Join(folder, filepath.FromSlash(file.Path))
+		if !filepath.IsLocal(filepath.FromSlash(file.Path)) {
+			return ErrOutside
+		}
+		var err error
+		if file.Mode.IsDir() {
+			err = os.Mkdir(path, 0o700)
+		} else {
+			err = os.WriteFile(path, []byte(file.Text), 0o600)
+		}
+		if err != nil {
+			return err
+		}
+		if err := os.Chmod(path, file.Mode.Perm()); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -730,7 +791,7 @@ func (e *Edit) shareSkills() error {
 		e.willMake(filepath.Dir(e.Files[i].File))
 	}
 	if err := ReplaceAll(e.Files); err != nil {
-		return err
+		return errors.Join(err, e.takeBack(nil))
 	}
 	for i := range e.Links {
 		if e.Links[i].isDone() {
@@ -739,6 +800,9 @@ func (e *Edit) shareSkills() error {
 		if err := e.Links[i].make(e.Project); err != nil {
 			return errors.Join(err, e.takeBack(e.Links[:i]))
 		}
+	}
+	for i := range e.Links {
+		e.Links[i].clean()
 	}
 	return nil
 }
@@ -753,23 +817,57 @@ func (e *Edit) willMake(folder string) {
 	e.Made = append(e.Made, made...)
 }
 
-func (e *Edit) unshareSkills() error { return e.takeBack(e.Links) }
+// unshareSkills takes all links back, or none. A later save of the same skill has to go first, because its folder is a
+// newer one.
+func (e *Edit) unshareSkills(later []*Edit) error {
+	var next *Edit
+	for _, other := range later {
+		if other.Form != ShareSkills || other.isUnshared() {
+			continue
+		}
+		next = cmp.Or(next, other)
+		for i := range other.Links {
+			if l := &other.Links[i]; !l.isUndone() && slices.ContainsFunc(e.Links, func(mine SkillLink) bool { return mine.Path == l.Path }) {
+				return ErrLater
+			}
+		}
+	}
+	if err := e.takeBack(e.Links); err != nil {
+		return err
+	}
+	if next != nil { // Its links are still in these folders.
+		for _, folder := range slices.Backward(e.Made) {
+			if !isMissing(folder) && !slices.Contains(next.Made, folder) {
+				next.Made = slices.Insert(next.Made, 0, folder)
+			}
+		}
+	}
+	return nil
+}
 
-// takeBack undoes these links, or none, and then what came with them. It goes on where an earlier try had to end.
+// takeBack undoes these links, or none, and then what came with them. A place with a folder of the user stays as it is.
 func (e *Edit) takeBack(links []SkillLink) error {
 	for i := range links {
-		if l := &links[i]; !l.isDone() && !l.isBack() && !isMissing(l.Path) {
+		if l := &links[i]; !l.isDone() && !l.isUndone() && !isMissing(l.Path) {
 			return ErrChanged
 		}
 	}
+	var undone []*SkillLink
 	for i := range slices.Backward(links) {
-		if err := links[i].undo(e.Project); err != nil {
+		l := &links[i]
+		if l.isUndone() {
+			continue
+		}
+		if err := l.undo(e.Project); err != nil {
 			errs := []error{err}
-			for j := i + 1; j < len(links); j++ {
-				errs = append(errs, links[j].make(e.Project))
+			for _, one := range undone {
+				if errs = append(errs, one.make(e.Project)); errs[len(errs)-1] == nil {
+					one.clean()
+				}
 			}
 			return errors.Join(errs...)
 		}
+		undone = append(undone, l)
 	}
 	// A file that the user changed since stays: without the link, it says nothing to anybody.
 	for i := range e.Files {
@@ -783,13 +881,12 @@ func (e *Edit) takeBack(links []SkillLink) error {
 	return nil
 }
 
-// isUnshared is false while a folder that Continua took away is not there again: only Continua has its files.
 func (e *Edit) isUnshared() bool {
-	return !slices.ContainsFunc(e.Links, func(l SkillLink) bool {
-		info, err := os.Lstat(l.Path)
-		return l.isDone() || len(l.Files) > 0 && (err != nil || !info.IsDir())
-	})
+	return !slices.ContainsFunc(e.Links, func(l SkillLink) bool { return !l.isUndone() })
 }
+
+// IsHalfDone reports whether something of a failed Apply is left, so that the way back must stay.
+func (e *Edit) IsHalfDone() bool { return e.Form == ShareSkills && !e.isUnshared() }
 
 // Ignored returns which one of the two folders Git leaves out, when it is only one. A link from the other one leads
 // nowhere for others who have the repository.

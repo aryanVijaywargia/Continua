@@ -7570,8 +7570,8 @@ export interface components {
              *     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
              *     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
              *     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-             *     (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off
-             *     or forbid it (`off`)
+             *     (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it
+             *     off, forbid it or ask before it starts (`off`)
              *
              * @enum {string}
              */

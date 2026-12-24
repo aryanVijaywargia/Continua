@@ -259,7 +259,7 @@ func (e *Edit) placeOf(text string) int {
 // entry is not there any more.
 func (e *Edit) Undo(later ...*Edit) error {
 	if e.Form == ShareSkills {
-		return e.unshareSkills()
+		return e.unshareSkills(later)
 	}
 	if e.Form == ReplaceFiles {
 		if slices.ContainsFunc(later, func(other *Edit) bool { return other.Form == ReplaceFiles }) {

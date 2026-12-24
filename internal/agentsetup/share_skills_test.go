@@ -223,9 +223,18 @@ func TestShareSkills_Changed(t *testing.T) {
 	require.NoError(t, edit.Apply())
 	require.NoError(t, os.Remove(filepath.Join(project, ".agents/skills/b")))
 	require.NoError(t, os.Mkdir(filepath.Join(project, ".agents/skills/b"), 0o750))
+	require.NoError(t, edit.Undo())
+	assert.DirExists(t, filepath.Join(project, ".agents/skills/b"), "the user has another folder there now")
+	assert.Contains(t, textOf(t, filepath.Join(project, ".agents/skills/a/SKILL.md")), "2\n", "and the others come back")
+
+	project, edit = share(t)
+	require.NoError(t, edit.Apply())
+	require.NoError(t, os.Remove(filepath.Join(project, ".agents/skills/a")))
+	require.NoError(t, os.Symlink("x", filepath.Join(project, ".agents/skills/a")))
 	before = treeOf(t, project)
 	require.ErrorIs(t, edit.Undo(), ErrChanged)
 	assert.Equal(t, before, treeOf(t, project))
+	assert.False(t, edit.IsUndone(), "only Continua has the files")
 }
 
 func TestShareSkills_Empty(t *testing.T) {
@@ -246,7 +255,8 @@ func TestShareSkills_Empty(t *testing.T) {
 // skillsApart is one skill with other files on each side.
 var skillsApart = map[string]string{".claude/skills/a/SKILL.md": skillText("a", "") + "1\n", ".agents/skills/a/SKILL.md": skillText("a", "") + "2\n"}
 
-func shareAll(t *testing.T, project string, pick Pick) *Edit {
+// shareAll shares all that can be, and of two the one of Claude Code stays.
+func shareAll(t *testing.T, project string) *Edit {
 	t.Helper()
 	all := ReadProjectSkills(&Places{}, project, twoAgents)
 	var names []string
@@ -254,7 +264,7 @@ func shareAll(t *testing.T, project string, pick Pick) *Edit {
 	for i := range all.Skills {
 		if all.Skills[i].CanShare() {
 			names = append(names, all.Skills[i].Name)
-			picks[all.Skills[i].Name] = pick
+			picks[all.Skills[i].Name] = PickClaude
 		}
 	}
 	edit, err := all.Share(names, picks)
@@ -300,7 +310,7 @@ func TestShareSkills_ExactlyBack(t *testing.T) {
 				return found
 			}
 			before, modesBefore := treeOf(t, project), modes()
-			edit := shareAll(t, project, PickClaude)
+			edit := shareAll(t, project)
 			require.NoError(t, edit.Apply())
 			assert.Equal(t, SkillShared, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].State)
 			require.NoError(t, edit.Undo())
@@ -319,7 +329,7 @@ func TestShareSkills_UndoAgain(t *testing.T) {
 		".claude/skills/b/SKILL.md": skillText("b", "") + "1\n", ".agents/skills/b/SKILL.md": skillText("b", "") + "2\n",
 	})
 	before := treeOf(t, project)
-	edit := shareAll(t, project, PickClaude)
+	edit := shareAll(t, project)
 	require.NoError(t, edit.Apply())
 	require.NoError(t, edit.Links[1].undo(project))
 	assert.False(t, edit.IsUndone())
@@ -349,6 +359,12 @@ func TestShareSkills_CantGo(t *testing.T) {
 		"a file with a key":       {file: "server.key", text: "x\n"},
 		"a name that is no UTF-8": {file: "b\xff.md", text: "x\n"},
 		"a link":                  {file: "x", text: "SKILL.md", link: true},
+		"a password in a call":    {file: "x.sh", text: "docker login -u me -p hunter2\n"},
+		"one without a space":     {file: "x.sh", text: "mysql -phunter2 -u root\n"},
+		"a token by its name":     {file: "x.sh", text: "GITHUB_PAT=abcd1234efgh5678\n"},
+		"a login over some lines": {file: "x.txt", text: "machine x\nlogin y\npassword zz1122\n"},
+		"a file with secrets":     {file: "secrets.yaml", text: "a: b\n"},
+		"another one":             {file: ".git-credentials", text: "x\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := skillsProject(t, skillsApart)
@@ -371,6 +387,11 @@ func TestShareSkills_CantGo(t *testing.T) {
 	skill := ReadProjectSkills(&Places{}, project, twoAgents).Skills[0]
 	assert.False(t, skill.CanTake(PickClaude), "nobody may delete what is in this folder")
 	require.NoError(t, os.Chmod(readOnly, 0o700)) //nolint:gosec // G302: as above.
+	project = skillsProject(t, skillsApart)
+	require.NoError(t, os.MkdirAll(filepath.Join(project, ".claude/skills/c"), 0o700))
+	require.NoError(t, os.Symlink("../../../.agents/skills/a/SKILL.md", filepath.Join(project, ".claude/skills/c/more.md")))
+	skill = ReadProjectSkills(&Places{}, project, twoAgents).Skills[0]
+	assert.Equal(t, []bool{false, true}, []bool{skill.CanTake(PickClaude), skill.CanTake(PickShared)}, "another skill has a part of it")
 	for target, want := range map[string]SkillStay{"nowhere": StayLink, "skills": StayTaken} {
 		project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".agents/x": ""})
 		require.NoError(t, os.Symlink(target, filepath.Join(project, ".agents/skills")))
@@ -384,7 +405,7 @@ func TestShareSkills_Protected(t *testing.T) {
 	both := map[string]string{".claude/skills/a/SKILL.md": onlyUser + "1\n", ".agents/skills/a/SKILL.md": onlyUser + "2\n", ".agents/skills/a/agents/openai.yaml": onlyUserPolicy}
 	project := skillsProject(t, both)
 	before := treeOf(t, project)
-	edit := shareAll(t, project, PickClaude)
+	edit := shareAll(t, project)
 	require.NoError(t, edit.Apply())
 	assert.True(t, onlyUserStarts(filepath.Join(project, ".agents/skills/a")))
 	require.NoError(t, edit.Undo())
@@ -406,9 +427,13 @@ func TestShareSkills_Protected(t *testing.T) {
 		`{"permissions":{"deny":["Skill(a:*)"]}}`:         StayOff,
 		`{"permissions":{"deny":["Skill(a *)"]}}`:         StayOff,
 		`{"permissions":{"deny":["Skill"]}}`:              StayOff,
+		`{"permissions":{"ask":["Skill(a)"]}}`:            StayOff,
 		`{"permissions":{"deny":["Skill(b)","Bash(a)"]}}`: "",
 	} {
 		project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".claude/settings.json": text})
+		assert.Equal(t, want, ReadProjectSkills(places, project, twoAgents).Skills[0].Stay, text)
+		require.NoError(t, os.MkdirAll(filepath.Join(project, ".agents/skills/a"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(project, ".agents/skills/a/SKILL.md"), []byte(skillText("a", "")+"2\n"), 0o600))
 		assert.Equal(t, want, ReadProjectSkills(places, project, twoAgents).Skills[0].Stay, text)
 	}
 	project = skillsProject(t, map[string]string{".agents/skills/a/SKILL.md": skillText("a", "")})
@@ -418,4 +443,69 @@ func TestShareSkills_Protected(t *testing.T) {
 
 	project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("same", ""), ".claude/skills/b/SKILL.md": skillText("same", "")})
 	assert.Equal(t, StayName, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].Stay, "Codex would get two with one name")
+}
+
+// The folder of a later save is a newer one, so it comes back first.
+func TestShareSkills_TwoSaves(t *testing.T) {
+	project := skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", "") + "1\n", ".claude/skills/b/SKILL.md": skillText("b", "")})
+	before := treeOf(t, project)
+	share := func(name string) *Edit {
+		edit, err := ReadProjectSkills(&Places{}, project, twoAgents).Share([]string{name}, map[string]Pick{name: PickClaude})
+		require.NoError(t, err)
+		require.NoError(t, edit.Apply())
+		return edit
+	}
+	first, second := share("a"), share("b")
+	require.NoError(t, first.Undo(second))
+	assert.Equal(t, SkillShared, skillNamed(t, ReadProjectSkills(&Places{}, project, twoAgents), "b").State)
+	require.NoError(t, second.Undo())
+	assert.Equal(t, before, treeOf(t, project), "the folders go with the last link")
+
+	link := filepath.Join(project, ".agents/skills/a")
+	first = share("a")
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Mkdir(link, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(link, "SKILL.md"), []byte(skillText("a", "")+"new\n"), 0o600))
+	second = share("a")
+	require.ErrorIs(t, first.Undo(second), ErrLater)
+	require.NoError(t, second.Undo())
+	assert.Contains(t, textOf(t, filepath.Join(link, "SKILL.md")), "new\n")
+	require.NoError(t, first.Undo(second))
+	assert.Contains(t, textOf(t, filepath.Join(link, "SKILL.md")), "new\n", "that folder is one of the user")
+}
+
+// A crash between two steps leaves the folder aside, and Undo finds it.
+func TestShareSkills_Crash(t *testing.T) {
+	project := skillsProject(t, skillsApart)
+	before := treeOf(t, project)
+	edit := shareAll(t, project)
+	link := &edit.Links[0]
+	require.NoError(t, os.Mkdir(link.Aside, 0o700))
+	require.NoError(t, os.Rename(link.Path, link.old()))
+	assert.True(t, edit.IsHalfDone())
+	require.NoError(t, edit.Undo())
+	assert.Equal(t, before, treeOf(t, project))
+	assert.False(t, edit.IsHalfDone())
+
+	require.NoError(t, link.make(project)) // A crash after the link.
+	assert.False(t, edit.IsUndone())
+	require.NoError(t, edit.Undo())
+	assert.Equal(t, before, treeOf(t, project))
+}
+
+func TestWithoutSecrets_Logins(t *testing.T) {
+	for text, want := range map[string]string{
+		"See https://docs.docker.com and run docker run --user 1000:1000 image": "",
+		"curl --user 1000:1000 x":               "",
+		"curl -u a:b https://abc.example/b":     "curl -u a:" + SecretText + " https://abc.example/b",
+		"curl -u a:b1 x; curl -u 'c:d2' y":      "curl -u a:" + SecretText + " x; curl -u 'c:" + SecretText + "' y",
+		"curl -u $NAME:$KEY x":                  "",
+		"- machine x login y password zz1122\n": "- machine x login y password " + SecretText + "\n",
+	} {
+		if want == "" {
+			want = text
+		}
+		assert.Equal(t, want, WithoutSecrets(text))
+		assert.Equal(t, want != text, countSecrets(text) > 0, text)
+	}
 }

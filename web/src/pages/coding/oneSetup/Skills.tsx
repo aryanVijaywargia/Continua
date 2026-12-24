@@ -34,7 +34,7 @@ const BECAUSE: Record<NonNullable<CodingSharedSkill['because']>, string> = {
   link: 'A link leads out of this project, or nowhere.',
   by_hand:
     'Each side has another one, and neither can go: Continua could not bring it back, or a link in the other one leads to it. A picture, a link, a key or very many files can be the reason.',
-  off: 'The settings of one of your agents switch it off or forbid it.',
+  off: 'The settings of one of your agents switch it off, forbid it, or ask you before it starts. Another agent would not know that.',
 };
 
 /** Who has it now. OpenCode reads both folders. */

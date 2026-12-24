@@ -3922,8 +3922,8 @@ class Because(Enum):
     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-    (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off
-    or forbid it (`off`)
+    (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it
+    off, forbid it or ask before it starts (`off`)
 
     """
 
@@ -5637,7 +5637,7 @@ class CodingSharedSkill(BaseModel):
     )
     because: Because | None = Field(
         None,
-        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off\nor forbid it (`off`)\n",
+        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it\noff, forbid it or ask before it starts (`off`)\n",
     )
     in_claude: bool
     in_shared: bool
