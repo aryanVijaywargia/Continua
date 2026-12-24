@@ -16,9 +16,9 @@ import (
 )
 
 // Every trace read returns the same domain struct, with each column converted from
-// its Postgres type: the sqlc reads and the handwritten search scan. Only the Postgres
-// store writes the engine columns (the engine projection), so this test runs on
-// Postgres only; internal/store/stores_test.go reads the ingest columns on both stores.
+// its Postgres type: the sqlc reads and the handwritten search scan. Ingest does not
+// write the engine columns, so this test sets them itself, on Postgres
+// only; internal/store/stores_test.go reads the ingest columns on both stores.
 func TestTraceReads_ConvertEveryColumn(t *testing.T) {
 	pool := testutil.TestDB(t)
 	ctx := context.Background()
@@ -32,43 +32,23 @@ func TestTraceReads_ConvertEveryColumn(t *testing.T) {
 	start := time.Date(2026, 3, 12, 9, 0, 0, 0, time.UTC)
 	end := start.Add(90 * time.Second)
 	runID, parentRunID, rootRunID := uuid.New(), uuid.New(), uuid.New()
-	shell, err := q.CreateEngineTraceShell(ctx, platform.CreateEngineTraceShellParams{
-		ProjectID:                    projectID,
-		SessionID:                    testutil.PgtypeUUID(session.ID),
-		TraceID:                      "trace-columns",
-		Name:                         testutil.StrPtr("checkout"),
-		UserID:                       testutil.StrPtr("user-1"),
-		Tags:                         []string{"prod", "v2"},
-		Environment:                  testutil.StrPtr("production"),
-		Release:                      testutil.StrPtr("v1.2.3"),
-		Metadata:                     []byte(`{"source":"sdk"}`),
-		Input:                        []byte(`{"order":1}`),
-		Output:                       []byte(`null`),
-		Status:                       "failed",
-		StartTime:                    testutil.PgtypeTimestamptz(start),
-		EndTime:                      testutil.PgtypeTimestamptz(end),
-		EngineRunID:                  testutil.PgtypeUUID(runID),
-		EngineInstanceKey:            testutil.StrPtr("instance-1"),
-		EngineRunStatus:              testutil.StrPtr("failed"),
-		EngineCustomStatus:           []byte(`{"step":"pay"}`),
-		EngineWaitState:              []byte(`{"kind":"timer"}`),
-		EnginePendingActivityTasks:   testutil.Int64Ptr(3),
-		EnginePendingInboxItems:      testutil.Int64Ptr(4),
-		EngineDefinitionName:         testutil.StrPtr("checkout"),
-		EngineDefinitionVersion:      testutil.StrPtr("v1"),
-		EngineParentRunID:            testutil.PgtypeUUID(parentRunID),
-		EngineRootRunID:              testutil.PgtypeUUID(rootRunID),
-		EngineChildKey:               testutil.StrPtr("charge-card"),
-		EngineChildDepth:             testutil.Int32Ptr(2),
-		EngineProjectionState:        testutil.StrPtr("up_to_date"),
-		EngineLatestHistoryID:        testutil.Int64Ptr(7),
-		EngineLastProjectedHistoryID: testutil.Int64Ptr(6),
-		EngineProjectionUpdatedAt:    testutil.PgtypeTimestamptz(end),
-	})
+	traceID := uuid.New()
+	_, err = pool.Exec(ctx, `
+		INSERT INTO traces (
+			id, project_id, session_id, trace_id, name, user_id, tags, environment, release, metadata, input, output,
+			status, start_time, end_time, engine_run_id, engine_instance_key, engine_run_status, engine_custom_status,
+			engine_wait_state, engine_pending_activity_tasks, engine_pending_inbox_items, engine_definition_name,
+			engine_definition_version, engine_parent_run_id, engine_root_run_id, engine_child_key, engine_child_depth,
+			engine_projection_state, engine_latest_history_id, engine_last_projected_history_id, engine_projection_updated_at
+		) VALUES (
+			$1, $2, $3, 'trace-columns', 'checkout', 'user-1', '{prod,v2}', 'production', 'v1.2.3',
+			'{"source":"sdk"}', '{"order":1}', 'null', 'failed', $4, $5, $6, 'instance-1', 'failed', '{"step":"pay"}',
+			'{"kind":"timer"}', 3, 4, 'checkout', 'v1', $7, $8, 'charge-card', 2, 'up_to_date', 7, 6, $5
+		)`, traceID, projectID, session.ID, start, end, runID, parentRunID, rootRunID)
 	require.NoError(t, err)
 	_, err = q.UpsertSpan(ctx, platform.UpsertSpanParams{
 		ProjectID:        projectID,
-		TraceID:          shell.ID,
+		TraceID:          traceID,
 		SpanID:           "span-1",
 		Name:             "charge",
 		Type:             "llm",
@@ -80,12 +60,12 @@ func TestTraceReads_ConvertEveryColumn(t *testing.T) {
 		TotalCost:        testutil.PgtypeNumericFromFloat64(0.25),
 	})
 	require.NoError(t, err)
-	require.NoError(t, q.RollupTrace(ctx, shell.ID))
+	require.NoError(t, q.RollupTrace(ctx, traceID))
 
-	got, err := s.GetTrace(ctx, store.BoundScope(projectID), shell.ID)
+	got, err := s.GetTrace(ctx, store.BoundScope(projectID), traceID)
 	require.NoError(t, err)
 
-	assert.Equal(t, shell.ID, got.ID)
+	assert.Equal(t, traceID, got.ID)
 	assert.Equal(t, projectID, got.ProjectID)
 	assert.Equal(t, &session.ID, got.SessionID)
 	assert.Equal(t, &session.ExternalID, got.SessionExternalID)

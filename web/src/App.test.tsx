@@ -28,13 +28,6 @@ const PROJECTS = [
     updated_at: '2026-03-14T10:00:00.000Z',
   },
 ];
-const ENGINE_HEALTH = {
-  generated_at: '2026-03-14T10:00:00.000Z',
-  projector: { lag_rows: 0, runs_catching_up: 0 },
-  queues: { runs_ready: 0, activity_tasks_pending: 0, inbox_pending: 0 },
-  workers: [],
-  retention: { summary_only_runs: 0, journal_expired_runs: 0 },
-};
 
 interface SeenRequest {
   url: URL;
@@ -57,9 +50,6 @@ function fakeServer() {
     }
     if (url.pathname === '/api/projects') {
       return jsonResponse({ projects: PROJECTS });
-    }
-    if (url.pathname === '/v1/engine/health') {
-      return jsonResponse(ENGINE_HEALTH);
     }
     return pages(input, init);
   };
@@ -118,7 +108,7 @@ describe('App', () => {
 
     expect(await screen.findByDisplayValue('Primary Project')).toBeInTheDocument();
     await waitFor(() => {
-      expect(pageRequests().some((request) => request.url.pathname === '/v1/engine/health')).toBe(true);
+      expect(pageRequests().some((request) => request.url.pathname === '/api/traces')).toBe(true);
     });
     const beforeSwitch = requests.length;
 
@@ -127,7 +117,6 @@ describe('App', () => {
     await waitFor(() => {
       const paths = pageRequests(beforeSwitch).map((request) => request.url.pathname);
       expect(paths).toContain('/api/traces');
-      expect(paths).toContain('/v1/engine/health');
     });
     expect(pageLocation()).toBe(`/traces?project_id=${SECONDARY_PROJECT_ID}`);
     expect(

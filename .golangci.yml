@@ -16,8 +16,8 @@ linters:
     depguard:
       rules:
         # Platform code reaches the database only through the store.Store interface in
-        # internal/store, which speaks in domain types (#448, #449). Outside the engine
-        # exception below, only cmd/continua's wiring, the test helpers in
+        # internal/store, which speaks in domain types (#448, #449). Only cmd/continua's
+        # wiring, the test helpers in
         # internal/testutil and the two implementations, internal/store/pg and
         # internal/store/sqlite (#451), know a database's types. Tests seed rows through
         # internal/store/pg, sqlc and pgtype, so the rule skips them.
@@ -27,23 +27,11 @@ linters:
             - "**/internal/ai/**"
             - "**/internal/api/**"
             - "**/internal/ingest/**"
-            - "**/internal/maintenance/**"
             - "**/internal/mcpserver/**"
             - "**/internal/otlp/**"
             - "**/internal/store/*.go"
             - "**/internal/tools/**"
             - "!$test"
-            # The engine module has its own internal/store, on Postgres.
-            - "!**/engine/internal/store/*.go"
-            # The engine control plane stays on the concrete Postgres store until the
-            # engine moves to its own store in Phase 3 (#475): these files run the
-            # engine's queries and their own statements in the store's transactions.
-            # internal/enginecontrol is outside the rule for the same reason.
-            - "!**/internal/api/engine_activities.go"
-            - "!**/internal/api/engine_control.go"
-            - "!**/internal/api/engine_control_helpers.go"
-            - "!**/internal/api/engine_health.go"
-            - "!**/internal/api/engine_mapper.go"
           deny:
             - pkg: github.com/jackc/pgx
               desc: use the store.Store interface and the domain types of internal/store
@@ -104,13 +92,6 @@ linters:
           - lll
           - revive
         path: db/gen/go/
-      - linters:
-          - dupl
-          - gocritic
-          - gocyclo
-          - lll
-          - revive
-        path: engine/db/gen/go/
       - linters:
           - errcheck
           - gocritic

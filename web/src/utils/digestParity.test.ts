@@ -11,7 +11,6 @@ interface ParityFixture {
   input: {
     trace_status: TimelineTraceStatus;
     trace_started_at?: string;
-    engine_wait_kind?: string;
     now: string;
     spans: Span[];
     events: TimelineEvent[];
@@ -44,7 +43,6 @@ function findings(input: ParityFixture['input']): unknown {
     traceStartedAt: input.trace_started_at,
     spans,
     events,
-    engineWait: input.engine_wait_kind ? { kind: input.engine_wait_kind } : null,
     now,
   });
 

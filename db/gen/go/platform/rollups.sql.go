@@ -18,8 +18,7 @@ SET
     total_tokens_in = totals.total_tokens_in,
     total_tokens_out = totals.total_tokens_out,
     total_cost = totals.total_cost,
-    -- A failed trace counts at least one error even when no span failed, as the
-    -- engine projection does for a failed run.
+    -- A failed trace counts at least one error even when no span failed.
     error_count = CASE
         WHEN totals.error_count = 0 AND traces.status IN ('failed', 'error', 'cancelled') THEN 1
         ELSE totals.error_count

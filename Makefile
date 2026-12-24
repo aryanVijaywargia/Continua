@@ -7,9 +7,10 @@
 # (tools/<name>.mod). They stay out of the app's go.mod, so `go mod download` for the
 # app does not fetch them, and each tool builds with its own upstream dependency
 # versions. Go builds a tool on first use and caches it. To bump one:
-#   GOWORK=off go get -modfile=tools/<name>.mod -tool <package>@<version>
-# -modfile does not work in workspace mode, so `go tool` runs with GOWORK=off.
-# sqlc output is version-stamped: another sqlc version dirties db/gen and engine/db/gen.
+#   go get -modfile=tools/<name>.mod -tool <package>@<version>
+# -modfile does not work in workspace mode, so `go tool` runs with GOWORK=off, for a
+# checkout that is inside a workspace of yours.
+# sqlc output is version-stamped: another sqlc version dirties db/gen.
 # SQLC_CGO=0 (the default) makes sqlc use its WebAssembly Postgres parser: same output,
 # no C compiler, and no build failure against newer macOS SDKs. CI sets SQLC_CGO=1 for
 # the native parser, because the WebAssembly one crashes now and then (#542).
@@ -19,8 +20,6 @@ GO_TOOL = GOWORK=off go tool -modfile=$(CURDIR)/tools/$(1).mod $(1)
 SQLC_CGO ?= 0
 SQLC := CGO_ENABLED=$(SQLC_CGO) $(call GO_TOOL,sqlc)
 MIGRATE := $(call GO_TOOL,migrate)
-# golangci-lint itself must run in workspace mode (the root module imports engine
-# through go.work), so build it with `go tool -n` and run the binary directly.
 GOLANGCI_LINT = $(shell GOWORK=off go tool -n -modfile=$(CURDIR)/tools/golangci-lint.mod golangci-lint)
 GO_BUILD_CACHE ?= /tmp/continua-go-build
 # One golangci-lint cache per checkout: a cache shared by several worktrees reports
@@ -41,7 +40,7 @@ COMMIT := $(or $(shell git rev-parse HEAD),unknown)
 DATE := $(or $(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ),unknown)
 VERSION_LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
-.PHONY: all setup generate build build-engine test test-go test-go-postgres test-js lint lint-go lint-js \
+.PHONY: all setup generate build test test-go test-go-postgres test-js lint lint-go lint-js \
         dev-server dev-web clean help migrate migrate-down e2e e2e-sqlite test-web-ai \
         docs docs-dev docs-check measure measure-ai ai-eval ai-eval-smoke ai-gate release-snapshot docker
 
@@ -55,7 +54,6 @@ all: generate build
 setup: ## Install all dependencies
 	@echo "==> Installing Go dependencies..."
 	go mod download
-	cd engine && go mod download
 	@echo "==> Installing Node.js dependencies..."
 	pnpm install
 	@echo "==> Installing Python SDK dependencies..."
@@ -73,8 +71,6 @@ generate: ## Generate ALL code (contracts, sqlc, API types)
 	go run ./tools/toolgen contracts/openapi/openapi.bundle.yaml internal/tools/registry_gen.go
 	@echo "==> Generating platform database code..."
 	cd db/platform && $(SQLC) generate
-	@echo "==> Generating engine database code..."
-	cd engine/db && $(SQLC) generate
 	@echo "==> Copying generated Go types..."
 	@mkdir -p internal/api
 	@if [ -f contracts/generated/go/server_gen.go ]; then \
@@ -105,12 +101,6 @@ build-server: ## Build Go server binary
 	go build -ldflags "$(VERSION_LDFLAGS)" -o bin/continua ./cmd/continua
 	@echo "✅ Built bin/continua"
 
-build-engine: ## Build engine binary
-	@echo "==> Building continua-engine..."
-	@mkdir -p bin
-	cd engine && go build -o ../bin/continua-engine ./cmd/continua-engine
-	@echo "✅ Built bin/continua-engine"
-
 build-web: ## Build web UI
 	@echo "==> Building web UI..."
 	pnpm --filter web build
@@ -139,16 +129,14 @@ test: test-go test-js ## Run all tests
 
 test-go: ## Run Go tests (the store, ingest and API suites on SQLite; tests that need Postgres skip)
 	@echo "==> Running Go tests..."
-	go test -v -race -timeout 20m ./...
-	cd engine && go test -v -race ./...
+	go test -v -race -timeout 30m ./...
 
 # The local database that test-go-postgres uses. The tests apply the migrations.
 TEST_DATABASE_URL ?= postgres://continua:continua@localhost:5432/continua_test?sslmode=disable
 
 test-go-postgres: ## Run the Go tests on Postgres at TEST_DATABASE_URL, the tests that need it included
 	@echo "==> Running Go tests on Postgres..."
-	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race -timeout 20m ./...
-	cd engine && TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race ./...
+	CONTINUA_TEST_STORE=postgres TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -v -race -timeout 30m ./...
 
 test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."
@@ -198,7 +186,6 @@ lint: lint-go lint-js ## Run all linters
 lint-go: ## Run Go linters
 	@echo "==> Linting Go code..."
 	$(LINT_ENV) $(GOLANGCI_LINT) run ./...
-	cd engine && $(LINT_ENV) $(GOLANGCI_LINT) run ./...
 
 lint-js: ## Run JavaScript/TypeScript linters
 	@echo "==> Linting JS/TS code..."
@@ -207,7 +194,6 @@ lint-js: ## Run JavaScript/TypeScript linters
 lint-fix: ## Fix linting issues
 	@echo "==> Fixing Go lint issues..."
 	$(LINT_ENV) $(GOLANGCI_LINT) run --fix ./...
-	cd engine && $(LINT_ENV) $(GOLANGCI_LINT) run --fix ./...
 	@echo "==> Fixing JS/TS lint issues..."
 	pnpm lint:fix
 

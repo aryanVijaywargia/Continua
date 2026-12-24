@@ -1,10 +1,4 @@
 // Package pg implements store.Store on Postgres, and applies the Postgres migrations.
-//
-// Until the engine moves to its own store in Phase 3 (#475), the engine control plane
-// also uses the concrete *Store: internal/enginecontrol and internal/api's engine_*.go
-// files run the engine's queries on Pool and their own statements in a transaction
-// from Begin. The depguard rule store-boundary in .golangci.yml keeps every other
-// platform package off this package.
 package pg
 
 import (
@@ -37,8 +31,7 @@ func New(pool *pgxpool.Pool) *Store {
 	}
 }
 
-// Pool returns the underlying connection pool. The engine control plane runs its own
-// queries on it.
+// Pool returns the underlying connection pool. Tests run their own statements on it.
 func (s *Store) Pool() *pgxpool.Pool {
 	return s.pool
 }
@@ -48,8 +41,7 @@ func (s *Store) Queries() *platform.Queries {
 	return s.q
 }
 
-// Begin starts a transaction. The engine control plane uses it, because it runs its own
-// statements in the transaction through Tx.Tx; platform code uses WithTx.
+// Begin starts a transaction. Platform code uses WithTx.
 func (s *Store) Begin(ctx context.Context) (*Tx, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

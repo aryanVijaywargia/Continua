@@ -86,10 +86,6 @@ async function mockTrace(page: Page, timeline: { failing: boolean }) {
     }
     return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
   });
-  // The shell polls engine health; keep it off the preview server.
-  await page.route('**/v1/**', (route) =>
-    fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404)
-  );
 }
 
 test('shows the events load error with Retry, and Retry loads the events', async ({ page }) => {

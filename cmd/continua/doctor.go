@@ -21,7 +21,6 @@ import (
 	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
 	"github.com/continua-ai/continua/db/schema"
 	engineschema "github.com/continua-ai/continua/db/schema/engine"
-	enginemigrations "github.com/continua-ai/continua/engine/db/migrations/postgres"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -40,9 +39,8 @@ func doctorCmd() *cobra.Command {
 		Short: "Check the version, the data, the port and the engine",
 		Long: `Print the version, where the data is and its size, the schema versions, whether
 a program has the SQLite file open, whether the port is free or a Continua server answers
-on it, and the engine: on SQLite the version of the engine journal's tables, and whether
-Go workflows can run. It exits with status 1 when a check finds a problem that stops the
-server or the engine from starting.
+on it, and on SQLite the version of the engine journal's tables. It exits with status 1
+when a check finds a problem that stops the server or the engine from starting.
 
 doctor writes no data: it does not create the SQLite file and applies no migration. When
 no program has the file open and a crash left its WAL file behind, SQLite moves that WAL
@@ -81,7 +79,7 @@ func runDoctor(ctx context.Context, out io.Writer) error {
 		doctorJournal(r, doctorSQLite(ctx, r, cfg.Database.Path))
 	} else {
 		doctorPostgres(ctx, r, cfg.Database)
-		r.line("Engine", "Go workflows can run: DATABASE_URL is set")
+		r.line("Engine", "not available: the engine needs SQLite, and DATABASE_URL is set")
 	}
 	doctorPort(ctx, r, &cfg.Server)
 	if r.problems > 0 {
@@ -150,22 +148,17 @@ func doctorSQLite(ctx context.Context, r *doctorReport, path string) map[string]
 	return versions
 }
 
-// doctorJournal reports the engine of a server that stores its data in SQLite: the schema
-// version of the engine v2 journal in the file, from versions, and that Go workflows
-// cannot run. With no versions (nil) it reports only the latter: the Schema line has the
+// doctorJournal reports the schema version of the engine v2 journal in the SQLite file,
+// from versions. With no versions (nil) it reports nothing: the Schema line has the
 // problem.
 func doctorJournal(r *doctorReport, versions map[string]int) {
-	const goWorkflows = "Go workflows need Postgres (DATABASE_URL): every /v1/engine request " +
-		"answers 501 engine_unavailable"
 	version, ok := versions["engine"]
 	switch {
 	case versions == nil:
-		r.line("Engine", "%s", goWorkflows)
 	case !ok:
-		r.line("Engine", "journal: no engine tables yet, continua creates them at the first engine write. %s",
-			goWorkflows)
+		r.line("Engine", "journal: no engine tables yet, continua creates them at the first engine write")
 	default:
-		r.line("Engine", "journal: engine schema %d. %s", version, goWorkflows)
+		r.line("Engine", "journal: engine schema %d", version)
 	}
 }
 
@@ -179,8 +172,8 @@ func schemaLine(versions map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-// doctorPostgres reports the database at DATABASE_URL: its size and the versions that
-// golang-migrate recorded for the platform and the engine.
+// doctorPostgres reports the database at DATABASE_URL: its size and the version that
+// golang-migrate recorded for the platform.
 func doctorPostgres(ctx context.Context, r *doctorReport, db config.DatabaseConfig) {
 	r.line("Data", "%s", dataLocation(db))
 	ctx, cancel := context.WithTimeout(ctx, doctorTimeout)
@@ -201,12 +194,8 @@ func doctorPostgres(ctx context.Context, r *doctorReport, db config.DatabaseConf
 	for _, component := range []struct {
 		name, table string
 		source      fs.FS
-		// when says when continua applies the component's pending migrations.
-		when string
 	}{
-		{name: "platform", table: "schema_migrations", source: pgmigrations.Migrations, when: "at the next start"},
-		{name: "engine", table: "engine_schema_migrations", source: enginemigrations.Migrations,
-			when: "at the first engine request"},
+		{name: "platform", table: "schema_migrations", source: pgmigrations.Migrations},
 	} {
 		known, err := latestMigration(component.source)
 		if err != nil {
@@ -230,8 +219,7 @@ func doctorPostgres(ctx context.Context, r *doctorReport, db config.DatabaseConf
 			r.problem("Schema", "%[1]s %[2]d: this binary knows %[1]s %[3]d, so it cannot migrate the database: "+
 				"run a newer continua", component.name, version, known)
 		case version < known:
-			r.line("Schema", "%[1]s %[2]d: continua applies %[1]s %[3]d %[4]s", component.name, version, known,
-				component.when)
+			r.line("Schema", "%[1]s %[2]d: continua applies %[1]s %[3]d at the next start", component.name, version, known)
 		default:
 			r.line("Schema", "%s %d", component.name, version)
 		}

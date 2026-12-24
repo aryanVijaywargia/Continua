@@ -69,9 +69,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.createAIThreadStmt, err = db.PrepareContext(ctx, createAIThread); err != nil {
 		return nil, fmt.Errorf("error preparing query CreateAIThread: %w", err)
 	}
-	if q.createEngineTraceShellStmt, err = db.PrepareContext(ctx, createEngineTraceShell); err != nil {
-		return nil, fmt.Errorf("error preparing query CreateEngineTraceShell: %w", err)
-	}
 	if q.createPayloadStateStmt, err = db.PrepareContext(ctx, createPayloadState); err != nil {
 		return nil, fmt.Errorf("error preparing query CreatePayloadState: %w", err)
 	}
@@ -324,9 +321,6 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.updateAIRunStmt, err = db.PrepareContext(ctx, updateAIRun); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateAIRun: %w", err)
 	}
-	if q.updateEngineTraceSummaryStmt, err = db.PrepareContext(ctx, updateEngineTraceSummary); err != nil {
-		return nil, fmt.Errorf("error preparing query UpdateEngineTraceSummary: %w", err)
-	}
 	if q.updateProjectStmt, err = db.PrepareContext(ctx, updateProject); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateProject: %w", err)
 	}
@@ -420,11 +414,6 @@ func (q *Queries) Close() error {
 	if q.createAIThreadStmt != nil {
 		if cerr := q.createAIThreadStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing createAIThreadStmt: %w", cerr)
-		}
-	}
-	if q.createEngineTraceShellStmt != nil {
-		if cerr := q.createEngineTraceShellStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing createEngineTraceShellStmt: %w", cerr)
 		}
 	}
 	if q.createPayloadStateStmt != nil {
@@ -847,11 +836,6 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing updateAIRunStmt: %w", cerr)
 		}
 	}
-	if q.updateEngineTraceSummaryStmt != nil {
-		if cerr := q.updateEngineTraceSummaryStmt.Close(); cerr != nil {
-			err = fmt.Errorf("error closing updateEngineTraceSummaryStmt: %w", cerr)
-		}
-	}
 	if q.updateProjectStmt != nil {
 		if cerr := q.updateProjectStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateProjectStmt: %w", cerr)
@@ -931,7 +915,6 @@ type Queries struct {
 	countVecDocsStmt                       *sql.Stmt
 	createAIRunStmt                        *sql.Stmt
 	createAIThreadStmt                     *sql.Stmt
-	createEngineTraceShellStmt             *sql.Stmt
 	createPayloadStateStmt                 *sql.Stmt
 	createProjectStmt                      *sql.Stmt
 	createSpanStmt                         *sql.Stmt
@@ -1016,7 +999,6 @@ type Queries struct {
 	spanVersionStmt                        *sql.Stmt
 	touchAIThreadStmt                      *sql.Stmt
 	updateAIRunStmt                        *sql.Stmt
-	updateEngineTraceSummaryStmt           *sql.Stmt
 	updateProjectStmt                      *sql.Stmt
 	updateSessionStmt                      *sql.Stmt
 	upsertSessionContextStmt               *sql.Stmt
@@ -1043,7 +1025,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countVecDocsStmt:                       q.countVecDocsStmt,
 		createAIRunStmt:                        q.createAIRunStmt,
 		createAIThreadStmt:                     q.createAIThreadStmt,
-		createEngineTraceShellStmt:             q.createEngineTraceShellStmt,
 		createPayloadStateStmt:                 q.createPayloadStateStmt,
 		createProjectStmt:                      q.createProjectStmt,
 		createSpanStmt:                         q.createSpanStmt,
@@ -1128,7 +1109,6 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		spanVersionStmt:                        q.spanVersionStmt,
 		touchAIThreadStmt:                      q.touchAIThreadStmt,
 		updateAIRunStmt:                        q.updateAIRunStmt,
-		updateEngineTraceSummaryStmt:           q.updateEngineTraceSummaryStmt,
 		updateProjectStmt:                      q.updateProjectStmt,
 		updateSessionStmt:                      q.updateSessionStmt,
 		upsertSessionContextStmt:               q.upsertSessionContextStmt,

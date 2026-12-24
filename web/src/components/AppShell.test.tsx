@@ -26,16 +26,7 @@ const PROJECTS = [
   },
 ];
 
-const HEALTHY_ENGINE = {
-  generated_at: '2026-03-14T10:00:00.000Z',
-  projector: { lag_rows: 0, runs_catching_up: 0 },
-  queues: { runs_ready: 0, activity_tasks_pending: 0, inbox_pending: 0 },
-  workers: [],
-  retention: { summary_only_runs: 0, journal_expired_runs: 0 },
-};
-
 let fetchMock: ReturnType<typeof vi.fn>;
-let engineHealthMock: ReturnType<typeof vi.fn>;
 let gateCountMock: ReturnType<typeof vi.fn>;
 let pageRenders: string[];
 let aiPreview: boolean;
@@ -104,11 +95,18 @@ function renderShell(initialEntry = `/dashboard?project_id=${PRIMARY_PROJECT_ID}
                 path="/sessions/:id/compare"
                 element={<Page label="Session compare content" />}
               />
-              <Route path="/settings" element={<Page label="Settings content" />} />
+              <Route
+                path="/settings"
+                element={
+                  <>
+                    <Page label="Settings content" />
+                    <textarea aria-label="Question" autoFocus />
+                  </>
+                }
+              />
               <Route path="/investigate/bad" element={<BrokenPage />} />
               <Route path="/investigate/:threadId?" element={<Page label="Investigate content" />} />
               <Route path="/broken" element={<BrokenPage />} />
-              <Route path="/tools/engine-health" element={<textarea aria-label="Question" autoFocus />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -131,16 +129,12 @@ beforeEach(() => {
     }
     throw new Error(`Unhandled request: ${requestPath(input)}`);
   });
-  engineHealthMock = vi.fn(async () => jsonResponse(HEALTHY_ENGINE));
   gateCountMock = vi.fn(async () => jsonResponse({ count: 0 }));
   aiPreview = false;
-  // The shell's engine status pill polls /v1/engine/health and the Approvals badge
-  // /v1/gates/count, and the shell reads /api/health once; keep those requests out of fetchMock so project-request
-  // assertions stay exact.
+  // The Approvals badge polls /v1/gates/count, and the shell reads /api/health once; keep
+  // those requests out of fetchMock so project-request assertions stay exact.
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     switch (requestPath(input)) {
-      case '/v1/engine/health':
-        return engineHealthMock(input, init);
       case '/v1/gates/count':
         return gateCountMock(input, init);
       case '/api/health':
@@ -177,9 +171,6 @@ describe('AppShell', () => {
         `${path}?project_id=${PRIMARY_PROJECT_ID}`
       );
     }
-    expect(
-      await within(primaryNav).findByRole('link', { name: /Engine healthy\s*lag 0/ })
-    ).toHaveAttribute('href', `/tools/engine-health?project_id=${PRIMARY_PROJECT_ID}`);
     expect(within(primaryNav).queryByText('Projects')).not.toBeInTheDocument();
     expect(within(primaryNav).getByText('Sessions').closest('a')).toHaveAttribute(
       'aria-current',
@@ -189,20 +180,6 @@ describe('AppShell', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(requestPath(fetchMock.mock.calls[0]?.[0])).toBe('/api/projects');
-  });
-
-  it('shows no engine status on a server without the Go workflow engine (SQLite mode)', async () => {
-    engineHealthMock.mockResolvedValue(
-      jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501)
-    );
-    renderShell();
-
-    const primaryNav = await screen.findByRole('navigation', { name: 'Primary' });
-    await waitFor(() => expect(engineHealthMock).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(within(primaryNav).queryByTitle('Open engine health')).not.toBeInTheDocument()
-    );
-    expect(within(primaryNav).getByRole('link', { name: 'Runs' })).toBeInTheDocument();
   });
 
   it('opens a linked page at its top and leaves the scroll alone on a tab or Back', async () => {
@@ -382,7 +359,6 @@ describe('AppShell', () => {
     expect(currentLocation()).toBe(`/dashboard?status=failed&project_id=${PRIMARY_PROJECT_ID}`);
     expect(pageRenders.length).toBeGreaterThan(0);
     expect(pageRenders.every((url) => url.includes(`project_id=${PRIMARY_PROJECT_ID}`))).toBe(true);
-    expect(engineHealthMock).toHaveBeenCalled();
   });
 
   it('opens the project with the newest trace when the URL names none (#704)', async () => {
@@ -424,7 +400,6 @@ describe('AppShell', () => {
     expect(await screen.findByText('Project loading failed')).toBeInTheDocument();
     expect(screen.getByText('Database unreachable')).toBeInTheDocument();
     expect(screen.queryByText('Overview content')).not.toBeInTheDocument();
-    expect(engineHealthMock).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
@@ -438,7 +413,6 @@ describe('AppShell', () => {
 
     expect(await screen.findByText('No projects')).toBeInTheDocument();
     expect(screen.queryByText('Overview content')).not.toBeInTheDocument();
-    expect(engineHealthMock).not.toHaveBeenCalled();
   });
 
   it('shows a page render error inside the shell instead of a blank app (#320)', async () => {
@@ -579,7 +553,7 @@ describe('AppShell', () => {
     renderShell();
 
     await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
-    await user.click(await screen.findByTitle('Open engine health'));
+    await user.click(screen.getByRole('link', { name: 'Settings' }));
 
     expect(await screen.findByLabelText('Question')).toHaveFocus();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

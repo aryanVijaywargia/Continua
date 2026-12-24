@@ -80,8 +80,7 @@ SET
     -- Rounded to 10 decimals, which drops the drift of a REAL sum (0.1 + 0.2 is
     -- 0.30000000000000004) and keeps the cost of one small call, such as 0.0000004 (#373).
     total_cost = round(span_cost_sum, 10),
-    -- A failed trace counts at least one error even when no span failed, as the engine
-    -- projection does for a failed run.
+    -- A failed trace counts at least one error even when no span failed.
     error_count = CASE
         WHEN failed_spans = 0 AND status IN ('failed', 'error', 'cancelled') THEN 1
         ELSE failed_spans

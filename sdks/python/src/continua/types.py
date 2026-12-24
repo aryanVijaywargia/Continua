@@ -9,7 +9,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, RootModel
+from pydantic import AwareDatetime, BaseModel, Field, RootModel
 
 
 class Source(Enum):
@@ -416,361 +416,10 @@ class EngineProjectionState(Enum):
     journal_expired = "journal_expired"
 
 
-class EngineProjectionBackfillAction(Enum):
-    would_repair = "would_repair"
-    repair_requested = "repair_requested"
-    skipped = "skipped"
-
-
-class EnginePurgeMode(Enum):
-    projection_only = "projection_only"
-    full = "full"
-
-
-class EngineRepairReason(Enum):
-    already_up_to_date = "already_up_to_date"
-    history_expired = "history_expired"
-    no_events_to_project = "no_events_to_project"
-    repair_requested = "repair_requested"
-    already_catching_up = "already_catching_up"
-
-
-class EngineRunStatus(Enum):
-    QUEUED = "QUEUED"
-    RUNNING = "RUNNING"
-    WAITING = "WAITING"
-    SUSPENDED = "SUSPENDED"
-    QUARANTINED = "QUARANTINED"
-    COMPLETED = "COMPLETED"
-    FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
-    TERMINATED = "TERMINATED"
-    CONTINUED_AS_NEW = "CONTINUED_AS_NEW"
-
-
-class EngineWaitState(BaseModel):
-    model_config = ConfigDict(
-        extra="allow",
-    )
-    kind: str | None = None
-    activity_key: str | None = None
-    activity_type: str | None = None
-    timer_key: str | None = None
-    due_at: AwareDatetime | None = None
-    signal_name: str | None = None
-    child_key: str | None = None
-
-
-class EnginePendingWork(BaseModel):
-    pending_activity_tasks: int
-    pending_inbox_items: int
-
-
-class ExecutionTarget(Enum):
-    local = "local"
-    remote = "remote"
-
-
-class EnginePendingActivityItem(BaseModel):
-    task_id: UUID
-    activity_key: str
-    activity_type: str
-    status: str
-    available_at: AwareDatetime
-    attempt_count: int
-    execution_target: ExecutionTarget
-    claimed_by: str | None = None
-
-
-class ActivityType(RootModel[str]):
-    root: str = Field(..., max_length=256, min_length=1)
-
-
-class EngineRemoteActivityClaimRequest(BaseModel):
-    worker_id: str = Field(..., max_length=128, min_length=1)
-    activity_types: list[ActivityType] = Field(..., max_length=50, min_length=1)
-    lease_duration: str | None = Field(
-        None,
-        description="Requested lease duration, e.g. 60s or 5m. The server clamps the effective value.",
-    )
-    max_tasks: int | None = Field(None, ge=1, le=50)
-
-
-class EngineRemoteActivityTask(BaseModel):
-    task_id: UUID
-    activity_key: str
-    activity_type: str
-    input: Any = Field(..., description="Activity input payload (any valid JSON)")
-    lease_expires_at: AwareDatetime
-    effective_lease_duration_ms: int
-    attempt: int = Field(
-        ...,
-        description="The claim token. Each claim of the task adds one. Send it back on heartbeat, complete and fail.",
-        ge=1,
-    )
-
-
-class EngineRemoteActivityClaimResponse(BaseModel):
-    tasks: list[EngineRemoteActivityTask]
-
-
-class EngineRemoteActivityHeartbeatRequest(BaseModel):
-    worker_id: str = Field(..., max_length=128, min_length=1)
-    attempt: int = Field(
-        ...,
-        description="The attempt from the claim response. A report for an earlier claim of the task gets 409.",
-        ge=1,
-    )
-
-
-class EngineRemoteActivityHeartbeatResponse(BaseModel):
-    lease_expires_at: AwareDatetime
-    effective_lease_duration_ms: int
-
-
-class EngineRemoteActivityCompleteRequest(BaseModel):
-    worker_id: str = Field(..., max_length=128, min_length=1)
-    attempt: int = Field(
-        ...,
-        description="The attempt from the claim response. A report for an earlier claim of the task gets 409.",
-        ge=1,
-    )
-    output: Any = Field(..., description="Activity output payload (any valid JSON)")
-
-
-class EngineRemoteActivityFailRequest(BaseModel):
-    worker_id: str = Field(..., max_length=128, min_length=1)
-    attempt: int = Field(
-        ...,
-        description="The attempt from the claim response. A report for an earlier claim of the task gets 409.",
-        ge=1,
-    )
-    error_code: str = Field(..., max_length=128, min_length=1)
-    error_message: str = Field(..., max_length=4096)
-    non_retryable: bool | None = False
-
-
-class EnginePendingTimerItem(BaseModel):
-    inbox_id: UUID
-    timer_key: str
-    status: str
-    available_at: AwareDatetime
-
-
-class EnginePendingSignalItem(BaseModel):
-    inbox_id: UUID
-    signal_name: str
-    status: str
-    available_at: AwareDatetime
-
-
-class EnginePendingWorkResponse(BaseModel):
-    run_id: UUID
-    current_wait: EngineWaitState | None = Field(
-        ..., description="Current synthesized wait state from the run row when present."
-    )
-    activities: list[EnginePendingActivityItem]
-    timers: list[EnginePendingTimerItem]
-    signals: list[EnginePendingSignalItem]
-    pending_activity_tasks: int
-    pending_inbox_items: int
-
-
-class EngineProjectionBackfillRequest(BaseModel):
-    dry_run: bool | None = False
-    limit: int | None = Field(50, le=100)
-    older_than: AwareDatetime | None = None
-    engine_instance_key: str | None = None
-    engine_definition_name: str | None = None
-    engine_run_status: EngineRunStatus | None = None
-    engine_projection_state: EngineProjectionState | None = Field(
-        None,
-        description="Defaults to `summary_only` when omitted. Explicit `up_to_date`,\n`catching_up`, and `journal_expired` return zero eligible rows.\n",
-    )
-
-
-class EngineProjectionBackfillRunResult(BaseModel):
-    run_id: UUID
-    trace_id: str
-    projection_state: EngineProjectionState
-    action: EngineProjectionBackfillAction
-    reason: EngineRepairReason | None = None
-
-
-class EngineProjectionBackfillResponse(BaseModel):
-    dry_run: bool
-    limit: int
-    eligible_count: int
-    repair_requested_count: int
-    skipped_count: int
-    results: list[EngineProjectionBackfillRunResult]
-
-
-class EngineFailureSummary(BaseModel):
-    error_code: str = Field(
-        ...,
-        description="Stable reserved value: `definition_version_mismatch`. Clients may\nexact-match this value while still accepting arbitrary strings.\n",
-    )
-    error_message: str
-    status: str
-
-
 class Status1(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
-
-
-class EngineStartSession(BaseModel):
-    key: str | None = None
-    name: str | None = None
-    metadata: dict[str, Any] | None = None
-
-
-class EngineStartTrace(BaseModel):
-    name: str | None = None
-    user_id: str | None = None
-    tags: list[str] | None = None
-    environment: str | None = None
-    release: str | None = None
-    metadata: dict[str, Any] | None = None
-
-
-class EngineStartRunRequest(BaseModel):
-    instance_key: str
-    definition_name: str
-    definition_version: str
-    request_key: str
-    input: Any | None = Field(
-        None, description="Workflow input payload (any valid JSON)"
-    )
-    session: EngineStartSession | None = None
-    trace: EngineStartTrace | None = None
-
-
-class EngineStartRunResponse(BaseModel):
-    run_id: UUID
-    instance_key: str
-    trace_id: str
-
-
-class EngineDefinition(BaseModel):
-    definition_name: str
-    definition_version: str
-    enabled: bool
-    live: bool
-    runtime_published_at: AwareDatetime
-    published_at: AwareDatetime
-
-
-class EngineDefinitionListResponse(BaseModel):
-    definitions: list[EngineDefinition]
-
-
-class Status2(Enum):
-    active = "active"
-    stale = "stale"
-
-
-class EngineWorkerHealth(BaseModel):
-    id: str
-    last_claim_at: AwareDatetime
-    active_leases: int
-    expired_leases: int
-    status: Status2
-
-
-class Projector(BaseModel):
-    lag_rows: int
-    runs_catching_up: int
-
-
-class Queues(BaseModel):
-    runs_ready: int
-    activity_tasks_pending: int
-    inbox_pending: int
-
-
-class Retention(BaseModel):
-    summary_only_runs: int
-    journal_expired_runs: int
-
-
-class EngineHealthResponse(BaseModel):
-    generated_at: AwareDatetime
-    projector: Projector
-    queues: Queues
-    workers: list[EngineWorkerHealth]
-    retention: Retention
-
-
-class EngineRunResultResponse(BaseModel):
-    run_id: UUID
-    continued_from_run_id: UUID | None = None
-    continued_to_run_id: UUID | None = None
-    continued_from_trace_id: str | None = None
-    continued_to_trace_id: str | None = None
-    status: EngineRunStatus
-    result: Any = Field(
-        ...,
-        description="Terminal workflow result payload when available. `summary_only` and\n`journal_expired` runs continue to return the retained terminal shell.\n",
-    )
-    failure: EngineFailureSummary | None = None
-
-
-class EngineHistoryEvent(BaseModel):
-    id: int
-    sequence_no: int
-    event_type: str
-    payload: dict[str, Any] | None = None
-    created_at: AwareDatetime
-
-
-class EngineRunHistoryResponse(BaseModel):
-    events: list[EngineHistoryEvent]
-    has_more: bool
-    next_after: int | None = None
-    expired: bool | None = Field(
-        None,
-        description="True when retained engine history for the run has been purged.",
-    )
-
-
-class EnginePurgeRequest(BaseModel):
-    mode: EnginePurgeMode
-
-
-class EnginePurgeResponse(BaseModel):
-    run_id: UUID
-    mode: EnginePurgeMode
-    projection_state: EngineProjectionState
-    deleted: bool = Field(
-        ...,
-        description="True when purge deleted projection detail and/or history rows.",
-    )
-
-
-class EngineRepairResponse(BaseModel):
-    run_id: UUID
-    accepted: bool
-    reason: EngineRepairReason
-    projection_state: EngineProjectionState
-
-
-class EngineSignalRunRequest(BaseModel):
-    signal_name: str
-    payload: Any | None = Field(None, description="Signal payload (any valid JSON)")
-    request_key: str | None = Field(
-        None,
-        description="Optional idempotency key, unique per run. A retry with the same key returns accepted and does not deliver the signal a second time.",
-    )
-
-
-class EngineControlResponse(BaseModel):
-    run_id: UUID
-    instance_key: str
-    accepted: bool
-    wake_applied: bool
 
 
 class Kind1(Enum):
@@ -790,7 +439,7 @@ class Kind1(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status3(Enum):
+class Status2(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -818,7 +467,7 @@ class Span(BaseModel):
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status3
+    status: Status2
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -874,7 +523,7 @@ class SpanList(BaseModel):
     spans: list[Span]
 
 
-class Status4(Enum):
+class Status3(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -890,7 +539,7 @@ class TraceDigestTrace(BaseModel):
         description="The engine v2 run whose trace this is (getRunDigest), if it has one",
     )
     name: str
-    status: Status4
+    status: Status3
     started_at: AwareDatetime | None = None
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -927,7 +576,7 @@ class Kind2(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status5(Enum):
+class Status4(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1186,7 +835,7 @@ class TraceSearchRequest(BaseModel):
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status6(Enum):
+class Status5(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -1196,7 +845,7 @@ class TraceSearchHit(BaseModel):
     id: UUID
     trace_id: str = Field(..., description="External trace identifier")
     name: str
-    status: Status6
+    status: Status5
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     duration_ms: int | None = None
@@ -1240,7 +889,7 @@ class SpanSearchRequest(BaseModel):
     cursor: str | None = Field(None, description="The next_cursor of the previous page")
 
 
-class Status7(Enum):
+class Status6(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1253,7 +902,7 @@ class SpanSearchHit(BaseModel):
     span_id: str = Field(..., description="External span identifier")
     name: str
     kind: Kind2
-    status: Status7
+    status: Status6
     error_message: str | None = None
     model: str | None = None
     provider: str | None = None
@@ -1426,7 +1075,7 @@ class SessionNarrativeSummary(BaseModel):
     )
 
 
-class Status8(Enum):
+class Status7(Enum):
     RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"
@@ -1466,6 +1115,21 @@ class CompareSessionHeader(BaseModel):
     id: UUID
     external_id: str
     name: str | None = None
+
+
+class CompareTraceHeader(BaseModel):
+    id: UUID
+    trace_id: str
+    name: str
+    status: Status7
+    user_id: str | None = None
+    started_at: AwareDatetime
+    ended_at: AwareDatetime | None = None
+    duration_ms: int | None = None
+    error_count: int | None = None
+    total_cost_usd: float | None = None
+    total_tokens_in: int | None = None
+    total_tokens_out: int | None = None
 
 
 class CompareSummary(BaseModel):
@@ -1518,7 +1182,7 @@ class Kind4(Enum):
     CUSTOM = "CUSTOM"
 
 
-class Status10(Enum):
+class Status9(Enum):
     SCHEDULED = "SCHEDULED"
     STARTED = "STARTED"
     COMPLETED = "COMPLETED"
@@ -1534,7 +1198,7 @@ class CompareSpanSummary(BaseModel):
         ...,
         description="The span's ingest type in upper case; the default type is CUSTOM",
     )
-    status: Status10
+    status: Status9
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
     tokens_in: int | None = None
@@ -1555,7 +1219,7 @@ class CompareSemanticSummary(BaseModel):
     payload: dict[str, Any] | None = None
 
 
-class Status11(Enum):
+class Status10(Enum):
     running = "running"
     completed = "completed"
     failed = "failed"
@@ -1600,7 +1264,7 @@ class IngestSpanInput(BaseModel):
     )
     name: str
     type: Type2 | None = Type2.default
-    status: Status11 | None = Status11.running
+    status: Status10 | None = Status10.running
     status_message: str | None = None
     level: Level | None = Level.default
     start_time: AwareDatetime
@@ -1728,10 +1392,6 @@ class TraceStatus(Enum):
     FAILED = "FAILED"
 
 
-class Engine(BaseModel):
-    projection_state: EngineProjectionState
-
-
 class TimelineResponse(BaseModel):
     events: list[TimelineEvent]
     trace_status: TraceStatus
@@ -1743,10 +1403,9 @@ class TimelineResponse(BaseModel):
         None,
         description="Opaque cursor representing the last event included in this response. Use for incremental polling even when `has_more` is false.",
     )
-    engine: Engine | None = None
 
 
-class Status13(Enum):
+class Status12(Enum):
     """
     `ok` when this request stored the batch. `duplicate` when the same batch with
     the same `batch_key` is already stored; this request stored nothing.
@@ -1758,7 +1417,7 @@ class Status13(Enum):
 
 
 class IngestResponse(BaseModel):
-    status: Status13 = Field(
+    status: Status12 = Field(
         ...,
         description="`ok` when this request stored the batch. `duplicate` when the same batch with\nthe same `batch_key` is already stored; this request stored nothing.\n",
     )
@@ -3036,41 +2695,6 @@ class AIRunEvent(BaseModel):
     reason: Reason | None = None
 
 
-class EngineTraceInfo(BaseModel):
-    run_id: UUID
-    definition_name: str
-    definition_version: str
-    projection_state: EngineProjectionState
-    instance_key: str | None = None
-    status: EngineRunStatus | None = None
-    wait_state: EngineWaitState | None = None
-    pending_work: EnginePendingWork | None = None
-    updated_at: AwareDatetime | None = None
-    parent_run_id: UUID | None = None
-    root_run_id: UUID | None = None
-    child_key: str | None = None
-    child_depth: int | None = None
-
-
-class EngineRunSummary(EngineTraceInfo):
-    status: EngineRunStatus
-    instance_key: str
-    continued_from_run_id: UUID | None = None
-    continued_to_run_id: UUID | None = None
-    continued_from_trace_id: str | None = None
-    continued_to_trace_id: str | None = None
-    custom_status: dict[str, Any] | None = None
-    wait_state: EngineWaitState | None = None
-    pending_work: EnginePendingWork
-    result: Any | None = Field(
-        None, description="Terminal workflow result payload when available."
-    )
-    failure: EngineFailureSummary | None = None
-    created_at: AwareDatetime
-    updated_at: AwareDatetime
-    completed_at: AwareDatetime | None = None
-
-
 class Trace(BaseModel):
     id: UUID
     session_id: UUID | None = None
@@ -3090,7 +2714,6 @@ class Trace(BaseModel):
         None,
         description="The status of the engine v2 run of a trace that is still `RUNNING`, if it has one",
     )
-    engine: EngineTraceInfo | None = None
 
 
 class TraceDetail(Trace):
@@ -3119,30 +2742,10 @@ class TraceDetail(Trace):
         None, description="The size of the output as sent, when it was truncated"
     )
     output_truncation_reason: str | None = None
-    engine: EngineRunSummary | None = None
     run_id: UUID | None = Field(
         None,
         description="The engine v2 run whose trace this is (getRun), if it has one",
     )
-
-
-class EngineInstanceResponse(BaseModel):
-    instance_id: UUID
-    instance_key: str
-    definition_name: str
-    status: str
-    current_run: EngineRunSummary
-
-
-class EngineRunResponse(EngineRunSummary):
-    """
-    Engine run detail. Clients can identify `definition_version_mismatch`
-    from the existing `definition_name`, `definition_version`, and
-    `failure.error_code` fields without a dedicated mismatch endpoint.
-
-    """
-
-    instance_id: UUID
 
 
 class TraceList(BaseModel):
@@ -3161,7 +2764,7 @@ class TraceDigestSpan(BaseModel):
     )
     name: str = Field(..., description="The span's name, at most 100 characters of it")
     kind: Kind2
-    status: Status5
+    status: Status4
     duration_ms: int | None = Field(
         None,
         description="For an open span of a running trace, the time since it started. Absent for an open span of a trace that has ended.",
@@ -3238,7 +2841,7 @@ class SessionNarrativeTrace(BaseModel):
         ..., description="External trace identifier for the narrative trace."
     )
     name: str
-    status: Status8
+    status: Status7
     user_id: str | None = None
     started_at: AwareDatetime
     ended_at: AwareDatetime | None = None
@@ -3259,22 +2862,6 @@ class ComparisonTooLargeError(BaseModel):
     code: str
     message: str
     detail: ComparisonTooLargeErrorDetail
-
-
-class CompareTraceHeader(BaseModel):
-    id: UUID
-    trace_id: str
-    name: str
-    status: Status8
-    user_id: str | None = None
-    started_at: AwareDatetime
-    ended_at: AwareDatetime | None = None
-    duration_ms: int | None = None
-    error_count: int | None = None
-    total_cost_usd: float | None = None
-    total_tokens_in: int | None = None
-    total_tokens_out: int | None = None
-    engine: EngineTraceInfo | None = None
 
 
 class SemanticDiffGroup(BaseModel):
@@ -3310,7 +2897,7 @@ class IngestTraceInput(BaseModel):
         None,
         description="Trace output data (any JSON-serializable value), truncated past 64 KB",
     )
-    status: Status11 | None = Status11.running
+    status: Status10 | None = Status10.running
     start_time: AwareDatetime | None = None
     end_time: AwareDatetime | None = Field(
         None, description="Must not be before start_time when the record sets both."

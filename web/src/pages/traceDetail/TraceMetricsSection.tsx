@@ -194,17 +194,6 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
     ],
   ];
 
-  const engineSignals: Array<[string, string]> = trace.engine
-    ? [
-        ['Definition', trace.engine.definition_name ?? '—'],
-        ['Version', trace.engine.definition_version ?? '—'],
-        ['Run', trace.engine.run_id ?? '—'],
-        ['Instance', trace.engine.instance_key ?? '—'],
-        ['Run status', trace.engine.status ?? '—'],
-        ['Projection', trace.engine.projection_state ?? '—'],
-      ]
-    : [['Engine signals', 'No engine attached to this trace.']];
-
   const statusToneFromSpan = (status: string) =>
     status === 'FAILED' ? 'var(--c-red)' : status === 'STARTED' ? 'var(--c-blue)' : 'var(--c-green)';
 
@@ -359,14 +348,9 @@ export function TraceMetricsSection({ durations }: { durations: StepDurations })
         </MetricsSection>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <MetricsSection title="Span signals">
-          <MetricsKvGrid rows={spanSignals} />
-        </MetricsSection>
-        <MetricsSection title="Engine signals">
-          <MetricsKvGrid rows={engineSignals} />
-        </MetricsSection>
-      </div>
+      <MetricsSection title="Span signals">
+        <MetricsKvGrid rows={spanSignals} />
+      </MetricsSection>
     </div>
   );
 }

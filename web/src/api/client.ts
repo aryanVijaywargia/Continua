@@ -92,7 +92,7 @@ export class ApiError extends Error {
 /**
  * Default React Query retry policy. A 4xx answer is final (a missing trace
  * stays missing), and so is a 501: the server does not have the feature, such
- * as the engine on a server without Postgres, and a stored value that is
+ * as the engine on a server with Postgres, and a stored value that is
  * damaged. Only other server failures and
  * network failures are retried.
  */
@@ -243,7 +243,6 @@ function buildRequestUrl(path: string): URL {
   // deleted project would make it fail.
   const scoped =
     (url.pathname.startsWith('/api/') && url.pathname !== '/api/projects') ||
-    url.pathname.startsWith('/v1/engine/') ||
     url.pathname.startsWith('/v1/runs') ||
     url.pathname.startsWith('/v1/gates');
   const pageProjectId = getProjectIdFromSearchParams(
@@ -268,280 +267,6 @@ export type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-export type EngineProjectionState =
-  | 'up_to_date'
-  | 'catching_up'
-  | 'summary_only'
-  | 'journal_expired';
-
-export type EngineRunStatus =
-  | 'QUEUED'
-  | 'RUNNING'
-  | 'WAITING'
-  | 'SUSPENDED'
-  | 'QUARANTINED'
-  | 'COMPLETED'
-  | 'FAILED'
-  | 'CANCELLED'
-  | 'TERMINATED'
-  | 'CONTINUED_AS_NEW';
-
-export type EngineRepairReason =
-  | 'already_up_to_date'
-  | 'history_expired'
-  | 'no_events_to_project'
-  | 'repair_requested'
-  | 'already_catching_up';
-
-export type EngineProjectionBackfillAction =
-  | 'would_repair'
-  | 'repair_requested'
-  | 'skipped';
-
-export type EnginePurgeMode = 'projection_only' | 'full';
-
-export interface EngineDefinition {
-  definition_name: string;
-  definition_version: string;
-  enabled: boolean;
-  live: boolean;
-  runtime_published_at: string;
-  published_at: string;
-}
-
-export interface EngineDefinitionListResponse {
-  definitions: EngineDefinition[];
-}
-
-export interface EngineWorkerHealth {
-  id: string;
-  last_claim_at: string;
-  active_leases: number;
-  expired_leases: number;
-  status: 'active' | 'stale';
-}
-
-export interface EngineHealthResponse {
-  generated_at: string;
-  projector: {
-    lag_rows: number;
-    runs_catching_up: number;
-  };
-  queues: {
-    runs_ready: number;
-    activity_tasks_pending: number;
-    inbox_pending: number;
-  };
-  workers: EngineWorkerHealth[];
-  retention: {
-    summary_only_runs: number;
-    journal_expired_runs: number;
-  };
-}
-
-export interface EngineTraceInfo {
-  run_id: string;
-  definition_name: string;
-  definition_version: string;
-  projection_state: EngineProjectionState;
-  instance_key?: string;
-  status?: EngineRunStatus;
-  wait_state?: EngineWaitState;
-  pending_work?: EnginePendingWork;
-  updated_at?: string;
-  parent_run_id?: string;
-  root_run_id?: string;
-  child_key?: string;
-  child_depth?: number;
-}
-
-export interface EngineWaitState {
-  kind?: string;
-  activity_key?: string;
-  activity_type?: string;
-  child_key?: string;
-  due_at?: string;
-  signal_name?: string;
-  timer_key?: string;
-  [key: string]: unknown;
-}
-
-export interface EnginePendingWork {
-  pending_activity_tasks: number;
-  pending_inbox_items: number;
-}
-
-export interface EnginePendingActivityItem {
-  task_id: string;
-  activity_key: string;
-  activity_type: string;
-  status: string;
-  available_at: string;
-  attempt_count: number;
-  execution_target: 'local' | 'remote';
-  claimed_by?: string | null;
-}
-
-export interface EnginePendingTimerItem {
-  inbox_id: string;
-  timer_key: string;
-  status: string;
-  available_at: string;
-}
-
-export interface EnginePendingSignalItem {
-  inbox_id: string;
-  signal_name: string;
-  status: string;
-  available_at: string;
-}
-
-export interface EnginePendingWorkResponse {
-  run_id: string;
-  current_wait: EngineWaitState | null;
-  activities: EnginePendingActivityItem[];
-  timers: EnginePendingTimerItem[];
-  signals: EnginePendingSignalItem[];
-  pending_activity_tasks: number;
-  pending_inbox_items: number;
-}
-
-export interface EngineFailureSummary {
-  error_code: string;
-  error_message: string;
-  status: string;
-}
-
-export interface EngineRunSummary {
-  run_id: string;
-  instance_key: string;
-  continued_from_run_id?: string;
-  continued_to_run_id?: string;
-  continued_from_trace_id?: string;
-  continued_to_trace_id?: string;
-  definition_name: string;
-  definition_version: string;
-  projection_state: EngineProjectionState;
-  parent_run_id?: string;
-  root_run_id?: string;
-  child_key?: string;
-  child_depth?: number;
-  status: EngineRunStatus;
-  created_at: string;
-  updated_at: string;
-  completed_at?: string;
-  custom_status?: Record<string, unknown>;
-  pending_work: EnginePendingWork;
-  result?: JsonValue;
-  failure?: EngineFailureSummary;
-  wait_state?: EngineWaitState;
-}
-
-export interface EngineRunResponse extends EngineRunSummary {
-  instance_id: string;
-}
-
-export interface EngineInstanceResponse {
-  instance_id: string;
-  instance_key: string;
-  definition_name: string;
-  status: string;
-  current_run: EngineRunSummary;
-}
-
-export interface EngineStartRunRequest {
-  instance_key: string;
-  definition_name: string;
-  definition_version: string;
-  request_key: string;
-  input?: JsonValue;
-}
-
-export interface EngineStartRunResponse {
-  run_id: string;
-  instance_key: string;
-  trace_id: string;
-}
-
-export interface EngineRunResultResponse {
-  run_id: string;
-  continued_from_run_id?: string;
-  continued_to_run_id?: string;
-  continued_from_trace_id?: string;
-  continued_to_trace_id?: string;
-  status: EngineRunStatus;
-  result: JsonValue | null;
-  failure?: EngineFailureSummary;
-}
-
-export interface EngineHistoryEvent {
-  id: number;
-  sequence_no: number;
-  event_type: string;
-  payload?: Record<string, unknown>;
-  created_at: string;
-}
-
-export interface EngineRunHistoryResponse {
-  events: EngineHistoryEvent[];
-  has_more: boolean;
-  next_after?: number;
-  expired?: boolean;
-}
-
-export interface EngineControlResponse {
-  run_id: string;
-  instance_key: string;
-  accepted: boolean;
-  wake_applied: boolean;
-}
-
-export interface EngineSignalRunRequest {
-  signal_name: string;
-  payload?: JsonValue;
-}
-
-export interface EnginePurgeResponse {
-  run_id: string;
-  mode: EnginePurgeMode;
-  projection_state: EngineProjectionState;
-  deleted: boolean;
-}
-
-export interface EngineRepairResponse {
-  run_id: string;
-  accepted: boolean;
-  reason: EngineRepairReason;
-  projection_state: EngineProjectionState;
-}
-
-export interface EngineProjectionBackfillRequest {
-  dry_run: boolean;
-  limit?: number;
-  older_than?: string;
-  engine_instance_key?: string;
-  engine_definition_name?: string;
-  engine_run_status?: EngineRunStatus;
-  engine_projection_state?: EngineProjectionState;
-}
-
-export interface EngineProjectionBackfillRunResult {
-  run_id: string;
-  trace_id: string;
-  projection_state: EngineProjectionState;
-  action: EngineProjectionBackfillAction;
-  reason?: EngineRepairReason;
-}
-
-export interface EngineProjectionBackfillResponse {
-  dry_run: boolean;
-  limit: number;
-  eligible_count: number;
-  repair_requested_count: number;
-  skipped_count: number;
-  results: EngineProjectionBackfillRunResult[];
-}
-
 export interface Trace {
   id: string;
   session_id?: string;
@@ -557,7 +282,6 @@ export interface Trace {
   metadata?: Record<string, unknown>;
   /** For a trace that is still running: the status of its engine v2 run (`Run`), if it has one. */
   run_status?: Run['status'];
-  engine?: EngineTraceInfo;
 }
 
 export interface TraceDetail extends Trace {
@@ -574,7 +298,6 @@ export interface TraceDetail extends Trace {
   output_truncated?: boolean;
   output_original_size_bytes?: number;
   output_truncation_reason?: string;
-  engine?: EngineRunSummary;
   /** The engine v2 run (`Run`) whose trace this is. */
   run_id?: string;
 }
@@ -668,9 +391,6 @@ export interface TimelineEvent {
 }
 
 export interface TimelineResponse {
-  engine?: {
-    projection_state: EngineProjectionState;
-  };
   events: TimelineEvent[];
   trace_status: TimelineTraceStatus;
   has_more: boolean;
@@ -745,7 +465,6 @@ export interface CompareTraceHeader {
   trace_id: string;
   name: string;
   status: 'RUNNING' | 'COMPLETED' | 'FAILED';
-  engine?: EngineTraceInfo;
   user_id?: string;
   started_at: string;
   ended_at?: string;
@@ -988,124 +707,6 @@ function withJsonBody(body?: unknown): RequestInit {
     method: 'POST',
     body: compactJson(body),
   };
-}
-
-export async function signalEngineRun(
-  runId: string,
-  request: EngineSignalRunRequest
-): Promise<EngineControlResponse> {
-  return fetchAPI<EngineControlResponse>(
-    `/v1/engine/runs/${runId}/signal`,
-    withJsonBody(request)
-  );
-}
-
-export async function cancelEngineRun(runId: string): Promise<EngineControlResponse> {
-  return fetchAPI<EngineControlResponse>(
-    `/v1/engine/runs/${runId}/cancel`,
-    withJsonBody()
-  );
-}
-
-export async function suspendEngineRun(runId: string): Promise<EngineRunResponse> {
-  return fetchAPI<EngineRunResponse>(
-    `/v1/engine/runs/${runId}/suspend`,
-    withJsonBody()
-  );
-}
-
-export async function resumeEngineRun(runId: string): Promise<EngineRunResponse> {
-  return fetchAPI<EngineRunResponse>(
-    `/v1/engine/runs/${runId}/resume`,
-    withJsonBody()
-  );
-}
-
-export async function terminateEngineRun(runId: string): Promise<EngineRunResultResponse> {
-  return fetchAPI<EngineRunResultResponse>(
-    `/v1/engine/runs/${runId}/terminate`,
-    withJsonBody()
-  );
-}
-
-export async function purgeEngineRun(
-  runId: string,
-  mode: EnginePurgeMode
-): Promise<EnginePurgeResponse> {
-  return fetchAPI<EnginePurgeResponse>(
-    `/v1/engine/runs/${runId}/purge`,
-    withJsonBody({ mode })
-  );
-}
-
-export async function repairEngineRun(runId: string): Promise<EngineRepairResponse> {
-  return fetchAPI<EngineRepairResponse>(
-    `/v1/engine/runs/${runId}/repair`,
-    withJsonBody()
-  );
-}
-
-export async function fetchEnginePendingWork(
-  runId: string
-): Promise<EnginePendingWorkResponse> {
-  return fetchAPI<EnginePendingWorkResponse>(`/v1/engine/runs/${runId}/pending-work`);
-}
-
-export async function fetchEngineInstance(
-  instanceKey: string
-): Promise<EngineInstanceResponse> {
-  return fetchAPI<EngineInstanceResponse>(
-    `/v1/engine/instances/${encodeURIComponent(instanceKey)}`
-  );
-}
-
-export async function listEngineDefinitions(): Promise<EngineDefinitionListResponse> {
-  return fetchAPI<EngineDefinitionListResponse>('/v1/engine/definitions');
-}
-
-export async function fetchEngineHealth(): Promise<EngineHealthResponse> {
-  return fetchAPI<EngineHealthResponse>('/v1/engine/health');
-}
-
-export async function startEngineRun(
-  request: EngineStartRunRequest
-): Promise<EngineStartRunResponse> {
-  return fetchAPI<EngineStartRunResponse>(
-    '/v1/engine/runs',
-    withJsonBody(request)
-  );
-}
-
-export async function fetchEngineRunHistory(
-  runId: string,
-  options: { after?: number; limit?: number } = {}
-): Promise<EngineRunHistoryResponse> {
-  const params = new URLSearchParams();
-  if (options.after !== undefined) {
-    params.set('after', String(options.after));
-  }
-  if (options.limit !== undefined) {
-    params.set('limit', String(options.limit));
-  }
-  const query = params.size > 0 ? `?${params.toString()}` : '';
-  return fetchAPI<EngineRunHistoryResponse>(
-    `/v1/engine/runs/${runId}/history${query}`
-  );
-}
-
-export async function fetchEngineRunResult(
-  runId: string
-): Promise<EngineRunResultResponse> {
-  return fetchAPI<EngineRunResultResponse>(`/v1/engine/runs/${runId}/result`);
-}
-
-export async function backfillEngineProjections(
-  request: EngineProjectionBackfillRequest
-): Promise<EngineProjectionBackfillResponse> {
-  return fetchAPI<EngineProjectionBackfillResponse>(
-    '/v1/engine/projections/backfill',
-    withJsonBody(request)
-  );
 }
 
 export type Run = components['schemas']['Run'];

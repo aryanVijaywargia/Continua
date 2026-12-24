@@ -112,7 +112,7 @@ export function JournalRuns() {
                 state="empty-project"
                 icon={Workflow}
                 title="No engine runs in this project"
-                body="A run appears here when an agent or a program makes its calls through Continua. Workflows written in Go are not on this page: they need a server that stores its data in Postgres (DATABASE_URL)."
+                body="A run appears here when an agent or a program makes its calls through Continua."
               >
                 <a
                   className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"

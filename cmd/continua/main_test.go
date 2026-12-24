@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,7 +11,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -608,58 +606,17 @@ func projectsColumnExists(t *testing.T, pool *pgxpool.Pool, column string) bool 
 	return exists
 }
 
-func TestNewServerApp_RejectsInvalidRetentionConfiguration(t *testing.T) {
-	testCases := []struct {
-		name    string
-		env     map[string]string
-		wantErr string
-	}{
-		{
-			name: "history without projection",
-			env: map[string]string{
-				"ENGINE_HISTORY_RETENTION_AFTER": "720h",
-			},
-			wantErr: "ENGINE_HISTORY_RETENTION_AFTER requires ENGINE_PROJECTION_RETENTION_AFTER",
-		},
-		{
-			name: "history not greater than projection",
-			env: map[string]string{
-				"ENGINE_PROJECTION_RETENTION_AFTER": "168h",
-				"ENGINE_HISTORY_RETENTION_AFTER":    "168h",
-			},
-			wantErr: "ENGINE_HISTORY_RETENTION_AFTER must be greater than ENGINE_PROJECTION_RETENTION_AFTER",
-		},
-		{
-			name: "unparseable projection retention",
-			env: map[string]string{
-				"ENGINE_PROJECTION_RETENTION_AFTER": "not-a-duration",
-			},
-			wantErr: "ENGINE_PROJECTION_RETENTION_AFTER must be a valid duration",
-		},
-		{
-			name:    "non-loopback bind without a token",
-			env:     map[string]string{"HOST": "0.0.0.0"},
-			wantErr: "HOST=0.0.0.0 is not a loopback address: set CONTINUA_AUTH_TOKEN",
-		},
-	}
+func TestNewServerApp_RejectsNonLoopbackBindWithoutAToken(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://continua:continua@localhost:5432/continua?sslmode=disable")
+	t.Setenv("HOST", "0.0.0.0")
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DATABASE_URL", "postgres://continua:continua@localhost:5432/continua?sslmode=disable")
-			for key, value := range tc.env {
-				t.Setenv(key, value)
-			}
-
-			app := newServerApp(serveOptions{out: io.Discard})
-			require.Error(t, app.Err())
-			assert.Contains(t, app.Err().Error(), tc.wantErr)
-		})
-	}
+	app := newServerApp(serveOptions{out: io.Discard})
+	require.Error(t, app.Err())
+	assert.Contains(t, app.Err().Error(), "HOST=0.0.0.0 is not a loopback address: set CONTINUA_AUTH_TOKEN")
 }
 
 // TestServeMigratesAnEmptyDatabase starts the server on an empty database. The
-// platform schema exists before the server starts, and the engine schema waits
-// for the first /v1/engine request.
+// platform schema exists before the server starts.
 func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 	databaseURL := newEmptyTestDatabase(t)
 	setServeTestEnv(t, databaseURL)
@@ -681,141 +638,13 @@ func TestServeMigratesAnEmptyDatabase(t *testing.T) {
 	assert.Equal(t, 1, defaultProjects, "the first start must create the default project")
 
 	assert.Equal(t, http.StatusOK, serveLoopbackRequest(handler, "/api/traces", "").Code)
-	assert.False(t, engineSchemaExists(t, pool), "serve must not create the engine schema before the engine is used")
 
-	// The web shell polls the engine health on every page load, so the poll must
-	// not count as engine use.
-	rec := serveLoopbackRequest(handler, "/v1/engine/health", "")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, engineHealthCounts{}, decodeEngineHealthCounts(t, rec), "no engine schema means nothing is running")
-	assert.False(t, engineSchemaExists(t, pool), "the engine health poll must not create the engine schema")
-	var migrationsTable bool
-	require.NoError(t, pool.QueryRow(ctx,
-		"SELECT to_regclass('public.engine_schema_migrations') IS NOT NULL").Scan(&migrationsTable))
-	assert.False(t, migrationsTable, "the engine health poll must not run the engine migrations")
-
-	rec = serveLoopbackRequest(handler, "/v1/engine/definitions", "")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.True(t, engineSchemaExists(t, pool), "the first other /v1/engine request must create the engine schema")
-
-	var projectID uuid.UUID
-	require.NoError(t, pool.QueryRow(ctx, "SELECT id FROM projects WHERE name = 'default'").Scan(&projectID))
-	_, err = pool.Exec(ctx, `
-		WITH instance AS (
-			INSERT INTO engine.instances (id, project_id, instance_key, definition_name)
-			VALUES (gen_random_uuid(), $1, 'health-after-schema', 'health-test')
-			RETURNING id
-		), run AS (
-			SELECT gen_random_uuid() AS id
-		)
-		INSERT INTO engine.runs (
-			id, project_id, instance_id, run_number, definition_version, status, ready_at, root_run_id, child_depth
-		)
-		SELECT run.id, $1, instance.id, 1, 'v1', 'queued', NOW() - INTERVAL '1 minute', run.id, 0
-		FROM instance, run
-	`, projectID)
-	require.NoError(t, err)
-	rec = serveLoopbackRequest(handler, "/v1/engine/health", "")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, engineHealthCounts{RunsReady: 1}, decodeEngineHealthCounts(t, rec),
-		"once the schema exists the health poll must report the engine data")
-
-	var restartHandler http.Handler
-	restart := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&restartHandler))
+	restart := newServerApp(serveOptions{out: io.Discard})
 	require.NoError(t, restart.Err(), "a restart on a current database must start")
 	require.NoError(t, restart.Start(ctx))
-	rec = serveLoopbackRequest(restartHandler, "/v1/engine/health", "")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Equal(t, engineHealthCounts{RunsReady: 1}, decodeEngineHealthCounts(t, rec),
-		"a server must report the engine data of a schema that an earlier process created")
 	require.NoError(t, restart.Stop(ctx))
 	require.NoError(t, pool.QueryRow(ctx, "SELECT COUNT(*) FROM projects WHERE name = 'default'").Scan(&defaultProjects))
 	assert.Equal(t, 1, defaultProjects, "a restart must keep the one default project")
-}
-
-// serve answers OTLP and the engine API with no setting and no preview header
-// (#336). Until the first /v1/engine request it runs no engine goroutine and
-// sends no engine query.
-func TestServeRunsNoEngineWorkBeforeTheFirstEngineRequest(t *testing.T) {
-	db := newIsolatedPlatformTestDatabase(t)
-	setServeTestEnv(t, db.databaseURL)
-	ctx := context.Background()
-
-	queries := &queryRecorder{}
-	var handler http.Handler
-	app := newServerApp(serveOptions{out: io.Discard},
-		fx.Decorate(func(lc fx.Lifecycle, pool *pgxpool.Pool) (*pgxpool.Pool, error) {
-			cfg := pool.Config()
-			cfg.ConnConfig.Tracer = queries
-			traced, err := pgxpool.NewWithConfig(ctx, cfg)
-			if err != nil {
-				return nil, err
-			}
-			lc.Append(fx.StopHook(traced.Close))
-			return traced, nil
-		}),
-		fx.Populate(&handler),
-	)
-	require.NoError(t, app.Err())
-	require.NoError(t, app.Start(ctx))
-	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
-
-	serve := func(method, target, contentType, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, target, strings.NewReader(body))
-		req.Host = "127.0.0.1"
-		if contentType != "" {
-			req.Header.Set("Content-Type", contentType)
-		}
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		return rec
-	}
-
-	otlpExport := `{"resourceSpans":[{"scopeSpans":[{"spans":[{
-		"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174","name":"root",
-		"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000001000000000"}]}]}]}`
-	rec := serve(http.MethodPost, "/v1/traces", "application/json", otlpExport)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	rec = serve(http.MethodGet, "/api/traces", "", "")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.Contains(t, rec.Body.String(), `"total":1`, "the OTLP export must be stored")
-
-	assert.Empty(t, queries.engineQueries(), "serve must send no engine query before the first /v1/engine request")
-	assert.Empty(t, engineGoroutines(), "serve must start no engine goroutine")
-
-	rec = serve(http.MethodGet, "/v1/engine/health", "", "")
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	rec = serve(http.MethodPost, "/v1/engine/projections/backfill", "application/json", `{}`)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	assert.NotEmpty(t, queries.engineQueries(), "the recorder must see the engine queries of /v1/engine requests")
-}
-
-// queryRecorder is a pgx tracer that keeps the SQL of every query.
-type queryRecorder struct {
-	mu  sync.Mutex
-	sql []string
-}
-
-func (r *queryRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.sql = append(r.sql, data.SQL)
-	return ctx
-}
-
-func (*queryRecorder) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-// engineQueries returns the recorded queries that read or write the engine schema.
-func (r *queryRecorder) engineQueries() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var engine []string
-	for _, sql := range r.sql {
-		if strings.Contains(sql, "engine.") {
-			engine = append(engine, sql)
-		}
-	}
-	return engine
 }
 
 // engineGoroutines returns the stacks of the goroutines that run engine code.
@@ -831,9 +660,7 @@ func engineGoroutines() []string {
 	}
 	var stacks []string
 	for _, stack := range strings.Split(string(buf), "\n\n") {
-		if strings.Contains(stack, "github.com/continua-ai/continua/engine/") ||
-			strings.Contains(stack, "github.com/continua-ai/continua/internal/engine/") ||
-			strings.Contains(stack, "github.com/continua-ai/continua/internal/enginecontrol") {
+		if strings.Contains(stack, "github.com/continua-ai/continua/internal/engine/") {
 			stacks = append(stacks, stack)
 		}
 	}
@@ -859,12 +686,10 @@ func TestServeWithTokenRequiresBearer(t *testing.T) {
 }
 
 // Two servers that start together on one empty database must leave one clean
-// migration state. Engine retention makes start apply the engine migrations
-// too, whose CREATE INDEX CONCURRENTLY steps deadlock a blocked lock waiter.
+// migration state.
 func TestServeConcurrentStartsMigrateOnce(t *testing.T) {
 	databaseURL := newEmptyTestDatabase(t)
 	setServeTestEnv(t, databaseURL)
-	t.Setenv("ENGINE_PROJECTION_RETENTION_AFTER", "720h")
 
 	const servers = 2
 	errs := make(chan error, servers)
@@ -876,13 +701,6 @@ func TestServeConcurrentStartsMigrateOnce(t *testing.T) {
 	}
 
 	requirePlatformSchemaCurrent(t, databaseURL)
-	pool, err := pgxpool.New(context.Background(), databaseURL)
-	require.NoError(t, err)
-	defer pool.Close()
-	var engineDirty bool
-	require.NoError(t, pool.QueryRow(context.Background(),
-		"SELECT dirty FROM engine_schema_migrations").Scan(&engineDirty))
-	assert.False(t, engineDirty, "engine migration version is dirty")
 }
 
 // continua with no subcommand runs serve, and both stop with an error when a
@@ -1006,34 +824,6 @@ func requirePlatformSchemaCurrent(t *testing.T, databaseURL string) {
 	require.NoError(t, err)
 	require.False(t, dirty, "platform migration version is dirty")
 	require.ErrorIs(t, migrator.Up(), migrate.ErrNoChange, "platform migrations are pending")
-}
-
-// engineHealthCounts is the part of an engine health response that the serve
-// tests check.
-type engineHealthCounts struct {
-	RunsReady int64
-	Workers   int
-}
-
-func decodeEngineHealthCounts(t *testing.T, rec *httptest.ResponseRecorder) engineHealthCounts {
-	t.Helper()
-	var body struct {
-		Queues struct {
-			RunsReady int64 `json:"runs_ready"`
-		} `json:"queues"`
-		Workers []json.RawMessage `json:"workers"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.NotNil(t, body.Workers, "workers must be a list")
-	return engineHealthCounts{RunsReady: body.Queues.RunsReady, Workers: len(body.Workers)}
-}
-
-func engineSchemaExists(t *testing.T, pool *pgxpool.Pool) bool {
-	t.Helper()
-	var exists bool
-	require.NoError(t, pool.QueryRow(context.Background(),
-		"SELECT to_regnamespace('engine') IS NOT NULL").Scan(&exists))
-	return exists
 }
 
 var defaultPlatformProjectID = uuid.MustParse("00000000-0000-0000-0000-000000000001")

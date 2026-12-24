@@ -12,8 +12,6 @@ Building blocks for the debugger redesign. Use these before you add a page-local
 - `SpanKindTag` — mono span-kind label (AGENT, LLM, TOOL, RETR, EMBED, STATE) in its kind color.
 - `PageHeader` / `PageHeaderStats` — breadcrumb, title row (status, title, description, actions), and a stats strip.
 - `NotFoundState` / `LoadErrorState` (`PageState.tsx`) — a whole page with no record (heading, one line, a link out), and a page that failed to load (error text, Retry). In a pane, give `LoadErrorState` the pane's padding with `className`.
-- `EngineStatusPill` + `describeEngineStatus` (`engineStatus.ts`) — shell engine health ("Engine healthy · lag 0"); `short` is the label without "Engine" ("Healthy").
-- `engineHealthQueryOptions` (`engineStatus.ts`) — the engine health query key and fetch; pass your poll interval.
 
 ## Formatters (`utils/format.ts`)
 
@@ -37,4 +35,4 @@ Light values sit on `:root`, dark values on `html.dark`. Use the Tailwind names 
 - Fonts: `font-sans` (IBM Plex Sans), `font-condensed` (titles), `font-mono` (IBM Plex Mono).
 
 The older `--c-*` and `--continua-*` variables now map onto these tokens. New code should use the tokens.
-`StatusBadge`, `StatusDot`, and `formatExactTime` / `formatTimestamp` are older; move call sites to `StatusPill` and `DateTime` as pages are redesigned.
+`StatusDot` and `formatExactTime` / `formatTimestamp` are older; move call sites to `StatusPill` and `DateTime` as pages are redesigned.

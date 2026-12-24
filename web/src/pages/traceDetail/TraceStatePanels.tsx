@@ -1,13 +1,12 @@
 import { FailureSummary } from '../../components/FailureSummary';
-import { EnginePendingWorkPanel } from '../EnginePendingWorkPanel';
 import { InactiveRunNote } from '../journalRuns/InactiveRunNote';
 import { useJournalRun } from '../journalRuns/useJournalRun';
 import { RunningStatePanel } from './RunningStatePanel';
 import { useTraceDetailWorkspace } from './traceDetailWorkspaceContext';
 
 /**
- * Failure-first trace state: pending engine work, the failure summary, and
- * the running-state assessment, or a note when no agent is left that runs. Renders nothing when none of them applies.
+ * Failure-first trace state: the failure summary and the running-state assessment, or a
+ * note when no agent is left that runs. Renders nothing when none of them applies.
  */
 export function TraceStatePanels({
   onSelectSpan,
@@ -19,7 +18,6 @@ export function TraceStatePanels({
     events,
     failureAnalysis,
     openWaits,
-    pendingWork,
     retrySafetyAnalysis,
     selectSpanAndShowDetails,
     spanIndex,
@@ -33,21 +31,12 @@ export function TraceStatePanels({
 
   const showFailure = timelineStatus === 'FAILED';
   const inactive = timelineStatus === 'RUNNING' && run?.status === 'inactive';
-  if (!trace.engine && !showFailure && !inactive && !waitStallAssessment) {
+  if (!showFailure && !inactive && !waitStallAssessment) {
     return null;
   }
 
   return (
     <div className="space-y-3">
-      {trace.engine ? (
-        <EnginePendingWorkPanel
-          data={pendingWork.data}
-          isError={pendingWork.isError}
-          isLoading={pendingWork.isLoading}
-          errorMessage={pendingWork.errorMessage}
-        />
-      ) : null}
-
       {showFailure ? (
         <FailureSummary
           summary={failureAnalysis.summary}

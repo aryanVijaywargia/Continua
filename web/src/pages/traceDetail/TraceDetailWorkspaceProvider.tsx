@@ -41,7 +41,6 @@ import { useRetrySafetyAnalysis } from '../useRetrySafetyAnalysis';
 import { useWaitStallAnalysis } from '../useWaitStallAnalysis';
 import {
   TraceDetailWorkspaceContext,
-  type PendingWorkState,
   type TimelineLoadState,
   type TraceDetailWorkspaceValue,
 } from './traceDetailWorkspaceContext';
@@ -57,7 +56,6 @@ interface TraceDetailWorkspaceProviderProps {
   timelineLoad: TimelineLoadState;
   /** True once the spans query has succeeded for this trace. */
   isSpanDataReady: boolean;
-  pendingWork: PendingWorkState;
   projectId: string | undefined;
   returnTo: string;
   /** The time of the last successful span fetch (see the context field). */
@@ -79,7 +77,6 @@ export function TraceDetailWorkspaceProvider({
   timelineStatus,
   timelineLoad,
   isSpanDataReady,
-  pendingWork,
   projectId,
   returnTo,
   nowMs,
@@ -233,7 +230,6 @@ export function TraceDetailWorkspaceProvider({
     traceStartedAt: trace.started_at,
     spans,
     events,
-    engineWait: trace.engine?.status === 'WAITING' ? trace.engine.wait_state : null,
     hasTimelineSnapshot: timelineLoad.hasSnapshot,
     nowMs,
   });
@@ -286,7 +282,6 @@ export function TraceDetailWorkspaceProvider({
       events,
       timelineStatus,
       timelineLoad,
-      pendingWork,
       projectId,
       returnTo,
       nowMs,
@@ -327,7 +322,6 @@ export function TraceDetailWorkspaceProvider({
       events,
       timelineStatus,
       timelineLoad,
-      pendingWork,
       projectId,
       returnTo,
       nowMs,

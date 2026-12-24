@@ -9,8 +9,7 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
-// Tx implements store.Tx on a Postgres transaction. Store.Begin returns it to the engine
-// control plane, which also commits it and runs its own statements in it.
+// Tx implements store.Tx on a Postgres transaction.
 type Tx struct {
 	tx pgx.Tx
 	q  *platform.Queries
@@ -28,7 +27,7 @@ func (t *Tx) Rollback(ctx context.Context) error {
 	return t.tx.Rollback(ctx)
 }
 
-// Tx returns the underlying pgx.Tx, for the engine's own queries.
+// Tx returns the underlying pgx.Tx. Tests run their own statements on it.
 func (t *Tx) Tx() pgx.Tx {
 	return t.tx
 }

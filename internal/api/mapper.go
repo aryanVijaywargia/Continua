@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/continua-ai/continua/internal/store"
@@ -10,13 +11,21 @@ import (
 
 const originalEventTypePayloadKey = "__continua_original_event_type"
 
+// traceStartedAt is the trace's start time, or the time the server received it when it has
+// none.
+func traceStartedAt(trace *store.TraceRead) time.Time {
+	if trace.StartTime != nil {
+		return *trace.StartTime
+	}
+	return trace.ServerReceivedAt
+}
+
 // traceToAPI converts a database trace to an API trace.
 func traceToAPI(t *store.TraceRead) Trace {
 	trace := Trace{
 		Id:                t.ID,
 		Name:              deref(t.Name),
 		Status:            TraceStatus(mapTraceStatus(t.Status)),
-		Engine:            engineTraceInfoFromTrace(t),
 		SessionId:         t.SessionID,
 		SessionExternalId: t.SessionExternalID,
 		StartedAt:         traceStartedAt(t),
@@ -116,14 +125,9 @@ func projectToAPI(project *store.Project) Project {
 // NOTE: oapi-codegen currently flattens TraceDetail's allOf shape, so any new
 // summary fields added to traceToAPI must also be copied into TraceDetail here.
 func traceDetailToAPI(t *store.TraceRead) TraceDetail {
-	return traceDetailToAPIWithEngine(t, nil)
-}
-
-func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) TraceDetail {
 	summary := traceToAPI(t)
 	trace := TraceDetail{
 		Id:                summary.Id,
-		Engine:            engine,
 		Name:              summary.Name,
 		Status:            TraceDetailStatus(summary.Status),
 		StartedAt:         summary.StartedAt,
@@ -143,13 +147,10 @@ func traceDetailToAPIWithEngine(t *store.TraceRead, engine *EngineRunSummary) Tr
 		OutputOriginalSizeBytes: t.OutputOriginalSizeBytes,
 		OutputTruncationReason:  t.OutputTruncationReason,
 	}
-
-	if trace.Engine == nil {
-		trace.Engine = projectedEngineRunSummaryFromTrace(t)
-	}
-	if trace.Engine == nil {
-		// The journal sets only this one of the trace's engine columns.
-		trace.RunId = openapiUUIDPtr(t.EngineRunID)
+	// A definition name marks a trace that the deleted Go engine wrote to Postgres. Its run
+	// is not one of the journal, so no /v1/runs request can read it.
+	if t.EngineDefinitionName == nil {
+		trace.RunId = t.EngineRunID
 	}
 
 	if t.TraceID != "" {
@@ -471,7 +472,6 @@ func compareSessionHeaderToAPI(header *store.SessionCompareSessionHeader) Compar
 func compareTraceHeaderToAPI(header *store.SessionCompareTraceHeader) CompareTraceHeader {
 	return CompareTraceHeader{
 		Id:             header.ID,
-		Engine:         engineTraceInfoFromCompareHeader(header),
 		TraceId:        header.TraceID,
 		Name:           header.Name,
 		Status:         CompareTraceHeaderStatus(header.Status),
@@ -810,4 +810,20 @@ type jsonNull struct{}
 
 func (jsonNull) MarshalJSON() ([]byte, error) {
 	return []byte("null"), nil
+}
+
+// stringPtr returns nil for a text that is empty or only spaces.
+func stringPtr(value string) *string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return &value
+}
+
+func int64Ptr(value int64) *int64 {
+	return &value
+}
+
+func boolPtr(value bool) *bool {
+	return &value
 }

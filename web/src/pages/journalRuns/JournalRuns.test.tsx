@@ -155,9 +155,6 @@ function serve(
   });
   fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
-    if (url.pathname === '/v1/engine/health') {
-      return jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501);
-    }
     if (url.searchParams.has('source_run_id')) {
       return jsonResponse({ runs: [], total: 0 });
     }
@@ -268,7 +265,6 @@ describe('journal runs on the runs page', () => {
 
     await waitFor(() => expect(getRequests(fetchMock, '/v1/runs')).toHaveLength(2));
     expect(table).toBeInTheDocument();
-    expect(getRequests(fetchMock, '/v1/engine/health')).toHaveLength(1);
   });
 
   it('shows a load error with a retry', async () => {

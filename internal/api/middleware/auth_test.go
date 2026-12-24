@@ -43,7 +43,7 @@ func TestBearerToken(t *testing.T) {
 		{name: "page options needs the token", token: token, method: http.MethodOptions, path: "/", wantStatus: http.StatusUnauthorized},
 		{name: "api read needs the token", token: token, method: http.MethodGet, path: "/api/projects", wantStatus: http.StatusUnauthorized},
 		{name: "unknown api path needs the token", token: token, method: http.MethodGet, path: "/api/unknown", wantStatus: http.StatusUnauthorized},
-		{name: "v1 read needs the token", token: token, method: http.MethodGet, path: "/v1/engine/health", wantStatus: http.StatusUnauthorized},
+		{name: "v1 read needs the token", token: token, method: http.MethodGet, path: "/v1/gates", wantStatus: http.StatusUnauthorized},
 		{name: "mcp front stream needs the token", token: token, method: http.MethodGet, path: "/mcp/files", wantStatus: http.StatusUnauthorized},
 		{name: "escaped api path needs the token", token: token, method: http.MethodGet, path: "/%61pi/traces", wantStatus: http.StatusUnauthorized},
 		{name: "health probe stays open", token: token, method: http.MethodGet, path: "/api/health", wantStatus: http.StatusNoContent},

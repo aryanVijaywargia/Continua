@@ -43,7 +43,7 @@ homebrew_casks:
   - name: continua
     binaries: [continua]
     homepage: https://www.continua.in
-    description: Durable execution engine for AI agents, with a built-in trace debugger
+    description: Local observability for AI agents, with a built-in trace debugger
     license: MIT
     skip_upload: auto
     commit_msg_template: "chore(release): update the Homebrew cask to {{ .Tag }}"

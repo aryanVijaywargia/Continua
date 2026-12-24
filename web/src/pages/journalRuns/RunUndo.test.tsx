@@ -120,9 +120,6 @@ function serve({
   fetchMock.mockImplementation(async (input: RequestInput, init?: RequestInit) => {
     const url = new URL(readRequestUrl(input), 'http://localhost');
     const path = url.pathname;
-    if (path === '/v1/engine/health') {
-      return jsonResponse({ code: 'engine_unavailable', message: 'No engine.' }, 501);
-    }
     if (path === '/v1/runs') {
       const runs = url.searchParams.has('source_run_id') ? [] : [run];
       return jsonResponse({ runs, total: runs.length });

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AlertCircle, Check, CircleDashed, Clock3, Scissors } from 'lucide-react';
+import { AlertCircle, Check, CircleDashed, Scissors } from 'lucide-react';
 
 /**
  * The data-honesty ladder. Every page labels a value with one of these
@@ -137,16 +137,6 @@ export function HonestyNote({
       <HonestyIcon kind={kind} className="mt-0.5 h-3.5 w-3.5" />
       <span>{children}</span>
     </p>
-  );
-}
-
-export function StaleNotice({ age, children }: { age: ReactNode; children?: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--c-amber-text)]">
-      <Clock3 aria-hidden="true" className="h-3.5 w-3.5" />
-      stale · {age}
-      {children}
-    </span>
   );
 }
 

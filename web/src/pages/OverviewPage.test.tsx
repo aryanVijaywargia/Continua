@@ -290,24 +290,14 @@ describe('OverviewPage', () => {
     act(() => focusManager.setFocused(undefined));
   });
 
-  it('marks an engine run that waits instead of running', async () => {
+  it('links to all running traces when the list is longer', async () => {
     fetchMock.mockImplementation(
       buildFetchHandler({
         list: listByFilter({
           running: () =>
             jsonResponse({
               traces: [
-                {
-                  ...TRACE_TWO,
-                  name: 'order_fulfilment',
-                  engine: {
-                    run_id: 'run-1',
-                    definition_name: 'order_fulfilment',
-                    definition_version: 'v3',
-                    projection_state: 'up_to_date',
-                    status: 'WAITING',
-                  },
-                },
+                { ...TRACE_TWO, name: 'order_fulfilment' },
               ],
               total: 7,
             }),
@@ -319,8 +309,7 @@ describe('OverviewPage', () => {
     renderTraceRoutes(['/dashboard']);
 
     const running = await screen.findByRole('region', { name: 'Running now' });
-    expect(await within(running).findByText(/^waiting · /)).toBeInTheDocument();
-    expect(within(running).getByRole('link', { name: 'All 7 running traces' })).toHaveAttribute(
+    expect(await within(running).findByRole('link', { name: 'All 7 running traces' })).toHaveAttribute(
       'href',
       '/traces?status=running'
     );

@@ -20,12 +20,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current Baseline
 
-Continua is a Go/React monorepo for a single-user local tool: one `continua` binary serves the API and the embedded console. It stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`); with `DATABASE_URL` it uses Postgres, which the durable engine needs until Phase 3 (#462). It has two runtimes:
+Continua is a Go/React monorepo for a single-user local tool: one `continua` binary serves the API and the embedded console. It stores its data in SQLite at `$CONTINUA_HOME/continua.db` (default `~/.continua`); with `DATABASE_URL` it uses Postgres until #462 removes that store. It has two parts:
 
 1. **Observability platform** (production-shaped): synchronous REST ingest → SQLite (default) or Postgres storage → REST read APIs → embedded React debugger UI for traces, sessions, span trees, payload inspection, and merged timelines.
-2. **Durable execution engine** (preview): the `continua-engine` worker runtime executes Go-defined workflows end-to-end — activities, timers, signals, child workflows, cancellation, continue-as-new — with event-sourced history and crash-recovery replay. It projects run state into the platform's tables for the engine-runs console.
+2. **Engine** (preview): journals the calls of an agent in the SQLite file of the same server, holds them on gates, and replays a run in a fork (`internal/engine`, `/v1/runs`, `/v1/gates`, `/v1/policy`). The old engine for workflows written in Go is deleted (#445); the last release with it is v0.2.0.
 
-Engine caveats (keep these accurate): workflow authoring is Go-only; the supported way to run user workflows is a Go program that embeds `engine/pkg/runtime` and loads config with `runtime.OptionsFromEnv` (template `engine/examples/worker-template`, guide `docs-site/guides/run-your-own-workflows.mdx`); there is no dynamic definition loading; `continua-engine serve` and `start` use only the built-in dark-launch demo definitions (`start` on a fixed demo project); and the public `/v1/engine/*` REST control plane is always on, with no setting or preview header, but its contract is not frozen. Engine crash-recovery workflow replay is implemented in `engine/internal/workflow/replay.go`. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, proxy capture, and a TypeScript SDK.
+Engine caveats (keep these accurate): it works only on the SQLite store, and its API contract is not frozen. Not implemented anywhere in this tree: platform trace-replay execution (re-running recorded traces against new code or model versions), a live WebSocket runtime, proxy capture, and a TypeScript SDK.
 
 Start discovery from:
 - `AGENTS.md`
@@ -39,14 +39,12 @@ Use the checked-in code, contracts, and migrations as the authoritative current-
 ## What Exists Today
 
 ### Active platform areas
-- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start, engine schema on the first `/v1/engine/*` request other than the health poll; `--open` opens the console; without `PORT` it takes the next free port when 8080 is in use), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `doctor` (version, data file, schema versions, port and engine status), `reset` (deletes the SQLite file and its WAL and shared-memory files; SQLite only), `export <trace>` (one trace into its own SQLite file; SQLite only), `tools` (`list` and `call` the read tools of `internal/tools` on a read-only store, with no server), `mcp wrap` (the MCP shim: runs or connects to an MCP server for an agent and journals each `tools/call` over HTTP, #150), `mcp add|list|remove` (the HTTP MCP servers that agents reach through the server at `/mcp/{server}`, in `mcp-servers.json` in `CONTINUA_HOME`; #585), `run -- <cmd>` (runs an agent as one run that the shims under it join, by `CONTINUA_RUN_ID` or by their process chain; passes the terminal, signals and exit code through, #584), `engine` (HTTP clients of a running server: `policy apply|show|test`, `gates` and `decide`, #597; and `undo --run R`, which runs the undo of a run whose MCP servers no open agent has: it starts them as the run had them, makes the calls and ends them, #603), hidden `migrate` and `repair-totals`, `version`
+- `cmd/continua`: Cobra commands for `serve` (the default; applies platform migrations at start; `--open` opens the console; without `PORT` it takes the next free port when 8080 is in use), `demo` (loads the embedded sample traces in `cmd/continua/demodata` into project `demo` through the ingest service), `doctor` (version, data file, schema versions, port and engine status), `reset` (deletes the SQLite file and its WAL and shared-memory files; SQLite only), `export <trace>` (one trace into its own SQLite file; SQLite only), `tools` (`list` and `call` the read tools of `internal/tools` on a read-only store, with no server), `mcp wrap` (the MCP shim: runs or connects to an MCP server for an agent and journals each `tools/call` over HTTP, #150), `mcp add|list|remove` (the HTTP MCP servers that agents reach through the server at `/mcp/{server}`, in `mcp-servers.json` in `CONTINUA_HOME`; #585), `run -- <cmd>` (runs an agent as one run that the shims under it join, by `CONTINUA_RUN_ID` or by their process chain; passes the terminal, signals and exit code through, #584), `engine` (HTTP clients of a running server: `policy apply|show|test`, `gates` and `decide`, #597; and `undo --run R`, which runs the undo of a run whose MCP servers no open agent has: it starts them as the run had them, makes the calls and ends them, #603), hidden `migrate` and `repair-totals`, `version`
 - `internal/api`: auth middleware, handlers, mappers, timeline pagination
 - `internal/ingest`: synchronous ingest orchestration and shared write path
-- `internal/maintenance`: the engine retention timer (at start, then every 24 h), only when engine retention is configured
 - `internal/store`: the `store.Store` interface and the domain structs (`domain.go`) it returns, plus session comparison and narrative; `internal/store/pg` implements it on Postgres, trace and session search included; `internal/store/sqlite` implements it on one SQLite file (#451), the store when `DATABASE_URL` is not set (#453)
 - `web/src`: traces list, sessions list/detail, trace detail, payload inspector, failure-first UI
 - `sdks/python`: real SDK with batching, retries, trace/span/session helpers
-- `engine/`: durable execution runtime (preview) — workflow/activity workers, event-sourced history, replay, projector; `continua-engine` CLI (`serve`, `start`, `signal`, `cancel`, `inspect`)
 
 There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal/ws`, `internal/replay`, the TypeScript SDK stub, the SQLite migration scaffold, and the WebSocket event contract) were deleted; if one of those capabilities is built later, create the package with real code.
 
@@ -59,7 +57,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 
 ## Claude Skill Map
 
-- `continua-backend-dev`: backend, REST/API, store, migrations, engine retention timer
+- `continua-backend-dev`: backend, REST/API, store, migrations
 - `continua-debugger-ui`: debugger frontend, trace workspace, traces/sessions pages, settings, theming
 - `continua-observability`: trace/span/session/event semantics, ingest lifecycle, rollups, timeline semantics
 - `continua-integrations`: Python SDK, contract-driven SDK generation, proxy boundary
@@ -68,7 +66,7 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 ## Core Architecture
 
 ### Backend structure
-- `cmd/continua/main.go` wires Fx modules from `internal/config`, `internal/store/pg`, `internal/maintenance`, `internal/ingest`, and `internal/api`.
+- `cmd/continua/main.go` wires Fx modules from `internal/config`, `internal/store/pg`, `internal/ingest`, and `internal/api`.
 - `internal/api/router.go` mounts:
   - public `GET /api/health`
   - OpenAPI handlers behind the project resolver (and the bearer-token check when `CONTINUA_AUTH_TOKEN` is set)
@@ -76,14 +74,14 @@ There are no placeholder packages. Former scaffolds (`internal/proxy`, `internal
 - `internal/api/middleware/auth.go` checks the optional bearer token. `internal/api/middleware/project.go` resolves the project (`project_id` query, else the `X-Continua-Project` header, else `default`) and injects `project_id` into request context.
 - `internal/ingest/service.go` owns the batch claim and the transaction retry; ingest is synchronous only.
 - `internal/ingest/processor.go` owns shared validation and DB writes, trace totals included.
-- `internal/maintenance` owns the one periodic background goroutine on Postgres: engine retention, at start and then every 24 h. It starts only when `ENGINE_PROJECTION_RETENTION_AFTER` is set. There is no job queue.
-- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. `internal/store/sqlite` is the SQLite implementation; its package comment lists how it differs from Postgres. Production code in `internal/api`, `internal/ingest`, `internal/maintenance`, `internal/otlp`, `internal/store` and `internal/tools` must not import pgx, modernc.org/sqlite, the sqlc packages, `internal/store/pg` or `internal/store/sqlite`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests and the engine control plane are excepted: `internal/enginecontrol` and the five `internal/api/engine_*.go` files listed in the rule use the concrete `*pg.Store` until the engine moves to its own store in Phase 3 (#475).
+- There is no job queue and no periodic background work on Postgres.
+- `internal/store` defines the `store.Store` interface (with `WithTx` for a write transaction and `TryLock` for a cross-process lock) and the domain structs in `domain.go`. `internal/store/pg` implements it: it runs sqlc queries and converts their rows, and its `search.go` and `session_search.go` build dynamic SQL for the list filters. `internal/store/sqlite` is the SQLite implementation; its package comment lists how it differs from Postgres. Production code in `internal/api`, `internal/ingest`, `internal/otlp`, `internal/store` and `internal/tools` must not import pgx, modernc.org/sqlite, the sqlc packages, `internal/store/pg` or `internal/store/sqlite`: the depguard rule `store-boundary` in `.golangci.yml` checks it. Tests are excepted.
 
 ### Frontend structure
 - `web/src/pages/TracesPage.tsx`: URL-driven trace filters and pagination
 - `web/src/pages/TraceDetailPage.tsx`: failure-first debugger layout
 - `web/src/pages/useTraceTimeline.ts`: paginated timeline bootstrap + polling
-- `web/src/pages/EngineRunsPage.tsx`: the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, over `/v1/runs`, with the fork actions of a step, Release and the gate dialog, #593, and the undo dialog and checklist, `UndoDialog.tsx` and `RunUndo.tsx`, #604) on SQLite, the Go workflow console (`engineRuns/`) on Postgres
+- `web/src/pages/EngineRunsPage.tsx`: the runs of the server's engine: the journal runs (`web/src/pages/journalRuns/`, over `/v1/runs`, with the fork actions of a step, Release and the gate dialog, #593, and the undo dialog and checklist, `UndoDialog.tsx` and `RunUndo.tsx`, #604)
 - `web/src/pages/ApprovalsPage.tsx`: the pending gates of all runs of the project, decided in place or with the gate dialog of the run page (#597)
 - `web/src/components/PayloadInspector.tsx`: interactive JSON viewer
 - `web/src/components/Timeline.tsx`: merged explicit/synthetic events
@@ -137,7 +135,6 @@ OpenAPI currently defines:
 - `GET /api/sessions/{id}`
 - `GET /api/sessions/{id}/narrative`
 - `GET /api/sessions/{id}/compare`
-- `/v1/engine/*`: engine control (always on; the contract is not frozen)
 - the engine v2 endpoints (#583), SQLite only: the executors (`POST /v1/executors`, `GET /v1/executors/{id}` and `/attach`, #460), the runs (`POST` and `GET /v1/runs`, `GET /v1/runs/{id}` (without values with `include_values=false`), `/digest` and `/steps/{seq}`, `POST /v1/runs/{id}/finish` and `/cancel`), the calls (`POST /v1/runs/{id}/calls:begin`, `/calls/{seq}:complete`, `/calls/{seq}:abandon`, `/v1/calls:resolve`), the tool catalogs (`PUT` and `GET /v1/runs/{id}/tool-catalogs/{server}`, #150), `GET /v1/payloads/{sha256}` (#455) and the gates (`GET /v1/gates`, `/count`, `/{id}`, `/{id}/wait`, `POST /v1/gates/{id}/decision`, #588) and the forks (`POST /v1/runs/{id}/fork`, `/release` and `/bind`, #592) and the undo plan (`GET` and `POST /v1/runs/{id}/undo`, `/undo/{seq}:done`, #602) and the executor poll (`POST /v1/executors/poll`, #603). With `undo_after`, a fork answers `409 undo_not_ended` until the undo of the later writes of its source has ended (#605)
 
 If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints, or replay endpoints already exist, verify first. They do not today.
@@ -145,14 +142,14 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 ## Config Reality
 
 - Live config is env-only through `internal/config/config.go`.
-- Nothing is required. Without `DATABASE_URL` the data is in `$CONTINUA_HOME/continua.db` (default `~/.continua`) and every `/v1/engine/*` request answers `501 engine_unavailable`; with it, the data is in Postgres and the server serves the engine control plane.
-- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL`, and the `ENGINE_*` retention, lease and start grace settings
+- Nothing is required. Without `DATABASE_URL` the data is in `$CONTINUA_HOME/continua.db` (default `~/.continua`); with it, the data is in Postgres.
+- Common optional vars: `HOST` (default `127.0.0.1`), `PORT`, `CONTINUA_AUTH_TOKEN` (required for a non-loopback `HOST`), `CONTINUA_ALLOWED_HOSTS`, `LOG_LEVEL` and `ENGINE_START_GRACE`
 - There is no API key. On a loopback bind no request needs a credential; with `CONTINUA_AUTH_TOKEN` set, every API route except `GET /api/health` needs `Authorization: Bearer <token>`.
 
 ## Database Rules
 
-- The platform runs on SQLite by default and on Postgres when `DATABASE_URL` is set (#453). The engine runs only on Postgres until Phase 3 (#462).
-- Two stores, one rule (#454). From #453 until #462 the platform has two stores: SQLite (the default) and Postgres (with `DATABASE_URL`, which the engine needs). In that period: add no new store features; a bug fix goes to both stores; each store change changes both stores, or its PR says why not. If Phase 3 slips more than 3 weeks, release with "engine needs Postgres" and continue. Remove this rule when #462 merges.
+- The platform runs on SQLite by default and on Postgres when `DATABASE_URL` is set (#453). The engine runs only on SQLite.
+- Two stores, one rule (#454). From #453 until #462 the platform has two stores: SQLite (the default) and Postgres (with `DATABASE_URL`). In that period: add no new store features; a bug fix goes to both stores; each store change changes both stores, or its PR says why not. Remove this rule when #462 merges.
 - Existing migrations are immutable.
 - Create new migrations with `make migrate-create name=<description>`.
 - The SQLite platform schema is `db/schema/0001_init.sql`, applied by `internal/store/sqlite.Open`. `internal/store/sqlite` implements `store.Store` on it (#451); `cmd/continua` wires it when `DATABASE_URL` is not set (#453). Once a release ships a `db/schema/` file it is immutable: change the schema in the next `NNNN_<name>.sql`.
@@ -176,11 +173,10 @@ If a task assumes trace create/update endpoints, score CRUD, WebSocket endpoints
 5. Update handlers/services
 6. Add DB-backed tests
 
-### Ingest or retention change
+### Ingest change
 1. Keep handler changes in `internal/api/ingest_handlers.go`
 2. Keep orchestration in `internal/ingest/service.go`
 3. Keep validation/write-path logic in `internal/ingest/processor.go`
-4. Keep periodic background work in `internal/maintenance`
 
 ### Web change
 1. Prefer typed API access through `web/src/api/client.ts`
@@ -208,7 +204,6 @@ make test
 go test ./internal/api/...
 go test ./internal/ingest/...
 go test ./internal/store/...
-go test ./internal/maintenance/...
 pnpm --filter web test
 cd sdks/python && uv run pytest
 ```

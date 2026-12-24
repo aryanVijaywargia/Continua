@@ -1,29 +1,3 @@
-import type { Trace, TraceDetail } from '../api/client';
-
-/**
- * Ordered lineage chain (root ancestor → … → current trace) for an
- * engine-backed trace, deduplicated by run id. Non-engine traces have no
- * lineage chain.
- */
-export function buildTraceLineageChain(
-  trace: TraceDetail | null,
-  lineageAncestors: Trace[]
-): Trace[] {
-  if (!trace?.engine?.run_id) {
-    return [];
-  }
-
-  const visitedRunIds = new Set<string>();
-  return [...lineageAncestors, trace].filter((lineageTrace) => {
-    const runId = lineageTrace.engine?.run_id;
-    if (!runId || visitedRunIds.has(runId)) {
-      return false;
-    }
-    visitedRunIds.add(runId);
-    return true;
-  });
-}
-
 /**
  * Validates a `location.state.returnTo` value against the destinations the
  * trace-detail page is allowed to link back to: the lists, a session, another

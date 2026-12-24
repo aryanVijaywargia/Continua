@@ -1,14 +1,10 @@
-import { Link, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { forgetAccessToken, getAccessToken } from '../api/client';
 import { Btn } from '../components/DebuggerKit';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useTheme } from '../hooks/useTheme';
 import { PageHeader } from '../components/ui/PageHeader';
-import {
-  buildProjectOnlySearch,
-  getProjectIdFromSearchParams,
-} from '../utils/projectSearchParams';
-import { PROJECTION_REPAIR_ID } from './EngineProjectionRepair';
+import { getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import { AISettingsSection } from './settings/AISettingsSection';
 import { ProviderKeysSection } from './settings/ProviderKeysSection';
 import { SemanticSearchSection } from './settings/SemanticSearchSection';
@@ -79,25 +75,6 @@ export function SettingsPage() {
             </Btn>
           </SettingsSection>
         ) : null}
-
-        <SettingsSection
-          title="Operations"
-          description="Operator tools for the Go workflow engine, which needs Postgres."
-        >
-          <Link
-            className="block rounded-[3px] border border-line-strong bg-panel px-3.5 py-2.5 hover:bg-hover"
-            to={{
-              pathname: '/tools/engine-health',
-              search: buildProjectOnlySearch(projectId),
-              hash: PROJECTION_REPAIR_ID,
-            }}
-          >
-            <span className="block font-medium text-fg">Engine projection repair</span>
-            <span className="mt-0.5 block text-xs text-fg-2">
-              Re-run engine projections for stale or expired runs.
-            </span>
-          </Link>
-        </SettingsSection>
       </div>
     </div>
   );

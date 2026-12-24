@@ -25,9 +25,7 @@ import (
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/config"
 	"github.com/continua-ai/continua/internal/engine/supervisor"
-	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/maintenance"
 	"github.com/continua-ai/continua/internal/store/pg"
 	"github.com/continua-ai/continua/internal/store/sqlite"
 )
@@ -125,9 +123,8 @@ type serveOptions struct {
 // storageHelp says where the server stores its data, and the address settings.
 const storageHelp = `Storage:
   DATABASE_URL not set  SQLite at $CONTINUA_HOME/continua.db (CONTINUA_HOME defaults to
-                        ~/.continua). It holds the engine journal. Go workflows cannot
-                        run: /v1/engine answers 501.
-  DATABASE_URL set      Postgres at that URL. Go workflows need it.
+                        ~/.continua). It holds the engine journal.
+  DATABASE_URL set      Postgres at that URL. The engine does not run there.
 
 Address: HOST (default 127.0.0.1) and PORT (default 8080). When PORT is not set and 8080
 is in use, the server takes the next free port and prints its URL. A HOST that is not a
@@ -185,7 +182,7 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 		logger,
 		fx.Supply(cfg, serve, api.BuildVersion(version)),
 
-		// Provide the platform store, and the engine control plane on Postgres
+		// Provide the platform store, and the engine on SQLite
 		storeModule(cfg),
 
 		// Provide ingest service
@@ -202,15 +199,13 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 }
 
 // storeModule provides the platform store that cfg picks. Without DATABASE_URL it is
-// the SQLite file cfg.Database.Path, which holds the journal of engine v2 (#578), and
-// the server has no control plane for Go workflows: every /v1/engine request answers
-// 501 engine_unavailable. With DATABASE_URL it is Postgres, which also serves the
-// control plane of Go workflows and the engine retention timer.
+// the SQLite file cfg.Database.Path, which holds the journal of engine v2 (#578). With
+// DATABASE_URL it is Postgres, where engine v2 does not run.
 func storeModule(cfg *config.Config) fx.Option {
 	if cfg.Database.URL == "" {
 		return fx.Options(sqlite.Module, supervisor.Module)
 	}
-	return fx.Options(pg.Module, enginecontrol.Module, maintenance.Module, api.EngineModule)
+	return pg.Module
 }
 
 // dataLocation names the store that the server writes to, so that a user who forgot

@@ -62,7 +62,6 @@ func newRouter(server *Server, resolver middleware.ProjectResolver, inProcess bo
 
 	// All OpenAPI routes run for one project
 	r.Group(func(r chi.Router) {
-		r.Use(engineMiddleware(server))
 		r.Use(aiMiddleware(server))
 		r.Use(middleware.ResolveProject(resolver))
 

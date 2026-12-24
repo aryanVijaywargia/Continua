@@ -107,10 +107,6 @@ async function mockDeepTrace(page: Page) {
     }
     return fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404);
   });
-  // The shell polls engine health; keep it off the preview server.
-  await page.route('**/v1/**', (route) =>
-    fulfillJson(route, { code: 'not_found', message: 'Resource not found' }, 404)
-  );
 }
 
 /** The deepest step's name is on screen with at least 80 px of it shown, beside its depth. */

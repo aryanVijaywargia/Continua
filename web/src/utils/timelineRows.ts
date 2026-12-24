@@ -1,7 +1,7 @@
 import type { Span, TimelineEvent } from '../api/client';
 import { recordedName } from './format';
 
-export type TimelineRowType = 'engine' | 'span' | 'log';
+export type TimelineRowType = 'span' | 'log';
 export type TimelineRowLevel = 'info' | 'warn' | 'error';
 
 export interface TimelineRow {
@@ -24,31 +24,13 @@ export interface TimelinePhase {
   durationMs: number;
 }
 
-/**
- * Only an engine-backed trace has engine rows: the journal events the engine
- * projector records (decision, effect, wait). The same event types sent by
- * an SDK are ordinary explicit events.
- */
-export function classifyTimelineRow(
-  event: TimelineEvent,
-  rootSpanId: string | undefined,
-  isEngineTrace: boolean
-): TimelineRowType {
+export function classifyTimelineRow(event: TimelineEvent): TimelineRowType {
   if (
     event.event_type === 'span_started' ||
     event.event_type === 'span_completed' ||
     event.event_type === 'span_failed'
   ) {
     return 'span';
-  }
-  if (
-    isEngineTrace &&
-    (event.event_type === 'decision' ||
-      event.event_type === 'effect' ||
-      event.event_type === 'wait' ||
-      (event.source === 'synthetic' && event.span_id === rootSpanId))
-  ) {
-    return 'engine';
   }
   return 'log';
 }
@@ -123,9 +105,7 @@ export function findRootSpanId(spans: Span[]): string | undefined {
 
 export function buildTimelineRows(
   events: TimelineEvent[],
-  rootSpanId: string | undefined,
   traceStartMs: number,
-  isEngineTrace: boolean,
   spanIndex: ReadonlyMap<string, Span>
 ): TimelineRow[] {
   return events
@@ -134,7 +114,7 @@ export function buildTimelineRows(
       return {
         id: event.id,
         offsetMs,
-        type: classifyTimelineRow(event, rootSpanId, isEngineTrace),
+        type: classifyTimelineRow(event),
         level: classifyTimelineLevel(event),
         spanId: event.span_id,
         spanName: event.span_name ?? event.span_id ?? '—',

@@ -135,7 +135,7 @@ describe('SemanticSearchSection', () => {
   it('does not show on a server without the AI features', async () => {
     fakeServer(null);
     renderTraceRoutes([`/settings?project_id=${PROJECT_ID}`]);
-    await screen.findByRole('heading', { name: 'Operations' });
+    await screen.findByRole('heading', { name: 'Appearance' });
     expect(screen.queryByRole('heading', { name: 'Semantic search' })).not.toBeInTheDocument();
   });
 

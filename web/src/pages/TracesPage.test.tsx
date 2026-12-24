@@ -183,33 +183,6 @@ describe('TracesPage', () => {
     expect(screen.queryByRole('button', { name: /Clear \(/ })).not.toBeInTheDocument();
   });
 
-  it('shows an engine badge for engine-backed traces', async () => {
-    fetchMock.mockImplementation(
-      buildFetchHandler({
-        list: () =>
-          jsonResponse({
-            traces: [
-              {
-                ...TRACE_ONE,
-                engine: {
-                  run_id: '123e4567-e89b-12d3-a456-426614174100',
-                  definition_name: 'checkout_flow',
-                  definition_version: 'v1',
-                  projection_state: 'up_to_date',
-                },
-              },
-            ],
-            total: 1,
-          }),
-      })
-    );
-
-    renderTraceRoutes(['/traces']);
-
-    expect(await screen.findByText('Checkout Trace')).toBeInTheDocument();
-    expect(within(getTraceRow('Checkout Trace')).getByText('checkout_flow')).toBeInTheDocument();
-  });
-
   it('exports the current trace page as JSON', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation(buildFetchHandler());

@@ -1,6 +1,5 @@
 import { createContext, useContext } from 'react';
 import type {
-  EnginePendingWorkResponse,
   Span,
   TimelineEvent,
   TimelineTraceStatus,
@@ -16,14 +15,6 @@ import type { RetrySafetyAssessment } from '../../utils/retrySafety';
 import type { SpanTreeNode } from '../../utils/spanTree';
 import type { OpenWait, WaitStallAssessment } from '../../utils/waitStallAnalysis';
 import type { RetrySafetyAnalysis } from '../useRetrySafetyAnalysis';
-
-/** Pending-work query state, fetched once by the page and shared here. */
-export interface PendingWorkState {
-  data: EnginePendingWorkResponse | undefined;
-  isLoading: boolean;
-  isError: boolean;
-  errorMessage: string;
-}
 
 /** Timeline request state, fetched once by the page and shared here. */
 export interface TimelineLoadState {
@@ -60,7 +51,6 @@ export interface TraceDetailWorkspaceValue {
   events: TimelineEvent[];
   timelineStatus: TimelineTraceStatus | null;
   timelineLoad: TimelineLoadState;
-  pendingWork: PendingWorkState;
 
   // Navigation context shared across the page's sections.
   projectId: string | undefined;

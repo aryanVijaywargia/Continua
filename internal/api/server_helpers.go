@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -15,9 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
-	enginedb "github.com/continua-ai/continua/engine/db/gen/go"
 	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/enginecontrol"
 	"github.com/continua-ai/continua/internal/ingest"
 	"github.com/continua-ai/continua/internal/store"
 )
@@ -56,26 +53,6 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, resp)
 }
 
-func writeEngineError(w http.ResponseWriter, err error, fallbackMessage string) {
-	var apiErr *engineAPIError
-	if errors.As(err, &apiErr) {
-		writeError(w, apiErr.HTTPStatus, apiErr.Code, apiErr.Message)
-		return
-	}
-	var sharedErr *enginecontrol.APIError
-	if errors.As(err, &sharedErr) {
-		writeError(w, sharedErr.HTTPStatus, sharedErr.Code, sharedErr.Message)
-		return
-	}
-
-	writeError(w, http.StatusInternalServerError, "internal_error", fallbackMessage)
-}
-
-func notifyEngineChannel(ctx context.Context, db enginedb.DBTX, channel string) error {
-	_, err := db.Exec(ctx, "SELECT pg_notify($1, '')", channel)
-	return err
-}
-
 func decodeJSONRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
 	if err := json.NewDecoder(r.Body).Decode(dest); isMaxBytesError(err) {
 		writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "The request body is too large")
@@ -84,21 +61,6 @@ func decodeJSONRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
 		writeError(w, http.StatusBadRequest, "invalid_json", fmt.Sprintf("%q is not an RFC 3339 time, such as 2026-12-01T00:00:00Z", timeErr.Value))
 		return false
 	} else if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", "Failed to parse request body: "+err.Error())
-		return false
-	}
-	return true
-}
-
-func decodeOptionalJSONRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
-	if r.Body == nil || r.ContentLength == 0 {
-		return true
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(dest); err != nil {
-		if errors.Is(err, io.EOF) {
-			return true
-		}
 		writeError(w, http.StatusBadRequest, "invalid_json", "Failed to parse request body: "+err.Error())
 		return false
 	}

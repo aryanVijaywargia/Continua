@@ -304,14 +304,9 @@ export function TracesPage() {
     );
   };
 
-  const engineDefinitionItems = Array.from(
-    new Set(
-      [
-        ...traces.map((trace) => trace.engine?.definition_name),
-        filters.engine_definition_name,
-      ].filter((name): name is string => Boolean(name))
-    )
-  ).sort();
+  const engineDefinitionItems = filters.engine_definition_name
+    ? [filters.engine_definition_name]
+    : [];
 
   const now = summaryQuery.dataUpdatedAt || Date.now();
   const viewTabs = TRACE_VIEWS.map((view) => {

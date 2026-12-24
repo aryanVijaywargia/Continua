@@ -219,10 +219,6 @@ describe('the copilot of a trace', () => {
   it.each([
     [{ status: 'COMPLETED' }, ['Where did the time go?']],
     [{ status: 'FAILED' }, ['Why did this fail?', 'Where did the time go?']],
-    [
-      { status: 'RUNNING', engine: { ...TRACE_DETAIL.engine, run_id: 'run-9', status: 'WAITING' } },
-      ['Why is this run waiting?', 'Where did the time go?'],
-    ],
   ])('offers the questions that fit the trace: %o', async (trace, starters) => {
     serve({ trace: trace as Partial<TraceDetail> });
     const { panel } = await openPanel();

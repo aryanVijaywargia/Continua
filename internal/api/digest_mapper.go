@@ -9,16 +9,15 @@ import (
 	"github.com/continua-ai/continua/internal/store"
 )
 
-// digestInput gives the digest the engine run, spans and timeline events that the API
-// returns to the trace detail page, the events in timeline order.
+// digestInput gives the digest the spans and timeline events that the API returns to the
+// trace detail page, the events in timeline order.
 func digestInput(
-	trace *store.TraceRead, engine *EngineRunSummary, spans []store.SpanSummary, events []store.SpanEvent, now time.Time,
+	trace *store.TraceRead, spans []store.SpanSummary, events []store.SpanEvent, now time.Time,
 ) *digest.Input {
 	startedAt := traceStartedAt(trace)
 	in := &digest.Input{
 		TraceStatus:    mapTraceStatus(trace.Status),
 		TraceStartedAt: &startedAt,
-		EngineWaitKind: declaredEngineWaitKind(engine),
 		EngineRun:      trace.EngineRunID != nil,
 		Now:            now,
 		Spans:          make([]digest.Span, len(spans)),
@@ -34,15 +33,6 @@ func digestInput(
 		in.Events[i] = timelineEventToDigest(&entries[i].event)
 	}
 	return in
-}
-
-// declaredEngineWaitKind is the kind of wait that a waiting engine run declares, or ""
-// when run is nil or does not wait.
-func declaredEngineWaitKind(run *EngineRunSummary) string {
-	if run == nil || run.Status != EngineRunStatusWAITING || run.WaitState == nil {
-		return ""
-	}
-	return deref(run.WaitState.Kind)
 }
 
 func spanToDigest(span *Span) digest.Span {

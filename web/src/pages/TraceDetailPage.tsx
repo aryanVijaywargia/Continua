@@ -7,7 +7,6 @@ import {
   isRecordNotFoundError,
   type Span,
   type TimelineEvent,
-  type Trace,
 } from '../api/client';
 import { CopilotDock } from '../components/ai/CopilotDock';
 import { useCopilotKeys } from '../components/ai/useCopilotKeys';
@@ -21,19 +20,17 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useTraceDetailSectionParams } from '../hooks/useTraceDetailSearchParams';
 import { getTraceTiming, traceLabel } from '../utils/format';
+import { getReturnToDestination } from '../utils/traceLineage';
 import { deriveWaterfallWindow } from '../utils/waterfallTime';
-import { buildTraceLineageChain, getReturnToDestination } from '../utils/traceLineage';
 import { buildProjectPath, getProjectIdFromSearchParams } from '../utils/projectSearchParams';
 import {
   RUNNING_SPANS_REFRESH_INTERVAL_MS,
   useTraceTimeline,
 } from './useTraceTimeline';
-import { useEnginePendingWork } from './useEnginePendingWork';
 import { InDoubtNotice } from './journalRuns/InDoubtNotice';
 import { isStepUnsettled, lastActivityMs } from './journalRuns/journalRunsView';
 import { useJournalRun } from './journalRuns/useJournalRun';
 import {
-  DefinitionVersionMismatchBanner,
   TraceDetailEmptyState,
   TraceDetailTabs,
   TRACE_SECTION_TABS_ID,
@@ -42,10 +39,8 @@ import {
 import { TraceDetailHeader } from './traceDetail/TraceDetailHeader';
 import { TraceDetailWorkspaceProvider } from './traceDetail/TraceDetailWorkspaceProvider';
 import { TraceContextDrawer, TraceContextSheet } from './traceDetail/TraceContextPanels';
-import { TraceEngineSection } from './traceDetail/TraceEngineSection';
 import { TraceExecutionView } from './traceDetail/TraceExecutionView';
 import { TraceFailureBanner } from './traceDetail/TraceFailureBanner';
-import { TraceLineageCard } from './traceDetail/TraceLineagePanels';
 import { TraceLogsSection } from './traceDetail/TraceLogsSection';
 import { TraceMetricsSection } from './traceDetail/TraceMetricsSection';
 import { TraceReplaySection } from './traceDetail/TraceReplaySection';
@@ -54,14 +49,9 @@ import { MobileStepList } from './traceDetail/MobileStepList';
 import { TraceInspector } from './traceDetail/TraceInspector';
 import { TraceStatePanels } from './traceDetail/TraceStatePanels';
 import { TimelineNotLoaded } from './traceDetail/TimelineNotLoaded';
-import {
-  fetchDirectChildTraces,
-  fetchTraceLineageAncestors,
-} from './traceDetail/lineageQueries';
 import { queryErrorMessage } from './traceDetail/queryError';
 import {
   useTraceDetailWorkspace,
-  type PendingWorkState,
   type TimelineLoadState,
 } from './traceDetail/traceDetailWorkspaceContext';
 
@@ -71,7 +61,6 @@ const TraceCopilotPanel = lazy(async () => ({
 }));
 
 const EMPTY_SPANS: Span[] = [];
-const EMPTY_TRACES: Trace[] = [];
 const DESKTOP_MEDIA_QUERY = '(min-width: 1024px)';
 const MEDIUM_MEDIA_QUERY = '(min-width: 768px)';
 // Below this width the open copilot leaves no room for the inspector beside the step list, or
@@ -158,55 +147,9 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
     }
   }, [isTimelineLive, projectQueryKey, queryClient, refetchTimeline, traceId, unsettledSteps]);
 
-  const lineageAncestorsQuery = useQuery({
-    queryKey: [
-      'trace-lineage-ancestors',
-      traceId,
-      projectQueryKey,
-      trace?.engine?.run_id ?? null,
-      trace?.engine?.parent_run_id ?? null,
-    ],
-    queryFn: () => fetchTraceLineageAncestors(trace!, currentProjectId),
-    enabled: Boolean(trace?.engine?.parent_run_id),
-  });
-  const childTracesQuery = useQuery({
-    queryKey: [
-      'trace-lineage-children',
-      traceId,
-      projectQueryKey,
-      trace?.engine?.run_id ?? null,
-    ],
-    queryFn: () => fetchDirectChildTraces(trace!.engine!.run_id, currentProjectId),
-    enabled: Boolean(trace?.engine?.run_id),
-  });
-  const pendingWorkQuery = useEnginePendingWork(
-    trace?.engine?.run_id,
-    trace?.engine?.status
-  );
-  const lineageAncestors = lineageAncestorsQuery.data ?? EMPTY_TRACES;
-  const lineageChain = useMemo(
-    () => buildTraceLineageChain(trace, lineageAncestors),
-    [lineageAncestors, trace]
-  );
-  const childTraces = childTracesQuery.data ?? EMPTY_TRACES;
   const spans = spansQuery.data?.spans ?? EMPTY_SPANS;
   const timelineStatus = trace ? timeline.traceStatus ?? trace.status : timeline.traceStatus;
   const returnTo = getReturnToDestination(location.state);
-
-  const pendingWork = useMemo<PendingWorkState>(
-    () => ({
-      data: pendingWorkQuery.data,
-      isLoading: pendingWorkQuery.isLoading,
-      isError: pendingWorkQuery.isError,
-      errorMessage: queryErrorMessage(pendingWorkQuery.error),
-    }),
-    [
-      pendingWorkQuery.data,
-      pendingWorkQuery.error,
-      pendingWorkQuery.isError,
-      pendingWorkQuery.isLoading,
-    ]
-  );
 
   const timelineLoad = useMemo<TimelineLoadState>(
     () => ({
@@ -274,7 +217,6 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
       timelineStatus={timelineStatus}
       timelineLoad={timelineLoad}
       isSpanDataReady={spansQuery.isSuccess}
-      pendingWork={pendingWork}
       projectId={currentProjectId}
       returnTo={returnTo}
       nowMs={
@@ -284,13 +226,7 @@ function TraceDetailContent({ traceId }: TraceDetailContentProps) {
           : spansQuery.dataUpdatedAt || Date.now()
       }
     >
-      <TraceDetailBody
-        childTraces={childTraces}
-        childTracesLoading={childTracesQuery.isLoading}
-        hasChildTracesError={childTracesQuery.isError}
-        lineageChain={lineageChain}
-        lineageLoading={lineageAncestorsQuery.isLoading}
-      />
+      <TraceDetailBody />
     </TraceDetailWorkspaceProvider>
   );
 }
@@ -311,25 +247,11 @@ const EVENTS_VIEW_OPTIONS = [
  * page-local UI state (narrow step view, trace-context overlay); everything
  * else comes from the workspace context.
  */
-function TraceDetailBody({
-  childTraces,
-  childTracesLoading,
-  hasChildTracesError,
-  lineageChain,
-  lineageLoading,
-}: {
-  childTraces: Trace[];
-  childTracesLoading: boolean;
-  hasChildTracesError: boolean;
-  lineageChain: Trace[];
-  lineageLoading: boolean;
-}) {
+function TraceDetailBody() {
   const {
     events,
-    projectId,
     reasoningEntries,
     requestReveal,
-    returnTo,
     selectSpan,
     selectedSpanId,
     spans,
@@ -367,10 +289,7 @@ function TraceDetailBody({
   // A step left open in a finished trace ends with the trace, not at the clock (#669).
   const durations = useStepDurations(spans, traceEndMs, getTraceTiming(trace).running);
   // A tab this trace does not have shows Execution; the URL stays as it is.
-  const activeSection =
-    (section === 'engine' && !trace.engine) || (section === 'replay' && !replayPreviewEnabled)
-      ? 'execution'
-      : section;
+  const activeSection = section === 'replay' && !replayPreviewEnabled ? 'execution' : section;
 
   // Shows the step from any tab: Execution and the step in one URL write, and
   // on a narrow layout the step itself, not the step list.
@@ -459,22 +378,10 @@ function TraceDetailBody({
     ) : activeSection === 'metrics' ? (
       <TraceSectionSurface
         title="Metrics"
-        description="Trace state, lineage, reasoning, and aggregate latency, token, cost, and state-change signals."
+        description="Trace state, reasoning, and aggregate latency, token, cost, and state-change signals."
       >
         <div className="grid gap-4">
           <TraceStatePanels onSelectSpan={jumpToSpan} />
-          <TraceLineageCard
-            childTraces={childTraces}
-            childTracesLoading={childTracesLoading}
-            hasChildTracesError={hasChildTracesError}
-            lineageChain={lineageChain}
-            lineageLoading={lineageLoading}
-            projectId={projectId}
-            returnTo={returnTo}
-            showLineageSummary
-            showEmptyChildren={Boolean(trace.engine?.parent_run_id)}
-            trace={trace}
-          />
           <TraceMetricsSection durations={durations} />
           <ReasoningTab
             entries={reasoningEntries}
@@ -482,14 +389,6 @@ function TraceDetailBody({
             onSelectSpan={jumpToSpan}
           />
         </div>
-      </TraceSectionSurface>
-    ) : activeSection === 'engine' ? (
-      <TraceSectionSurface
-        flush
-        title="Engine state"
-        description="Current engine projection, wait state, and queued work for this trace."
-      >
-        <TraceEngineSection />
       </TraceSectionSurface>
     ) : activeSection === 'replay' && replayPreviewEnabled ? (
       <TraceSectionSurface
@@ -527,11 +426,8 @@ function TraceDetailBody({
                 }
               : undefined
           }
-          isDesktop={isDesktop}
           isNarrow={isNarrow}
           isTraceContextOpen={isTraceContextOpen}
-          lineageChain={lineageChain}
-          lineageLoading={lineageLoading}
           onShowReplay={() => setActiveSection('replay')}
           onToggleTraceContext={() => setIsTraceContextOpen((open) => !open)}
           replayPreviewEnabled={replayPreviewEnabled}
@@ -555,15 +451,11 @@ function TraceDetailBody({
         <TraceDetailTabs
           activeSection={activeSection}
           eventCount={timelineLoad.hasSnapshot ? events.length : undefined}
-          hasEngine={Boolean(trace.engine)}
           isNarrow={isNarrow}
           onChange={setActiveSection}
           replayPreviewEnabled={replayPreviewEnabled}
         />
 
-        {trace.engine?.failure?.error_code === 'definition_version_mismatch' ? (
-          <DefinitionVersionMismatchBanner />
-        ) : null}
         <TabPanel
           className="flex min-h-0 flex-1 flex-col"
           id={activeSection}
@@ -585,21 +477,11 @@ function TraceDetailBody({
       ) : null}
 
       {isMediumUp && isTraceContextOpen ? (
-        <TraceContextDrawer
-          childTraces={childTraces}
-          childTracesLoading={childTracesLoading}
-          hasLineageError={hasChildTracesError}
-          onClose={() => setIsTraceContextOpen(false)}
-        />
+        <TraceContextDrawer onClose={() => setIsTraceContextOpen(false)} />
       ) : null}
 
       {!isMediumUp && isTraceContextOpen ? (
-        <TraceContextSheet
-          childTraces={childTraces}
-          childTracesLoading={childTracesLoading}
-          hasLineageError={hasChildTracesError}
-          onClose={() => setIsTraceContextOpen(false)}
-        />
+        <TraceContextSheet onClose={() => setIsTraceContextOpen(false)} />
       ) : null}
     </div>
   );

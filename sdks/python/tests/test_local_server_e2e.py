@@ -61,9 +61,5 @@ def test_sdk_trace_is_stored_in_continua_home_without_postgres(
         spans.raise_for_status()
         assert [item["name"] for item in spans.json()["spans"]] == ["answer"]
 
-        engine = httpx.get(f"{endpoint}/v1/engine/health", timeout=5.0)
-        assert engine.status_code == 501
-        assert engine.json()["code"] == "engine_unavailable"
-
     with running_server(home, port) as endpoint:
         assert stored_trace(endpoint, name)["id"] == record["id"]

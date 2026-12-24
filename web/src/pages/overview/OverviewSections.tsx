@@ -353,12 +353,6 @@ function formatElapsed(ms: number): string {
   return ms < 60_000 ? `${Math.max(Math.floor(ms / 1000), 0)}s` : formatDuration(ms);
 }
 
-/** Engine runs that wait (on a timer, signal, or queue) rather than execute. */
-function isWaiting(trace: Trace): boolean {
-  const status = trace.engine?.status;
-  return status !== undefined && status !== 'RUNNING';
-}
-
 export function RunningNow({
   moreLink,
   now,
@@ -391,13 +385,12 @@ export function RunningNow({
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
           {rows.map(({ steps, trace }) => {
-            const waiting = isWaiting(trace);
             const elapsed = formatElapsed(now - Date.parse(trace.started_at));
             return (
               <li key={trace.id} className="flex items-center gap-2.5 font-mono text-xs">
                 <span
                   aria-hidden="true"
-                  className={`h-[7px] w-[7px] shrink-0 rounded-full ${waiting ? 'bg-warn' : 'bg-accent'}`}
+                  className="h-[7px] w-[7px] shrink-0 rounded-full bg-accent"
                 />
                 <Link
                   to={appendProjectToPath(`/traces/${trace.id}`, projectId)}
@@ -406,12 +399,10 @@ export function RunningNow({
                 >
                   <TraceName name={trace.name} />
                 </Link>
-                <span className={`shrink-0 ${waiting ? 'text-warn' : 'text-fg-2'}`}>
-                  {waiting
-                    ? `${trace.engine?.status?.toLowerCase()} · ${elapsed}`
-                    : steps === undefined
-                      ? elapsed
-                      : `${elapsed} · ${steps} ${steps === 1 ? 'step' : 'steps'}`}
+                <span className="shrink-0 text-fg-2">
+                  {steps === undefined
+                    ? elapsed
+                    : `${elapsed} · ${steps} ${steps === 1 ? 'step' : 'steps'}`}
                 </span>
               </li>
             );

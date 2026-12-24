@@ -2,8 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, type ReactNode } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowLeftRight, ArrowRight } from 'lucide-react';
-import { EngineBadge } from '../components/EngineBadge';
-import { formatProjectionStateLabel } from '../components/engineProjectionState';
 import { HonestyNote, ReadOnlyBadge, UnverifiedPill } from '../components/DataState';
 import { Btn } from '../components/DebuggerKit';
 import { DateTime } from '../components/ui/DateTime';
@@ -451,17 +449,10 @@ function CompareTraceCard({
             >
               <TraceName name={trace.name} />
             </Link>
-            {trace.engine ? <EngineBadge projectionState={trace.engine.projection_state} /> : null}
           </div>
           <p className="mt-0.5 truncate font-mono text-[11.5px] text-fg-3">
             {trace.trace_id}
           </p>
-          {trace.engine ? (
-            <p className="mt-1 text-[11.5px] text-fg-2">
-              {trace.engine.definition_name}@{trace.engine.definition_version} ·{' '}
-              {formatProjectionStateLabel(trace.engine.projection_state)}
-            </p>
-          ) : null}
         </div>
         <StatusPill className="text-xs" status={trace.status} />
       </div>

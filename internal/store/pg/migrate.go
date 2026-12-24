@@ -17,18 +17,14 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // Register the pgx database/sql driver for golang-migrate.
 
 	pgmigrations "github.com/continua-ai/continua/db/platform/migrations/postgres"
-	enginemigrations "github.com/continua-ai/continua/engine/db/migrations/postgres"
 )
 
 const (
-	// MigrationLockKey is the Postgres advisory lock that MigratePlatform and
-	// MigrateEngine hold while they migrate.
+	// MigrationLockKey is the Postgres advisory lock that MigratePlatform holds while it
+	// migrates.
 	MigrationLockKey int64 = 7_246_301_301
 	// migrationLockRetry is the pause between pg_try_advisory_lock attempts.
 	migrationLockRetry = 50 * time.Millisecond
-	// engineMigrationsTable records the engine schema version apart from the
-	// platform's schema_migrations. continua-engine migrate uses the same table.
-	engineMigrationsTable = "engine_schema_migrations"
 	// syncIngestMigration is the platform migration that drops async ingest (#442).
 	syncIngestMigration = 27
 )
@@ -43,13 +39,6 @@ func NewPlatformMigrator(databaseURL string) (*migrate.Migrate, error) {
 // while migration 27 cannot run safely (checkSyncIngestUpgrade).
 func MigratePlatform(ctx context.Context, databaseURL string) error {
 	return migrateUp(ctx, "platform", databaseURL, pgmigrations.Migrations, &postgres.Config{}, checkSyncIngestUpgrade)
-}
-
-// MigrateEngine applies the pending engine migrations.
-func MigrateEngine(ctx context.Context, databaseURL string) error {
-	return migrateUp(ctx, "engine", databaseURL, enginemigrations.Migrations, &postgres.Config{
-		MigrationsTable: engineMigrationsTable,
-	}, nil)
 }
 
 // migrateUp applies the pending migrations from source while it holds
@@ -197,8 +186,8 @@ func checkSyncIngestUpgrade(ctx context.Context, conn *pgx.Conn, m *migrate.Migr
 
 // lockMigrations takes MigrationLockKey on a dedicated session and returns it.
 // golang-migrate waits for its own lock with a blocking pg_advisory_lock, and
-// that waiting statement holds a snapshot. The engine's CREATE INDEX
-// CONCURRENTLY migrations wait for every older snapshot, so the lock holder and
+// that waiting statement holds a snapshot. A CREATE INDEX CONCURRENTLY
+// migration waits for every older snapshot, so the lock holder and
 // the waiter deadlock, and Postgres can kill the migration and leave its
 // version dirty. Polling pg_try_advisory_lock holds no snapshot between
 // attempts. It gives up when ctx ends.
