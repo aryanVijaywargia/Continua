@@ -87,7 +87,7 @@ func TestShareSkills(t *testing.T) {
 	})
 	require.NoError(t, os.Chmod(filepath.Join(project, ".claude/skills/other/scripts/deep/x"), 0o700)) //nolint:gosec // G302: a script.
 	before := treeOf(t, project)
-	all := ReadProjectSkills(project, twoAgents)
+	all := ReadProjectSkills(&Places{}, project, twoAgents)
 	states := map[string]SkillState{}
 	for i := range all.Skills {
 		states[all.Skills[i].Name] = all.Skills[i].State
@@ -123,7 +123,7 @@ func TestShareSkills(t *testing.T) {
 	for path := range after {
 		assert.NotContains(t, path, ".continua")
 	}
-	again := ReadProjectSkills(project, twoAgents)
+	again := ReadProjectSkills(&Places{}, project, twoAgents)
 	for _, name := range names {
 		assert.Equal(t, SkillShared, skillNamed(t, again, name).State, name)
 	}
@@ -163,7 +163,7 @@ func TestShareSkills_Stay(t *testing.T) {
 	})
 	outside := skillsProject(t, map[string]string{"far/SKILL.md": skillText("far", "")})
 	require.NoError(t, os.Symlink(filepath.Join(outside, "far"), filepath.Join(project, ".claude/skills/far")))
-	all := ReadProjectSkills(project, twoAgents)
+	all := ReadProjectSkills(&Places{}, project, twoAgents)
 	stays := map[string]SkillStay{}
 	for i := range all.Skills {
 		stays[all.Skills[i].Name] = all.Skills[i].Stay
@@ -181,13 +181,13 @@ func TestShareSkills_Stay(t *testing.T) {
 	require.ErrorIs(t, err, ErrCantShare)
 
 	project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".claude/skills/b/SKILL.md": skillText("b", "")})
-	assert.Equal(t, SkillShared, ReadProjectSkills(project, []agentlog.Agent{agentlog.ClaudeCode, agentlog.OpenCode}).Skills[0].State, "OpenCode reads this folder")
+	assert.Equal(t, SkillShared, ReadProjectSkills(&Places{}, project, []agentlog.Agent{agentlog.ClaudeCode, agentlog.OpenCode}).Skills[0].State, "OpenCode reads this folder")
 	require.NoError(t, os.Mkdir(filepath.Join(project, ".agents"), 0o750))
 	require.NoError(t, os.Symlink("../.claude/skills", filepath.Join(project, ".agents/skills")))
-	assert.Equal(t, SkillShared, ReadProjectSkills(project, twoAgents).Skills[0].State, "the whole folder is a link")
+	assert.Equal(t, SkillShared, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].State, "the whole folder is a link")
 	require.NoError(t, os.Remove(filepath.Join(project, ".agents/skills")))
 	require.NoError(t, os.Symlink(outside, filepath.Join(project, ".agents/skills")))
-	assert.Equal(t, StayLink, skillNamed(t, ReadProjectSkills(project, twoAgents), "a").Stay, "nothing is written outside of the project")
+	assert.Equal(t, StayLink, skillNamed(t, ReadProjectSkills(&Places{}, project, twoAgents), "a").Stay, "nothing is written outside of the project")
 }
 
 // Nothing of the user goes, whatever happened since they saw it.
@@ -195,7 +195,7 @@ func TestShareSkills_Changed(t *testing.T) {
 	files := map[string]string{".claude/skills/a/SKILL.md": skillText("a", "") + "1\n", ".agents/skills/a/SKILL.md": skillText("a", "") + "2\n", ".claude/skills/b/SKILL.md": skillText("b", "disable-model-invocation: true\n")}
 	share := func(t *testing.T) (project string, edit *Edit) {
 		project = skillsProject(t, files)
-		edit, err := ReadProjectSkills(project, twoAgents).Share([]string{"a", "b"}, map[string]Pick{"a": PickClaude})
+		edit, err := ReadProjectSkills(&Places{}, project, twoAgents).Share([]string{"a", "b"}, map[string]Pick{"a": PickClaude})
 		require.NoError(t, err)
 		return project, edit
 	}
@@ -231,14 +231,191 @@ func TestShareSkills_Changed(t *testing.T) {
 func TestShareSkills_Empty(t *testing.T) {
 	project := skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".gitignore": ".claude/\n"})
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
-	all := ReadProjectSkills(project, twoAgents)
-	assert.True(t, all.IgnoresSkills(t.Context()))
+	all := ReadProjectSkills(&Places{}, project, twoAgents)
+	assert.Equal(t, PickClaude, all.Ignored(t.Context()))
 	edit, err := all.Share([]string{"a"}, nil)
 	require.NoError(t, err)
 	require.NoError(t, edit.Apply())
 	assert.Equal(t, skillText("a", ""), textOf(t, filepath.Join(project, ".agents/skills/a/SKILL.md")))
 	require.NoError(t, edit.Undo())
 	assert.NoDirExists(t, filepath.Join(project, ".agents"))
-	assert.Empty(t, ReadProjectSkills(t.TempDir(), twoAgents).Skills)
+	assert.Empty(t, ReadProjectSkills(&Places{}, t.TempDir(), twoAgents).Skills)
 	assert.True(t, strings.HasPrefix(edit.File, project))
+}
+
+// skillsApart is one skill with other files on each side.
+var skillsApart = map[string]string{".claude/skills/a/SKILL.md": skillText("a", "") + "1\n", ".agents/skills/a/SKILL.md": skillText("a", "") + "2\n"}
+
+func shareAll(t *testing.T, project string, pick Pick) *Edit {
+	t.Helper()
+	all := ReadProjectSkills(&Places{}, project, twoAgents)
+	var names []string
+	picks := map[string]Pick{}
+	for i := range all.Skills {
+		if all.Skills[i].CanShare() {
+			names = append(names, all.Skills[i].Name)
+			picks[all.Skills[i].Name] = pick
+		}
+	}
+	edit, err := all.Share(names, picks)
+	require.NoError(t, err)
+	return edit
+}
+
+func TestShareSkills_ExactlyBack(t *testing.T) {
+	for name, prepare := range map[string]func(t *testing.T, at func(string) string){
+		"modes and an empty folder": func(t *testing.T, at func(string) string) {
+			require.NoError(t, os.MkdirAll(at(".agents/skills/a/out/deep"), 0o700))
+			require.NoError(t, os.Chmod(at(".agents/skills/a"), 0o710)) //nolint:gosec // G302: that is the test.
+		},
+		"the folder with the skills is a link": func(t *testing.T, at func(string) string) {
+			require.NoError(t, os.RemoveAll(at(".agents/skills/a")))
+			require.NoError(t, os.Rename(at(".agents/skills"), at("team")))
+			require.NoError(t, os.Symlink("../team", at(".agents/skills")))
+		},
+		"the folder above it is a link": func(t *testing.T, at func(string) string) {
+			require.NoError(t, os.RemoveAll(at(".agents")))
+			require.NoError(t, os.Mkdir(at("team"), 0o700))
+			require.NoError(t, os.Symlink("team", at(".agents")))
+		},
+		"an empty folder for the skills": func(t *testing.T, at func(string) string) {
+			require.NoError(t, os.RemoveAll(at(".agents/skills/a")))
+		},
+		"an empty folder for the policy": func(t *testing.T, at func(string) string) {
+			require.NoError(t, os.WriteFile(at(".claude/skills/a/SKILL.md"), []byte(skillText("a", "disable-model-invocation: true\n")), 0o600))
+			require.NoError(t, os.RemoveAll(at(".agents")))
+			require.NoError(t, os.Mkdir(at(".claude/skills/a/agents"), 0o700))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := skillsProject(t, skillsApart)
+			prepare(t, func(path string) string { return filepath.Join(project, filepath.FromSlash(path)) })
+			modes := func() map[string]fs.FileMode {
+				found := map[string]fs.FileMode{}
+				require.NoError(t, filepath.WalkDir(project, func(path string, entry fs.DirEntry, _ error) error {
+					info, err := entry.Info()
+					found[path] = info.Mode()
+					return err
+				}))
+				return found
+			}
+			before, modesBefore := treeOf(t, project), modes()
+			edit := shareAll(t, project, PickClaude)
+			require.NoError(t, edit.Apply())
+			assert.Equal(t, SkillShared, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].State)
+			require.NoError(t, edit.Undo())
+			assert.Equal(t, before, treeOf(t, project))
+			assert.Equal(t, modesBefore, modes())
+			require.NoError(t, edit.Undo(), "a second time changes nothing")
+			assert.Equal(t, before, treeOf(t, project))
+		})
+	}
+}
+
+// An undo that had to end in the middle goes on later.
+func TestShareSkills_UndoAgain(t *testing.T) {
+	project := skillsProject(t, map[string]string{
+		".claude/skills/a/SKILL.md": skillText("a", "") + "1\n", ".agents/skills/a/SKILL.md": skillText("a", "") + "2\n",
+		".claude/skills/b/SKILL.md": skillText("b", "") + "1\n", ".agents/skills/b/SKILL.md": skillText("b", "") + "2\n",
+	})
+	before := treeOf(t, project)
+	edit := shareAll(t, project, PickClaude)
+	require.NoError(t, edit.Apply())
+	require.NoError(t, edit.Links[1].undo(project))
+	assert.False(t, edit.IsUndone())
+	require.NoError(t, edit.Undo())
+	assert.Equal(t, before, treeOf(t, project))
+	assert.True(t, edit.IsUndone())
+
+	// The user took the link away. Only Continua has the files that stood there.
+	require.NoError(t, edit.Apply())
+	require.NoError(t, os.Remove(edit.Links[0].Path))
+	require.NoError(t, os.Remove(edit.Links[1].Path))
+	assert.False(t, edit.IsUndone())
+	require.NoError(t, edit.Undo())
+	assert.Equal(t, before, treeOf(t, project))
+}
+
+// What Continua could not bring back, or what is a part of the other folder, never goes.
+func TestShareSkills_CantGo(t *testing.T) {
+	for name, tt := range map[string]struct {
+		file, text string
+		link       bool
+	}{
+		"a key in an option":      {file: "x.sh", text: "curl -u admin:hunter2 https://x\n"},
+		"a file with logins":      {file: "x.txt", text: "machine x login y password zz1122\n"},
+		"a short password":        {file: "x.sh", text: "export PASS=abc\n"},
+		"a file for settings":     {file: ".env.local", text: "A=1\n"},
+		"a file with a key":       {file: "server.key", text: "x\n"},
+		"a name that is no UTF-8": {file: "b\xff.md", text: "x\n"},
+		"a link":                  {file: "x", text: "SKILL.md", link: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := skillsProject(t, skillsApart)
+			path := filepath.Join(project, ".agents/skills/a", tt.file)
+			if tt.link {
+				require.NoError(t, os.Symlink(tt.text, path))
+			} else if err := os.WriteFile(path, []byte(tt.text), 0o600); err != nil {
+				t.Skip("this file system has no such name")
+			}
+			skill := ReadProjectSkills(&Places{}, project, twoAgents).Skills[0]
+			assert.Equal(t, []bool{false, true}, []bool{skill.CanTake(PickClaude), skill.CanTake(PickShared)})
+		})
+	}
+	project := skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".agents/skills/a/more.md": "x"})
+	require.NoError(t, os.Symlink("../../../.claude/skills/a/SKILL.md", filepath.Join(project, ".agents/skills/a/SKILL.md")))
+	assert.Equal(t, StayByHand, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].Stay, "one is a part of the other")
+	project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", "") + "1", ".agents/skills/a/SKILL.md": skillText("a", ""), ".agents/skills/a/ro/x": "x"})
+	readOnly := filepath.Join(project, ".agents/skills/a/ro")
+	require.NoError(t, os.Chmod(readOnly, 0o500)) //nolint:gosec // G302: a folder.
+	skill := ReadProjectSkills(&Places{}, project, twoAgents).Skills[0]
+	assert.False(t, skill.CanTake(PickClaude), "nobody may delete what is in this folder")
+	require.NoError(t, os.Chmod(readOnly, 0o700)) //nolint:gosec // G302: as above.
+	for target, want := range map[string]SkillStay{"nowhere": StayLink, "skills": StayTaken} {
+		project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".agents/x": ""})
+		require.NoError(t, os.Symlink(target, filepath.Join(project, ".agents/skills")))
+		assert.Equal(t, want, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].Stay, target)
+	}
+}
+
+// No agent gets a skill without what holds it back for another one.
+func TestShareSkills_Protected(t *testing.T) {
+	onlyUser := skillText("a", "disable-model-invocation: true\n")
+	both := map[string]string{".claude/skills/a/SKILL.md": onlyUser + "1\n", ".agents/skills/a/SKILL.md": onlyUser + "2\n", ".agents/skills/a/agents/openai.yaml": onlyUserPolicy}
+	project := skillsProject(t, both)
+	before := treeOf(t, project)
+	edit := shareAll(t, project, PickClaude)
+	require.NoError(t, edit.Apply())
+	assert.True(t, onlyUserStarts(filepath.Join(project, ".agents/skills/a")))
+	require.NoError(t, edit.Undo())
+	assert.Equal(t, before, treeOf(t, project))
+	delete(both, ".agents/skills/a/agents/openai.yaml")
+	assert.Equal(t, StayOnlyUser, ReadProjectSkills(&Places{}, skillsProject(t, both), twoAgents).Skills[0].Stay)
+
+	alone := map[string]string{".claude/skills/a/SKILL.md": onlyUser}
+	withAntigravity := []agentlog.Agent{agentlog.ClaudeCode, agentlog.Codex, agentlog.Antigravity}
+	assert.Equal(t, StayOnlyUser, ReadProjectSkills(&Places{}, skillsProject(t, alone), withAntigravity).Skills[0].Stay)
+
+	home := t.TempDir()
+	places := &Places{ClaudeFolder: filepath.Join(home, ".claude"), CodexFolder: filepath.Join(home, ".codex")}
+	for text, want := range map[string]SkillStay{
+		`{"skillOverrides":{"a":"off"}}`:                  StayOff,
+		`{"skillOverrides":{"a":"user-invocable-only"}}`:  StayOff,
+		`{"skillOverrides":{"b":"off","a":"on"}}`:         "",
+		`{"permissions":{"deny":["Skill(a)"]}}`:           StayOff,
+		`{"permissions":{"deny":["Skill(a:*)"]}}`:         StayOff,
+		`{"permissions":{"deny":["Skill(a *)"]}}`:         StayOff,
+		`{"permissions":{"deny":["Skill"]}}`:              StayOff,
+		`{"permissions":{"deny":["Skill(b)","Bash(a)"]}}`: "",
+	} {
+		project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".claude/settings.json": text})
+		assert.Equal(t, want, ReadProjectSkills(places, project, twoAgents).Skills[0].Stay, text)
+	}
+	project = skillsProject(t, map[string]string{".agents/skills/a/SKILL.md": skillText("a", "")})
+	require.NoError(t, os.Mkdir(places.CodexFolder, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(places.CodexFolder, "config.toml"), []byte("[[skills.config]]\nname = \"a\"\nenabled = false\n"), 0o600))
+	assert.Equal(t, StayOff, ReadProjectSkills(places, project, twoAgents).Skills[0].Stay)
+
+	project = skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("same", ""), ".claude/skills/b/SKILL.md": skillText("same", "")})
+	assert.Equal(t, StayName, ReadProjectSkills(&Places{}, project, twoAgents).Skills[0].Stay, "Codex would get two with one name")
 }

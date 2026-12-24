@@ -63,6 +63,13 @@ func IsInside(folder, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// removeEmpty removes a folder with nothing in it. A link to a folder is a file of the user.
+func removeEmpty(folder string) {
+	if info, err := os.Lstat(folder); err == nil && info.IsDir() {
+		_ = os.Remove(folder)
+	}
+}
+
 // IsDone reports whether the file has the new text already.
 func (r *Replacement) IsDone() bool {
 	info, err := os.Lstat(r.File)
@@ -128,7 +135,7 @@ func (r *Replacement) write() (err error) {
 			return err
 		}
 		if filepath.Base(r.File) == "SKILL.md" {
-			_ = os.Remove(filepath.Dir(r.File)) // The folder of the skill, only when nothing else is in it.
+			removeEmpty(filepath.Dir(r.File)) // The folder of the skill.
 		}
 		return nil
 	}

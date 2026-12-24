@@ -269,6 +269,40 @@ describe('one setup for all agents', () => {
     expect(screen.queryByRole('group', { name: 'Part of the setup' })).toBeNull();
   });
 
+  it('names only projects with rules when it is about rules', async () => {
+    const api = sample();
+    const { projects } = await api.listSharedSetups();
+    api.listSharedSetups = async () => ({
+      projects: projects
+        .filter(({ is_open }) => is_open)
+        .map((one, index) =>
+          index === 0 ? one : { ...one, state: 'no_rules', has_open_rules: false, open_skills: 2 }
+        ),
+    });
+    open(PATHS.suggestions, api);
+    const box = await screen.findByRole('region', {
+      name: 'You use several agents in the same project',
+    });
+    expect(box).toHaveTextContent('Your agents follow different rules in quill-parser');
+    expect(box).toHaveTextContent('8 skills can be shared too.');
+  });
+
+  it('says who can use a skill, and warns only of links that lead nowhere for others', async () => {
+    const { skills, ...setup } = await sample().getSharedSetup(quill.id);
+    const agents = [...setup.agents, { ...setup.agents[0], agent: 'opencode' as const }];
+    open(
+      `${oneSetupPath(quill.id)}?part=skills`,
+      await withSetup({ agents, skills: skills && { ...skills, ignored_by_git: 'shared' } })
+    );
+    expect(await screen.findByRole('checkbox', { name: /^add-rule/ })).toHaveAccessibleName(
+      /Only Claude Code and OpenCode can use it\./
+    );
+    expect(screen.getByText(/^Git ignores \.agents\/skills/)).toBeInTheDocument();
+    // This link stands in the ignored folder, so nobody else gets it.
+    await userEvent.click(screen.getByRole('checkbox', { name: /^fuzz-parser/ }));
+    expect(screen.queryByText(/^Git ignores/)).toBeNull();
+  });
+
   it('has only a prompt for hooks, and no more than the names of MCP servers', async () => {
     open(oneSetupPath(quill.id));
     const part = await screen.findByRole('region', { name: 'Hooks and MCP servers' });

@@ -49,7 +49,7 @@ func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, pr
 				ClaudeServers: append([]string{}, beside.ClaudeServers...), CodexServers: append([]string{}, beside.CodexServers...),
 			}
 			mapped.Skills = codingSharedSkills(setup)
-			mapped.Skills.LinksAlone = setup.Skills.IgnoresSkills(r.Context())
+			mapped.Skills.IgnoredByGit = present(CodingSharedSkillsIgnoredByGit(setup.Skills.Ignored(r.Context())))
 		}
 		return mapped, nil
 	})
@@ -209,7 +209,7 @@ func codingLeft(kept *coding.SetupChange) *string {
 
 func codingSharedSkills(setup *answers.SharedSetup) *CodingSharedSkills {
 	return &CodingSharedSkills{
-		Token: setup.Skills.Token, Saved: codingShared(setup.SavedSkills), Kept: codingLeft(setup.KeptSkills),
+		Token: setup.Skills.Token, Saved: codingShared(setup.SavedSkills), Kept: codingLeft(setup.LeftSkills()),
 		Items: mapAll(setup.Skills.Skills, func(skill *agentsetup.ProjectSkill) CodingSharedSkill {
 			mapped := CodingSharedSkill{
 				Name: skill.Name, Description: present(withoutSecrets(skill.Description)), State: CodingSharedSkillState(skill.State),

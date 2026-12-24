@@ -3882,6 +3882,17 @@ class Trouble(Enum):
     secret = "secret"
 
 
+class IgnoredByGit(Enum):
+    """
+    Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
+    who have the repository.
+
+    """
+
+    claude = "claude"
+    shared = "shared"
+
+
 class State9(Enum):
     """
     - `shared`: all agents have it
@@ -3905,7 +3916,8 @@ class Because(Enum):
     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-    (`link`), or Continua could not bring back either of two folders (`by_hand`)
+    (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off
+    or forbid it (`off`)
 
     """
 
@@ -3919,6 +3931,7 @@ class Because(Enum):
     same_name = "same_name"
     link = "link"
     by_hand = "by_hand"
+    off = "off"
 
 
 class CodingSharedSkillTexts(BaseModel):
@@ -5617,13 +5630,13 @@ class CodingSharedSkill(BaseModel):
     )
     because: Because | None = Field(
         None,
-        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), or Continua could not bring back either of two folders (`by_hand`)\n",
+        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off\nor forbid it (`off`)\n",
     )
     in_claude: bool
     in_shared: bool
     adds_policy: bool = Field(
         ...,
-        description="True when it also gets an `agents/openai.yaml`, so that Codex does not start it itself",
+        description="True when the one in `.claude/skills` also gets an `agents/openai.yaml`, so that Codex does not start it itself\n",
     )
     is_left: bool = Field(..., description="True when the user left it with its agent")
     texts: CodingSharedSkillTexts | None = None
@@ -6286,9 +6299,9 @@ class CodingSharedSkills(BaseModel):
         ...,
         description="Stands for the skills as they are now. `share_skills` needs it.",
     )
-    links_alone: bool = Field(
-        ...,
-        description="True when Git ignores only one of the two folders, so that others who have the repository would get links to nothing\n",
+    ignored_by_git: IgnoredByGit | None = Field(
+        None,
+        description="Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others\nwho have the repository.\n",
     )
     saved: CodingSharedSaved | None = None
     kept: str | None = Field(

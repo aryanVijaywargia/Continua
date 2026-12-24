@@ -7,7 +7,7 @@ import { Action, Card, CardHead, Code, QUIET_ACTION, Segmented } from '../kit';
 import { fullName } from '../projectLook';
 import { useChangeSharedSetup } from '../queries';
 import { Fold } from '../simple';
-import { AGENT_NAMES, plural } from '../words';
+import { AGENT_NAMES, LIST, plural } from '../words';
 import { FileChanges } from '../work/FileChanges';
 import { SetupButton } from '../work/SetupButton';
 import { useNotice } from '../work/useNotice';
@@ -29,18 +29,23 @@ const BECAUSE: Record<NonNullable<CodingSharedSkill['because']>, string> = {
   head: 'It has no name or no description at the start of its SKILL.md, and Codex needs both.',
   only_user:
     'Only you may start it, but its files do not say that in a way that all your agents understand. One of them could start it by itself.',
-  taken: 'The folder of the other agents has something else with this name.',
-  same_name: 'The other agents have another skill that calls itself the same.',
-  link: 'It is a link to a place outside of this project.',
+  taken: 'The folder of the skills for the other side has something else with this name.',
+  same_name: 'Another skill of this project calls itself the same.',
+  link: 'A link leads out of this project, or nowhere.',
   by_hand:
-    'Each side has another one, and Continua could not bring back either of them. They have a picture, a link, a key or very many files in them.',
+    'Each side has another one, and neither can go: Continua could not bring it back, or a link in the other one leads to it. A picture, a link, a key or very many files can be the reason.',
+  off: 'The settings of one of your agents switch it off or forbid it.',
 };
 
-/** The words for who has it now. */
-const hasIt = ({ in_claude, in_shared }: CodingSharedSkill, others: string) =>
-  in_claude && in_shared
+/** Who has it now. OpenCode reads both folders. */
+function hasIt({ in_claude, in_shared }: CodingSharedSkill, { agents }: CodingSharedSetup) {
+  const have = agents.filter(({ agent }) =>
+    agent === 'claude_code' ? in_claude : in_shared || agent === 'opencode'
+  );
+  return have.length === agents.length
     ? 'All your agents have it.'
-    : `Only ${in_claude ? CLAUDE : others} can use it.`;
+    : `Only ${LIST.format(have.map(({ agent }) => AGENT_NAMES[agent]))} can use it.`;
+}
 
 export function Skills({
   setup,
@@ -77,7 +82,7 @@ export function Skills({
               key={skill.name}
               isTicked={isTicked(skill)}
               onTick={() => setTicks({ ...ticks, [skill.name]: !isTicked(skill) })}
-              others={words.others}
+              setup={setup}
               skill={skill}
             />
           )}
@@ -106,7 +111,8 @@ export function Skills({
             <li key={skill.name} className="py-2.5 leading-[1.45]">
               <span className="font-medium [overflow-wrap:anywhere]">{skill.name}</span>
               <span className="block max-w-[76ch] text-fg-2">
-                {hasIt(skill, words.others)} {skill.because ? BECAUSE[skill.because] : null}
+                {skill.because === 'by_hand' ? null : hasIt(skill, setup)}{' '}
+                {skill.because ? BECAUSE[skill.because] : null}
               </span>
             </li>
           )}
@@ -161,12 +167,12 @@ export function Skills({
 function SkillRow({
   isTicked,
   onTick,
-  others,
+  setup,
   skill,
 }: {
   isTicked: boolean;
   onTick: () => void;
-  others: string;
+  setup: CodingSharedSetup;
   skill: CodingSharedSkill;
 }) {
   const { adds_policy, description, name, state } = skill;
@@ -184,7 +190,7 @@ function SkillRow({
           <span className="block max-w-[76ch] text-fg-2">
             {state === 'copied'
               ? 'The same files are there two times. A change of one does not reach the other.'
-              : hasIt(skill, others)}
+              : hasIt(skill, setup)}
             {adds_policy
               ? ' It gets one more file, agents/openai.yaml, so that Codex never starts it by itself either.'
               : ''}
@@ -237,8 +243,9 @@ function TwoSkills({
       </div>
       {can_take_claude && can_take_shared ? null : (
         <p className="m-0 mt-1.5 max-w-[76ch] text-xs leading-[1.5] text-fg-3">
-          The one of {can_take_claude ? CLAUDE : others} can’t go, because Continua could not bring
-          it back. It has a picture, a link, a key or very many files in it.
+          The one of {can_take_claude ? CLAUDE : others} can’t go. Continua could not bring it back,
+          or a link in the other one leads to it. A picture, a link, a key or very many files in it
+          can be the reason.
         </p>
       )}
       <div className="mt-2">
@@ -265,6 +272,10 @@ function TwoSkills({
     </li>
   );
 }
+
+/** The folder of the others says so already. */
+const addsPolicy = ({ adds_policy }: CodingSharedSkill, to: string) =>
+  adds_policy && to.startsWith(CLAUDE_FOLDER);
 
 /** Where a link comes, and to which folder it leads. */
 function linkOf({ in_shared, name, state }: CodingSharedSkill, pick: Pick | undefined) {
@@ -296,6 +307,9 @@ function LinksAfter({
   const open = skills.items.filter(
     ({ is_left, state }) => !is_left && ['alone', 'copied', 'differs'].includes(state)
   );
+  const isIgnored = (path: string) =>
+    skills.ignored_by_git !== undefined &&
+    path.startsWith(skills.ignored_by_git === 'claude' ? CLAUDE_FOLDER : SHARED_FOLDER);
   const warnings = [
     ...(setup.agents.some(({ agent }) => agent === 'antigravity') &&
     links.some(({ from }) => from.startsWith(SHARED_FOLDER))
@@ -303,9 +317,9 @@ function LinksAfter({
           'Antigravity may not see a skill that is a link. Somebody reported that, and Google has not confirmed it. Look in Antigravity after this.',
         ]
       : []),
-    ...(skills.links_alone
+    ...(links.some(({ from, to }) => !isIgnored(from) && isIgnored(to))
       ? [
-          'Git ignores one of the two folders. Others who have this repository can get links that lead nowhere.',
+          `Git ignores ${skills.ignored_by_git === 'claude' ? CLAUDE_FOLDER : SHARED_FOLDER}, but not the links to it. Others who have this repository can get links that lead nowhere.`,
         ]
       : []),
   ];
@@ -420,7 +434,7 @@ function LinksAfter({
             {links
               .map(
                 ({ from, skill, to }) =>
-                  `${from}\n  → ${to}${skill.adds_policy ? `\n${to}/agents/openai.yaml\n  is new` : ''}`
+                  `${from}\n  → ${to}${addsPolicy(skill, to) ? `\n${to}/agents/openai.yaml\n  is new` : ''}`
               )
               .join('\n')}
           </FileText>

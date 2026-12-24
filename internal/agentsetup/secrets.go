@@ -14,7 +14,9 @@ const SecretText = "[A key or a password]"
 var (
 	secretName = regexp.MustCompile(`(?i)(password|passwort|passwd|passphrase|\bpwd\b|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credential)`)
 	// labelled is a line with a name and one word as its value, without the signs of Markdown.
-	labelled  = regexp.MustCompile(`^(.*?\S)\s*[:=]\s*(\S+)$`)
+	labelled = regexp.MustCompile(`^(.*?\S)\s*[:=]\s*(\S+)$`)
+	// login is what comes after the name of a user in a command or in a .netrc.
+	login     = regexp.MustCompile(`(?:\b(?:curl|wget|https?)\b.*\s(?:-u|--user)[ =]?['"]?[^\s:'"]+:|\blogin\s+\S+\s+password\s+)([^\s'"$<{\[][^\s'"]*)`)
 	fileName  = regexp.MustCompile(`\.\w{1,5}$`)
 	constant  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	markdown  = strings.NewReplacer("**", "", "__", "", "`", "")
@@ -49,6 +51,10 @@ func secretValues(lines []string) map[int]string {
 	for i, line := range lines {
 		text := strings.TrimSpace(markdown.Replace(line))
 		if text == "" || fence.MatchString(line) {
+			continue
+		}
+		if m := login.FindStringSubmatch(line); len(m) > 0 {
+			found[i] = m[1]
 			continue
 		}
 		if strings.HasPrefix(text, "|") {

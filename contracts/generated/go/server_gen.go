@@ -560,25 +560,32 @@ const (
 
 // Defines values for CodingSharedSkillBecause.
 const (
-	Arguments CodingSharedSkillBecause = "arguments"
-	ByHand    CodingSharedSkillBecause = "by_hand"
-	Commands  CodingSharedSkillBecause = "commands"
-	Guard     CodingSharedSkillBecause = "guard"
-	Head      CodingSharedSkillBecause = "head"
-	Link      CodingSharedSkillBecause = "link"
-	OnlyUser  CodingSharedSkillBecause = "only_user"
-	SameName  CodingSharedSkillBecause = "same_name"
-	Subagent  CodingSharedSkillBecause = "subagent"
-	Taken     CodingSharedSkillBecause = "taken"
+	CodingSharedSkillBecauseArguments CodingSharedSkillBecause = "arguments"
+	CodingSharedSkillBecauseByHand    CodingSharedSkillBecause = "by_hand"
+	CodingSharedSkillBecauseCommands  CodingSharedSkillBecause = "commands"
+	CodingSharedSkillBecauseGuard     CodingSharedSkillBecause = "guard"
+	CodingSharedSkillBecauseHead      CodingSharedSkillBecause = "head"
+	CodingSharedSkillBecauseLink      CodingSharedSkillBecause = "link"
+	CodingSharedSkillBecauseOff       CodingSharedSkillBecause = "off"
+	CodingSharedSkillBecauseOnlyUser  CodingSharedSkillBecause = "only_user"
+	CodingSharedSkillBecauseSameName  CodingSharedSkillBecause = "same_name"
+	CodingSharedSkillBecauseSubagent  CodingSharedSkillBecause = "subagent"
+	CodingSharedSkillBecauseTaken     CodingSharedSkillBecause = "taken"
 )
 
 // Defines values for CodingSharedSkillState.
 const (
-	Alone   CodingSharedSkillState = "alone"
-	Copied  CodingSharedSkillState = "copied"
-	Differs CodingSharedSkillState = "differs"
-	Shared  CodingSharedSkillState = "shared"
-	Stays   CodingSharedSkillState = "stays"
+	CodingSharedSkillStateAlone   CodingSharedSkillState = "alone"
+	CodingSharedSkillStateCopied  CodingSharedSkillState = "copied"
+	CodingSharedSkillStateDiffers CodingSharedSkillState = "differs"
+	CodingSharedSkillStateShared  CodingSharedSkillState = "shared"
+	CodingSharedSkillStateStays   CodingSharedSkillState = "stays"
+)
+
+// Defines values for CodingSharedSkillsIgnoredByGit.
+const (
+	CodingSharedSkillsIgnoredByGitClaude CodingSharedSkillsIgnoredByGit = "claude"
+	CodingSharedSkillsIgnoredByGitShared CodingSharedSkillsIgnoredByGit = "shared"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -627,11 +634,11 @@ const (
 
 // Defines values for CodingSkillVerdictWord.
 const (
-	CantTell  CodingSkillVerdictWord = "cant_tell"
-	Helps     CodingSkillVerdictWord = "helps"
-	Hurts     CodingSkillVerdictWord = "hurts"
-	NotNeeded CodingSkillVerdictWord = "not_needed"
-	NotTested CodingSkillVerdictWord = "not_tested"
+	CodingSkillVerdictWordCantTell  CodingSkillVerdictWord = "cant_tell"
+	CodingSkillVerdictWordHelps     CodingSkillVerdictWord = "helps"
+	CodingSkillVerdictWordHurts     CodingSkillVerdictWord = "hurts"
+	CodingSkillVerdictWordNotNeeded CodingSkillVerdictWord = "not_needed"
+	CodingSkillVerdictWordNotTested CodingSkillVerdictWord = "not_tested"
 )
 
 // Defines values for CodingStatusState.
@@ -4099,14 +4106,15 @@ type CodingSharedSetupList struct {
 
 // CodingSharedSkill defines model for CodingSharedSkill.
 type CodingSharedSkill struct {
-	// AddsPolicy True when it also gets an `agents/openai.yaml`, so that Codex does not start it itself
+	// AddsPolicy True when the one in `.claude/skills` also gets an `agents/openai.yaml`, so that Codex does not start it itself
 	AddsPolicy bool `json:"adds_policy"`
 
 	// Because Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a
 	// subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
 	// (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
 	// other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-	// (`link`), or Continua could not bring back either of two folders (`by_hand`)
+	// (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off
+	// or forbid it (`off`)
 	Because     *CodingSharedSkillBecause `json:"because,omitempty"`
 	Description *string                   `json:"description,omitempty"`
 	InClaude    bool                      `json:"in_claude"`
@@ -4133,7 +4141,8 @@ type CodingSharedSkill struct {
 // subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
 // (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
 // other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-// (`link`), or Continua could not bring back either of two folders (`by_hand`)
+// (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off
+// or forbid it (`off`)
 type CodingSharedSkillBecause string
 
 // CodingSharedSkillState - `shared`: all agents have it
@@ -4155,13 +4164,13 @@ type CodingSharedSkillTexts struct {
 // CodingSharedSkills The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Continua
 // gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
 type CodingSharedSkills struct {
-	Items []CodingSharedSkill `json:"items"`
+	// IgnoredByGit Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
+	// who have the repository.
+	IgnoredByGit *CodingSharedSkillsIgnoredByGit `json:"ignored_by_git,omitempty"`
+	Items        []CodingSharedSkill             `json:"items"`
 
 	// Kept The id of the change with which the user left some skills with their agents
 	Kept *string `json:"kept,omitempty"`
-
-	// LinksAlone True when Git ignores only one of the two folders, so that others who have the repository would get links to nothing
-	LinksAlone bool `json:"links_alone"`
 
 	// Saved The last time that Continua shared the rules
 	Saved *CodingSharedSaved `json:"saved,omitempty"`
@@ -4169,6 +4178,10 @@ type CodingSharedSkills struct {
 	// Token Stands for the skills as they are now. `share_skills` needs it.
 	Token string `json:"token"`
 }
+
+// CodingSharedSkillsIgnoredByGit Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
+// who have the repository.
+type CodingSharedSkillsIgnoredByGit string
 
 // CodingSinceChange What came after the user applied the change, for `worked_instead` and `repeated`. It
 // gives no verdict.

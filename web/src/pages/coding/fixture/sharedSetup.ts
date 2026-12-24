@@ -255,7 +255,6 @@ export class SampleSharedSetups {
         return { ...one, state: 'shared', in_claude: true, in_shared: true, texts: undefined };
       }),
       token: `skills-${links?.at ?? 'new'}`,
-      links_alone: false,
       ...(links && !links.kept ? { saved: { change: SKILLS + id, at: links.at } } : {}),
       ...(links?.kept ? { kept: SKILLS + id } : {}),
     };

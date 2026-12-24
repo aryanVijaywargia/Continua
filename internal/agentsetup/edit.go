@@ -82,6 +82,8 @@ type Edit struct {
 	Files []Replacement `json:"files,omitempty"`
 	// Links are those of ShareSkills, which can have new Files too.
 	Links []SkillLink `json:"links,omitempty"`
+	// Made are the folders that came with them, the outer one first.
+	Made []string `json:"made,omitempty"`
 
 	// Old is what the entry had, Known how many keys of the path were there, and IsNew is true when
 	// there was no file. Apply sets them.

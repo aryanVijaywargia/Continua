@@ -237,16 +237,16 @@ func TestCodingSharedSkills(t *testing.T) {
 	assert.Equal(t, []any{1, []string{".claude/settings.json"}, []string{"docs"}, []string{}},
 		[]any{setup.Nearby.Hooks, setup.Nearby.HookFiles, setup.Nearby.ClaudeServers, setup.Nearby.CodexServers})
 	assert.Equal(t, map[string]CodingSharedSkillState{
-		"check": Alone, "notes": Alone, "now": Stays, "other": Differs,
+		"check": CodingSharedSkillStateAlone, "notes": CodingSharedSkillStateAlone, "now": CodingSharedSkillStateStays, "other": CodingSharedSkillStateDiffers,
 	}, states(&setup))
 	other := setup.Skills.Items[3]
 	assert.NotContains(t, other.Texts.Shared, "ghp_")
 	assert.Equal(t, []bool{false, true}, []bool{other.Texts.CanTakeClaude, other.Texts.CanTakeShared}, "a text with a key does not go into the store")
 
-	left := change(map[string]any{"action": "keep_skills", "skills": []string{"notes"}})
+	left := change(map[string]any{"action": "keep_skills", "skills": []string{"notes", "check"}})
 	require.True(t, left.Done, left.Problem)
 	setup = read()
-	assert.Equal(t, 2, setup.OpenSkills)
+	assert.Equal(t, 1, setup.OpenSkills)
 	assert.Equal(t, left.Change, setup.Skills.Kept)
 
 	share := map[string]any{"action": "share_skills", "skills": []string{"check", "other"}, "skill_picks": map[string]string{"other": "claude"}, "token": setup.Skills.Token}
@@ -260,18 +260,19 @@ func TestCodingSharedSkills(t *testing.T) {
 	require.True(t, saved.Done, saved.Problem)
 	setup = read()
 	assert.Equal(t, []any{false, 0, *saved.Change}, []any{setup.IsOpen, setup.OpenSkills, setup.Skills.Saved.Change})
-	assert.Equal(t, Shared, states(&setup)["check"])
-	assert.Equal(t, Shared, states(&setup)["other"])
+	assert.Equal(t, CodingSharedSkillStateShared, states(&setup)["check"])
+	assert.Equal(t, CodingSharedSkillStateShared, states(&setup)["other"])
 	assert.FileExists(t, file(".agents/skills/check/SKILL.md"))
+	assert.Equal(t, []bool{false, true}, []bool{setup.Skills.Items[0].IsLeft, setup.Skills.Items[1].IsLeft}, "the user shared it after all")
 
 	done := getCoding[CodingCleanUp](t, router, "/api/coding/clean-up").Done
 	require.Len(t, done, 2)
-	assert.Equal(t, []any{CodingSetupItemKindSharedSkills, "check, other"}, []any{done[0].Kind, done[0].Name})
-	assert.Equal(t, "notes", done[1].Name)
+	assert.Equal(t, []string{"notes", "check, other"}, []string{done[0].Name, done[1].Name})
+	assert.Equal(t, CodingSetupItemKindSharedSkills, done[1].Kind)
 	assert.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodGet, "/api/coding/changes", "").Code)
 
 	bringBack(*saved.Change)
-	bringBack(*left.Change)
+	bringBack(*setup.Skills.Kept)
 	setup = read()
 	assert.Equal(t, 3, setup.OpenSkills)
 	assert.Nil(t, setup.Skills.Saved)

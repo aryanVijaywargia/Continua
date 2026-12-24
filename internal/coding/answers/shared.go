@@ -57,6 +57,14 @@ func (s *SharedSetup) IsLeft(skill string) bool {
 	return s.KeptSkills != nil && slices.Contains(sharedNames(s.KeptSkills), skill)
 }
 
+// LeftSkills is KeptSkills while the user could still share one of them.
+func (s *SharedSetup) LeftSkills() *coding.SetupChange {
+	if slices.ContainsFunc(s.Skills.Skills, func(skill agentsetup.ProjectSkill) bool { return skill.CanShare() && s.IsLeft(skill.Name) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+		return s.KeptSkills
+	}
+	return nil
+}
+
 // sharedNames are the skills of a change. The name of a folder has no line end in it.
 func sharedNames(change *coding.SetupChange) []string { return strings.Split(change.Name, "\n") }
 
@@ -112,7 +120,7 @@ func SharedSetups(ctx context.Context, db *coding.DB, scope *SetupScope) ([]Shar
 		}
 		setup.Rules = agentsetup.ReadInstructions(scope.Places, project.Path, with)
 		if setup.Skills = (&agentsetup.ProjectSkills{}); setup.Rules.State != agentsetup.SharedByTool {
-			setup.Skills = agentsetup.ReadProjectSkills(project.Path, with.Agents)
+			setup.Skills = agentsetup.ReadProjectSkills(scope.Places, project.Path, with.Agents)
 		}
 		if setup.Rules.State != agentsetup.NoRules || len(setup.Skills.Skills) > 0 {
 			setups = append(setups, setup)
@@ -270,8 +278,35 @@ func (s *SharedSetup) SaveSkills(ctx context.Context, db *coding.DB, names []str
 			Name: strings.Join(names, "\n"), Project: s.Project.Path, Edit: edit,
 		})
 	}
+	if err == nil {
+		err = s.leaveOnly(ctx, db, names)
+	}
 	result.Problem = whyNot(err)
 	return result
+}
+
+// leaveOnly takes the skills that all agents have now out of those that the user left.
+func (s *SharedSetup) leaveOnly(ctx context.Context, db *coding.DB, shared []string) error {
+	if s.KeptSkills == nil {
+		return nil
+	}
+	before := sharedNames(s.KeptSkills)
+	left := slices.DeleteFunc(slices.Clone(before), func(name string) bool { return slices.Contains(shared, name) })
+	switch len(left) {
+	case len(before):
+		return nil
+	case 0:
+		return db.BringBack(ctx, s.KeptSkills.ID())
+	}
+	_, err := s.keepSkills(ctx, db, left)
+	return err
+}
+
+func (s *SharedSetup) keepSkills(ctx context.Context, db *coding.DB, names []string) (string, error) {
+	return db.KeepSetup(ctx, &coding.SetupChange{
+		Item: setupID(coding.KindSharedSkills, s.Project.Path), Agent: agentlog.ClaudeCode, Kind: coding.KindSharedSkills,
+		Name: strings.Join(names, "\n"), Project: s.Project.Path,
+	})
 }
 
 // KeepSkills remembers that the user wants to leave these skills with the agents that have them, besides those of before.
@@ -288,10 +323,7 @@ func (s *SharedSetup) KeepSkills(ctx context.Context, db *coding.DB, names []str
 		result.Problem = "There is nothing to leave."
 		return result
 	}
-	id, err := db.KeepSetup(ctx, &coding.SetupChange{
-		Item: setupID(coding.KindSharedSkills, s.Project.Path), Agent: agentlog.ClaudeCode, Kind: coding.KindSharedSkills,
-		Name: strings.Join(left, "\n"), Project: s.Project.Path,
-	})
+	id, err := s.keepSkills(ctx, db, left)
 	result.Change, result.Problem = id, whyNot(err)
 	return result
 }

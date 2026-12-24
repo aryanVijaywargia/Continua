@@ -7530,9 +7530,13 @@ export interface components {
             items: components["schemas"]["CodingSharedSkill"][];
             /** @description Stands for the skills as they are now. `share_skills` needs it. */
             token: string;
-            /** @description True when Git ignores only one of the two folders, so that others who have the repository would get links to nothing
-             *      */
-            links_alone: boolean;
+            /**
+             * @description Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
+             *     who have the repository.
+             *
+             * @enum {string}
+             */
+            ignored_by_git?: "claude" | "shared";
             saved?: components["schemas"]["CodingSharedSaved"];
             /** @description The id of the change with which the user left some skills with their agents */
             kept?: string;
@@ -7556,14 +7560,16 @@ export interface components {
              *     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
              *     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
              *     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-             *     (`link`), or Continua could not bring back either of two folders (`by_hand`)
+             *     (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it off
+             *     or forbid it (`off`)
              *
              * @enum {string}
              */
-            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand";
+            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand" | "off";
             in_claude: boolean;
             in_shared: boolean;
-            /** @description True when it also gets an `agents/openai.yaml`, so that Codex does not start it itself */
+            /** @description True when the one in `.claude/skills` also gets an `agents/openai.yaml`, so that Codex does not start it itself
+             *      */
             adds_policy: boolean;
             /** @description True when the user left it with its agent */
             is_left: boolean;

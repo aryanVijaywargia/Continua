@@ -12,12 +12,14 @@ const NAMED = 3;
 export function OneSetupSuggestion() {
   const open = useOpenSetups();
   if (open.length === 0) return null;
-  const names = open.map(({ repository }) => fullName(repository));
+  // The rules come first: an agent needs them in each session.
+  const withRules = open.filter(({ has_open_rules }) => has_open_rules);
+  const isAboutRules = withRules.length > 0;
+  const shown = isAboutRules ? withRules : open;
+  const names = shown.map(({ repository }) => fullName(repository));
   const more = names.length - NAMED;
   const listed = more > 1 ? [...names.slice(0, NAMED), plural(more, 'more project')] : names;
   const inProjects = names.length === 1 ? names[0] : plural(names.length, 'project');
-  // The rules come first: an agent needs them in each session.
-  const isAboutRules = open.some(({ has_open_rules }) => has_open_rules);
   const skills = open.reduce((sum, { open_skills }) => sum + open_skills, 0);
   const reason = isAboutRules
     ? `A rule that you give to only one agent never reaches the others. You can keep the rules in one file for all of them.${
@@ -29,7 +31,7 @@ export function OneSetupSuggestion() {
       <Item
         mark="repair"
         title={
-          names.length === 1 && open[0].state === 'gone'
+          names.length === 1 && shown[0].state === 'gone'
             ? `The shared rules of ${names[0]} are gone`
             : isAboutRules
               ? `Your agents follow different rules in ${inProjects}`
@@ -37,7 +39,7 @@ export function OneSetupSuggestion() {
         }
         why={`${names.length === 1 ? '' : `${LIST.format(listed)}. `}${reason}`}
         action={
-          <Link to={oneSetupPath(open[0].repository.id)} className={MAIN_ACTION}>
+          <Link to={oneSetupPath(shown[0].repository.id)} className={MAIN_ACTION}>
             See the differences
           </Link>
         }
