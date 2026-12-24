@@ -29,7 +29,19 @@ func TestRealClaude(t *testing.T) {
 	}
 	model := httptest.NewServer(http.HandlerFunc(answerAsModel))
 	t.Cleanup(model.Close)
-	w := newWorld(t, 3, nil)
+	w := newWorld(t, 2, nil)
+	// The tests of this folder need a server of the person, which no run can reach. Those of the other commit pass.
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	const reach = "package tax\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\nfunc TestTax(t *testing.T) {\n\tif _, err := http.Get(%q); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+	const total = "package cart\n\n// Total is new.\nconst Total = 1\n"
+	w.Write(t, "cart.go", total)
+	w.Commit(t, 0, "Add the total to the cart")
+	w.Write(t, "tax/tax_test.go", fmt.Sprintf(reach, server.URL))
+	w.Write(t, "tax/tax.go", "package tax\n")
+	w.Commit(t, 0, "Work")
+	w.Write(t, "tax/tax.go", "package tax\n\n// Rate is new.\nconst Rate = 1\n")
+	w.Commit(t, 0, "Add the rate of the tax")
 	for name, value := range map[string]string{
 		"HOME": w.Home, "ANTHROPIC_BASE_URL": model.URL, "ANTHROPIC_API_KEY": standin.Key, "ANTHROPIC_AUTH_TOKEN": "",
 		"CLAUDE_CODE_OAUTH_TOKEN": "", "CLAUDE_CONFIG_DIR": "", "HTTPS_PROXY": "", "HTTP_PROXY": "", "NO_PROXY": "*", "XDG_CACHE_HOME": "",
@@ -40,15 +52,19 @@ func TestRealClaude(t *testing.T) {
 	var err error
 	test.Person, err = skilltest.ReadPerson(os.Environ(), w.Home)
 	require.NoError(t, err)
+	test.Try = skilltest.Try
 	test.Claude, test.Runs = program, skillsuite.RunsIn(w.Home, test.Folder)
 	test.Say = func(line string) { t.Log(line) }
 	r := play(t, test)
 	t.Log(r.Text())
 	assert.Equal(t, &verdict.ChangeVerdict{Problem: verdict.Gone, Seen: 3, Without: 3, Kept: 3, Worse: []int{}}, r.Verdict)
 	assert.Equal(t, 6, r.Runs)
+	require.Len(t, r.LeftOut, 1)
+	assert.Equal(t, "Add the rate of the tax", skilltest.ChangeText(t.Context(), w.Project, r.LeftOut[0].Change))
+	assert.Contains(t, r.Text(), "1 task was left out: its check does not pass in a closed copy of the project, even before a change.")
 	text, err := os.ReadFile(filepath.Join(w.Project, "cart.go"))
 	require.NoError(t, err)
-	assert.Equal(t, "package cart // new\n", string(text), "the runs work in copies")
+	assert.Equal(t, total, string(text), "the runs work in copies")
 }
 
 // answerAsModel changes a file and runs the tests, as the line says when it was told so.

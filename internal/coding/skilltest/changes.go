@@ -20,6 +20,8 @@ type SmallChange struct {
 	Text string
 	// HasTest is true when it changed a test too, so that a check can say something about the work.
 	HasTest bool
+	// Files are those with code that it changed. Their names have slashes.
+	Files []string
 }
 
 const (
@@ -37,7 +39,7 @@ var (
 	// madeFile is one that no person writes: a package, what a tool made, or a list of the versions of packages.
 	madeFile = regexp.MustCompile(`(?i)(^|/)(vendor|node_modules|dist|build|gen|generated)/|[._]gen\.|\.min\.|[-.]lock(b|file|\.json|\.ya?ml)?$|(^|/)go\.(work\.)?sum$`)
 	// changeNote is a line of a commit that says nothing about the work. A squash has them after each part.
-	changeNote = regexp.MustCompile(`(?i)^([a-z]+(-[a-z]+)*-(by|id|ids|on|session|sha|link|url): .*|(refs?|closes|fixes|resolves):? #\d+\.?|.*generated with.*|https?://\S+|-+)$`)
+	changeNote = regexp.MustCompile(`(?i)^([a-z]+(-[a-z]+)*-(by|id|ids|on|session|sha|link|url): .*|(refs?|part of|closes|fixes|resolves):? #\d+((,| and|, and) #\d+)*\.?|.*generated with.*|https?://\S+|-+)$`)
 	changeRef  = regexp.MustCompile(`\s*\(#\d+\)$`)
 	// noTask is in the first line of a commit that no person would ask for in these words, or that needs a text from elsewhere.
 	noTask = regexp.MustCompile(`(?i)^([a-z]+(\([^)]*\))?!?: *)?(merge (branch|tag|commit) '|merge pull request|merge remote-tracking|(revert|reapply|reland) ("|the |to |commit )|bump( the)?( .*)? (versions?|from|to v?\d)\b|(release|publish|prepare)( the)?( version| release)? v?\d|\[?(wip|draft)\b|(fixup|squash|amend)!|v?\d+\.\d+(\.\d+)?$)` +
@@ -62,7 +64,7 @@ func SmallChanges(ctx context.Context, project string) ([]SmallChange, error) {
 		return nil, fmt.Errorf("look for small commits: %w", err)
 	}
 	var changes []SmallChange
-	const id, parents, at, message, files, all = 0, 1, 2, 3, 4, 5
+	const id, parents, at, message, numbers, all = 0, 1, 2, 3, 4, 5
 	parts := strings.Split(string(out), "\x00")
 	for one := range slices.Chunk(parts[1:], all) { // No message has a zero in it.
 		if len(one) < all || one[parents] == "" { // The first commit of a project has nothing before it.
@@ -73,9 +75,9 @@ func SmallChanges(ctx context.Context, project string) ([]SmallChange, error) {
 			return nil, fmt.Errorf("read the time of a commit: %w", err)
 		}
 		text := changeText(one[message])
-		isSmall, hasTest := smallFiles(one[files])
-		if text != "" && isSmall {
-			changes = append(changes, SmallChange{ID: one[id], Parent: one[parents], At: time.Unix(seconds, 0), Text: text, HasTest: hasTest})
+		files, hasTest := smallFiles(one[numbers])
+		if text != "" && len(files) > 0 {
+			changes = append(changes, SmallChange{ID: one[id], Parent: one[parents], At: time.Unix(seconds, 0), Text: text, HasTest: hasTest, Files: files})
 		}
 	}
 	return changes, nil
@@ -119,9 +121,9 @@ func changeText(message string) string {
 	return text
 }
 
-// smallFiles reads the numbers of `git log --numstat`.
-func smallFiles(numbers string) (isSmall, hasTest bool) {
-	files, tests, size, all := 0, 0, 0, 0
+// smallFiles reads the numbers of `git log --numstat`. It gives the files with code, or none when the commit is not small.
+func smallFiles(numbers string) (files []string, hasTest bool) {
+	tests, size, all := 0, 0, 0
 	for line := range strings.Lines(numbers) {
 		parts := strings.SplitN(strings.TrimSpace(line), "\t", 3)
 		if len(parts) != 3 || madeFile.MatchString(parts[2]) {
@@ -129,7 +131,7 @@ func smallFiles(numbers string) (isSmall, hasTest bool) {
 		}
 		added, err := strconv.Atoi(parts[0])
 		if err != nil { // A picture or another file that is no text, which nobody can make from the words of the commit.
-			return false, false
+			return nil, false
 		}
 		gone, _ := strconv.Atoi(parts[1])
 		all += added + gone
@@ -137,10 +139,13 @@ func smallFiles(numbers string) (isSmall, hasTest bool) {
 			continue
 		}
 		size += added + gone
-		files++
+		files = append(files, parts[2])
 		if testFile.MatchString(parts[2]) {
 			tests++
 		}
 	}
-	return files > tests && files <= mostChangeFiles && size >= fewestChangeLines && size <= mostChangeLines && all <= mostLines, tests > 0
+	if len(files) == tests || len(files) > mostChangeFiles || size < fewestChangeLines || size > mostChangeLines || all > mostLines {
+		return nil, false
+	}
+	return files, tests > 0
 }

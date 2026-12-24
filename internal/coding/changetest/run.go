@@ -42,6 +42,8 @@ type plan struct {
 	Requests []Request `json:"requests"`
 	// Faults are those of the offer: what the sessions show can change while the test waits.
 	Faults []coding.Fault `json:"faults"`
+	// LeftOut are the tasks whose check could not pass.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
 }
 
 // Prepare gets the copies ready that the runs start from. A test that was stopped goes on with its own requests. After a
@@ -80,10 +82,7 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (*Report, error) {
 	if err := skilltest.TakeAway(t.Runs); err != nil { // Copies from a test that was killed.
 		return nil, err
 	}
-	if err := t.goOn(ctx, isAgain); err != nil {
-		return nil, err
-	}
-	return nil, t.supply(ctx) //nolint:nilnil // There is no report yet.
+	return nil, t.goOn(ctx, isAgain) //nolint:nilnil // There is no report yet.
 }
 
 func (t *Test) canStart(ctx context.Context) error {
@@ -173,13 +172,13 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 					return t.over("the text of one of its requests is not stored any more")
 				}
 			}
-			t.Requests, t.Faults, t.Model = was.Requests, was.Faults, was.Model
+			t.Requests, t.Faults, t.Model, t.leftOut = was.Requests, was.Faults, was.Model, was.LeftOut
 			text := fmt.Sprintf("This goes on with the test from before: %d runs are done.", done)
 			if was.Model != now.Model {
 				text += fmt.Sprintf(" It stays with %s, because it began with that.", was.Model)
 			}
 			t.Say(text)
-			return nil
+			return t.supply(ctx, t.Requests)
 		}
 	}
 	if err := skilltest.TakeAway(t.started); err != nil { // From a start that did no run.
@@ -188,12 +187,10 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 	if err := os.MkdirAll(t.started, 0o700); err != nil {
 		return fmt.Errorf("make the folder of the test: %w", err)
 	}
-	t.Say("Copying your project as it was before each task.")
-	for i := range t.Requests {
-		if err := t.copyProject(ctx, i); err != nil {
-			return err
-		}
+	if err := t.choose(ctx); err != nil {
+		return err
 	}
+	now.Requests, now.LeftOut = t.Requests, t.leftOut
 	if data, err = json.Marshal(&now); err != nil {
 		return err
 	}
@@ -219,20 +216,23 @@ func forget(started string) error {
 	return errors.Join(errs...)
 }
 
+// key is the name of a request in the folders of the test.
+func (r *Request) key() string { return hash(r.Change, r.Session) }
+
 // base is the copy that the runs of a request start from.
-func (t *Test) base(request int, with bool) string {
-	return filepath.Join(t.started, fmt.Sprintf("project-%d-%t", request+1, with))
+func (t *Test) base(request *Request, with bool) string {
+	return filepath.Join(t.started, fmt.Sprintf("project-%s-%t", request.key(), with))
 }
 
 // copyProject makes the two copies for a request. They are the same but for the line.
-func (t *Test) copyProject(ctx context.Context, request int) error {
+func (t *Test) copyProject(ctx context.Context, request *Request) error {
 	without, with := t.base(request, false), t.base(request, true)
-	copied, err := skilltest.CopyOld(ctx, t.Change.Project, t.Requests[request].Commit, without)
+	copied, err := skilltest.CopyOld(ctx, t.Change.Project, request.Commit, without)
 	if err != nil {
 		return err
 	}
-	if request == 0 && len(copied.LeftOut) > 0 {
-		t.Say("Files that can hold a secret, or lead out of the project, are not in the copies.")
+	if len(copied.LeftOut) > 0 {
+		t.sayOnce("Files that can hold a secret, or lead out of the project, are not in the copies.")
 	}
 	name, err := filepath.Rel(t.Change.Project, t.Change.Edit.File)
 	if err != nil || !filepath.IsLocal(name) {
@@ -276,23 +276,37 @@ func (t *Test) isAsPlanned(folder string, with bool) (bool, error) {
 }
 
 // supply finds the packages for each request, because an older project can need others.
-func (t *Test) supply(ctx context.Context) error {
-	t.Say("Getting the packages that the project needs. This can take a minute.")
-	said := map[string]bool{}
-	for i := range t.Requests {
-		s, err := skilltest.Supply(ctx, t.Change.Project, t.base(i, false), t.Home, filepath.Join(t.Runs, hash(t.started, strconv.Itoa(i))), "", "")
+func (t *Test) supply(ctx context.Context, requests []Request) error {
+	t.sayOnce("Getting the packages that the project needs. This can take a minute.")
+	if t.supplies == nil {
+		t.supplies = map[string]*skilltest.Supplies{}
+	}
+	for i := range requests {
+		s, err := skilltest.Supply(ctx, t.Change.Project, t.base(&requests[i], false), t.Home, t.packages(&requests[i]), "", "")
 		if err != nil {
 			return err
 		}
-		t.supplies = append(t.supplies, s)
+		t.supplies[requests[i].key()] = s
 		for _, text := range []string{join("To build and test the project the runs also get", s.About), join("What the runs do not get, on both sides", s.Missing)} {
-			if text != "" && !said[text] {
-				said[text] = true
-				t.Say(text)
+			if text != "" {
+				t.sayOnce(text)
 			}
 		}
 	}
 	return nil
+}
+
+// packages is the folder of the packages for a request.
+func (t *Test) packages(request *Request) string {
+	return filepath.Join(t.Runs, hash(t.started, request.key()))
+}
+
+// sayOnce says what is true for several requests.
+func (t *Test) sayOnce(text string) {
+	if !slices.Contains(t.said, text) {
+		t.said = append(t.said, text)
+		t.Say(text)
+	}
 }
 
 func join(what string, names []string) string {
@@ -383,7 +397,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	if err := errors.Join(os.WriteFile(name+".half", data, 0o600), os.Rename(name+".half", name)); err != nil {
 		return nil, fmt.Errorf("write the result: %w", err)
 	}
-	if err := errors.Join(forget(t.started), skilltest.TakeAway(t.Runs)); err != nil {
+	if err := errors.Join(t.noteStart(false), forget(t.started), skilltest.TakeAway(t.Runs)); err != nil {
 		t.Say(fmt.Sprintf("Copies of the project are left: %v", err))
 	}
 	return r, nil
@@ -427,24 +441,16 @@ func (t *Test) one(ctx context.Context, spec skilltest.Spec) (*skilltest.Result,
 	if err != nil || number < 1 || number > len(t.Requests) {
 		return nil, fmt.Errorf("there is no request %s", spec.Task)
 	}
-	at := number - 1
-	folder := filepath.Join(t.Runs, hash(t.started, fmt.Sprint(spec), rand.Text())) // Its name tells the agent nothing.
-	defer func() { _ = skilltest.TakeAway(folder) }()
-	run := filepath.Join(folder, "copy")
-	if _, err := skilltest.Copy(ctx, t.base(at, spec.With), run, ""); err != nil {
+	job, done, err := t.job(ctx, &t.Requests[number-1], spec.With)
+	defer done()
+	if err != nil {
 		return nil, err
 	}
+	run := job.Lock.Run
 	if isIt, err := t.isAsPlanned(run, spec.With); err != nil || !isIt {
 		return nil, errors.Join(err, errors.New("the copy of the project does not have the instructions that this run needs, so no run was started"))
 	}
-	if err := t.supplies[at].Fill(ctx, run); err != nil {
-		return nil, err
-	}
-	a, err := t.Do(ctx, &skilltest.Job{
-		Claude: t.Claude, Model: t.Model, Prompt: t.Requests[at].prompt(), Out: filepath.Join(folder, "out"), MaxTurns: mostTurns, Limit: mostTime,
-		Lock:   &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Change.Project, t.Data}, Supplies: t.supplies[at]},
-		Expect: skilltest.Expect{With: spec.With, Model: t.Model, Lines: []string{t.line()}},
-	})
+	a, err := t.Do(ctx, job)
 	if err != nil {
 		return nil, err
 	}
@@ -454,6 +460,24 @@ func (t *Test) one(ctx context.Context, spec skilltest.Spec) (*skilltest.Result,
 	}
 	t.grade(r, a, run)
 	return r, nil
+}
+
+// job makes a run in a fresh copy ready. done takes the copy away.
+func (t *Test) job(ctx context.Context, request *Request, with bool) (_ *skilltest.Job, done func(), err error) {
+	folder := filepath.Join(t.Runs, hash(t.started, rand.Text())) // Its name tells the agent nothing.
+	done = func() { _ = skilltest.TakeAway(folder) }
+	run, supplies := filepath.Join(folder, "copy"), t.supplies[request.key()]
+	if _, err := skilltest.Copy(ctx, t.base(request, with), run, ""); err != nil {
+		return nil, done, err
+	}
+	if err := supplies.Fill(ctx, run); err != nil {
+		return nil, done, err
+	}
+	return &skilltest.Job{
+		Claude: t.Claude, Model: t.Model, Prompt: request.prompt(), Out: filepath.Join(folder, "out"), MaxTurns: mostTurns, Limit: mostTime,
+		Lock:   &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Change.Project, t.Data}, Supplies: supplies},
+		Expect: skilltest.Expect{With: with, Model: t.Model, Lines: []string{t.line()}},
+	}, done, nil
 }
 
 // grade says from the calls of a run how it went.

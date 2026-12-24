@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -25,6 +26,11 @@ func (s *Server) GetCodingChangeTest(w http.ResponseWriter, r *http.Request, id 
 		if last != nil {
 			answer.Result = codingChangeTestResult(last)
 		}
+		noStart, err := changetest.NoStart(s.coding.Folder(), change)
+		if err != nil {
+			return nil, err
+		}
+		answer.NoStart = present(noStart)
 		offer, err := changetest.Look(r.Context(), db, change)
 		if errors.Is(err, changetest.ErrNoTest) {
 			answer.WhyNot = present(homePaths(changetest.WhyNot(err)))
@@ -69,7 +75,7 @@ func codingChangeTestAnswer(r *changetest.Report) *CodingChangeTestAnswer {
 }
 
 // codingTested gives each added line the answer of its last test, or why there can be none.
-func (s *Server) codingTested(items []answers.SetupItem) ([]CodingSetupItem, error) {
+func (s *Server) codingTested(ctx context.Context, db *coding.DB, items []answers.SetupItem) ([]CodingSetupItem, error) {
 	mapped := mapAll(items, codingSetupItem)
 	for i := range items {
 		change := items[i].Added()
@@ -83,8 +89,10 @@ func (s *Server) codingTested(items []answers.SetupItem) ([]CodingSetupItem, err
 		if last != nil {
 			mapped[i].Test = codingChangeTestAnswer(last)
 		}
-		if err := changetest.CanTest(change); err != nil {
+		if err := changetest.CanTest(ctx, db, change); errors.Is(err, changetest.ErrNoTest) {
 			mapped[i].NoTest = present(homePaths(changetest.WhyNot(err)))
+		} else if err != nil {
+			return nil, err
 		}
 	}
 	return mapped, nil

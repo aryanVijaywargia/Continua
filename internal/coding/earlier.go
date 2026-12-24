@@ -23,6 +23,8 @@ type EarlierRequest struct {
 	At     time.Time
 	// HadProblem is true when what the change is for came up while the agent worked on it.
 	HadProblem bool
+	// Check is the command of the last check, which passed.
+	Check string
 }
 
 // Fault is what a change is for, in a form in which a run can be searched for it.
@@ -142,9 +144,6 @@ type Past struct {
 	Sessions, Showed int
 	// With are the times of the sessions with the problem.
 	With []SessionTime
-	// HasCheck is true when a test, build or lint passed in a session at the top of the project. Without one, nobody could
-	// tell if a run is right.
-	HasCheck bool
 	// Prompts are the first requests of the sessions before the change whose text is stored, by their session.
 	Prompts map[string]string
 
@@ -270,18 +269,48 @@ func reachesOut(line *shell.Line) bool {
 type Work struct {
 	// Changed is true when the agent changed a file.
 	Changed bool
-	// Check is the last result of a check after the last change, or "" when there is none.
+	// Check is the last result of a check after the last change, or "" when there is none, and Line its command.
 	Check shell.Verdict
+	Line  string
 }
 
 // Did adds a call that worked, or a check that did not.
 func (w *Work) Did(tool, line string, worked bool, check shell.Verdict) {
 	switch {
 	case line == "" && worked && slices.Contains(mayChange, tool), line != "" && worked && shell.Parse(line).EditsFiles():
-		w.Changed, w.Check = true, ""
+		w.Changed, w.Check, w.Line = true, "", ""
 	case check == shell.Passed, check == shell.Failed:
-		w.Check = check
+		w.Check, w.Line = check, line
 	}
+}
+
+// earlierSessions are the main sessions of the agent of a change at the top of its project, from before it.
+func (db *DB) earlierSessions(ctx context.Context, change *SetupChange) (sessions map[int64]*Session, ids []int64, err error) {
+	all, err := db.allSessions(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	sessions = map[int64]*Session{}
+	for i := range all {
+		s := &all[i]
+		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.inTemporary &&
+			s.StartedAt.Before(change.At) && s.startedAtTop() {
+			sessions[s.row.ID] = s
+			ids = append(ids, s.row.ID)
+		}
+	}
+	return sessions, ids, nil
+}
+
+// HasPassedCheck reports whether a test, build or lint passed in a session at the top of the project before the change.
+// Without one, nobody could tell if a run is right.
+func (db *DB) HasPassedCheck(ctx context.Context, change *SetupChange) (bool, error) {
+	_, ids, err := db.earlierSessions(ctx, change)
+	if err != nil {
+		return false, err
+	}
+	checked, err := inParts(ctx, "sessions with a check", ids, db.q.ListCheckedSessions)
+	return len(checked) > 0, err
 }
 
 // EarlierRequests gives the earlier requests that can run again to take, the ones with the problem first and then the
@@ -292,25 +321,10 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 	if err != nil {
 		return nil, err
 	}
-	all, err := db.allSessions(ctx)
+	sessions, ids, err := db.earlierSessions(ctx, change)
 	if err != nil {
 		return nil, err
 	}
-	sessions := map[int64]*Session{}
-	var ids []int64
-	for i := range all {
-		s := &all[i]
-		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.inTemporary &&
-			s.StartedAt.Before(change.At) && s.startedAtTop() {
-			sessions[s.row.ID] = s
-			ids = append(ids, s.row.ID)
-		}
-	}
-	checked, err := inParts(ctx, "sessions with a check", ids, db.q.ListCheckedSessions)
-	if err != nil {
-		return nil, err
-	}
-	past.HasCheck = len(checked) > 0
 	rows, err := inParts(ctx, "first requests", ids, db.q.ListFirstRequests)
 	if err != nil {
 		return nil, err
@@ -328,16 +342,16 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 		if sessions[row.Session].Live || seen[prompt] || !StandsAlone(prompt) || microseconds(row.EndedAt-row.StartedAt) > longestRequest {
 			continue
 		}
-		canRun, err := db.canRunAgain(ctx, row)
+		check, err := db.checkOf(ctx, row)
 		if err != nil {
 			return nil, err
 		}
-		if !canRun {
+		if check == "" {
 			continue
 		}
 		seen[prompt] = true
 		s := sessions[row.Session]
-		enough, err := take(&EarlierRequest{SessionID: s.ID, Prompt: prompt, Branch: s.Branch, At: timeOf(row.StartedAt), HadProblem: past.in[row.Source]})
+		enough, err := take(&EarlierRequest{SessionID: s.ID, Prompt: prompt, Branch: s.Branch, At: timeOf(row.StartedAt), HadProblem: past.in[row.Source], Check: check})
 		if err != nil {
 			return nil, err
 		}
@@ -369,13 +383,14 @@ func StandsAlone(prompt string) bool {
 	return len(strings.Fields(prompt)) >= fewestWords && !notAlone.MatchString(prompt)
 }
 
-// canRunAgain looks at what the agent did for the request.
-func (db *DB) canRunAgain(ctx context.Context, row *codingsqlite.ListFirstRequestsRow) (bool, error) {
+// checkOf looks at what the agent did for the request. It gives the command of the check that passed at the end, or "" when
+// the request can't run again.
+func (db *DB) checkOf(ctx context.Context, row *codingsqlite.ListFirstRequestsRow) (string, error) {
 	steps, err := db.q.ListStepsOfFirstRequest(ctx, codingsqlite.ListStepsOfFirstRequestParams{
 		Session: row.Session, StartedAt: row.StartedAt, EndedAt: row.EndedAt,
 	})
 	if err != nil {
-		return false, fmt.Errorf("read the steps of a request: %w", err)
+		return "", fmt.Errorf("read the steps of a request: %w", err)
 	}
 	answers, work := 0, &Work{}
 	for i := range steps {
@@ -386,17 +401,20 @@ func (db *DB) canRunAgain(ctx context.Context, row *codingsqlite.ListFirstReques
 			continue
 		case string(agentlog.Tool):
 		default: // Its context was full.
-			return false, nil
+			return "", nil
 		}
 		mark := agentlog.Mark(step.Mark)
 		if !slices.Contains(ofCopy, step.Name) || mark != agentlog.OK && mark != agentlog.Failed || step.IsCommand == 1 && step.Command == nil {
-			return false, nil
+			return "", nil
 		}
 		line := deref(step.Command)
 		if line != "" && reachesOut(shell.Parse(line)) {
-			return false, nil
+			return "", nil
 		}
 		work.Did(step.Name, line, mark == agentlog.OK, shell.Verdict(deref(step.CheckVerdict)))
 	}
-	return answers <= mostAnswers && work.Changed && work.Check == shell.Passed, nil
+	if answers > mostAnswers || !work.Changed || work.Check != shell.Passed {
+		return "", nil
+	}
+	return work.Line, nil
 }

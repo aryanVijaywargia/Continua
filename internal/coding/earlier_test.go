@@ -71,7 +71,7 @@ func TestEarlierRequests(t *testing.T) {
 	assert.Equal(t, []string{"Round the price of the cart", "Add a discount to the cart", "Rename the total of the cart", "Show the tax in the cart"}, prompts,
 		"the ones with the problem first, then the newest, and none twice")
 	assert.Equal(t, []Fault{{Kind: "unmarked_failures", Key: "go test"}}, past.Faults)
-	assert.Equal(t, []any{7, 3, 3, true}, []any{past.Sessions, past.Showed, len(past.With), past.HasCheck}, "the ones that ran a test")
+	assert.Equal(t, []int{7, 3, 3}, []int{past.Sessions, past.Showed, len(past.With)}, "the ones that ran a test")
 	prompts, _ = list(change, 1)
 	assert.Len(t, prompts, 1)
 
@@ -81,9 +81,14 @@ func TestEarlierRequests(t *testing.T) {
 	assert.Equal(t, []int{2, 2}, []int{past.Sessions, past.Showed}, "only what was before the change")
 	other = *change
 	other.Project = "/home/dev/other"
-	prompts, past = list(&other, 0)
+	prompts, _ = list(&other, 0)
 	assert.Empty(t, prompts)
-	assert.False(t, past.HasCheck)
+	hasCheck, err := db.HasPassedCheck(t.Context(), &other)
+	require.NoError(t, err)
+	assert.False(t, hasCheck)
+	hasCheck, err = db.HasPassedCheck(t.Context(), change)
+	require.NoError(t, err)
+	assert.True(t, hasCheck)
 	other = *change
 	other.Agent = agentlog.Codex
 	prompts, _ = list(&other, 0)
@@ -156,7 +161,7 @@ func TestWork(t *testing.T) {
 	w.Did("Bash", "go test ./...", true, shell.Passed)
 	w.Did("Bash", "git status", true, "")
 	w.Did("Bash", "npx eslint .", true, shell.Unknown)
-	assert.Equal(t, Work{Changed: true, Check: shell.Passed}, *w)
+	assert.Equal(t, Work{Changed: true, Check: shell.Passed, Line: "go test ./..."}, *w)
 	w.Did("Bash", "cat > a.go <<'E'\nx\nE", true, "")
 	assert.Equal(t, Work{Changed: true}, *w, "nothing looked at the last change")
 }

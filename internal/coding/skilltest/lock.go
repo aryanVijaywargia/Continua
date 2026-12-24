@@ -35,6 +35,9 @@ type Lock struct {
 	Off string
 	// Supplies are what the run can read in the home folder, when the project needs something there.
 	Supplies *Supplies
+
+	// variables are those of Claude Code itself. They win over the ones in the settings of the person and the project.
+	variables map[string]string
 }
 
 // tempRoots are where a run gets a folder for the files that commands put away for a moment. It can't be in the
@@ -161,6 +164,9 @@ func (l *Lock) Settings(temp string) ([]byte, error) {
 			},
 			"deny": deny,
 		},
+	}
+	if l.variables != nil {
+		settings["env"] = l.variables
 	}
 	if l.Off != "" {
 		settings["skillOverrides"] = map[string]string{l.Off: "off"}

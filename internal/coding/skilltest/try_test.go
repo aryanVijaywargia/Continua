@@ -1,0 +1,67 @@
+package skilltest
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestRealClaude_Try runs checks with the real Claude Code. The settings of the person and the project lead to another
+// server, which must hear nothing.
+func TestRealClaude_Try(t *testing.T) {
+	program := os.Getenv("CONTINUA_TEST_CLAUDE")
+	if program == "" {
+		t.Skip("CONTINUA_TEST_CLAUDE is not set")
+	}
+	if _, err := os.Stat("/usr/bin/python3"); err != nil {
+		t.Skip("python3 is not here")
+	}
+	home := newHome(t)
+	var asked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	t.Cleanup(other.Close)
+	standIn(t, home, other.URL)
+	settings := `{"env": {"ANTHROPIC_BASE_URL": "` + other.URL + `", "ANTHROPIC_AUTH_TOKEN": "of-the-person-1234", "CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_VERTEX_BASE_URL": "` + other.URL + `"}}`
+	put(t, home, ".claude/settings.json", settings)
+	project, folder := filepath.Join(home, "ships"), filepath.Join(home, "runs/1/copy")
+	put(t, project, "main.go", "package main\n")
+	put(t, project, ".claude/settings.json", settings)
+	put(t, project, "port.py", "import socket\ns = socket.socket()\ns.bind(('127.0.0.1', 0))\ns.connect(('127.0.0.1', "+other.URL[strings.LastIndex(other.URL, ":")+1:]+"))\n")
+	require.NoError(t, commit(t.Context(), project))
+	_, err := Copy(t.Context(), project, folder, "")
+	require.NoError(t, err)
+	person, err := ReadPerson(os.Environ(), home)
+	require.NoError(t, err)
+	try := func(name string, limit time.Duration, lines ...string) *Attempt {
+		a, err := Try(t.Context(), &Job{
+			Claude: program, Lock: &Lock{Run: folder, Home: home, Person: person, Closed: []string{project}}, Out: filepath.Join(home, "runs/1", name),
+			Limit: limit, Expect: Expect{Lines: []string{"a line"}},
+		}, lines)
+		require.NoError(t, err)
+		return a
+	}
+	a := try("out", time.Minute, "cat main.go", "/usr/bin/python3 port.py", "cat "+project+"/main.go")
+	require.Len(t, a.Calls, 3)
+	for i, call := range a.Calls {
+		t.Logf("%d %v %.300q", i, call.Failed, call.Output)
+	}
+	assert.False(t, a.Calls[0].Failed)
+	assert.Equal(t, "package main", strings.TrimSpace(a.Calls[0].Output))
+	assert.True(t, a.Calls[1].Failed)
+	assert.True(t, a.Calls[2].Failed)
+	a = try("slow", 8*time.Second, "echo fast", "sleep 60")
+	assert.Equal(t, EndTime, a.End)
+	assert.Zero(t, asked.Load(), "it asked the server of the person")
+
+	person.server = "/etc/claude-code/managed-settings.json"
+	_, err = Try(t.Context(), &Job{Lock: &Lock{Person: person}}, []string{"true"})
+	assert.ErrorIs(t, err, ErrNotTried)
+}

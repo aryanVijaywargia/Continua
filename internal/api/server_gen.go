@@ -2082,7 +2082,11 @@ type CodingChangeTest struct {
 	Command  *string `json:"command,omitempty"`
 	MostRuns *int    `json:"most_runs,omitempty"`
 
-	// Requests The earlier requests and commits whose work would be done again
+	// NoStart Why the last start of the test came to no run, when too few tasks have a check that passes in a closed copy
+	NoStart *string `json:"no_start,omitempty"`
+
+	// Requests The earlier requests and commits whose work would be done again. The command tries their checks
+	// first, and another commit takes the place of one whose check can't pass
 	Requests []CodingChangeTestRequest `json:"requests"`
 	Result   *CodingChangeTestResult   `json:"result,omitempty"`
 
@@ -3764,9 +3768,6 @@ type CodingSetupRequestAction string
 
 // CodingSetupResult defines model for CodingSetupResult.
 type CodingSetupResult struct {
-	// CanTest True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test`
-	CanTest *bool `json:"can_test,omitempty"`
-
 	// Change The id to bring it back, after `switch_off` and `keep`
 	Change *string `json:"change,omitempty"`
 	Done   bool    `json:"done"`

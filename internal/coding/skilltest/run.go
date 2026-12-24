@@ -34,6 +34,9 @@ type Job struct {
 	OnlyOpening int
 	// Expect says what must be true in the run for its result to count.
 	Expect Expect
+
+	// script is the address of the script that answers in place of the model, or "".
+	script string
 }
 
 // Start does one run and reads what it did. An error means that there was none: the caller must not go on with
@@ -142,6 +145,9 @@ var needsMktemp = runtime.GOOS == "darwin"
 // and the programs of the supplies first: the PATH alone does not hold, because the files of the person's shell put theirs before it.
 func (j *Job) variables(temp string) ([]string, error) {
 	variables, first := environment(os.Environ(), temp), []string{}
+	if j.script != "" {
+		variables = withScript(variables, j.script, filepath.Join(j.Out, "config"))
+	}
 	if s := j.Lock.Supplies; s != nil {
 		variables, first = append(variables, s.Variables...), append(first, s.Programs...)
 		if len(s.pythons) > 0 { // The runs can't write beside its library, and would compile it at each start.

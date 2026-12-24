@@ -82,6 +82,7 @@ function Opened({ id }: { id: string }) {
   return (
     <div className="space-y-3 pb-2 pt-1 leading-[1.5]">
       {data.result ? <Result result={data.result} /> : null}
+      {data.no_start ? <p className="m-0 text-fg-2">{data.no_start}</p> : null}
       {data.command ? (
         <Start command={data.command} test={data} />
       ) : (
@@ -120,7 +121,11 @@ function Start({
         <summary className="w-fit cursor-pointer max-md:py-1.5">
           What it costs, and <span className={TEXT_LINK}>which tasks</span>
         </summary>
-        <p className="m-0 mt-1">It asks before it starts. {PRICE} The result shows up here.</p>
+        <p className="m-0 mt-1">
+          First it tries the check of each task in a closed copy, without a model. Another commit
+          takes the place of a task that can’t pass there. Then it asks before it starts. {PRICE}{' '}
+          The result shows up here.
+        </p>
         <ul className="m-0 mt-1 list-none p-0">
           {requests.map(({ at, commit, session_id, title }) => (
             <li key={session_id ?? commit}>

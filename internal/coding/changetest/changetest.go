@@ -54,6 +54,9 @@ type Request struct {
 	HadProblem bool `json:"had_problem"`
 
 	text string
+	// check is the command that checked the request, and files are those that a commit changed. Both only say how to try it.
+	check string
+	files []string
 }
 
 // Text is what the person asked for, or what the commit says.
@@ -101,9 +104,12 @@ type Offer struct {
 	// Unseen says why these runs will most likely not show what the change is for. It is "" when they can.
 	Unseen string
 
+	// spare are more commits, the best first, for those whose check can't pass in a copy.
+	spare []Request
 	// skip are the ids that the person leaves out, and skipped the tasks with them.
 	skip    []string
 	skipped []Request
+	past    *coding.Past
 	// prompts are the requests whose text is stored, by their session, for a test that goes on.
 	prompts map[string]string
 }
@@ -123,10 +129,13 @@ func (o *Offer) knows(id string) bool {
 
 // add takes a task that the person does not leave out.
 func (o *Offer) add(r *Request) {
-	if o.isSkipped(r) {
+	switch {
+	case o.isSkipped(r):
 		o.skipped = append(o.skipped, *r)
-	} else if len(o.Requests) < verdict.MostRequests {
+	case len(o.Requests) < verdict.MostRequests:
 		o.Requests = append(o.Requests, *r)
+	default:
+		o.spare = append(o.spare, *r)
 	}
 }
 
@@ -141,14 +150,8 @@ const (
 // Look finds the tasks for a test of the change, without those that the person leaves out by their ids. It starts nothing
 // and stores nothing. The error is ErrNoTest for a change without a test.
 func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip ...string) (*Offer, error) {
-	if err := CanTest(change); err != nil {
+	if err := CanTest(ctx, db, change); err != nil {
 		return nil, err
-	}
-	if !skilltest.IsRoot(ctx, change.Project) {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("%w: the folder of this project is not there, or it is not the top folder of a Git repository with a commit", ErrNoTest)
 	}
 	offer := &Offer{skip: skip}
 	past, err := db.EarlierRequests(ctx, change, func(r *coding.EarlierRequest) (enough bool, err error) {
@@ -159,22 +162,20 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip .
 		if err != nil {
 			return false, err
 		}
-		request := Request{Session: r.SessionID, At: r.At, Commit: commit, HadProblem: r.HadProblem, text: r.Prompt}
+		request := Request{Session: r.SessionID, At: r.At, Commit: commit, HadProblem: r.HadProblem, text: r.Prompt, check: r.Check}
 		offer.add(&request)
 		return len(offer.Requests) == verdict.MostRequests, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	offer.prompts = past.Prompts
-	if past.HasCheck && len(offer.Requests) < verdict.MostRequests {
-		changes, err := skilltest.SmallChanges(ctx, change.Project)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err == nil { // Else Git has not all of the old files here, and the requests can still be enough.
-			offer.addCommits(changes, past)
-		}
+	offer.prompts, offer.past = past.Prompts, past
+	changes, err := skilltest.SmallChanges(ctx, change.Project)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err == nil { // Else Git has not all of the old files here, and the requests can still be enough.
+		offer.addCommits(changes, past)
 	}
 	for _, id := range skip {
 		if !offer.knows(id) && !skilltest.IsCommit(ctx, change.Project, id) {
@@ -182,9 +183,6 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip .
 		}
 	}
 	if n := len(offer.Requests); n < verdict.FewestRequests {
-		if !past.HasCheck {
-			return nil, fmt.Errorf("%w: a run is right when a test, build or lint passed, and Continua can't see one that passed in the earlier sessions of this project", ErrNoTest)
-		}
 		return nil, fmt.Errorf("%w: a test needs %d earlier tasks of this project: small commits that changed code, or requests that changed files, used nothing but the project, and ended with a passed test, build or lint. Continua found %s", ErrNoTest, verdict.FewestRequests, offer.count())
 	}
 	offer.Faults = slices.DeleteFunc(slices.Clone(past.Faults), func(f coding.Fault) bool { return !f.CanCount(change.Project) })
@@ -193,13 +191,13 @@ func Look(ctx context.Context, db *coding.DB, change *coding.SetupChange, skip .
 }
 
 // addCommits fills up the tasks with small commits: first those from the time of a session with the problem, then those with
-// a test, then the newest.
+// a test. Among equal ones it takes the newest of a day and a part of the project that the test has least of.
 func (o *Offer) addCommits(changes []skilltest.SmallChange, past *coding.Past) {
 	requests := slices.Concat(o.Requests, o.skipped)
-	commits, hasTest := []Request{}, map[string]bool{}
+	commits, rank := []Request{}, map[string]int{}
 	for i := range changes {
 		c := &changes[i]
-		request := Request{Change: c.ID, Commit: c.Parent, At: c.At, text: c.Text}
+		request := Request{Change: c.ID, Commit: c.Parent, At: c.At, text: c.Text, files: c.Files}
 		request.HadProblem = slices.ContainsFunc(past.With, func(s coding.SessionTime) bool {
 			return !c.At.Before(s.From) && c.At.Before(s.To.Add(workedOn))
 		})
@@ -207,26 +205,45 @@ func (o *Offer) addCommits(changes []skilltest.SmallChange, past *coding.Past) {
 			slices.ContainsFunc(commits, func(r Request) bool { return r.text == c.Text })
 		if !isTwice && coding.StandsAlone(c.Text) {
 			commits = append(commits, request)
-			hasTest[c.ID] = c.HasTest
+			switch {
+			case !request.HadProblem && !c.HasTest:
+				rank[c.ID] = 3
+			case !request.HadProblem:
+				rank[c.ID] = 2
+			case !c.HasTest:
+				rank[c.ID] = 1
+			}
 		}
 	}
-	slices.SortStableFunc(commits, func(a, b Request) int {
-		return cmp.Or(first(a.HadProblem, b.HadProblem), first(hasTest[a.Change], hasTest[b.Change]), b.At.Compare(a.At))
-	})
-	for i := range commits {
-		o.add(&commits[i])
+	taken := map[string]int{}
+	for len(commits) > 0 {
+		next := slices.MinFunc(commits, func(a, b Request) int { //nolint:gocritic // hugeParam: a few hundred.
+			return cmp.Or(rank[a.Change]-rank[b.Change], taken[a.day()]+taken[a.part()]-taken[b.day()]-taken[b.part()], b.At.Compare(a.At))
+		})
+		commits = slices.DeleteFunc(commits, func(r Request) bool { return r.Change == next.Change }) //nolint:gocritic // As above.
+		if !o.isSkipped(&next) {
+			taken[next.day()]++
+			taken[next.part()]++
+		}
+		o.add(&next)
 	}
 }
 
-// first sorts what is true before what is not.
-func first(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case a:
-		return -1
+func (r *Request) day() string { return r.At.Local().Format(time.DateOnly) }
+
+// part is the part of the project that most of the files of a commit are in: the first two folders of their names.
+func (r *Request) part() string {
+	const deep = 2
+	most, seen := "", map[string]int{}
+	for _, name := range r.files {
+		folders := strings.Split(name, "/")
+		part := "in " + strings.Join(folders[:min(deep, len(folders)-1)], "/")
+		seen[part]++
+		if seen[part] > seen[most] {
+			most = part
+		}
 	}
-	return 1
+	return most
 }
 
 // unseen is Offer.Unseen.
@@ -265,8 +282,9 @@ func (o *Offer) count() string {
 	return n
 }
 
-// CanTest is ErrNoTest for a change of a sort that no test can try. Look also finds out if there are tasks for it.
-func CanTest(change *coding.SetupChange) error {
+// CanTest is ErrNoTest for a change that no test can try, for all reasons that are found at once. Look also finds out if there
+// are tasks for it.
+func CanTest(ctx context.Context, db *coding.DB, change *coding.SetupChange) error {
 	switch {
 	case change.Kind != answers.KindAdvice:
 		return fmt.Errorf("%w: only a line that Continua added to CLAUDE.md can be tested so far", ErrNoTest)
@@ -278,8 +296,17 @@ func CanTest(change *coding.SetupChange) error {
 		return fmt.Errorf("%w: this line is for all your projects, and a test can only leave out a line of one project", ErrNoTest)
 	case change.Edit.IsUndone(): // Somebody took it out in the file, or wrote it anew.
 		return fmt.Errorf("%w: the line is not in %s any more, or somebody changed it there", ErrNoTest, filepath.Base(change.Edit.File))
+	case !skilltest.IsRoot(ctx, change.Project):
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: the folder of this project is not there, or it is not the top folder of a Git repository with a commit", ErrNoTest)
 	}
-	return nil
+	hasCheck, err := db.HasPassedCheck(ctx, change)
+	if err == nil && !hasCheck {
+		err = fmt.Errorf("%w: a run is right when a test, build or lint passed, and Continua can't see one that passed in the earlier sessions of this project", ErrNoTest)
+	}
+	return err
 }
 
 // Agent does one run. It is skillsuite.Claude, or a scripted one in tests.
@@ -302,10 +329,14 @@ type Test struct {
 	// Say gets a line about each step.
 	Say func(string)
 	Do  Agent
+	// Try runs the checks of a task in its copy, skilltest.Try. Without it no task is tried.
+	Try func(ctx context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error)
 
-	started  string // The folder of this start in Folder.
-	replaces string // That of a paused one with another model, which can't go on after this one began.
-	supplies []*skilltest.Supplies
+	leftOut  []LeftOut
+	started  string                         // The folder of this start in Folder.
+	replaces string                         // That of a paused one with another model, which can't go on after this one began.
+	supplies map[string]*skilltest.Supplies // By the key of the request.
+	said     []string
 	release  func() error
 }
 

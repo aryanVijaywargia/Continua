@@ -26,6 +26,8 @@ type Report struct {
 	// Kinds are what the runs were searched for.
 	Kinds    []string        `json:"kinds"`
 	Requests []RequestResult `json:"requests"`
+	// LeftOut are the tasks that were tried before the start and could not pass.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
 
 	Runs    int     `json:"runs"`
 	Dollars float64 `json:"dollars"`
@@ -85,7 +87,7 @@ func wentOf(runs []verdict.ChangeRun) Went {
 }
 
 func (t *Test) report(results []skilltest.Result) *Report {
-	r := &Report{Line: t.line(), Model: t.Model, FinishedAt: time.Now().UTC(), Runs: len(results), Versions: []string{}, Kinds: []string{}}
+	r := &Report{Line: t.line(), Model: t.Model, FinishedAt: time.Now().UTC(), Runs: len(results), Versions: []string{}, Kinds: []string{}, LeftOut: t.leftOut}
 	for i := range results {
 		one := &results[i]
 		r.Dollars += one.Dollars
@@ -209,6 +211,9 @@ func (r *Report) Says() []string {
 		default:
 			says = append(says, fmt.Sprintf("The agent read %.0f%% more tokens with the line. In so few runs that can be chance.", share))
 		}
+	}
+	if text := leftOutText(r.LeftOut); text != "" {
+		says = append(says, text)
 	}
 	return says
 }

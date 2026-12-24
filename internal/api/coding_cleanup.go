@@ -1,14 +1,11 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
-	"github.com/continua-ai/continua/internal/coding/changetest"
 )
 
 const maxCodingSetupIDs = 1000
@@ -34,7 +31,7 @@ func (s *Server) GetCodingCleanUp(w http.ResponseWriter, r *http.Request, params
 			other := func(item answers.SetupItem) bool { return !slices.Contains(wanted, CodingAgentId(item.Agent)) }
 			found.Items, found.Done = slices.DeleteFunc(found.Items, other), slices.DeleteFunc(found.Done, other)
 		}
-		done, err := s.codingTested(found.Done)
+		done, err := s.codingTested(r.Context(), db, found.Done)
 		return CodingCleanUp{Reading: scope.Reading, Items: mapAll(found.Items, codingSetupItem), Done: done}, err
 	})
 }
@@ -71,21 +68,6 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 		mapped := mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
 			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}
 		})
-		// A look for tasks reads the history of Git, and the person waits for this answer.
-		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-		defer cancel()
-		for i := range mapped {
-			if action != answers.AddAdvice || !mapped[i].Done {
-				continue
-			}
-			change, err := db.SetupChange(r.Context(), results[i].Change)
-			if err != nil {
-				return nil, err
-			}
-			// The line is in the file by now, so an error here only leaves out the way to a test.
-			offer, err := changetest.Look(ctx, db, change)
-			mapped[i].CanTest = present(err == nil && offer.Unseen == "")
-		}
 		return CodingSetupResults{Results: mapped}, nil
 	})
 }

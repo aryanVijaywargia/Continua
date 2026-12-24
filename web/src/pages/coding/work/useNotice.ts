@@ -6,7 +6,7 @@ export interface Notice {
   changes?: readonly string[];
   /** Or the id of a saved repair to undo. */
   repair?: string;
-  /** The id of a change that a test can try. */
+  /** The id of an added line. The notice looks if a test can try it. */
   test?: string;
 }
 

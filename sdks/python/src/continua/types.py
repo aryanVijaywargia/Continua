@@ -3899,10 +3899,6 @@ class CodingSetupResult(BaseModel):
     change: str | None = Field(
         None, description="The id to bring it back, after `switch_off` and `keep`"
     )
-    can_test: bool | None = Field(
-        None,
-        description="True after `add_advice` for a line that a test can try, see `GET /api/coding/changes/{id}/test`",
-    )
 
 
 class CodingSpentOn(BaseModel):
@@ -6130,9 +6126,13 @@ class CodingChangeTest(BaseModel):
         None,
         description="Why the runs will most likely not show the problem, and what they say instead. Only with a\n`command`, when `shows_problem` is false\n",
     )
+    no_start: str | None = Field(
+        None,
+        description="Why the last start of the test came to no run, when too few tasks have a check that passes in a closed copy",
+    )
     requests: list[CodingChangeTestRequest] = Field(
         ...,
-        description="The earlier requests and commits whose work would be done again",
+        description="The earlier requests and commits whose work would be done again. The command tries their checks\nfirst, and another commit takes the place of one whose check can't pass\n",
     )
     result: CodingChangeTestResult | None = None
 

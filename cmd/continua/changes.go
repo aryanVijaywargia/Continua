@@ -46,10 +46,15 @@ before it starts.
 It takes 3 or 4 tasks. The first choice are your own requests that changed files and ended with a
 passed test, build or lint, and that need only the files of the project. When there are too few of
 them, it takes small commits that changed code: Claude Code gets the text of the commit and makes the
-change anew. You see the tasks first, and --skip leaves one out. Each one runs once with the line and
-once without it, so 8 runs for 4 tasks. A task that works without the line and not with it runs again
-on both sides, up to 3 times. So 24 runs are the most, not counting a run that Claude Code broke off
-and that is done again.
+change anew.
+
+Before it asks you, Continua tries the check of each task in a copy as closed as that of the runs. This
+asks no model. A task whose check can't pass there, for example because it needs the network or a port,
+is left out, and the next commit takes its place. You see the tasks first, and --skip leaves one out.
+
+Each task runs once with the line and once without it, so 8 runs for 4 tasks. A task that works without
+the line and not with it runs again on both sides, up to 3 times. So 24 runs are the most, not counting
+a run that Claude Code broke off and that is done again.
 
 Each run starts from your project as it was before the task, with the instructions, skills and
 settings of today. It works in a copy, behind the sandbox and the permission rules of Claude Code: it
@@ -125,7 +130,7 @@ func changeTest(ctx context.Context, cmd *cobra.Command, id string, skip []strin
 	if t.Claude, err = exec.LookPath("claude"); err != nil {
 		return nil, nil, errors.New("there is no claude on the PATH, and the runs need it")
 	}
-	t.Do = skillsuite.Claude
+	t.Do, t.Try = skillsuite.Claude, skilltest.Try
 	t.Say = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }
 	return t, nil, nil
 }
@@ -187,6 +192,9 @@ func describeChange(out io.Writer, t *changetest.Test) {
 		"with the line, it runs again to be sure, so %d runs are the most. On a plan the runs use a part of its limit; with a\n"+
 		"paid API key they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is\n"+
 		"near, and goes on later with the same command.\n", usual, most)
+	if text := t.LeftOutText(); text != "" {
+		fmt.Fprintln(out, "\n"+text)
+	}
 	if t.Unseen != "" {
 		fmt.Fprintln(out, "\n"+t.Unseen)
 	}
