@@ -19,9 +19,10 @@ import { useCodingSkills } from '../queries';
 import { Answer, Block, Fold, Item, Purpose, type Mark } from '../simple';
 import { ResultPicture } from '../skills/SkillTests';
 import { ADVICE, answerOf, useSkillTests, waitingOf, type TestsOfSkill } from '../skills/testWords';
+import { SKILL_TESTS } from '../suggestions/toDo';
 import { useSuggestions } from '../suggestions/useSuggestions';
 import { useAllTime } from '../view';
-import { draftPath, findingTitle, PATHS, plural, skillPath } from '../words';
+import { draftPath, findingTitle, plural, skillPath, toDoPath } from '../words';
 
 /** So many are in view before the person asks for more. */
 const FIRST = 6;
@@ -94,8 +95,8 @@ export function EvalsPage() {
             <p className="m-0 px-1 py-1 text-fg-2">
               {plural(untested.length, tested.length + waiting.length > 0 ? 'more skill' : 'skill')}{' '}
               {untested.length === 1 ? 'is' : 'are'} used often and not tested.{' '}
-              <Link to={PATHS.skills} className={TEXT_LINK}>
-                {untested.length === 1 ? 'See it' : 'See them'} in Skills
+              <Link to={toDoPath('skills', SKILL_TESTS)} className={TEXT_LINK}>
+                {untested.length === 1 ? 'See it' : 'See them'} in Suggestions
               </Link>
             </p>
           ) : null}

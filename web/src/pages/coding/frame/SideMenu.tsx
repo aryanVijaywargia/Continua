@@ -2,10 +2,8 @@ import type { ReactNode } from 'react';
 import { Activity, Monitor, type LucideIcon } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { Switch } from '../kit';
-import { useOpenSetups } from '../oneSetup/useOpenSetups';
 import { SECTION_ICONS } from '../sections';
-import { problemsOf } from '../suggestions/kinds';
-import { useSuggestions } from '../suggestions/useSuggestions';
+import { useToDo } from '../suggestions/toDo';
 import { useCodingView } from '../view';
 import { PATHS } from '../words';
 import { ProjectPicker } from './ProjectPicker';
@@ -15,8 +13,7 @@ const ROW =
 
 export function SideMenu() {
   const { advanced, setAdvanced } = useCodingView();
-  const { open } = useSuggestions();
-  const isTwoSetups = useOpenSetups().length > 0;
+  const { entries } = useToDo();
 
   return (
     <div className="flex flex-1 flex-col gap-3 max-[1103px]:pt-3">
@@ -37,11 +34,7 @@ export function SideMenu() {
         <Section to={PATHS.evals} icon={SECTION_ICONS.evals}>
           Evals
         </Section>
-        <Section
-          to={PATHS.suggestions}
-          icon={SECTION_ICONS.suggestions}
-          count={problemsOf(open).length + (isTwoSetups ? 1 : 0)}
-        >
+        <Section to={PATHS.suggestions} icon={SECTION_ICONS.suggestions} count={entries.length}>
           Suggestions
         </Section>
         <Section to={PATHS.connect} icon={SECTION_ICONS.connect}>

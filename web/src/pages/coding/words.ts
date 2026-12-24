@@ -20,6 +20,7 @@ import type {
   CodingTokens,
 } from '../../api/coding';
 import { formatDuration } from '../../utils/format';
+import type { Period } from './view';
 
 export const AGENT_NAMES: Record<CodingAgentId, string> = {
   claude_code: 'Claude Code',
@@ -57,6 +58,9 @@ export const AGENT_MARKS: Record<CodingAgentId, string> = {
   cursor: '⬢',
 };
 
+/** The place of what can be switched off, on the page of the suggestions. */
+export const SWITCH_OFF = 'switch-off';
+
 /** The pages of the section. */
 export const PATHS = {
   home: '/agents',
@@ -66,7 +70,7 @@ export const PATHS = {
   evals: '/agents/evals',
   suggestions: '/agents/suggestions',
   done: '/agents/suggestions/done',
-  switchOff: '/agents/suggestions#switch-off',
+  switchOff: `/agents/suggestions#${SWITCH_OFF}`,
   oneSetup: '/agents/one-setup',
   connect: '/agents/connect',
   settings: '/agents/settings',
@@ -314,7 +318,27 @@ export function matchName({ in: place, name }: CodingMatch): string {
 export const testPath = (change: string) => `${PATHS.done}#${change}`;
 
 export const sessionPath = (id: string) => `${PATHS.sessions}/${encodeURIComponent(id)}`;
-export const skillPath = (name: string) => `${PATHS.skills}/${encodeURIComponent(name)}`;
+/** The lists of Skills and of Tools and MCP, and the charts over time. Without one, a page shows its overview. */
+export type PageShow = 'all' | 'time';
+const showOf = (show?: PageShow) => (show ? `?show=${show}` : '');
+export const toolsPath = (show?: PageShow) => `${PATHS.tools}${showOf(show)}`;
+/** With a server, the page has all about it beside what it shows. */
+export const serverPath = (name: string, show?: PageShow) =>
+  `${PATHS.tools}?${show ? `show=${show}&` : ''}server=${encodeURIComponent(name)}`;
+export const skillsPath = (show?: PageShow) => `${PATHS.skills}${showOf(show)}`;
+/** With a list, the skill stands beside it when there is room. */
+export const skillPath = (name: string, show?: PageShow) =>
+  `${PATHS.skills}/${encodeURIComponent(name)}${showOf(show)}`;
+/** What a suggestion is about. */
+export type Area = 'skills' | 'tools' | 'instructions';
+export const AREAS: Record<Area, string> = {
+  skills: 'Skills',
+  tools: 'Tools and MCP',
+  instructions: 'Instructions and habits',
+};
+/** What the person can do about one area, open at one of them. */
+export const toDoPath = (area?: Area, id?: string) =>
+  `${PATHS.suggestions}${area ? `?about=${area}` : ''}${id ? `#${id}` : ''}`;
 export const oneSetupPath = (project: string) => `${PATHS.oneSetup}/${encodeURIComponent(project)}`;
 export const findingPath = (id: string) => `${PATHS.suggestions}/${encodeURIComponent(id)}`;
 export const draftPath = (id: string, kind: CodingDraftKind) => `${findingPath(id)}/${kind}`;
@@ -346,6 +370,14 @@ export function toolName(name: string): string {
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
   return tool ? `${tool} of ${serverName(server)}` : name;
 }
+
+/** "3 skills used today", "… in the last 7 days", and nothing more for all time. */
+export const IN_PERIOD: Record<Period, string> = {
+  today: ' today',
+  '7d': ' in the last 7 days',
+  '30d': ' in the last 30 days',
+  all: '',
+};
 
 /** Beside a request of a plugin or a script. */
 export const NOT_TYPED = 'Not typed, a program asked for it';
@@ -507,3 +539,7 @@ export function shareText(part: number, all: number): string {
   const share = (100 * part) / all;
   return share > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`;
 }
+
+/** "Claude Code, Codex" */
+export const agentsText = (agents: readonly CodingAgentId[]) =>
+  [...new Set(agents.map((agent) => AGENT_NAMES[agent]))].sort().join(', ');

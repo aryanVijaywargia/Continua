@@ -4,6 +4,7 @@ import type { CodingClaim, CodingExtension, CodingSkillAdvice } from '../../../a
 import { FAILING_SERVER } from './cleanUp';
 import { CLAIM_PREFIX } from './overview';
 import type { BuiltSession } from './sessionBuilder';
+import { quietDaysOf } from './skillPlaces';
 
 const DAY = 86_400_000;
 const agent = 'claude_code' as const;
@@ -45,7 +46,7 @@ function skill(
         by_user: 0,
         by_agent: opened,
         first_listed_at: daysAgo(90),
-        ...(opened > 0 ? { last_opened_at: daysAgo(3) } : {}),
+        ...(opened > 0 ? { last_opened_at: daysAgo(quietDaysOf(name)) } : {}),
         models: [{ model: 'claude-opus-5-6', sessions, opened_sessions: opened }],
       },
     ],
@@ -97,9 +98,9 @@ export const fullExtensions = (): CodingExtension[] =>
     used_sessions: opened_sessions,
     uses: opened_sessions,
     failed: 0,
-    ...(opened_sessions > 0 ? { last_used_at: daysAgo(3) } : {}),
+    ...(opened_sessions > 0 ? { last_used_at: daysAgo(quietDaysOf(name)) } : {}),
     uses_over_time: Array.from({ length: opened_sessions }, (_, index) => ({
-      at: daysAgo(3 + 5 * (opened_sessions - index - 1)),
+      at: daysAgo(quietDaysOf(name) + (4 + (name.length % 9)) * (opened_sessions - index - 1)),
       uses: 1,
     })),
     used_by:
@@ -172,7 +173,17 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
       })
     )
   );
-  return first ? [...problems, wrongCommand(first), failingServer(first)] : problems;
+  // It fails only where one of these sessions used it.
+  const [failed] = sessions
+    .filter(({ steps }) => steps.some((step) => step.name.startsWith('mcp__tracker__')))
+    .map(({ session }) => session)
+    .filter((session) => session.agent === agent)
+    .sort((a, b) => b.started_at.localeCompare(a.started_at));
+  return [
+    ...problems,
+    ...(first ? [wrongCommand(first)] : []),
+    ...(failed ? [failingServer(failed)] : []),
+  ];
 }
 
 const wrongCommand = ({ id, repository, started_at }: BuiltSession['session']): CodingClaim => ({

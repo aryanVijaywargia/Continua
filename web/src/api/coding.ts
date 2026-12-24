@@ -54,6 +54,7 @@ export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
 export type CodingMissedList = Schemas['CodingMissedList'];
 export type CodingOverview = Schemas['CodingOverview'];
+export type CodingRepository = Schemas['CodingRepository'];
 export type CodingRulePair = Schemas['CodingRulePair'];
 export type CodingRulePick = Schemas['CodingRulePick'];
 export type CodingRulePlace = Schemas['CodingRulePlace'];
@@ -68,6 +69,8 @@ export type CodingSharedSetupList = Schemas['CodingSharedSetupList'];
 export type CodingSkillAdvice = Schemas['CodingSkillAdvice'];
 export type CodingSkillFact = Schemas['CodingSkillFact'];
 export type CodingSkillList = Schemas['CodingSkillList'];
+export type CodingSkillUse = Schemas['CodingSkillUse'];
+export type CodingSkillUseList = Schemas['CodingSkillUseList'];
 export type CodingSkillTest = Schemas['CodingSkillTest'];
 export type CodingSkillTestList = Schemas['CodingSkillTestList'];
 export type CodingSkillTestResult = Schemas['CodingSkillTestResult'];
@@ -130,7 +133,11 @@ export interface CodingActivityQuery extends CodingFilter {
 }
 
 export type CodingSessionSort =
-  'last_activity' | 'length' | 'output_tokens' | 'longest_wait' | 'estimated_cost';
+  | 'last_activity'
+  | 'length'
+  | 'output_tokens'
+  | 'longest_wait'
+  | 'estimated_cost';
 
 export interface CodingClaimsQuery extends CodingFilter {
   /** One claim for each change, with the others of the same change inside. */
@@ -219,6 +226,8 @@ export interface CodingApi {
   listExtensions(query: CodingFilter, signal?: AbortSignal): Promise<CodingExtensionList>;
   /** What to do with each skill, from its files and all sessions. */
   listSkills(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingSkillList>;
+  /** How the sessions of a period used each skill. */
+  listSkillUses(query: CodingFilter, signal?: AbortSignal): Promise<CodingSkillUseList>;
   /** The tests of skills, and what they showed. */
   listSkillTests(signal?: AbortSignal): Promise<CodingSkillTestList>;
   /** Requests that a skill was maybe made for, and after which nobody opened it. */
@@ -316,6 +325,7 @@ export const codingServerApi: CodingApi = {
   getDraft: (finding, kind, signal) => get(`findings/${id(finding)}/drafts/${kind}`, {}, signal),
   listExtensions: (query, signal) => get('extensions', query, signal),
   listSkills: (query, signal) => get('skills', query, signal),
+  listSkillUses: (query, signal) => get('skill-uses', query, signal),
   listSkillTests: (signal) => get('skill-tests', {}, signal),
   listMissed: (skill, query, signal) => get(`skills/${id(skill)}/missed`, query, signal),
   listTools: (query, signal) => get('tools', query, signal),

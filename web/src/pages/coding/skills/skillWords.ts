@@ -152,7 +152,7 @@ export interface SkillTask {
 }
 
 /** The fault of one skill in a short sentence, with the command or the file. */
-export function whyOf(fact: CodingSkillFact): string {
+function whyOf(fact: CodingSkillFact): string {
   const { says } = fact;
   const kind = kindOfFact(fact);
   const name = sentenceParts(says).find(({ isCommand }) => isCommand)?.text;
@@ -213,6 +213,12 @@ function whyOne(kind: Kind, skill: CodingSkillAdvice): string {
   return more > 0 ? `${why} It has ${plural(more, 'more fault')}.` : why;
 }
 
+/** What is so for one of several with the same fault, or nothing when the title says it for all. */
+export function whyIn(kind: Kind, skill: CodingSkillAdvice): string | undefined {
+  const why = whyOne(kind, skill);
+  return why === WORDS.get(kind)?.why ? undefined : why;
+}
+
 const byPart = ({ part }: SkillTask) => (part === 'repair' ? 0 : 1);
 
 /** What the person can do with their skills. One prompt can repair many, so those come first. */
@@ -235,6 +241,16 @@ export function tasksOf(skills: readonly CodingSkillAdvice[]): SkillTask[] {
   }).sort(
     (a, b) => byPart(a) - byPart(b) || (a.part === 'repair' ? b.skills.length - a.skills.length : 0)
   );
+}
+
+/** "15 skills need a repair, and you could remove 2", or nothing when none of this is so. */
+export function skillsHeadline(tasks: readonly SkillTask[]): string | undefined {
+  const repairs = skillsOf(tasks.filter(({ part }) => part === 'repair'));
+  const canGo = skillsOf(tasks.filter(({ part }) => part === 'can_go'));
+  if (repairs.length === 0)
+    return canGo.length > 0 ? `You could remove ${countSkills(canGo)}` : undefined;
+  const needs = `${countSkills(repairs)} ${repairs.length === 1 ? 'needs' : 'need'} a repair`;
+  return canGo.length > 0 ? `${needs}, and you could remove ${canGo.length}` : needs;
 }
 
 export const skillsOf = (tasks: readonly SkillTask[]) => tasks.flatMap(({ skills }) => skills);

@@ -2859,6 +2859,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/coding/skill-uses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count how the sessions used each skill
+         * @description Counts what the session histories show, with the same rules as `GET /api/coding/skills`, and in a
+         *     period only the uses in it. It reads no files, so a skill that no session had is not here.
+         *
+         */
+        get: operations["listCodingSkillUses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/coding/skills/{name}/missed": {
         parameters: {
             query?: never;
@@ -7027,6 +7049,63 @@ export interface components {
             tests: string[];
             /** @description False when Continua can't test it yet, such as a skill of a plugin or of Codex */
             can_test: boolean;
+            origin?: components["schemas"]["CodingSkillOrigin"];
+            /** @description About how many tokens its name and description take at the start of each session that has it.
+             *     Continua counts them in the file, with 4 bytes for a token, and counts only the name when the last
+             *     sessions showed the agent no more. Absent for a skill of a plugin, and for one that only the user can
+             *     start.
+             *      */
+            start_tokens?: number;
+            /** @description True when a hook, a subagent or the instructions of the user can load it. No session shows such a
+             *     use, so a skill without uses can be in use all the same.
+             *      */
+            hidden_use?: boolean;
+        };
+        /** @description Where a skill comes from. The same name in several places is one skill: the user's own skills go
+         *     before those of a project. Absent when neither a file nor a plugin with it is there any more.
+         *      */
+        CodingSkillOrigin: {
+            /**
+             * @description - `user`: it is in the user's own setup, for all projects
+             *     - `project`: it is in the folder of a project
+             *     - `plugin`: it came with a plugin
+             *
+             * @enum {string}
+             */
+            kind: "user" | "project" | "plugin";
+            /** @description The name of the plugin */
+            plugin?: string;
+            /** @description The project. Absent when several projects have the skill. */
+            repository?: components["schemas"]["CodingRepository"];
+        };
+        CodingSkillUseList: {
+            /** @description How many sessions the filters match */
+            session_count: number;
+            /** @description One entry for each skill of each agent that these sessions had */
+            skills: components["schemas"]["CodingSkillUse"][];
+        };
+        CodingSkillUse: {
+            agent: components["schemas"]["CodingAgentId"];
+            name: string;
+            /** @description How many sessions had it */
+            sessions: number;
+            /** @description How many opened it in the period */
+            opened_sessions: number;
+            /** @description In how many sessions the user started it */
+            by_user: number;
+            /** @description In how many sessions the agent opened it itself */
+            by_agent: number;
+            /** @description The same per model that did most of the work of a session */
+            models: components["schemas"]["CodingSkillOnModel"][];
+            /** @description The projects whose sessions opened it, the one with the most first */
+            used_in: components["schemas"]["CodingSkillInProject"][];
+            /** @description A row for each quarter of an hour with a use, the first one first */
+            uses_over_time: components["schemas"]["CodingUsesAt"][];
+        };
+        CodingSkillInProject: {
+            repository: components["schemas"]["CodingRepository"];
+            /** @description How many sessions of the project opened it */
+            opened_sessions: number;
         };
         CodingSkillFact: {
             /**
@@ -13531,6 +13610,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodingSkillList"];
+                };
+            };
+            400: components["responses"]["InvalidRequest"];
+            401: components["responses"]["Unauthorized"];
+            409: components["responses"]["CodingNoConsent"];
+            501: components["responses"]["CodingNotImplemented"];
+        };
+    };
+    listCodingSkillUses: {
+        parameters: {
+            query?: {
+                /** @description Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+                 *     sessions without a project.
+                 *      */
+                project?: components["parameters"]["CodingProjects"];
+                /** @description Only the sessions of these agents */
+                agent?: components["parameters"]["CodingAgents"];
+                /** @description Only the sessions on these machines, by `CodingMachine.id` */
+                machine?: components["parameters"]["CodingMachines"];
+                /** @description Only the sessions that started, or have a step that started, at or after this time */
+                from?: components["parameters"]["CodingFrom"];
+                /** @description Only the sessions that started, or have a step that started, before this time, and with
+                 *     `from` in the time between them
+                 *      */
+                to?: components["parameters"]["CodingTo"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The skills that the sessions had */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodingSkillUseList"];
                 };
             };
             400: components["responses"]["InvalidRequest"];

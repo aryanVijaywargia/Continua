@@ -105,6 +105,8 @@ const MARKS: Record<Mark, ReactNode> = {
   ),
 };
 
+export const MarkDot = ({ mark }: { mark: Mark }) => MARKS[mark];
+
 /** A list with a short title, and in one line what it is for. */
 export function Block({
   children,

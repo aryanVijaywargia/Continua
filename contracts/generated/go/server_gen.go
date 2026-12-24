@@ -626,6 +626,13 @@ const (
 	CodingSkillFactKindUserStarts    CodingSkillFactKind = "user_starts"
 )
 
+// Defines values for CodingSkillOriginKind.
+const (
+	CodingSkillOriginKindPlugin  CodingSkillOriginKind = "plugin"
+	CodingSkillOriginKindProject CodingSkillOriginKind = "project"
+	CodingSkillOriginKindUser    CodingSkillOriginKind = "user"
+)
+
 // Defines values for CodingSkillTestState.
 const (
 	CodingSkillTestStateChanged  CodingSkillTestState = "changed"
@@ -4316,10 +4323,24 @@ type CodingSkillAdvice struct {
 	// - `worth_a_test`: agents open it often, and nothing says whether it helps
 	// - `fine`: nothing to do
 	Group CodingSkillAdviceGroup `json:"group"`
-	Name  string                 `json:"name"`
+
+	// HiddenUse True when a hook, a subagent or the instructions of the user can load it. No session shows such a
+	// use, so a skill without uses can be in use all the same.
+	HiddenUse *bool  `json:"hidden_use,omitempty"`
+	Name      string `json:"name"`
+
+	// Origin Where a skill comes from. The same name in several places is one skill: the user's own skills go
+	// before those of a project. Absent when neither a file nor a plugin with it is there any more.
+	Origin *CodingSkillOrigin `json:"origin,omitempty"`
 
 	// Seen What the sessions of each agent show. Empty when no session had it.
 	Seen []CodingSkillSeen `json:"seen"`
+
+	// StartTokens About how many tokens its name and description take at the start of each session that has it.
+	// Continua counts them in the file, with 4 bytes for a token, and counts only the name when the last
+	// sessions showed the agent no more. Absent for a skill of a plugin, and for one that only the user can
+	// start.
+	StartTokens *int `json:"start_tokens,omitempty"`
 
 	// Tests The names of its tests in `GET /api/coding/skill-tests`
 	Tests []string `json:"tests"`
@@ -4372,6 +4393,16 @@ type CodingSkillFact struct {
 //     now showed for one model
 type CodingSkillFactKind string
 
+// CodingSkillInProject defines model for CodingSkillInProject.
+type CodingSkillInProject struct {
+	// OpenedSessions How many sessions of the project opened it
+	OpenedSessions int `json:"opened_sessions"`
+
+	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a
+	// folder without Git. A session in the home folder has no project.
+	Repository CodingRepository `json:"repository"`
+}
+
 // CodingSkillList defines model for CodingSkillList.
 type CodingSkillList struct {
 	// BuiltIn How many skills of the agents themselves are left out
@@ -4402,6 +4433,26 @@ type CodingSkillOpening struct {
 	Requests []CodingSkillRequestCount `json:"requests"`
 	Says     []string                  `json:"says"`
 }
+
+// CodingSkillOrigin Where a skill comes from. The same name in several places is one skill: the user's own skills go
+// before those of a project. Absent when neither a file nor a plugin with it is there any more.
+type CodingSkillOrigin struct {
+	// Kind - `user`: it is in the user's own setup, for all projects
+	// - `project`: it is in the folder of a project
+	// - `plugin`: it came with a plugin
+	Kind CodingSkillOriginKind `json:"kind"`
+
+	// Plugin The name of the plugin
+	Plugin *string `json:"plugin,omitempty"`
+
+	// Repository The project. Absent when several projects have the skill.
+	Repository *CodingRepository `json:"repository,omitempty"`
+}
+
+// CodingSkillOriginKind - `user`: it is in the user's own setup, for all projects
+// - `project`: it is in the folder of a project
+// - `plugin`: it came with a plugin
+type CodingSkillOriginKind string
 
 // CodingSkillRequestCount defines model for CodingSkillRequestCount.
 type CodingSkillRequestCount struct {
@@ -4570,6 +4621,43 @@ type CodingSkillTestResult struct {
 
 	// Warning Why the answer can be wrong, though the test went well. Absent when nothing speaks against it.
 	Warning *string `json:"warning,omitempty"`
+}
+
+// CodingSkillUse defines model for CodingSkillUse.
+type CodingSkillUse struct {
+	// Agent A coding agent whose session histories Continua can read
+	Agent CodingAgentId `json:"agent"`
+
+	// ByAgent In how many sessions the agent opened it itself
+	ByAgent int `json:"by_agent"`
+
+	// ByUser In how many sessions the user started it
+	ByUser int `json:"by_user"`
+
+	// Models The same per model that did most of the work of a session
+	Models []CodingSkillOnModel `json:"models"`
+	Name   string               `json:"name"`
+
+	// OpenedSessions How many opened it in the period
+	OpenedSessions int `json:"opened_sessions"`
+
+	// Sessions How many sessions had it
+	Sessions int `json:"sessions"`
+
+	// UsedIn The projects whose sessions opened it, the one with the most first
+	UsedIn []CodingSkillInProject `json:"used_in"`
+
+	// UsesOverTime A row for each quarter of an hour with a use, the first one first
+	UsesOverTime []CodingUsesAt `json:"uses_over_time"`
+}
+
+// CodingSkillUseList defines model for CodingSkillUseList.
+type CodingSkillUseList struct {
+	// SessionCount How many sessions the filters match
+	SessionCount int `json:"session_count"`
+
+	// Skills One entry for each skill of each agent that these sessions had
+	Skills []CodingSkillUse `json:"skills"`
 }
 
 // CodingSkillVerdict What the tasks showed
@@ -8146,6 +8234,26 @@ type ListCodingStepsParams struct {
 	Limit *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListCodingSkillUsesParams defines parameters for ListCodingSkillUses.
+type ListCodingSkillUsesParams struct {
+	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
+	// sessions without a project.
+	Project *CodingProjects `form:"project,omitempty" json:"project,omitempty"`
+
+	// Agent Only the sessions of these agents
+	Agent *CodingAgents `form:"agent,omitempty" json:"agent,omitempty"`
+
+	// Machine Only the sessions on these machines, by `CodingMachine.id`
+	Machine *CodingMachines `form:"machine,omitempty" json:"machine,omitempty"`
+
+	// From Only the sessions that started, or have a step that started, at or after this time
+	From *CodingFrom `form:"from,omitempty" json:"from,omitempty"`
+
+	// To Only the sessions that started, or have a step that started, before this time, and with
+	// `from` in the time between them
+	To *CodingTo `form:"to,omitempty" json:"to,omitempty"`
+}
+
 // ListCodingSkillsParams defines parameters for ListCodingSkills.
 type ListCodingSkillsParams struct {
 	// Project Only the sessions of these projects, by `CodingRepository.id`. `none` stands for the
@@ -8978,6 +9086,9 @@ type ServerInterface interface {
 	// List the tests of skills and what they showed
 	// (GET /api/coding/skill-tests)
 	ListCodingSkillTests(w http.ResponseWriter, r *http.Request)
+	// Count how the sessions used each skill
+	// (GET /api/coding/skill-uses)
+	ListCodingSkillUses(w http.ResponseWriter, r *http.Request, params ListCodingSkillUsesParams)
 	// Say what the user can do with each skill
 	// (GET /api/coding/skills)
 	ListCodingSkills(w http.ResponseWriter, r *http.Request, params ListCodingSkillsParams)
@@ -9572,6 +9683,12 @@ func (_ Unimplemented) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Requ
 // List the tests of skills and what they showed
 // (GET /api/coding/skill-tests)
 func (_ Unimplemented) ListCodingSkillTests(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// Count how the sessions used each skill
+// (GET /api/coding/skill-uses)
+func (_ Unimplemented) ListCodingSkillUses(w http.ResponseWriter, r *http.Request, params ListCodingSkillUsesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -12456,6 +12573,71 @@ func (siw *ServerInterfaceWrapper) ListCodingSkillTests(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListCodingSkillTests(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCodingSkillUses operation middleware
+func (siw *ServerInterfaceWrapper) ListCodingSkillUses(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, BearerAuthScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCodingSkillUsesParams
+
+	// ------------- Optional query parameter "project" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "project", r.URL.Query(), &params.Project)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "agent" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "agent", r.URL.Query(), &params.Agent)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "machine" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "machine", r.URL.Query(), &params.Machine)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "from", r.URL.Query(), &params.From)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameter("form", true, false, "to", r.URL.Query(), &params.To)
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCodingSkillUses(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -15763,6 +15945,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/skill-tests", wrapper.ListCodingSkillTests)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/coding/skill-uses", wrapper.ListCodingSkillUses)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/coding/skills", wrapper.ListCodingSkills)

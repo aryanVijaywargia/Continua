@@ -1,0 +1,67 @@
+/** What the tables of the skills and of the tools have in common. */
+
+import { Link } from 'react-router-dom';
+import type { CodingAgentId } from '../../api/coding';
+import { CountBar } from './overview';
+import { MarkDot, type Mark } from './simple';
+import { agentsText, plural } from './words';
+
+export const NAME_LINK = 'font-mono text-[12px] hover:underline';
+export const Nothing = () => <span className="text-fg-3">–</span>;
+
+export const Agents = ({ agents }: { agents: readonly CodingAgentId[] }) =>
+  agents.length === 0 ? (
+    <Nothing />
+  ) : (
+    <span title={agentsText(agents)} className="text-fg-2">
+      {agentsText(agents)}
+    </span>
+  );
+
+/** In how many of the sessions that had it. */
+export function UsedIn({ had, used }: { had: number; used: number }) {
+  if (had === 0) return <span className="text-fg-3">In no session</span>;
+  return (
+    <span className="grid grid-cols-[minmax(0,1fr)_68px] items-center gap-2 max-md:block">
+      <span className="max-md:hidden">
+        <CountBar
+          hasTrack
+          most={had}
+          parts={[{ color: 'var(--series-1)', value: used }]}
+          says={`Used in ${used} of ${plural(had, 'session')}`}
+        />
+      </span>
+      <span className="whitespace-nowrap text-right tabular-nums">
+        {used} <span className="text-fg-3">of {had}</span>
+      </span>
+    </span>
+  );
+}
+
+/** What is so for it. When there is something to do, a click leads to it. */
+export function State({
+  children,
+  mark,
+  name,
+  to,
+}: {
+  children: string;
+  mark?: Mark;
+  /** For a screen reader. */
+  name: string;
+  to?: string;
+}) {
+  if (!to || !mark) return <span className="text-fg-3">{children}</span>;
+  return (
+    <span title={children} className="flex min-w-0 items-center gap-2">
+      <MarkDot mark={mark} />
+      <Link
+        to={to}
+        className="relative truncate font-medium underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg"
+      >
+        {children}
+        <span className="sr-only">: {name}</span>
+      </Link>
+    </span>
+  );
+}

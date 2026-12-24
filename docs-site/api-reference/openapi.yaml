@@ -5447,6 +5447,36 @@ paths:
           $ref: '#/components/responses/CodingNoConsent'
         '501':
           $ref: '#/components/responses/CodingNotImplemented'
+  /api/coding/skill-uses:
+    get:
+      operationId: listCodingSkillUses
+      summary: Count how the sessions used each skill
+      description: |
+        Counts what the session histories show, with the same rules as `GET /api/coding/skills`, and in a
+        period only the uses in it. It reads no files, so a skill that no session had is not here.
+      tags:
+        - Coding agents
+      parameters:
+        - $ref: '#/components/parameters/CodingProjects'
+        - $ref: '#/components/parameters/CodingAgents'
+        - $ref: '#/components/parameters/CodingMachines'
+        - $ref: '#/components/parameters/CodingFrom'
+        - $ref: '#/components/parameters/CodingTo'
+      responses:
+        '200':
+          description: The skills that the sessions had
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodingSkillUseList'
+        '400':
+          $ref: '#/components/responses/InvalidRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/CodingNoConsent'
+        '501':
+          $ref: '#/components/responses/CodingNotImplemented'
   /api/coding/skills/{name}/missed:
     get:
       operationId: listCodingMissedSkill
@@ -13558,6 +13588,114 @@ components:
         can_test:
           type: boolean
           description: False when Continua can't test it yet, such as a skill of a plugin or of Codex
+        origin:
+          $ref: '#/components/schemas/CodingSkillOrigin'
+        start_tokens:
+          type: integer
+          description: |
+            About how many tokens its name and description take at the start of each session that has it.
+            Continua counts them in the file, with 4 bytes for a token, and counts only the name when the last
+            sessions showed the agent no more. Absent for a skill of a plugin, and for one that only the user can
+            start.
+        hidden_use:
+          type: boolean
+          description: |
+            True when a hook, a subagent or the instructions of the user can load it. No session shows such a
+            use, so a skill without uses can be in use all the same.
+    CodingSkillOrigin:
+      type: object
+      description: |
+        Where a skill comes from. The same name in several places is one skill: the user's own skills go
+        before those of a project. Absent when neither a file nor a plugin with it is there any more.
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          description: |
+            - `user`: it is in the user's own setup, for all projects
+            - `project`: it is in the folder of a project
+            - `plugin`: it came with a plugin
+          enum:
+            - user
+            - project
+            - plugin
+        plugin:
+          type: string
+          description: The name of the plugin
+        repository:
+          description: The project. Absent when several projects have the skill.
+          allOf:
+            - $ref: '#/components/schemas/CodingRepository'
+    CodingSkillUseList:
+      type: object
+      required:
+        - session_count
+        - skills
+      properties:
+        session_count:
+          type: integer
+          description: How many sessions the filters match
+        skills:
+          type: array
+          description: One entry for each skill of each agent that these sessions had
+          items:
+            $ref: '#/components/schemas/CodingSkillUse'
+    CodingSkillUse:
+      type: object
+      required:
+        - agent
+        - name
+        - sessions
+        - opened_sessions
+        - by_user
+        - by_agent
+        - models
+        - used_in
+        - uses_over_time
+      properties:
+        agent:
+          $ref: '#/components/schemas/CodingAgentId'
+        name:
+          type: string
+        sessions:
+          type: integer
+          description: How many sessions had it
+        opened_sessions:
+          type: integer
+          description: How many opened it in the period
+        by_user:
+          type: integer
+          description: In how many sessions the user started it
+        by_agent:
+          type: integer
+          description: In how many sessions the agent opened it itself
+        models:
+          type: array
+          description: The same per model that did most of the work of a session
+          items:
+            $ref: '#/components/schemas/CodingSkillOnModel'
+        used_in:
+          type: array
+          description: The projects whose sessions opened it, the one with the most first
+          items:
+            $ref: '#/components/schemas/CodingSkillInProject'
+        uses_over_time:
+          type: array
+          description: A row for each quarter of an hour with a use, the first one first
+          items:
+            $ref: '#/components/schemas/CodingUsesAt'
+    CodingSkillInProject:
+      type: object
+      required:
+        - repository
+        - opened_sessions
+      properties:
+        repository:
+          $ref: '#/components/schemas/CodingRepository'
+        opened_sessions:
+          type: integer
+          description: How many sessions of the project opened it
     CodingSkillFact:
       type: object
       required:

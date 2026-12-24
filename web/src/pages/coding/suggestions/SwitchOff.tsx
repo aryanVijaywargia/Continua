@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CodingSetupItem } from '../../../api/coding';
-import { Action, Label, LoadError, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
+import { Action, Label, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { Fold } from '../simple';
 import { AGENT_NAMES, plural } from '../words';
 import { setupName, setupPlace, type SetupChange } from './useSetupChange';
@@ -22,38 +22,17 @@ const STILL_READING =
   'Continua is still reading your sessions. What no session used shows up here after that.';
 
 /** What the person can switch off in their setup with one click. */
-export function SwitchOff({
-  isLinked,
-  setup: { busy, cleanUp, save },
+export function SwitchOffList({
+  items,
+  isReading,
+  setup: { busy, save },
 }: {
-  /** A link leads here, so it is open, and says also why there is nothing. */
-  isLinked: boolean;
+  items: readonly CodingSetupItem[];
+  isReading: boolean;
   setup: SetupChange;
 }) {
   /** What the person ticked or not. The others are ticked when their reason is a clear one. */
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
-  const { data } = cleanUp;
-  if (!data) {
-    return cleanUp.isError ? (
-      <LoadError
-        title="Could not look at your setup."
-        error={cleanUp.error}
-        onRetry={() => void cleanUp.refetch()}
-      />
-    ) : null;
-  }
-  const { items } = data;
-  if (items.length === 0) {
-    return isLinked ? (
-      <Fold isOpen isPlain title="Nothing to switch off right now">
-        <p role={data.reading ? 'status' : undefined} className="m-0 max-w-[76ch] text-fg-2">
-          {data.reading
-            ? STILL_READING
-            : 'Something shows up here when no session used it for some weeks, when it is there two times, or when it does not work any more.'}
-        </p>
-      </Fold>
-    ) : null;
-  }
   const canGo = REASONS.flatMap(({ reason, why }) =>
     items
       .filter((item) => item.change && item.reason === reason)
@@ -68,14 +47,8 @@ export function SwitchOff({
   const isTicked = ({ id, reason }: CodingSetupItem) => ticks[id] ?? reason !== 'old_rule';
   const ticked = canGo.filter(({ item }) => isTicked(item)).map(({ item }) => item.id);
   return (
-    <Fold
-      // A link can be known only after the list is there.
-      key={String(isLinked)}
-      isOpen={isLinked}
-      title={`${plural(items.length, 'thing')} you could switch off`}
-      note="Unused, broken, or there two times"
-    >
-      {data.reading ? (
+    <div className="mt-3">
+      {isReading ? (
         <p role="status" className="m-0 max-w-[76ch] pb-2 text-fg-2">
           {STILL_READING}
         </p>
@@ -141,9 +114,20 @@ export function SwitchOff({
           </ul>
         </section>
       ) : null}
-    </Fold>
+    </div>
   );
 }
+
+/** For a link that leads here when there is nothing. */
+export const NothingToSwitchOff = ({ isReading }: { isReading: boolean }) => (
+  <Fold isOpen isPlain title="Nothing to switch off right now">
+    <p role={isReading ? 'status' : undefined} className="m-0 max-w-[76ch] text-fg-2">
+      {isReading
+        ? STILL_READING
+        : 'Something shows up here when no session used it for some weeks, when it is there two times, or when it does not work any more.'}
+    </p>
+  </Fold>
+);
 
 function Row({
   item,
