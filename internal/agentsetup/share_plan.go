@@ -44,6 +44,8 @@ type SharePlan struct {
 	// Alike are pairs with a rule of a contradiction and one that stays and has nearly the same words, so that it may not
 	// fit any more. Nobody compared the two.
 	Alike []AlikeRules
+	// Repeated is how many rules stay beside another one that says the same, because only one pair of a rule is a choice.
+	Repeated int
 	// Twice is how many parts Claude Code gets two times, see Instructions.Twice.
 	Twice int
 	// All, Claude and Others are how many rules have each place, and Moved how many reach an agent that did not get them.
@@ -95,6 +97,7 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 		}
 	}
 	plan.Against = in.stillAgainst(isLeftOut)
+	plan.Repeated = in.repeated(isLeftOut, isWaiting, paired)
 	for _, two := range in.alike {
 		if !isWaiting[two.Compared] {
 			plan.Alike = append(plan.Alike, two)
@@ -254,6 +257,27 @@ func (in *Instructions) stillAgainst(isLeftOut map[string]bool) (all []RulesAgai
 		}
 	}
 	return all
+}
+
+// repeated counts the rules that say the same as another one that stays too. When the user keeps both rules of a pair, or
+// has not picked yet, that is no surprise.
+func (in *Instructions) repeated(isLeftOut, isWaiting, isPicked map[string]bool) (count int) {
+	seen := map[string]bool{}
+	for _, pair := range in.Found {
+		stay := !isLeftOut[pair.Claude] && !isLeftOut[pair.Shared] && !isWaiting[pair.Claude] && !isWaiting[pair.Shared]
+		if pair.Kind != PairSame || pair.More == PickBoth || !stay || !isPicked[pair.Claude] && !isPicked[pair.Shared] {
+			continue
+		}
+		other := pair.Shared
+		if isPicked[other] {
+			other = pair.Claude
+		}
+		if !seen[other] {
+			seen[other] = true
+			count++
+		}
+	}
+	return count
 }
 
 // hasAll checks the new files against the old ones: each rule is there, alone or with what it belongs to.

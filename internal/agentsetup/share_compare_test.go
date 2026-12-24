@@ -153,3 +153,43 @@ func TestShare_AlikeBesideFound(t *testing.T) {
 	_, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickClaude}})
 	assert.Empty(t, plan.Alike, "it is in the same choice")
 }
+
+// Two rules that each say something more both stay. The user picks only when Continua would ask anyway.
+func TestShare_EachSaysMore(t *testing.T) {
+	files := map[string]string{
+		"CLAUDE.md": "- Run the tests and the linter before a commit.\n- Ask first.\n- Be brief.\n",
+		"AGENTS.md": "- Run the tests and the build before a commit.\n- Say what you plan to do.\n- Few words.\n- Short answers.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	id := func(text string) string { return ruleWith(t, in, text).ID }
+	in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{
+		{Claude: id("linter"), Shared: id("build"), Kind: PairSame, More: PickBoth, Why: "A."},
+		{Claude: id("Ask"), Shared: id("plan to"), Kind: PairSame, More: PickBoth, Why: "B."},
+		{Claude: id("Be brief"), Shared: id("Few"), Kind: PairSame},
+		{Claude: id("Be brief"), Shared: id("Short"), Kind: PairSame},
+	}})
+	require.Len(t, in.Pairs, 2)
+	assert.Equal(t, []any{PickBoth, []string{"A."}}, []any{in.Pairs[0].More, in.Pairs[0].Why})
+	first, second := in.Pairs[0].ID(), in.Pairs[1].ID()
+	out, plan := after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: PickClaude}})
+	for _, text := range []string{"linter", "build", "Ask first", "plan to do", "Be brief", "Short answers"} {
+		assert.Contains(t, out["AGENTS.md"], text)
+	}
+	assert.NotContains(t, out["AGENTS.md"], "Few words")
+	assert.Equal(t, 1, plan.Repeated, "short answers are there beside it")
+	for _, pick := range []Pick{PickShared, PickBoth, ""} {
+		_, plan = after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: pick}})
+		assert.Zero(t, plan.Repeated, pick)
+	}
+}
+
+// The token stands for the files in their folder, so another project with the same rules has another one.
+func TestShare_TokenOfFolder(t *testing.T) {
+	files := map[string]string{"CLAUDE.md": "- a\n", ".claude/skills/x/SKILL.md": skillText("x", "")}
+	one, first := shareIn(t, files, nil)
+	two, second := shareIn(t, files, nil)
+	_, planned := after(t, one, nil)
+	_, other := after(t, two, nil)
+	assert.NotEqual(t, planned.Token, other.Token)
+	assert.NotEqual(t, ReadProjectSkills(&Places{}, first, twoAgents).Token, ReadProjectSkills(&Places{}, second, twoAgents).Token)
+}

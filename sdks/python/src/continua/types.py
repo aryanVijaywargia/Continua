@@ -4070,11 +4070,14 @@ class Found(Enum):
 
 class More(Enum):
     """
-    The side that also asks for something that the other one leaves out, when the agent says so
+    The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each
+    of them does.
+
     """
 
     claude = "claude"
     shared = "shared"
+    both = "both"
 
 
 class CodingRulePair(BaseModel):
@@ -4090,7 +4093,7 @@ class CodingRulePair(BaseModel):
     )
     more: More | None = Field(
         None,
-        description="The side that also asks for something that the other one leaves out, when the agent says so",
+        description="The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each\nof them does.\n",
     )
     why: str | None = Field(None, description="The words of the agent about it")
 
@@ -5808,6 +5811,9 @@ class CodingSharedPlan(BaseModel):
     alike: list[CodingRulesAlike] = Field(
         ...,
         description="Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule\nmay not fit what the user picked.\n",
+    )
+    repeated: int = Field(
+        ..., description="How many rules stay beside another one that says the same"
     )
     all: int
     only_claude: int

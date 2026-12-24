@@ -12,7 +12,7 @@ import { FileChanges } from '../work/FileChanges';
 import { SetupButton } from '../work/SetupButton';
 import { useNotice } from '../work/useNotice';
 import { FileText, Group, SaveDialog, TWO, Warnings } from './parts';
-import { agentWords } from './useOpenSetups';
+import { agentWords, folderOf } from './useOpenSetups';
 
 const CLAUDE = AGENT_NAMES.claude_code;
 const CLAUDE_FOLDER = '.claude/skills';
@@ -148,14 +148,14 @@ export function Skills({
         {skills.saved ? (
           <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3">
             <span className="min-w-0 flex-[1_1_240px] text-xs leading-[1.5] text-fg-3">
-              Continua put links to skills into the project{' '}
+              Continua put links to skills into <Code>{folderOf(setup)}</Code>{' '}
               <DateTime relative value={skills.saved.at} />. It did not commit them.
             </span>
             <SetupButton
               action="bring_back"
               ids={[skills.saved.change]}
               label="Undo"
-              done="Undone. The folders are as they were before."
+              done={`Undone in ${folderOf(setup)}. The folders are as they were before.`}
             />
           </div>
         ) : null}
@@ -365,7 +365,7 @@ function LinksAfter({
           if (!done) return;
           onSaved();
           notify({
-            text: `Saved. ${agentWords(setup).all} agents have ${
+            text: `Saved in ${folderOf(setup)}. ${agentWords(setup).all} agents have ${
               chosen.length === 1 ? 'this skill' : `these ${chosen.length} skills`
             } from their next session on.`,
             ...(id ? { changes: [id] } : {}),
@@ -438,6 +438,7 @@ function LinksAfter({
       {isAsking ? (
         <SaveDialog
           title={`Share ${plural(links.length, 'skill')} in ${fullName(setup.repository)}?`}
+          folder={folderOf(setup)}
           isSaving={change.isPending}
           onClose={() => setIsAsking(false)}
           onSave={share}

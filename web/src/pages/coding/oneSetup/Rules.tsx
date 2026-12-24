@@ -208,7 +208,10 @@ function RuleRow({
 
 /** What the agent says about a pair. */
 function foundText({ claude, found, more, shared }: CodingRulePair): string {
-  if (found === 'same') return more ? 'They say nearly the same.' : 'They say the same.';
+  if (found === 'same') {
+    if (more === 'both') return 'They say nearly the same, and each one says something more.';
+    return more ? 'They say nearly the same.' : 'They say the same.';
+  }
   // With several on both sides, one can fit some of the others.
   return claude.length > 1 && shared.length > 1
     ? 'Some of these contradict each other.'
@@ -318,7 +321,10 @@ function Pairs({
                   name={pair.id}
                   onPick={() => pick([pair.id], 'both')}
                 >
-                  Keep {all.length > 2 ? 'all of them' : 'both'}. They are about different things.
+                  Keep {all.length > 2 ? 'all of them' : 'both'}.
+                  {more?.side === 'both'
+                    ? ' Each one says something more.'
+                    : ' They are about different things.'}
                 </Choice>
               </div>
               {isLess ? (
@@ -326,9 +332,11 @@ function Pairs({
                   role="status"
                   className="m-0 mt-1.5 rounded-[8px] bg-warn-bg px-3 py-2 text-xs leading-[1.5] text-fg"
                 >
-                  {more.isSure
-                    ? 'You picked the one that says less. What only the other one says is gone after it.'
-                    : 'You picked the shorter one. If the other one says something more, that is gone after it.'}
+                  {more.side === 'both'
+                    ? 'Each one says something that the other one leaves out. What only the other one says is gone after it, so better keep both.'
+                    : more.isSure
+                      ? 'You picked the one that says less. What only the other one says is gone after it.'
+                      : 'You picked the shorter one. If the other one says something more, that is gone after it.'}
                 </p>
               ) : null}
             </fieldset>

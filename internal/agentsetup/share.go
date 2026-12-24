@@ -101,7 +101,7 @@ type SharedRule struct {
 type RulePair struct {
 	Claude, Shared string
 	Kind           PairKind
-	// More is the one of two rules of PairSame that asks for something beside it, or "".
+	// More is the one of two rules of PairSame that asks for something beside it, or "". With PickBoth, each of them does.
 	More Pick
 	Why  string
 }
@@ -756,8 +756,13 @@ func (in *Instructions) findPairs(found []RulePair) {
 		}
 		in.Pairs = append(in.Pairs, one)
 	}
+	each := map[AlikeRules]RulePair{} // Both have to stay, so nobody has to pick.
 	for _, pair := range in.Found {
-		if pair.Kind != PairAgainst {
+		switch {
+		case pair.Kind == PairAgainst:
+		case pair.More == PickBoth:
+			each[AlikeRules{pair.Claude, pair.Shared}] = pair
+		default:
 			add(pair)
 		}
 	}
@@ -769,6 +774,9 @@ func (in *Instructions) findPairs(found []RulePair) {
 				two = AlikeRules{pair.Shared, pair.Claude}
 			}
 			in.alike = append(in.alike, two)
+		}
+		if known, isKnown := each[AlikeRules{pair.Claude, pair.Shared}]; isKnown { // Their words are alike, so the user would ask.
+			pair = known
 		}
 		add(pair)
 	}

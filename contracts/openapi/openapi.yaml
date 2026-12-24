@@ -14046,8 +14046,10 @@ components:
             Continua found them, because they have nearly the same words.
         more:
           type: string
-          enum: [claude, shared]
-          description: The side that also asks for something that the other one leaves out, when the agent says so
+          enum: [claude, shared, both]
+          description: |
+            The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each
+            of them does.
         why:
           type: string
           description: The words of the agent about it
@@ -14157,7 +14159,7 @@ components:
 
     CodingSharedPlan:
       type: object
-      required: [files, open, against, alike, all, only_claude, only_others, moved, twice, too_long, token]
+      required: [files, open, against, alike, repeated, all, only_claude, only_others, moved, twice, too_long, token]
       properties:
         files:
           type: array
@@ -14181,6 +14183,9 @@ components:
             may not fit what the user picked.
           items:
             $ref: '#/components/schemas/CodingRulesAlike'
+        repeated:
+          type: integer
+          description: How many rules stay beside another one that says the same
         all:
           type: integer
         only_claude:

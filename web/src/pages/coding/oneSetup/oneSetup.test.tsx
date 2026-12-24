@@ -115,7 +115,9 @@ describe('one setup for all agents', () => {
 
     await user.click(button);
     const dialog = screen.getByRole('dialog', { name: 'Save this change in quill-parser?' });
-    expect(dialog).toHaveTextContent('CLAUDE.md');
+    expect(dialog).toHaveTextContent('Continua writes into this folder: ~/projects/quill-parser');
+    expect(dialog).toHaveTextContent('~/projects/quill-parser/CLAUDE.md');
+    expect(dialog).not.toHaveTextContent('Other rules can still speak');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByRole('heading', {
@@ -126,12 +128,17 @@ describe('one setup for all agents', () => {
     expect((await api.getSharedSetup(quill.id)).state).toBe('shared');
 
     const notice = screen.getByText(
-      'Saved. Both agents get these rules from their next session on.'
+      'Saved in ~/projects/quill-parser. Both agents get these rules from their next session on.'
     ).parentElement!;
-    await user.click(within(notice).getByRole('button', { name: 'Undo' }));
+    const ofNotice = within(notice).getByRole('button', { name: 'Undo' });
+    const [ofPage] = screen.getAllByRole('button', { name: 'Undo' }).filter((b) => b !== ofNotice);
+    await user.click(ofPage);
     await screen.findByRole('heading', {
       name: 'Your agents follow different rules in quill-parser',
     });
+    const undone = await screen.findByText(/^Undone in ~\/projects\/quill-parser\./);
+    expect(within(undone.parentElement!).queryByRole('button', { name: 'Undo' })).toBeNull();
+    expect(notice).not.toBeInTheDocument();
   });
 
   it('takes the words of one file for all rules that are left', async () => {
@@ -183,10 +190,10 @@ describe('one setup for all agents', () => {
     expect(within(second).getByRole('status')).toHaveTextContent(
       'You picked the one that says less.'
     );
-    expect(screen.getByText(/^One rule that you picked says less than/)).toBeInTheDocument();
+    expect(screen.getByText(/^One rule that you picked leaves out something/)).toBeInTheDocument();
     await user.click(within(second).getByRole('radio', { name: /into your summary/ }));
     expect(within(second).queryByRole('status')).toBeNull();
-    expect(screen.queryByText(/^One rule that you picked says less than/)).toBeNull();
+    expect(screen.queryByText(/^One rule that you picked leaves out something/)).toBeNull();
   });
 
   it('says what still contradicts a pick in the new files', async () => {
@@ -206,6 +213,32 @@ describe('one setup for all agents', () => {
     expect(
       screen.getByText(/^CLAUDE.md has a rule that stays: “Run `go vet.*nearly the same words as/)
     ).toBeInTheDocument();
+  });
+
+  it('says before a save that other rules can still speak of one that goes', async () => {
+    const { pairs = [] } = await sample().getSharedSetup(quill.id);
+    const api = await withSetup({ pairs: pairs.map((pair) => ({ ...pair, found: 'against' })) });
+    const plan = await api.planSharedSetup(quill.id, {});
+    api.planSharedSetup = async () => ({ ...plan, open: [], repeated: 2 });
+    const { user } = open(oneSetupPath(quill.id), api);
+    await user.click(await screen.findByRole('radio', { name: /at most 100 characters/ }));
+    expect(await screen.findByText(/^2 more rules say the same as one that you/)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Use one file' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Other rules can still speak of the ones');
+  });
+
+  it('advises to keep both when each rule says something more', async () => {
+    const { pairs = [] } = await sample().getSharedSetup(quill.id);
+    const { user } = open(
+      oneSetupPath(quill.id),
+      await withSetup({ pairs: pairs.map((pair) => ({ ...pair, found: 'same', more: 'both' })) })
+    );
+    const [first] = await screen.findAllByRole('group', { name: 'Which rule stays?' });
+    expect(first).toHaveTextContent('each one says something more');
+    await user.click(within(first).getAllByRole('radio')[0]);
+    expect(within(first).getByRole('status')).toHaveTextContent('better keep both');
+    await user.click(within(first).getByRole('radio', { name: /Keep both. Each one says/ }));
+    expect(within(first).queryByRole('status')).toBeNull();
   });
 
   it('marks a much longer rule when the agent did not say that it says more', async () => {
@@ -424,6 +457,9 @@ describe('one setup for all agents', () => {
       await screen.findByRole('heading', { name: 'The shared rules of quill-parser are gone' })
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+    expect(screen.getByText(/It changes the files in/)).toHaveTextContent(
+      '~/projects/quill-parser'
+    );
     expect(screen.queryByRole('button', { name: 'Use one file' })).toBeNull();
   });
 
@@ -474,6 +510,7 @@ describe('one setup for all agents', () => {
     await user.click(screen.getByRole('button', { name: 'Share 3 skills' }));
     const dialog = screen.getByRole('dialog', { name: 'Share 3 skills in quill-parser?' });
     expect(dialog).toHaveTextContent('Continua keeps the files of that folder');
+    expect(dialog).toHaveTextContent('Continua writes into this folder: ~/projects/quill-parser');
     expect(dialog).toHaveTextContent('.claude/skills/release/agents/openai.yaml is new');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await screen.findByRole('heading', {

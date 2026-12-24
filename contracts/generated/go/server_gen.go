@@ -461,6 +461,7 @@ const (
 
 // Defines values for CodingRulePairMore.
 const (
+	CodingRulePairMoreBoth   CodingRulePairMore = "both"
 	CodingRulePairMoreClaude CodingRulePairMore = "claude"
 	CodingRulePairMoreShared CodingRulePairMore = "shared"
 )
@@ -3629,7 +3630,8 @@ type CodingRulePair struct {
 	Found *CodingRulePairFound `json:"found,omitempty"`
 	Id    string               `json:"id"`
 
-	// More The side that also asks for something that the other one leaves out, when the agent says so
+	// More The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each
+	// of them does.
 	More *CodingRulePairMore `json:"more,omitempty"`
 
 	// Shared The ids of the rules in AGENTS.md
@@ -3643,7 +3645,8 @@ type CodingRulePair struct {
 // Continua found them, because they have nearly the same words.
 type CodingRulePairFound string
 
-// CodingRulePairMore The side that also asks for something that the other one leaves out, when the agent says so
+// CodingRulePairMore The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each
+// of them does.
 type CodingRulePairMore string
 
 // CodingRulePick Whose words stay of two rules
@@ -4064,8 +4067,11 @@ type CodingSharedPlan struct {
 	OnlyOthers int `json:"only_others"`
 
 	// Open The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place
-	Open  []string `json:"open"`
-	Token string   `json:"token"`
+	Open []string `json:"open"`
+
+	// Repeated How many rules stay beside another one that says the same
+	Repeated int    `json:"repeated"`
+	Token    string `json:"token"`
 
 	// TooLong True when Codex would not read all of AGENTS.md
 	TooLong bool `json:"too_long"`

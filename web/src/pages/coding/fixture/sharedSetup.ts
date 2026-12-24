@@ -414,6 +414,7 @@ export class SampleSharedSetups {
       ],
       against: [],
       alike: [],
+      repeated: 0,
       all: at('all').length,
       only_claude: at('claude').length,
       only_others: at('others').length,
