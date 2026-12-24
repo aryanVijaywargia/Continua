@@ -169,7 +169,9 @@ function titleOf(setup: CodingSharedSetup): string {
   if (state === 'only_claude') return `${others} ${isOne ? 'gets' : 'get'} no rules in ${name}`;
   if (state === 'only_shared') return `${CLAUDE} gets no rules in ${name}`;
   if (state === 'drifted') {
-    const added = rules.filter(({ in_shared, place }) => !in_shared && place === 'all').length;
+    const added = rules.filter(
+      ({ in_doubt, in_shared, place }) => !in_shared && (place === 'all' || in_doubt)
+    ).length;
     return `${plural(added, 'new rule')} ${added === 1 ? 'reaches' : 'reach'} only ${CLAUDE} in ${name}`;
   }
   return setup.only_claude + setup.only_others === 0

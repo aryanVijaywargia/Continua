@@ -17,6 +17,7 @@ import { agentWords } from './useOpenSetups';
 const CLAUDE = AGENT_NAMES.claude_code;
 const CLAUDE_FOLDER = '.claude/skills';
 const SHARED_FOLDER = '.agents/skills';
+const CODEX_FOLDER = '.codex/skills';
 
 type Pick = 'claude' | 'shared';
 
@@ -35,12 +36,21 @@ const BECAUSE: Record<NonNullable<CodingSharedSkill['because']>, string> = {
   by_hand:
     'Each side has another one, and neither can go: Continua could not bring it back, or a link in the other one leads to it. A picture, a link, a key or very many files can be the reason.',
   off: 'The settings of one of your agents switch it off, forbid it, or ask you before it starts. Another agent would not know that.',
+  in_codex: `Codex has its own skill with this name in ${CODEX_FOLDER}. With this one too, it would list the name twice. When only one of them is left, Continua can share it.`,
+  codex_folder: `Codex reads it through ${CODEX_FOLDER}, and Antigravity does not read that folder. With a link in ${SHARED_FOLDER} too, Codex could list the skill twice.`,
+  in_home:
+    'Codex already has a skill with this name for all your projects. With this one too, it would list the name twice.',
 };
 
-/** Who has it now. OpenCode reads both folders. */
-function hasIt({ in_claude, in_shared }: CodingSharedSkill, { agents }: CodingSharedSetup) {
+/** Who has it now. OpenCode reads the first two folders, and only Codex the last one. */
+function hasIt(
+  { in_claude, in_codex, in_shared }: CodingSharedSkill,
+  { agents }: CodingSharedSetup
+) {
   const have = agents.filter(({ agent }) =>
-    agent === 'claude_code' ? in_claude : in_shared || agent === 'opencode'
+    agent === 'claude_code'
+      ? in_claude
+      : in_shared || (agent === 'opencode' && in_claude) || (agent === 'codex' && in_codex)
   );
   return have.length === agents.length
     ? 'All your agents have it.'
@@ -111,7 +121,9 @@ export function Skills({
             <li key={skill.name} className="py-2.5 leading-[1.45]">
               <span className="font-medium [overflow-wrap:anywhere]">{skill.name}</span>
               <span className="block max-w-[76ch] text-fg-2">
-                {skill.because === 'by_hand' ? null : hasIt(skill, setup)}{' '}
+                {skill.because && ['by_hand', 'in_codex', 'in_home'].includes(skill.because)
+                  ? null
+                  : hasIt(skill, setup)}{' '}
                 {skill.because ? BECAUSE[skill.because] : null}
               </span>
             </li>
@@ -278,7 +290,10 @@ const addsPolicy = ({ adds_policy }: CodingSharedSkill, to: string) =>
   adds_policy && to.startsWith(CLAUDE_FOLDER);
 
 /** Where a link comes, and to which folder it leads. */
-function linkOf({ in_shared, name, state }: CodingSharedSkill, pick: Pick | undefined) {
+function linkOf({ in_claude, in_shared, name, state }: CodingSharedSkill, pick: Pick | undefined) {
+  if (!in_claude && !in_shared) {
+    return { from: `${CLAUDE_FOLDER}/${name}`, to: `${CODEX_FOLDER}/${name}` };
+  }
   const isShared = state === 'differs' ? pick === 'shared' : in_shared;
   const [from, to] = isShared ? [CLAUDE_FOLDER, SHARED_FOLDER] : [SHARED_FOLDER, CLAUDE_FOLDER];
   return { from: `${from}/${name}`, to: `${to}/${name}` };
@@ -307,9 +322,9 @@ function LinksAfter({
   const open = skills.items.filter(
     ({ is_left, state }) => !is_left && ['alone', 'copied', 'differs'].includes(state)
   );
-  const isIgnored = (path: string) =>
-    skills.ignored_by_git !== undefined &&
-    path.startsWith(skills.ignored_by_git === 'claude' ? CLAUDE_FOLDER : SHARED_FOLDER);
+  const ignored = (path: string) =>
+    skills.ignored_by_git?.find((folder) => path.startsWith(`${folder}/`));
+  const nowhere = links.filter(({ from, to }) => !ignored(from) && ignored(to));
   const warnings = [
     ...(setup.agents.some(({ agent }) => agent === 'antigravity') &&
     links.some(({ from }) => from.startsWith(SHARED_FOLDER))
@@ -317,9 +332,17 @@ function LinksAfter({
           'Antigravity may not see a skill that is a link. Somebody reported that, and Google has not confirmed it. Look in Antigravity after this.',
         ]
       : []),
-    ...(links.some(({ from, to }) => !isIgnored(from) && isIgnored(to))
+    ...(nowhere.length > 0
       ? [
-          `Git ignores ${skills.ignored_by_git === 'claude' ? CLAUDE_FOLDER : SHARED_FOLDER}, but not the links to it. Others who have this repository can get links that lead nowhere.`,
+          `Git ignores ${LIST.format([...new Set(nowhere.map(({ to }) => ignored(to)!))])}, but not the ${
+            nowhere.length === 1 ? 'link' : `${nowhere.length} links`
+          } to it. So ${
+            nowhere.length === 1 ? 'the link shows' : 'the links show'
+          } up in git status as new. For others who get this repository, ${
+            nowhere.length === 1 ? 'it leads' : 'they lead'
+          } nowhere, because the skills are only on your computer. Don’t commit the ${
+            nowhere.length === 1 ? 'link' : 'links'
+          }, or let Git track the skills too.`,
         ]
       : []),
   ];
@@ -370,8 +393,15 @@ function LinksAfter({
         <CardHead title="What changes" />
         <p className="m-0 text-xs leading-[1.5] text-fg-3">
           {CLAUDE} looks for skills in <Code>{CLAUDE_FOLDER}</Code>, and other agents in{' '}
-          <Code>{SHARED_FOLDER}</Code>. A link in one folder leads to the skill in the other one. So
-          each skill is there once, and a change of it reaches all your agents.
+          <Code>{SHARED_FOLDER}</Code>
+          {skills.items.some(({ in_codex }) => in_codex) ? (
+            <>
+              {' '}
+              (Codex also in <Code>{CODEX_FOLDER}</Code>)
+            </>
+          ) : null}
+          . A link in one folder leads to the skill in the other one. So each skill is there once,
+          and a change of it reaches all your agents.
         </p>
         {links.length > 0 ? (
           <FileText label="Links">

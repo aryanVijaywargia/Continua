@@ -3894,17 +3894,6 @@ class Trouble(Enum):
     secret = "secret"
 
 
-class IgnoredByGit(Enum):
-    """
-    Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
-    who have the repository.
-
-    """
-
-    claude = "claude"
-    shared = "shared"
-
-
 class State9(Enum):
     """
     - `shared`: all agents have it
@@ -3928,8 +3917,10 @@ class Because(Enum):
     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-    (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it
-    off, forbid it or ask before it starts (`off`)
+    (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
+    off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
+    (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+    does not read that folder, works here too (`codex_folder`)
 
     """
 
@@ -3944,6 +3935,9 @@ class Because(Enum):
     link = "link"
     by_hand = "by_hand"
     off = "off"
+    in_codex = "in_codex"
+    in_home = "in_home"
+    codex_folder = "codex_folder"
 
 
 class CodingSharedSkillTexts(BaseModel):
@@ -5674,10 +5668,14 @@ class CodingSharedSkill(BaseModel):
     )
     because: Because | None = Field(
         None,
-        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it\noff, forbid it or ask before it starts (`off`)\n",
+        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it\noff, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`\n(`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which\ndoes not read that folder, works here too (`codex_folder`)\n",
     )
     in_claude: bool
     in_shared: bool
+    in_codex: bool = Field(
+        ...,
+        description="True when `.codex/skills` has it, which only Codex reads. A skill that is only there gets its link in\n`.claude/skills`.\n",
+    )
     adds_policy: bool = Field(
         ...,
         description="True when the one in `.claude/skills` also gets an `agents/openai.yaml`, so that Codex does not start it itself\n",
@@ -5700,18 +5698,27 @@ class CodingSharedRule(BaseModel):
         description="Why it has its place: it has a key in it (`secret`), a program keeps it up to date (`managed`), it loads another\nfile (`import`), it names something of Claude Code (`names_claude`) or of another agent (`names_other`), or\nContinua added it after a suggestion about Claude Code (`learned`)\n",
     )
     is_fixed: bool = Field(..., description="True when it can't have another place")
+    in_doubt: bool = Field(
+        ...,
+        description="True when Continua can't tell who the rule is for, for example because only a part of a list names an agent. The\nuser has to choose its place before the files are saved.\n",
+    )
 
 
 class CodingSharedPlan(BaseModel):
     files: list[CodingSharedFile] = Field(..., description="Those that change, or none")
     open: list[str] = Field(
-        ..., description="The ids of the pairs of which the user has to pick one first"
+        ...,
+        description="The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place",
     )
     all: int
     only_claude: int
     only_others: int
     moved: int = Field(
         ..., description="How many rules reach an agent that did not get them"
+    )
+    twice: int = Field(
+        ...,
+        description="How many parts of the files Claude Code gets two times, because another program writes them into both files\n",
     )
     too_long: bool = Field(
         ..., description="True when Codex would not read all of AGENTS.md"
@@ -6333,7 +6340,8 @@ class CodingRepairList(BaseModel):
 
 class CodingSharedSkills(BaseModel):
     """
-    The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Continua
+    The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Codex
+    reads `.codex/skills` too, and shows two skills with one name. Continua
     gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
 
     """
@@ -6343,9 +6351,9 @@ class CodingSharedSkills(BaseModel):
         ...,
         description="Stands for the skills as they are now. `share_skills` needs it.",
     )
-    ignored_by_git: IgnoredByGit | None = Field(
+    ignored_by_git: list[str] | None = Field(
         None,
-        description="Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others\nwho have the repository.\n",
+        description="Those of the folders with skills that Git ignores, such as `.claude/skills`. A link to one of them from another\nfolder leads nowhere for others who have the repository.\n",
     )
     saved: CodingSharedSaved | None = None
     kept: str | None = Field(

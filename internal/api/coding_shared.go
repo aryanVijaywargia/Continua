@@ -54,7 +54,9 @@ func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, pr
 				ClaudeServers: append([]string{}, beside.ClaudeServers...), CodexServers: append([]string{}, beside.CodexServers...),
 			}
 			mapped.Skills = codingSharedSkills(setup)
-			mapped.Skills.IgnoredByGit = present(CodingSharedSkillsIgnoredByGit(setup.Skills.Ignored(r.Context())))
+			if ignored := setup.Skills.Ignored(r.Context()); len(ignored) > 0 {
+				mapped.Skills.IgnoredByGit = &ignored
+			}
 		}
 		return mapped, nil
 	})
@@ -87,7 +89,7 @@ func (s *Server) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, p
 		}
 		inGit := agentsetup.InGit(r.Context(), mapAll(plan.Files, func(file *agentsetup.Replacement) string { return file.File }))
 		return CodingSharedPlan{
-			All: plan.All, OnlyClaude: plan.Claude, OnlyOthers: plan.Others, Moved: plan.Moved, TooLong: plan.TooLong, Token: plan.Token,
+			All: plan.All, OnlyClaude: plan.Claude, OnlyOthers: plan.Others, Moved: plan.Moved, Twice: plan.Twice, TooLong: plan.TooLong, Token: plan.Token,
 			Open: append([]string{}, plan.Open...),
 			Files: mapAll(plan.Files, func(file *agentsetup.Replacement) CodingSharedFile {
 				mapped := CodingSharedFile{Path: insideOf(setup.Project.Path, file.File), After: hide(*file.After)}
@@ -218,7 +220,7 @@ func codingSharedSkills(setup *answers.SharedSetup) *CodingSharedSkills {
 		Items: mapAll(setup.Skills.Skills, func(skill *agentsetup.ProjectSkill) CodingSharedSkill {
 			mapped := CodingSharedSkill{
 				Name: skill.Name, Description: present(withoutSecrets(skill.Description)), State: CodingSharedSkillState(skill.State),
-				Because: present(CodingSharedSkillBecause(skill.Stay)), InClaude: skill.InClaude, InShared: skill.InShared,
+				Because: present(CodingSharedSkillBecause(skill.Stay)), InClaude: skill.InClaude, InShared: skill.InShared, InCodex: skill.InCodex,
 				AddsPolicy: skill.OnlyUser, IsLeft: setup.IsLeft(skill.Name),
 			}
 			if skill.State == agentsetup.SkillDiffers {
@@ -236,7 +238,7 @@ func codingSharedSkills(setup *answers.SharedSetup) *CodingSharedSkills {
 func codingSharedRule(rule *agentsetup.SharedRule) CodingSharedRule {
 	return CodingSharedRule{
 		Id: rule.ID, Section: withoutSecrets(rule.Section), Text: ruleText(rule), InClaude: rule.InClaude, InShared: rule.InShared,
-		Place: CodingRulePlace(rule.Place), Because: present(CodingSharedRuleBecause(rule.Because)), IsFixed: rule.IsFixed,
+		Place: CodingRulePlace(rule.Place), Because: present(CodingSharedRuleBecause(rule.Because)), IsFixed: rule.IsFixed, InDoubt: rule.InDoubt,
 	}
 }
 

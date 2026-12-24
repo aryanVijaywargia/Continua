@@ -483,8 +483,11 @@ func (r *reader) codex(projects []string) {
 			starts: server.starts(), Off: &Edit{Form: StopServer, File: configFile, Value: name},
 		})
 	}
-	add := func(folder, project string) {
+	add := func(folder, project, before string) {
 		for _, skill := range skillsIn(folder) {
+			if before != "" && sameFile(filepath.Dir(skill.file), filepath.Join(before, skill.folder)) {
+				continue // A link leads from one folder to the other.
+			}
 			item := Item{Agent: agentlog.Codex, Kind: agentlog.Skill, Name: skill.name, Project: project, File: skill.file, Bytes: skill.bytes, Skill: &skill.Skill}
 			item.Skill.OnlyUser = onlyUserStarts(filepath.Dir(skill.file))
 			for _, entry := range config.Skills.Config {
@@ -496,8 +499,8 @@ func (r *reader) codex(projects []string) {
 			r.Items = append(r.Items, item)
 		}
 	}
-	add(r.places.SharedSkills, "")
-	add(filepath.Join(r.places.CodexFolder, "skills"), "")
+	add(r.places.SharedSkills, "", "")
+	add(filepath.Join(r.places.CodexFolder, "skills"), "", "")
 	for _, project := range projects {
 		inProject := filepath.Join(project, ".codex", "config.toml")
 		for _, name := range sortedKeys(codexConfigAt(inProject).McpServers) {
@@ -508,7 +511,9 @@ func (r *reader) codex(projects []string) {
 				starts: server.starts(), ByHand: InTheFile,
 			})
 		}
-		add(filepath.Join(project, ".agents", "skills"), project)
+		folder := filepath.Join(project, filepath.FromSlash(sharedSkills))
+		add(folder, project, "")
+		add(filepath.Join(project, filepath.FromSlash(codexSkills)), project, folder)
 	}
 }
 

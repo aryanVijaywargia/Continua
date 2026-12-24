@@ -13722,7 +13722,8 @@ components:
     CodingSharedSkills:
       type: object
       description: |
-        The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Continua
+        The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Codex
+        reads `.codex/skills` too, and shows two skills with one name. Continua
         gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
       required: [items, token]
       properties:
@@ -13734,11 +13735,12 @@ components:
           type: string
           description: Stands for the skills as they are now. `share_skills` needs it.
         ignored_by_git:
-          type: string
+          type: array
           description: |
-            Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
-            who have the repository.
-          enum: [claude, shared]
+            Those of the folders with skills that Git ignores, such as `.claude/skills`. A link to one of them from another
+            folder leads nowhere for others who have the repository.
+          items:
+            type: string
         saved:
           $ref: '#/components/schemas/CodingSharedSaved'
         kept:
@@ -13747,7 +13749,7 @@ components:
 
     CodingSharedSkill:
       type: object
-      required: [name, state, in_claude, in_shared, adds_policy, is_left]
+      required: [name, state, in_claude, in_shared, in_codex, adds_policy, is_left]
       properties:
         name:
           type: string
@@ -13770,13 +13772,20 @@ components:
             subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
             (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
             other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-            (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it
-            off, forbid it or ask before it starts (`off`)
-          enum: [commands, guard, subagent, arguments, head, only_user, taken, same_name, link, by_hand, off]
+            (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
+            off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
+            (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+            does not read that folder, works here too (`codex_folder`)
+          enum: [commands, guard, subagent, arguments, head, only_user, taken, same_name, link, by_hand, off, in_codex, in_home, codex_folder]
         in_claude:
           type: boolean
         in_shared:
           type: boolean
+        in_codex:
+          type: boolean
+          description: |
+            True when `.codex/skills` has it, which only Codex reads. A skill that is only there gets its link in
+            `.claude/skills`.
         adds_policy:
           type: boolean
           description: |
@@ -13828,7 +13837,7 @@ components:
 
     CodingSharedRule:
       type: object
-      required: [id, section, text, in_claude, in_shared, place, is_fixed]
+      required: [id, section, text, in_claude, in_shared, place, is_fixed, in_doubt]
       properties:
         id:
           type: string
@@ -13856,6 +13865,11 @@ components:
         is_fixed:
           type: boolean
           description: True when it can't have another place
+        in_doubt:
+          type: boolean
+          description: |
+            True when Continua can't tell who the rule is for, for example because only a part of a list names an agent. The
+            user has to choose its place before the files are saved.
 
     CodingRulePlace:
       type: string
@@ -13986,7 +14000,7 @@ components:
 
     CodingSharedPlan:
       type: object
-      required: [files, open, all, only_claude, only_others, moved, too_long, token]
+      required: [files, open, all, only_claude, only_others, moved, twice, too_long, token]
       properties:
         files:
           type: array
@@ -13995,7 +14009,7 @@ components:
             $ref: '#/components/schemas/CodingSharedFile'
         open:
           type: array
-          description: The ids of the pairs of which the user has to pick one first
+          description: The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place
           items:
             type: string
         all:
@@ -14007,6 +14021,10 @@ components:
         moved:
           type: integer
           description: How many rules reach an agent that did not get them
+        twice:
+          type: integer
+          description: |
+            How many parts of the files Claude Code gets two times, because another program writes them into both files
         too_long:
           type: boolean
           description: True when Codex would not read all of AGENTS.md

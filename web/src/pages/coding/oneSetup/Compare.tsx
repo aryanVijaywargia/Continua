@@ -13,6 +13,42 @@ import { useCompareOf } from '../work/repairs';
 const promptOf = ({ claude_file, repository }: CodingSharedSetup) =>
   `In ${repository.path ?? repository.name}, Claude Code reads ${claude_file} and my other agents read AGENTS.md. Compare the rules in the two files. Tell me which rules contradict each other, so that nobody can follow both, and which ones say the same in other words. Quote both rules each time and say in one short sentence what the difference is. Take only what you are sure about. Do not change any file.`;
 
+/** Says before a save that nobody compared the rules yet. The words of two rules say little about what they mean. */
+export function NotCompared({
+  onStarted,
+  setup,
+}: {
+  onStarted: () => void;
+  setup: CodingSharedSetup;
+}) {
+  const { compared, repository } = setup;
+  const { helper, isReady, name } = useHelper();
+  const isWorking = useCompareOf(repository.id)?.state === 'working';
+  if (!compared?.can_start || (compared.is_done && !compared.is_old && !isWorking)) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[8px] bg-warn-bg px-3 py-2.5 text-xs leading-[1.5] text-fg">
+      <p className="m-0 min-w-0 flex-[1_1_300px]">
+        {isWorking
+          ? `${name} is still comparing the rules. Better wait for what it finds.`
+          : compared.is_old
+            ? 'The rules changed after your agent compared them, so two of them can contradict each other now.'
+            : 'Continua only finds rules with nearly the same words. Two rules with other words can still contradict each other, and no agent has compared them yet.'}
+        {!isWorking && isReady && helper ? ` ${priceOf(helper)}` : ''}
+      </p>
+      {isWorking ? null : isReady ? (
+        <RepairButton
+          kind="compare_rules"
+          label={compared.is_old ? 'Compare again first' : `Let ${name} compare them first`}
+          onStarted={onStarted}
+          project={repository.id}
+        />
+      ) : (
+        <CopyForAgent quiet text={promptOf(setup)} what="Compare the rules" />
+      )}
+    </div>
+  );
+}
+
 export function Compare({ setup }: { setup: CodingSharedSetup }) {
   const { compared, pairs = [], repository } = setup;
   const { helper, isReady, name } = useHelper();

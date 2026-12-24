@@ -7544,20 +7544,18 @@ export interface components {
             nearby?: components["schemas"]["CodingSharedNearby"];
             skills?: components["schemas"]["CodingSharedSkills"];
         };
-        /** @description The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Continua
+        /** @description The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Codex
+         *     reads `.codex/skills` too, and shows two skills with one name. Continua
          *     gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
          *      */
         CodingSharedSkills: {
             items: components["schemas"]["CodingSharedSkill"][];
             /** @description Stands for the skills as they are now. `share_skills` needs it. */
             token: string;
-            /**
-             * @description Which one of the two folders Git ignores, when it is only one. A link from the other one leads nowhere for others
-             *     who have the repository.
-             *
-             * @enum {string}
-             */
-            ignored_by_git?: "claude" | "shared";
+            /** @description Those of the folders with skills that Git ignores, such as `.claude/skills`. A link to one of them from another
+             *     folder leads nowhere for others who have the repository.
+             *      */
+            ignored_by_git?: string[];
             saved?: components["schemas"]["CodingSharedSaved"];
             /** @description The id of the change with which the user left some skills with their agents */
             kept?: string;
@@ -7581,14 +7579,20 @@ export interface components {
              *     subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
              *     (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
              *     other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
-             *     (`link`), Continua could not bring back either of two folders (`by_hand`), or the settings of an agent switch it
-             *     off, forbid it or ask before it starts (`off`)
+             *     (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
+             *     off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
+             *     (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+             *     does not read that folder, works here too (`codex_folder`)
              *
              * @enum {string}
              */
-            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand" | "off";
+            because?: "commands" | "guard" | "subagent" | "arguments" | "head" | "only_user" | "taken" | "same_name" | "link" | "by_hand" | "off" | "in_codex" | "in_home" | "codex_folder";
             in_claude: boolean;
             in_shared: boolean;
+            /** @description True when `.codex/skills` has it, which only Codex reads. A skill that is only there gets its link in
+             *     `.claude/skills`.
+             *      */
+            in_codex: boolean;
             /** @description True when the one in `.claude/skills` also gets an `agents/openai.yaml`, so that Codex does not start it itself
              *      */
             adds_policy: boolean;
@@ -7638,6 +7642,10 @@ export interface components {
             because?: "secret" | "managed" | "import" | "names_claude" | "names_other" | "learned";
             /** @description True when it can't have another place */
             is_fixed: boolean;
+            /** @description True when Continua can't tell who the rule is for, for example because only a part of a list names an agent. The
+             *     user has to choose its place before the files are saved.
+             *      */
+            in_doubt: boolean;
         };
         /**
          * @description Who follows a rule
@@ -7722,13 +7730,16 @@ export interface components {
         CodingSharedPlan: {
             /** @description Those that change, or none */
             files: components["schemas"]["CodingSharedFile"][];
-            /** @description The ids of the pairs of which the user has to pick one first */
+            /** @description The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place */
             open: string[];
             all: number;
             only_claude: number;
             only_others: number;
             /** @description How many rules reach an agent that did not get them */
             moved: number;
+            /** @description How many parts of the files Claude Code gets two times, because another program writes them into both files
+             *      */
+            twice: number;
             /** @description True when Codex would not read all of AGENTS.md */
             too_long: boolean;
             token: string;
