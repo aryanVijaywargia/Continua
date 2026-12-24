@@ -687,3 +687,31 @@ func TestHabits_AFailingServerOfAJoinedTemporaryFolder(t *testing.T) {
 		assert.Equal(t, []any{"shop", !isAlsoInShop}, []any{h.Repository.Name, h.Repository.Temporary})
 	}
 }
+
+// An agent can ask a tool for less only with an argument, and the histories show which ones it has. That is also in
+// the calls with a small result.
+func TestHabits_ArgumentsOfAToolWithALargeResult(t *testing.T) {
+	db := openTestDB(t)
+	keepText(t, db)
+	large := strings.Repeat("x", largeOutput+1)
+	histories := make([]*history, 0, 3)
+	for i := range 3 {
+		histories = append(histories, day(9-i, "x").
+			tool("mcp__wiki__get_page", `{"title":"Home"}`, large).
+			tool("mcp__wiki__get_page", `{"title":"Home","limit":20}`, "short").
+			tool("mcp__wiki__other", `{"offset":1}`, "short").
+			tool("mcp__screen__click", `not an object`, large).
+			tool("mcp__wiki__get_page", `{"max_tokens":20}`, "I don't know max_tokens."))
+		histories[i].Steps[len(histories[i].Steps)-1].Mark = agentlog.Failed
+	}
+	storeAll(t, db, histories...)
+	habits, err := db.Habits(context.Background(), &Filter{})
+	require.NoError(t, err)
+	got := map[string][]string{}
+	for i := range habits {
+		if habits[i].Kind == HabitLargeOutput {
+			got[habits[i].Name] = habits[i].Arguments
+		}
+	}
+	assert.Equal(t, map[string][]string{"mcp__wiki__get_page": {"title", "limit"}, "mcp__screen__click": nil}, got)
+}

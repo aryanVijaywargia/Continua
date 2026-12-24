@@ -16,12 +16,14 @@ const readers = 4
 
 // rows is what the findings and the habits of some sessions come from.
 type rows struct {
-	commands    []codingsqlite.ListCommandRunsRow
-	refused     []codingsqlite.ListRefusedCommandsRow
-	requests    []codingsqlite.ListTypedRequestsRow
-	skills      []codingsqlite.ListSkillUsesRow
-	invoked     []codingsqlite.ListInvokedSkillsRow
-	outputs     []codingsqlite.ListLargeOutputsRow
+	commands []codingsqlite.ListCommandRunsRow
+	refused  []codingsqlite.ListRefusedCommandsRow
+	requests []codingsqlite.ListTypedRequestsRow
+	skills   []codingsqlite.ListSkillUsesRow
+	invoked  []codingsqlite.ListInvokedSkillsRow
+	outputs  []codingsqlite.ListLargeOutputsRow
+	// arguments has those that agents gave to the MCP tools with a large result, the most frequent first.
+	arguments   map[string][]string
 	compactions []codingsqlite.ListLastCompactionsRow
 	said        []codingsqlite.ListSaidRow
 	blocks      *blocks
@@ -69,6 +71,9 @@ func (db *DB) readRows(ctx context.Context, sessions []int64) (*rows, error) {
 		slices.SortStableFunc(r.outputs, func(a, b codingsqlite.ListLargeOutputsRow) int {
 			return cmp.Or(cmp.Compare(a.StartedAt, b.StartedAt), cmp.Compare(a.Source, b.Source))
 		})
+		if err == nil {
+			r.arguments, err = db.arguments(ctx, r.outputs)
+		}
 		return err
 	})
 	reads.Go(func() (err error) {
@@ -85,6 +90,28 @@ func (db *DB) readRows(ctx context.Context, sessions []int64) (*rows, error) {
 		return err
 	})
 	return r, reads.Wait()
+}
+
+// arguments reads which arguments the MCP tools among these calls had, in all their calls.
+func (db *DB) arguments(ctx context.Context, outputs []codingsqlite.ListLargeOutputsRow) (map[string][]string, error) {
+	var names []string
+	for i := range outputs {
+		if IsMCPTool(outputs[i].Name) {
+			names = append(names, outputs[i].Name)
+		}
+	}
+	slices.Sort(names)
+	of := map[string][]string{}
+	for part := range slices.Chunk(slices.Compact(names), maxIDs) {
+		found, err := db.q.ListArguments(ctx, part)
+		if err != nil {
+			return nil, fmt.Errorf("read the arguments of tools: %w", err)
+		}
+		for _, row := range found {
+			of[row.Name] = append(of[row.Name], row.Argument)
+		}
+	}
+	return of, nil
 }
 
 // inParts reads the rows of the sessions in several queries at once. The rows of one session stay

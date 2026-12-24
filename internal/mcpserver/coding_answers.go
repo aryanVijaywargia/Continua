@@ -688,9 +688,14 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 		Project: q.project.Name, Suggestions: []claim{}, URL: q.agents + "/suggestions", Trust: trust, rest: rest{offset: in.Offset},
 		Next: "Open one proof with coding_open. Then show the user the change, and apply it only after they agree.",
 	}
+	nothing := "Nothing that is still open came back often enough to change something."
 	for i := range claims {
 		c := &claims[i]
-		if c.Change == "" || c.StillTrue == coding.NoLonger {
+		if c.StillTrue == coding.NoLonger {
+			continue
+		}
+		if c.Change == "" {
+			nothing = "Something came back, but Continua knows no change that helps. coding_overview shows it."
 			continue
 		}
 		result.Total++
@@ -712,7 +717,7 @@ func suggestions(ctx context.Context, q *question, args json.RawMessage) (answer
 	}
 	result.page(len(result.Suggestions), result.Total)
 	if result.Total == 0 {
-		result.Next = cmp.Or(repeated, "Nothing that is still open came back often enough to change something.") + " Say so, and do not make up a suggestion."
+		result.Next = cmp.Or(repeated, nothing) + " Say so, and do not make up a suggestion."
 	}
 	return result, nil
 }

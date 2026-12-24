@@ -106,7 +106,10 @@ export const fullExtensions = (): CodingExtension[] =>
       opened_sessions > 0 ? [{ agent, model: 'claude-opus-5-6', uses: opened_sessions }] : [],
   }));
 
-type Made = Pick<CodingClaim, 'kind' | 'says' | 'next'> & { change?: string };
+type Made = Pick<CodingClaim, 'kind' | 'says' | 'next' | 'change'> & {
+  /** The change is something to do, and no line for the instructions. */
+  isTask?: boolean;
+};
 
 const EVERYWHERE: Made[] = [
   {
@@ -125,9 +128,11 @@ const EVERYWHERE: Made[] = [
   },
   {
     kind: 'refused_command',
-    says: '`git push --force` was refused 9 times, in 5 sessions.',
-    next: 'Do not try it again.',
-    change: 'Never run `git push --force`. Say what you want to push, and wait for a yes.',
+    says: 'A hook blocked `git push` in 5 of the 6 sessions that tried it. The last one was `git push --force`. The hook said `force push is off, open a pull request`.',
+    next: 'Do what the hook says before you try such a command. Do not look for a way around the hook.',
+    change:
+      'Write one line into CLAUDE.md that says what the hook asks for before `git push`, so that agents do it from the start. Leave out any way to skip the hook.',
+    isTask: true,
   },
   {
     kind: 'repeated_compactions',
@@ -146,7 +151,7 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
     }
   }
   const [first] = newest.values();
-  const problems = EVERYWHERE.flatMap((made, index) =>
+  const problems = EVERYWHERE.flatMap(({ isTask = false, ...made }, index) =>
     [...newest.values()].slice(index % 2).map(
       ({ id, repository, started_at }): CodingClaim => ({
         ...made,
@@ -161,8 +166,8 @@ export function fullClaims(sessions: readonly BuiltSession[]): CodingClaim[] {
         last_seen_at: started_at,
         still_true: 'unknown',
         proof: [{ session_id: id, at: started_at }],
-        ...(made.change ? { where: 'CLAUDE.md' } : {}),
-        can_add: made.change !== undefined,
+        ...(made.change && !isTask ? { where: 'CLAUDE.md' } : {}),
+        can_add: made.change !== undefined && !isTask,
       })
     )
   );

@@ -225,11 +225,21 @@ func TestGrouped(t *testing.T) {
 	assert.Contains(t, groups[1].Change, "Do not read all that `cat 11.json` returns. Search it")
 
 	// Nobody can search what a tool returns.
-	large[1].habit.Name, large[11] = "mcp__wiki__get_page", ofHabit(&coding.Habit{Kind: coding.HabitLargeOutput, Agent: claude, Repository: blog, Name: "mcp__wiki__get_page"})
-	groups = Grouped(large)
-	assert.Contains(t, groups[0].Change, "ask a tool for less")
-	assert.NotContains(t, groups[1].Change+groups[1].Next, "earch it")
-	assert.Contains(t, groups[1].Next, "Ask for less")
+	tool := func(name string, arguments ...string) Claim {
+		return ofHabit(&coding.Habit{ID: name, Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: name, Arguments: arguments})
+	}
+	page, js, click := tool("mcp__wiki__get_page", "title", "page", "maxTokens"), tool("mcp__repl__js", "code"), tool("mcp__screen__click", "x", "y")
+	assert.Equal(t, "Do not read all that the tool `get_page` of the MCP server `wiki` returns. Ask for less with its argument `maxTokens`.", page.Change)
+	assert.Contains(t, js.Change, "Let the `code` that you give it return only what you need.")
+	groups = Grouped([]Claim{large[0], page, click, js})
+	require.Len(t, groups, 2)
+	assert.Equal(t, "These return large results: `cat 0.json`, the tool `get_page` of the MCP server `wiki` (ask for less with `maxTokens`), "+
+		"the tool `js` of the MCP server `repl` (return only what you need from `code`). Do not read all of one. Search a file, or read the lines that you need.", groups[0].Change)
+
+	// A line about a tool that can't return less costs tokens, and helps nobody.
+	assert.Equal(t, click.ID, groups[1].ID)
+	assert.Empty(t, groups[1].Change+groups[1].Where)
+	assert.Contains(t, groups[1].Next, "knows no argument with which it returns less")
 }
 
 func TestAddLimits_Running(t *testing.T) {

@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   CodingApi,
+  CodingClaim,
   CodingFindingKind,
   CodingLatestSessions,
   CodingStatus,
@@ -2529,12 +2530,36 @@ describe('the suggestions', () => {
     open(PATHS.suggestions, api);
     expect(await screen.findByText('1 thing to improve')).toBeInTheDocument();
     expect(screen.getByText('It happened in several sessions.')).toBeInTheDocument();
-    expect((await toDecide())[0]).toHaveTextContent('2 projects, 3 cases');
+    expect((await toDecide())[0]).toHaveTextContent('2 projects, 4 cases');
     const options = screen.getAllByRole('option').map((option) => option.textContent!);
     expect(options).toHaveLength(3);
     expect(options[0]).toMatch(/, 1 of 2: It is long, and 1 more like it$/);
     expect(options[1]).toMatch(/, 2 of 2: The tool search .+…$/);
     for (const option of options) expect(option.length).toBeLessThan(80);
+  });
+
+  it('offers a prompt, and no line for the file, when the change is a task', async () => {
+    const api = createSampleApi();
+    const [first] = (await api.listClaims({ grouped: true })).claims;
+    const claim: CodingClaim = {
+      ...first,
+      kind: 'refused_command',
+      finding_id: undefined,
+      same_change: undefined,
+      says: 'A hook blocked `git push`.',
+      change: 'Write one line into CLAUDE.md that says what the hook asks for.',
+      where: undefined,
+      can_add: false,
+    };
+    vi.spyOn(api, 'listClaims').mockResolvedValue({ claims: [claim], total: 1, outdated: false });
+    const { user } = open(PATHS.suggestions, api);
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(await screen.findByRole('button', { name: 'Copy prompt' }));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringContaining('A hook blocked `git push`. Write one line into CLAUDE.md')
+    );
+    expect(screen.queryByRole('button', { name: 'Copy the change' })).not.toBeInTheDocument();
+    expect(screen.queryByText('CLAUDE.md')).not.toBeInTheDocument();
   });
 
   describe('with one change for several checks', () => {

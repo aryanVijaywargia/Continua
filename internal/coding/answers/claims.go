@@ -161,7 +161,9 @@ func Grouped(claims []Claim) []Claim {
 		key := change{text: c.Change, repository: c.Repository.ID, agent: c.Agent, over: c.StillTrue == coding.NoLonger, decision: c.Decision}
 		switch c.Kind {
 		case string(coding.HabitUnused), string(coding.HabitLargeOutput):
-			key.kind, key.text = c.Kind, ""
+			if c.Change != "" {
+				key.kind, key.text = c.Kind, ""
+			}
 		case string(coding.FindingRepeated), string(coding.HabitRefused):
 			key.text = "" // Each one asks for a skill or a line of its own.
 		}
@@ -191,19 +193,32 @@ func Grouped(claims []Claim) []Claim {
 func largeResults(group *Claim) string {
 	const most = 8 // An agent reads the instruction in each session.
 	others := group.SameChange[:min(most-1, len(group.SameChange))]
-	names := append(make([]string, 0, most), call(group.habit.Name))
+	habits := append(make([]*coding.Habit, 0, most), group.habit)
 	for i := range others {
-		names = append(names, call(others[i].habit.Name))
+		habits = append(habits, others[i].habit)
+	}
+	names, hasCommand := make([]string, 0, most), false
+	for _, h := range habits {
+		if !coding.IsMCPTool(h.Name) {
+			names, hasCommand = append(names, call(h.Name)), true
+			continue
+		}
+		argument, isCode := narrowing(h.Arguments)
+		way := "ask for less with "
+		if isCode {
+			way = "return only what you need from "
+		}
+		names = append(names, call(h.Name)+" ("+way+command(argument)+")")
 	}
 	rest := ""
 	if more := len(group.SameChange) + 1 - len(names); more > 0 {
 		rest = fmt.Sprintf(" and %d more", more)
 	}
-	how := less(group.habit.Name)
-	if slices.ContainsFunc(others, func(c Claim) bool { return isTool(c.habit.Name) != isTool(group.habit.Name) }) {
-		how = "Search a file, or read the lines that you need, and ask a tool for less with its arguments."
+	change := "These return large results: " + strings.Join(names, ", ") + rest + ". Do not read all of one."
+	if hasCommand {
+		change += " Search a file, or read the lines that you need."
 	}
-	return "These return large results: " + strings.Join(names, ", ") + rest + ". Do not read all of one. " + how
+	return change
 }
 
 // About names in a few words what the claim is about.
@@ -450,8 +465,13 @@ func ofHabit(h *coding.Habit) Claim {
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",
 			upperFirst(what), tokens(h.Bytes), times(h.Times), sessions(h.Sessions))
-		c.Next = "Do not read all of it. " + less(h.Name)
-		c.Change = "Do not read all that " + what + " returns. " + less(h.Name)
+		how := less(h)
+		if how == "" { // A line would cost tokens in each session, and help in none.
+			c.Next = "Call it only when you need its result. Continua knows no argument with which it returns less."
+			break
+		}
+		c.Next = "Do not read all of it. " + how
+		c.Change = "Do not read all that " + what + " returns. " + how
 		c.Where = InstructionFile(h.Agent)
 	case coding.HabitLongSessions, coding.HabitLostCache, coding.HabitLargeSetup:
 		c.spending(h)
@@ -490,16 +510,43 @@ func notShown(said *coding.Said) string {
 	return strings.Join(parts, ", ")
 }
 
-// less says how to get less of a large result. An agent cannot search what a tool of a server
-// returns: all of it comes at once.
-func less(name string) string {
-	if isTool(name) {
-		return "Ask for less with its arguments, such as a filter or a smaller page, or let a subagent call it."
+// less says how to get less of a large result, or "" when nothing shows a way. An agent cannot search
+// what a tool of a server returns, because all of it comes at once.
+func less(h *coding.Habit) string {
+	if !coding.IsMCPTool(h.Name) {
+		return "Search it, or read the lines that you need."
 	}
-	return "Search it, or read the lines that you need."
+	argument, isCode := narrowing(h.Arguments)
+	switch {
+	case argument == "":
+		return ""
+	case isCode:
+		return "Let the " + command(argument) + " that you give it return only what you need."
+	}
+	return "Ask for less with its argument " + command(argument) + "."
 }
 
-func isTool(name string) bool { return strings.HasPrefix(name, "mcp__") }
+var (
+	// narrows are the names of arguments that make a result smaller, and not those that only say where it starts.
+	// runsCode are those of code whose writer decides what comes back.
+	narrows  = regexp.MustCompile(`^(limit|\w+_limit|max_(\w+_)?(tokens|results|chars|characters|length|lines|items|count|rows|bytes|size|depth|output)|per_page|page_size|top_k|tail|lines|(start|end)_line|fields|filters?|depth|range)$`)
+	runsCode = regexp.MustCompile(`^(code|script|sql|expression)$`)
+	hump     = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+)
+
+// narrowing returns the argument with which a tool returns less. What the histories show is all that
+// Continua knows of a tool.
+func narrowing(arguments []string) (argument string, isCode bool) {
+	for _, names := range []*regexp.Regexp{narrows, runsCode} {
+		i := slices.IndexFunc(arguments, func(argument string) bool {
+			return names.MatchString(strings.ToLower(hump.ReplaceAllString(argument, "${1}_$2")))
+		})
+		if i >= 0 {
+			return arguments[i], names == runsCode
+		}
+	}
+	return "", false
+}
 
 func extension(h *coding.Habit) string {
 	if h.Extension == agentlog.MCPServer {

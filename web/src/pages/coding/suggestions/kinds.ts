@@ -107,11 +107,10 @@ export function problemsOf(suggestions: readonly Suggestion[]): Problem[] {
     .sort((a, b) => rank(a) - rank(b));
 }
 
-/** "4 projects", or the name of the one that it is about. */
+/** "4 projects", or the name of the one that it is about. One change can be for several cases. */
 export function placesOf({ suggestions }: Problem): string {
   const places = [...new Set(suggestions.map(({ claim }) => placeOf(claim)))];
   const where = places.length > 1 ? plural(places.length, 'project') : places[0];
-  return suggestions.length > places.length
-    ? `${where}, ${plural(suggestions.length, 'case')}`
-    : where;
+  const cases = suggestions.reduce((sum, { reasons }) => sum + reasons.length, 0);
+  return cases > places.length ? `${where}, ${plural(cases, 'case')}` : where;
 }

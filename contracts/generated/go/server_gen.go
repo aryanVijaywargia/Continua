@@ -2102,7 +2102,7 @@ type CodingClaim struct {
 
 	// CanAdd Whether `add_advice` can write `change` into that file. It can't when Continua does not
 	// know the folder of the project or may not read it, for chats without a project, when
-	// `change` asks for a line that somebody has to write, when the file is a link to
+	// `change` is a task and no line, so that `where` is absent, when the file is a link to
 	// another place, and when it has the line already.
 	CanAdd bool `json:"can_add"`
 
@@ -2179,7 +2179,8 @@ type CodingClaim struct {
 	// Times How often it was seen
 	Times int `json:"times"`
 
-	// Where The file of the repository where `change` belongs, such as `CLAUDE.md`
+	// Where The file of the repository where `change` belongs as a line, such as `CLAUDE.md`. Absent
+	// when `change` is a task for somebody.
 	Where *string `json:"where,omitempty"`
 }
 

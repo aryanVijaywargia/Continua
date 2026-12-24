@@ -53,6 +53,56 @@ func (q *Queries) HasTextBefore(ctx context.Context, before int64) (int64, error
 	return has, err
 }
 
+const listArguments = `-- name: ListArguments :many
+SELECT steps.name, CAST(argument.key AS TEXT) AS argument, count(*) AS calls
+FROM steps
+CROSS JOIN texts ON texts.source = steps.source AND texts.role = 'input' AND texts.n = steps.seq
+CROSS JOIN json_each(iif(json_valid(texts.text) AND substr(texts.text, 1, 1) = '{', texts.text, '{}')) AS argument
+WHERE steps.name IN (/*SLICE:names*/?) AND substr(steps.name, 1, 5) = 'mcp__' AND steps.mark = 'ok'
+GROUP BY steps.name, argument.key
+ORDER BY steps.name, calls DESC, argument.key
+`
+
+type ListArgumentsRow struct {
+	Name     string
+	Argument string
+	Calls    int64
+}
+
+// How often the calls of these MCP tools that worked had each argument. The second condition on the name is that of the index.
+func (q *Queries) ListArguments(ctx context.Context, names []string) ([]ListArgumentsRow, error) {
+	query := listArguments
+	var queryParams []interface{}
+	if len(names) > 0 {
+		for _, v := range names {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:names*/?", strings.Repeat(",?", len(names))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:names*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListArgumentsRow{}
+	for rows.Next() {
+		var i ListArgumentsRow
+		if err := rows.Scan(&i.Name, &i.Argument, &i.Calls); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFailedExtensionCalls = `-- name: ListFailedExtensionCalls :many
 SELECT sources.session, sources.subagent_id, steps.source, steps.seq, steps.request, steps.name, steps.skill, steps.started_at
 FROM steps
