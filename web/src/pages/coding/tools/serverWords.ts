@@ -96,11 +96,10 @@ function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[])
   // Several places, or a whole plugin, are a choice that Suggestions shows.
   const [item] = idle;
   if (idle.length !== 1 || item.kind !== 'mcp_server' || !item.change) return undefined;
+  const project = item.repository && fullName(item.repository);
   return {
-    change: item.change,
-    where: item.repository
-      ? fullName(item.repository)
-      : `all projects of ${AGENT_NAMES[item.agent]}`,
+    change: project ? `In ${project}: ${item.change}` : item.change,
+    where: project ?? `all projects of ${AGENT_NAMES[item.agent]}`,
     request: { action: 'switch_off', ids: [item.id] },
   };
 }

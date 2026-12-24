@@ -23,7 +23,7 @@ import { BuiltInTools } from './BuiltInTools';
 import { FailingCommands } from './FailingCommands';
 import { Failures } from './Failures';
 import { ServerCharts } from './ServerCharts';
-import { ServerOff } from './ServerOff';
+import { OffFor, ServerOff } from './ServerOff';
 import { ServerPeek } from './ServerPeek';
 import {
   faultsIn,
@@ -203,9 +203,7 @@ export function ToolsPage() {
                   why={
                     <>
                       <Failures server={server} />
-                      {server.off ? (
-                        <span className="mt-1 block text-xs text-fg-3">{`“Switch it off” is for ${server.off.where}.`}</span>
-                      ) : null}
+                      <OffFor off={server.off} />
                     </>
                   }
                   action={
@@ -231,7 +229,12 @@ export function ToolsPage() {
                       namesOf(group)
                     )
                   }
-                  why={`${idleText(group[0], group.length === 1 ? 'it' : 'them')}. Your agent loads ${group.length === 1 ? 'it' : 'them'} all the same.`}
+                  why={
+                    <>
+                      {`${idleText(group[0], group.length === 1 ? 'it' : 'them')}. Your agent loads ${group.length === 1 ? 'it' : 'them'} all the same.`}
+                      {group.length === 1 ? <OffFor off={group[0].off} /> : null}
+                    </>
+                  }
                   action={
                     group.length === 1 && group[0].off ? (
                       <ServerOff isNamed server={group[0]} />

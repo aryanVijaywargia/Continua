@@ -113,18 +113,32 @@ export function RepairPreview({
   );
 }
 
+type InGit = ReadonlyArray<{ in_git?: boolean }>;
+
 /** Git brings a text back that it has. For the others, there is only the undo of Continua. */
-function NotInGit({ files }: { files: ReadonlyArray<{ in_git?: boolean }> }) {
+function notInGit(files: InGit, whose: 'these' | 'its'): string | undefined {
   const known = files.filter(({ in_git }) => in_git !== undefined).length;
   const count = files.filter(({ in_git }) => in_git === false).length;
-  if (count === 0) return null;
+  if (count === 0) return undefined;
   const which =
-    count < known ? `${count} of these ${known} files` : count === 1 ? 'the file' : 'these files';
-  return (
-    <p className="m-0 mt-2 max-w-[76ch] text-fg-2">
-      Git does not have the present text of {which}. Only Undo in Continua brings it back.
-    </p>
-  );
+    count < known
+      ? `${count} of ${whose} ${known} files`
+      : count === 1
+        ? 'the file'
+        : `${whose} files`;
+  return `Git does not have the present text of ${which}. Only Undo in Continua brings it back.`;
+}
+
+function NotInGit({ files }: { files: InGit }) {
+  const text = notInGit(files, 'these');
+  return text ? <p className="m-0 mt-2 max-w-[76ch] text-fg-2">{text}</p> : null;
+}
+
+/** The same for one skill, inside the text below its button. */
+export function SkillNotInGit({ name }: { name: string }) {
+  const { data } = useRepairFiles([name]);
+  const text = data && notInGit(data.files, 'its');
+  return text ? ` ${text}` : null;
 }
 
 /** From the start of the agent to the yes or no of the person. */

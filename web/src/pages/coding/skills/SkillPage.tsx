@@ -37,7 +37,7 @@ import {
 } from './testWords';
 import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
-import { RepairButton, RepairPanel } from '../work/Repair';
+import { RepairButton, RepairPanel, SkillNotInGit } from '../work/Repair';
 import { repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { slotsOf, usesIn } from './uses';
@@ -192,7 +192,12 @@ function RepairIt({ kind, name, text }: { kind: string; name: string; text: stri
   if (helper && isReady && canDo) {
     return (
       <Do
-        note={`${helperName} does the work and shows you the change before it is saved. ${priceOf(helper)}`}
+        note={
+          <>
+            {`${helperName} does the work and shows you the change before it is saved. ${priceOf(helper)}`}
+            <SkillNotInGit name={name} />
+          </>
+        }
         text={text}
       >
         <RepairButton main kind={canDo} label="Repair it" skills={[name]} />
