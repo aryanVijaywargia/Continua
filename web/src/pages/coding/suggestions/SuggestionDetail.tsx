@@ -10,12 +10,12 @@ import {
   proofPath,
   whenInSentence,
 } from '../words';
-import { useLineOf } from '../work/repairs';
+import { useWorkFor } from '../work/repairs';
 import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
 import { Block, Change, OneLine, Part } from './parts';
 import { placeInSentence, type Suggestion } from './useSuggestions';
-import { WriteLine, WrittenBy } from './WriteLine';
+import { WriteLine, WriteSkill, WrittenBy } from './WriteLine';
 
 /** What Continua saw, what would help, and what the person can do with it. */
 export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
@@ -23,7 +23,7 @@ export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
   const [{ finding }] = reasons;
   if (reasons.length > 1) return <GroupBody suggestion={suggestion} />;
   return finding ? (
-    <FindingBody finding={finding} place={placeInSentence(claim)} reasons={reasons} />
+    <FindingBody claim={claim} finding={finding} place={placeInSentence(claim)} reasons={reasons} />
   ) : (
     <ClaimBody claim={claim} place={placeInSentence(claim)} reasons={reasons} />
   );
@@ -36,10 +36,12 @@ const WHAT_HELPS: Partial<Record<CodingFindingKind, string>> = {
 };
 
 function FindingBody({
+  claim,
   finding,
   place,
   reasons,
 }: {
+  claim: CodingClaim;
   finding: CodingFinding;
   place: string;
   reasons: Suggestion['reasons'];
@@ -47,6 +49,18 @@ function FindingBody({
   const { agent, change, drafts, drafts_off, id, kind, last_seen_at, repeated, session_count } =
     finding;
   const links = drafts_off || !change ? [] : drafts;
+  const own = (isMain: boolean) =>
+    change || drafts_off
+      ? null
+      : drafts.map((draft, index) => (
+          <Link
+            key={draft}
+            to={draftPath(id, draft)}
+            className={index === 0 && isMain ? MAIN_ACTION : SECOND_ACTION}
+          >
+            {draft === 'skill' && !isMain ? 'Write it yourself' : DRAFTS[draft]}
+          </Link>
+        ));
   return (
     <>
       <Part title={`What Continua saw in ${place}`}>
@@ -67,24 +81,19 @@ function FindingBody({
       ) : null}
       {change ? <Change file={change.put_in} text={change.text} /> : null}
       {/* The page of the finding asks for the name of a skill that the person made. */}
-      <Decide
-        reasons={reasons}
-        canApply={kind !== 'repeated'}
-        change={change?.text}
-        file={change?.can_add ? change.put_in : undefined}
-      >
-        {change || drafts_off
-          ? null
-          : drafts.map((draft, index) => (
-              <Link
-                key={draft}
-                to={draftPath(id, draft)}
-                className={index === 0 ? MAIN_ACTION : SECOND_ACTION}
-              >
-                {DRAFTS[draft]}
-              </Link>
-            ))}
-      </Decide>
+      {kind === 'repeated' ? (
+        <WriteSkill claim={claim} reasons={reasons}>
+          {(isMain) => own(isMain)}
+        </WriteSkill>
+      ) : (
+        <Decide
+          reasons={reasons}
+          change={change?.text}
+          file={change?.can_add ? change.put_in : undefined}
+        >
+          {own(true)}
+        </Decide>
+      )}
       {links.length > 0 ? (
         <p className="m-0 mt-5 flex flex-wrap gap-x-4 gap-y-1">
           {links.map((draft) => (
@@ -136,7 +145,7 @@ function ClaimBody({
   reasons: Suggestion['reasons'];
 }) {
   const { can_add, change = '', id, proof, says, where } = claim;
-  const repair = useLineOf(id);
+  const repair = useWorkFor(id);
   return (
     <>
       <Part title={`What Continua saw in ${place}`}>

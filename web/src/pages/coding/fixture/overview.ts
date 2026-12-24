@@ -257,6 +257,7 @@ function claimOfFinding(
     next: change?.text ?? 'Offer the user to make a skill or a script from it.',
     ...(change ? { change: change.text, where: change.put_in } : {}),
     can_add: change !== undefined,
+    ...(kind === 'repeated' ? { can_write: true } : {}),
     finding_id: id,
   };
 }

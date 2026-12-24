@@ -170,7 +170,7 @@ export function RepairPanel({
     <div className={BOX} role="status">
       <p className="m-0 font-medium">
         {repair.problem ??
-          `${AGENT_NAMES[repair.agent]} ${repair.claim ? 'wrote no line' : 'changed nothing'}.`}
+          `${AGENT_NAMES[repair.agent]} ${repair.claim ? 'wrote nothing' : 'changed nothing'}.`}
       </p>
       {repair.says ? (
         <p className="m-0 mt-1 max-w-[76ch] whitespace-pre-line text-fg-2 [overflow-wrap:anywhere]">
@@ -232,7 +232,8 @@ function Working({ repair }: { repair: CodingRepair }) {
 }
 
 function Ready({ repair }: { repair: CodingRepair }) {
-  const { agent, id, says } = repair;
+  const { agent, id, kind, says } = repair;
+  const isNew = kind === 'new_skill';
   const { data } = useCodingRepair(id, true);
   const change = useChangeRepair(id);
   const notify = useNotice();
@@ -243,11 +244,19 @@ function Ready({ repair }: { repair: CodingRepair }) {
   return (
     <div className={BOX}>
       <p role="status" className="m-0 font-medium">
-        {AGENT_NAMES[agent]} is done. Nothing is changed before you save it.
+        {AGENT_NAMES[agent]} is done.{' '}
+        {isNew
+          ? 'The skill is not in your project before you save it.'
+          : 'Nothing is changed before you save it.'}
       </p>
       {says ? (
         <p className="m-0 mt-1 max-w-[76ch] whitespace-pre-line text-fg-2 [overflow-wrap:anywhere]">
           {says}
+        </p>
+      ) : null}
+      {isNew ? (
+        <p className="m-0 mt-1 max-w-[76ch] text-fg-2">
+          Read it before you save it. Nobody has tried it yet.
         </p>
       ) : null}
       <FileChanges
@@ -273,11 +282,23 @@ function Ready({ repair }: { repair: CodingRepair }) {
                 action: 'save',
                 ...(chosen.length < skills.length ? { skills: chosen } : {}),
               },
-              { onSuccess: () => notify({ text: 'Saved. New sessions use it.', repair: id }) }
+              {
+                onSuccess: () =>
+                  notify({
+                    text: isNew
+                      ? 'Saved. New sessions can use the skill.'
+                      : 'Saved. New sessions use it.',
+                    repair: id,
+                  }),
+              }
             )
           }
         >
-          {skills.length > 1 ? `Save ${plural(chosen.length, 'repair')}` : 'Save the repair'}
+          {skills.length > 1
+            ? `Save ${plural(chosen.length, 'repair')}`
+            : isNew
+              ? 'Save the skill'
+              : 'Save the repair'}
         </Action>
         <button
           type="button"

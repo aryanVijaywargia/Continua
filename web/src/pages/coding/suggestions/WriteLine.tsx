@@ -1,4 +1,4 @@
-/** The line that a suggestion asks for, when somebody has to write it first: the person's agent can. */
+/** The line or the skill that a suggestion asks for, when somebody has to write it first: the person's agent can. */
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { CodingClaim, CodingRepair } from '../../../api/coding';
@@ -9,12 +9,12 @@ import { AGENT_NAMES } from '../words';
 import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
 import { RepairButton, RepairPanel } from '../work/Repair';
-import { useLineOf } from '../work/repairs';
+import { useWorkFor } from '../work/repairs';
 import { Decide } from './Decide';
 import type { Suggestion } from './useSuggestions';
 
 export function WriteLine({
-  claim: { can_write, id },
+  claim: { can_write, id, kind },
   prompt,
   reasons,
 }: {
@@ -24,7 +24,7 @@ export function WriteLine({
   reasons: Suggestion['reasons'];
 }) {
   const { helper, isReady, name } = useHelper();
-  const repair = useLineOf(id);
+  const repair = useWorkFor(id);
   const refresh = useRefreshClaims();
   const isDone = repair?.state === 'ready';
   // The claim has the line only when it is read again.
@@ -46,7 +46,7 @@ export function WriteLine({
         {isDone && isLate ? (
           <div role="status" className="mt-4 max-w-[76ch] leading-[1.5] text-fg-2">
             {AGENT_NAMES[repair.agent]} wrote a line, but Continua can’t show it here. Perhaps the
-            hook says something else now.{' '}
+            problem has another cause now.{' '}
             <button type="button" className={QUIET_ACTION} onClick={() => void refresh()}>
               Look again
             </button>{' '}
@@ -77,8 +77,52 @@ export function WriteLine({
       </Decide>
       {canStart && helper ? (
         <Small>
-          {name} reads the project and what the hook said. You see the line before it is added.{' '}
-          {priceOf(helper)}
+          {name} reads the project and what{' '}
+          {kind === 'failing_command' ? 'the command said. It can’t run commands' : 'the hook said'}
+          . You see the line before it is added. {priceOf(helper)}
+        </Small>
+      ) : null}
+    </>
+  );
+}
+
+/** The same for a skill. The agent makes a file, which has its own yes and way back. */
+export function WriteSkill({
+  children,
+  claim: { can_write, id },
+  reasons,
+}: {
+  /** What the person can do without that agent. */
+  children: (isMain: boolean) => ReactNode;
+  claim: CodingClaim;
+  reasons: Suggestion['reasons'];
+}) {
+  const { helper, isReady, name } = useHelper();
+  const repair = useWorkFor(id);
+  if (repair) {
+    return (
+      <>
+        <RepairPanel canRetry={Boolean(can_write)} repair={repair}>
+          {children(false)}
+        </RepairPanel>
+        <Decide canApply={false} reasons={reasons} />
+      </>
+    );
+  }
+  const canStart = Boolean(can_write && helper && isReady);
+  return (
+    <>
+      <Decide canApply={false} reasons={reasons}>
+        {canStart ? (
+          <RepairButton main claim={id} kind="new_skill" label={`Let ${name} write the skill`} />
+        ) : null}
+        {children(!canStart)}
+        {can_write && helper && !isReady ? <ConnectLink helper={helper} /> : null}
+      </Decide>
+      {canStart && helper ? (
+        <Small>
+          {name} reads the project and what was done in three of these sessions. You see the file
+          before it is saved. {priceOf(helper)}
         </Small>
       ) : null}
     </>
