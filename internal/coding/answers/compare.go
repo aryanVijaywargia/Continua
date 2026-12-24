@@ -36,6 +36,7 @@ type FoundPair struct {
 	Claude string              `json:"claude"`
 	Shared string              `json:"shared"`
 	Kind   agentsetup.PairKind `json:"kind"`
+	More   agentsetup.Pick     `json:"more,omitempty"`
 	Why    string              `json:"why,omitempty"`
 }
 
@@ -89,10 +90,8 @@ func (s *SharedSetup) ToCompare() *RulesTarget {
 	if long == 0 || long > longestCompared {
 		return nil
 	}
-	for _, pair := range s.Rules.Pairs {
-		if pair.Kind != "" {
-			target.Known = append(target.Known, FoundPair(pair))
-		}
+	for _, pair := range s.Rules.Found {
+		target.Known = append(target.Known, FoundPair(pair))
 	}
 	return target
 }

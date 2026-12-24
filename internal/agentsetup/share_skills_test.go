@@ -265,6 +265,13 @@ func TestShareSkills_OfCodex(t *testing.T) {
 	config := filepath.Join(home, ".codex/config.toml")
 	require.NoError(t, os.WriteFile(config, []byte("[[skills.config]]\npath = '"+filepath.Join(project, ".codex/skills/linked/SKILL.md")+"'\nenabled = false\n"), 0o600))
 	assert.Equal(t, is{SkillStays, StayOff}, read(threeAgents...)["linked"])
+
+	// The same when the link leads to .agents/skills.
+	turned := skillsProject(t, map[string]string{".agents/skills/notes-2/SKILL.md": skillText("notes-2", ""), ".codex/skills/x/SKILL.md": skillText("x", "")})
+	require.NoError(t, os.Symlink("../../.agents/skills/notes-2", filepath.Join(turned, ".codex/skills/notes-2")))
+	assert.Equal(t, SkillAlone, skillNamed(t, ReadProjectSkills(places, turned, twoAgents), "notes-2").State)
+	require.NoError(t, os.WriteFile(config, []byte("[[skills.config]]\npath = '"+filepath.Join(turned, ".codex/skills/notes-2/SKILL.md")+"'\nenabled = false\n"), 0o600))
+	assert.Equal(t, StayOff, skillNamed(t, ReadProjectSkills(places, turned, twoAgents), "notes-2").Stay)
 	require.NoError(t, os.Remove(config))
 
 	all := ReadProjectSkills(places, project, twoAgents)

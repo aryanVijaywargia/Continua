@@ -95,7 +95,7 @@ echo '{"type":"result","subtype":"success","result":"One pair."}'
 	assert.Equal(t, &CodingComparedRules{CanStart: true, IsDone: true}, found.Compared)
 	require.Len(t, *found.Pairs, 1)
 	pair := (*found.Pairs)[0]
-	assert.Equal(t, []any{Against, "Tabs or spaces."}, []any{*pair.Found, *pair.Why})
+	assert.Equal(t, []any{Against, "Tabs or spaces.", 1, 1}, []any{*pair.Found, *pair.Why, len(pair.Claude), len(pair.Shared)})
 	plan := codingRequestTo(router, http.MethodPost, "/api/coding/shared-setup/"+id+"/plan", `{}`)
 	assert.Equal(t, []string{pair.Id}, decodeJSONBody[CodingSharedPlan](t, plan).Open, "the user has to pick")
 

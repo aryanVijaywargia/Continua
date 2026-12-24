@@ -9,6 +9,7 @@ import { LIST, plural } from '../words';
 import { FileChanges } from '../work/FileChanges';
 import { useNotice } from '../work/useNotice';
 import { NotCompared } from './Compare';
+import { warningsOf } from './pairs';
 import { FileText, SaveDialog, Warnings } from './parts';
 import { agentWords } from './useOpenSetups';
 
@@ -106,7 +107,7 @@ export function FilesAfter({
               : 'Nothing changes with what you chose.'}
           </p>
         )}
-        <Before plan={plan} setup={setup} />
+        <Before choices={choices} plan={plan} setup={setup} />
         <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-2">
           <Action main disabled={!isFree} onClick={() => setIsAsking(true)}>
             {setup.state === 'drifted'
@@ -153,7 +154,7 @@ export function FilesAfter({
             }}
             setup={setup}
           />
-          <Before plan={plan} setup={setup} />
+          <Before choices={choices} plan={plan} setup={setup} />
           {plan.files.map((one) => (
             // Each on its own, because a file that stands alone is open.
             <FileChanges key={one.path} files={[{ ...one, skill: '', saved: false }]} />
@@ -169,16 +170,25 @@ function openText({ open }: CodingSharedPlan, { pairs = [] }: CodingSharedSetup)
   const two = pairs.filter(({ id }) => open.includes(id)).length;
   const unsure = open.length - two;
   const parts = [
-    ...(two > 0 ? [`pick one of the two rules in ${plural(two, 'place')}`] : []),
+    ...(two > 0 ? [`pick which rules stay in ${plural(two, 'place')}`] : []),
     ...(unsure > 0 ? [`choose who follows ${plural(unsure, 'rule')}`] : []),
   ];
   return parts.length > 0 ? `First ${LIST.format(parts)}.` : undefined;
 }
 
 /** What to know before the files change. */
-function Before({ plan, setup: { nearby } }: { plan: CodingSharedPlan; setup: CodingSharedSetup }) {
+function Before({
+  choices,
+  plan,
+  setup,
+}: {
+  choices: CodingSharedChoices;
+  plan: CodingSharedPlan;
+  setup: CodingSharedSetup;
+}) {
+  const { nearby } = setup;
   const notInGit = plan.files.filter(({ before, in_git }) => before !== undefined && !in_git);
-  const warnings: string[] = [];
+  const warnings = warningsOf(choices, plan, setup);
   if (nearby?.only_here) {
     warnings.push(
       'Git ignores your CLAUDE.md, but not AGENTS.md. So the rules that you share can reach everybody who has this repository.'

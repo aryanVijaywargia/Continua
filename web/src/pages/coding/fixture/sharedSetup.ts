@@ -106,27 +106,29 @@ const PROJECTS: readonly PlannedProject[] = [
       rule('width-x', 'others', 'Code', 'A line has at most 120 characters.'),
       rule('rg', 'others', 'Code', 'Search with `rg` and not with `grep`.'),
       rule('direct', 'others', 'Git', 'Commit a small fix straight to the main branch.'),
-      rule('check', 'others', 'Tests', 'After you change a command, let `go vet` look at it.'),
+      rule('check', 'others', 'Tests', 'After you change a command, let `go vet` look at it and put the result into your summary.'),
+      rule('hotfix', 'others', 'Release', 'Push an urgent repair to `main` first and tell the team after it.'),
       rule('net', 'others', 'Code', 'In Codex, leave the sandbox only to download.', 'names_other'),
     ],
     pairs: [
-      { id: 'deps-deps-x', claude: 'deps', shared: 'deps-x' },
-      { id: 'width-width-x', claude: 'width', shared: 'width-x' },
+      { id: 'deps-deps-x', claude: ['deps'], shared: ['deps-x'] },
+      { id: 'width-width-x', claude: ['width'], shared: ['width-x'] },
     ],
     found: [
       {
-        id: 'push-direct',
-        claude: 'push',
-        shared: 'direct',
+        id: 'push-direct-hotfix',
+        claude: ['push'],
+        shared: ['direct', 'hotfix'],
         found: 'against',
         why: 'One wants a pull request each time, the other one not for a small fix.',
       },
       {
         id: 'vet-check',
-        claude: 'vet',
-        shared: 'check',
+        claude: ['vet'],
+        shared: ['check'],
         found: 'same',
-        why: 'Both run go vet after a change of a command.',
+        more: 'shared',
+        why: 'Both run go vet after a change of a command, and AGENTS.md wants the result in the summary too.',
       },
     ],
     nearby: {
@@ -279,9 +281,9 @@ export class SampleSharedSetups {
   private rulesAfter(project: PlannedProject, choices: CodingSharedChoices) {
     const pairs = this.pairsOf(project);
     return project.rules.flatMap((one) => {
-      const pair = pairs.find(({ claude, shared }) => [claude, shared].includes(one.id));
+      const pair = pairs.find(({ claude, shared }) => [...claude, ...shared].includes(one.id));
       const pick = pair ? (choices.picks?.[pair.id] ?? 'both') : 'both';
-      if (pair && pick !== 'both' && pair[pick] !== one.id) return [];
+      if (pair && pick !== 'both' && !pair[pick].includes(one.id)) return [];
       const place = one.because === 'secret' ? suggested(one) : choices.places?.[one.id];
       return [{ rule: one, place: place ?? suggested(one) }];
     });
@@ -410,6 +412,8 @@ export class SampleSharedSetups {
           one.inDoubt && !choices.places?.[one.id] ? [one.id] : []
         ),
       ],
+      against: [],
+      alike: [],
       all: at('all').length,
       only_claude: at('claude').length,
       only_others: at('others').length,

@@ -250,8 +250,19 @@ type skillsOf struct {
 // linkInSkill is a link in the folders of the skills, with real paths.
 type linkInSkill struct{ path, target string }
 
+// isOff looks at each path of a folder. Codex names the one in .codex/skills when a link leads from there or to there.
 func (w *skillsOf) isOff(name string, folders ...*sharedFolder) bool {
-	return slices.ContainsFunc(folders, func(one *sharedFolder) bool { return w.claudeOff(name, one) || w.codexOff(name, one) })
+	return slices.ContainsFunc(folders, func(one *sharedFolder) bool {
+		if w.claudeOff(name, one) || w.codexOff(name, one) {
+			return true
+		}
+		for _, other := range w.inCodex {
+			if os.SameFile(one.info, other.info) && w.codexOff(name, other) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // isPartOfAnother reports whether a link in another skill leads into this folder, so that it would lead nowhere when the
@@ -397,7 +408,7 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 	switch {
 	case one.stay() != "":
 		s.Stay = one.stay()
-	case with.isOff(s.Name, one), s.isInCodexToo(with) && with.isOff(s.Name, sameIn(with.inCodex, one)): // Its path is another one there.
+	case with.isOff(s.Name, one):
 		s.Stay = StayOff
 	// Codex shows a folder once, also when a link leads to it.
 	case s.claude != nil && !s.isInCodexToo(with) && with.stayFor(s.Name, one) != "":

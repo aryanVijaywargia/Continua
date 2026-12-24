@@ -35,10 +35,10 @@ func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, pr
 		isDone, isOld := setup.Compared()
 		mapped.Compared = &CodingComparedRules{CanStart: setup.ToCompare() != nil, IsDone: isDone, IsOld: isOld}
 		rules := mapAll(setup.Rules.Rules, codingSharedRule)
-		pairs := mapAll(setup.Rules.Pairs, func(pair *agentsetup.RulePair) CodingRulePair {
+		pairs := mapAll(setup.Rules.Pairs, func(pair *agentsetup.RuleSides) CodingRulePair {
 			return CodingRulePair{
 				Id: pair.ID(), Claude: pair.Claude, Shared: pair.Shared,
-				Found: present(CodingRulePairFound(pair.Kind)), Why: present(pair.Why),
+				Found: present(CodingRulePairFound(pair.Kind)), More: present(CodingRulePairMore(pair.More)), Why: present(strings.Join(pair.Why, " ")),
 			}
 		})
 		mapped.Rules, mapped.Pairs = &rules, &pairs
@@ -91,6 +91,12 @@ func (s *Server) PlanCodingSharedSetup(w http.ResponseWriter, r *http.Request, p
 		return CodingSharedPlan{
 			All: plan.All, OnlyClaude: plan.Claude, OnlyOthers: plan.Others, Moved: plan.Moved, Twice: plan.Twice, TooLong: plan.TooLong, Token: plan.Token,
 			Open: append([]string{}, plan.Open...),
+			Against: mapAll(plan.Against, func(two *agentsetup.RulesAgainst) CodingRulesAgainst {
+				return CodingRulesAgainst{Picked: two.Picked, Other: two.Other}
+			}),
+			Alike: mapAll(plan.Alike, func(two *agentsetup.AlikeRules) CodingRulesAlike {
+				return CodingRulesAlike{Compared: two.Compared, Other: two.Other}
+			}),
 			Files: mapAll(plan.Files, func(file *agentsetup.Replacement) CodingSharedFile {
 				mapped := CodingSharedFile{Path: insideOf(setup.Project.Path, file.File), After: hide(*file.After)}
 				if file.Before != nil {

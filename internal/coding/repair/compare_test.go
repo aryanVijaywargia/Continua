@@ -2,6 +2,8 @@ package repair
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,6 +66,7 @@ func TestCompare(t *testing.T) {
 	assert.Empty(t, task.Read, "it needs no file of the project")
 	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"against","why":"Tabs or two spaces, key [`)
 	assert.Contains(t, stored(), `{"claude":"rule_c2","shared":"rule_s2","kind":"same","why":"Both ask first."}]`)
+	assert.Equal(t, 2, strings.Count(stored(), `"kind"`))
 	assert.NotContains(t, stored(), "ghp_")
 
 	// A run that fails leaves the answer that is there. A new answer takes its place.
@@ -82,12 +85,39 @@ func TestCompare(t *testing.T) {
 	assert.Contains(t, stored(), `"pairs":[]`)
 	assert.Equal(t, coding.RepairDiscarded, p.ended(t, first.ID()).State)
 
-	// The pairs of before stay: the user can have picked a rule. Another one with a rule of them does not count.
+	// A rule can contradict two others, and one of two that say the same can say more.
+	run(`[
+		{"claude":"C1","shared":"S1","kind":"against","more":"shared"},{"claude":"C1","shared":"S2","kind":"against"},{"claude":"C1","shared":"S2","kind":"against"},
+		{"claude":"C2","shared":"S2","kind":"same","more":"shared"},{"claude":"C2","shared":"S1","kind":"same"}
+	]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"against"},{"claude":"rule_0123456789abcdef","shared":"rule_s2","kind":"against"},{"claude":"rule_c2","shared":"rule_s2","kind":"same","more":"shared"},{"claude":"rule_c2","shared":"rule_fedcba9876543210","kind":"same"}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"same","more":"S2"}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"same"}]`)
+
+	// The pairs of before stay: the user can have picked a rule.
 	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairAgainst, Why: "Before."}}
-	run(`[{"claude":"C1","shared":"S2","kind":"against"}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"same"}]`)
 	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"against","why":"Before."}]`)
 	run(`[{"claude":"C1","shared":"S1","kind":"same"},{"claude":"S1","shared":"C1","kind":"same"}]`)
 	assert.Contains(t, stored(), `"why":"Before."},{"claude":"rule_0123456789abcdef","shared":"rule_fedcba9876543210","kind":"same"}]`)
+
+	// It can see more than the time before, but never less.
+	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairSame}}
+	run(`[{"claude":"C2","shared":"S2","kind":"same","more":"claude","why":"More."}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"same","more":"claude","why":"More."}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"against","why":"No."}]`)
+	assert.Contains(t, stored(), `"pairs":[{"claude":"rule_c2","shared":"rule_s2","kind":"against","why":"No."}]`)
+	target.Known[0] = answers.FoundPair{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairSame, More: agentsetup.PickShared, Why: "Before."}
+	run(`[{"claude":"C2","shared":"S2","kind":"same","why":"No."}]`)
+	assert.Contains(t, stored(), `"more":"shared","why":"Before."}]`)
+
+	// A long list of what is the same leaves the place for a contradiction.
+	target.Known = slices.Repeat([]answers.FoundPair{{Claude: "rule_x", Shared: "rule_y", Kind: agentsetup.PairSame}}, mostSame)
+	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
+	assert.Contains(t, stored(), `"kind":"against"`)
+	assert.NotContains(t, stored(), "rule_c2")
+	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairAgainst, Why: "Before."}}
+	run("[]")
 
 	// The work on a line does not end it.
 	require.NoError(t, p.section.View(func(db *coding.DB) error {

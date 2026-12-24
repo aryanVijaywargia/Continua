@@ -459,6 +459,12 @@ const (
 	Same    CodingRulePairFound = "same"
 )
 
+// Defines values for CodingRulePairMore.
+const (
+	CodingRulePairMoreClaude CodingRulePairMore = "claude"
+	CodingRulePairMoreShared CodingRulePairMore = "shared"
+)
+
 // Defines values for CodingRulePick.
 const (
 	CodingRulePickBoth   CodingRulePick = "both"
@@ -586,11 +592,11 @@ const (
 
 // Defines values for CodingSharedSkillState.
 const (
-	Alone   CodingSharedSkillState = "alone"
-	Copied  CodingSharedSkillState = "copied"
-	Differs CodingSharedSkillState = "differs"
-	Shared  CodingSharedSkillState = "shared"
-	Stays   CodingSharedSkillState = "stays"
+	CodingSharedSkillStateAlone   CodingSharedSkillState = "alone"
+	CodingSharedSkillStateCopied  CodingSharedSkillState = "copied"
+	CodingSharedSkillStateDiffers CodingSharedSkillState = "differs"
+	CodingSharedSkillStateShared  CodingSharedSkillState = "shared"
+	CodingSharedSkillStateStays   CodingSharedSkillState = "stays"
 )
 
 // Defines values for CodingSkillAdviceGroup.
@@ -3614,16 +3620,20 @@ type CodingReviewRequestVerdict string
 
 // CodingRulePair defines model for CodingRulePair.
 type CodingRulePair struct {
-	// Claude The id of the rule in CLAUDE.md
-	Claude string `json:"claude"`
+	// Claude The ids of the rules in CLAUDE.md. There can be several on a side when they contradict each other, because a
+	// file can say something in more than one place.
+	Claude []string `json:"claude"`
 
 	// Found What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
 	// Continua found them, because they have nearly the same words.
 	Found *CodingRulePairFound `json:"found,omitempty"`
 	Id    string               `json:"id"`
 
-	// Shared The id of the rule in AGENTS.md
-	Shared string `json:"shared"`
+	// More The side that also asks for something that the other one leaves out, when the agent says so
+	More *CodingRulePairMore `json:"more,omitempty"`
+
+	// Shared The ids of the rules in AGENTS.md
+	Shared []string `json:"shared"`
 
 	// Why The words of the agent about it
 	Why *string `json:"why,omitempty"`
@@ -3633,11 +3643,30 @@ type CodingRulePair struct {
 // Continua found them, because they have nearly the same words.
 type CodingRulePairFound string
 
+// CodingRulePairMore The side that also asks for something that the other one leaves out, when the agent says so
+type CodingRulePairMore string
+
 // CodingRulePick Whose words stay of two rules
 type CodingRulePick string
 
 // CodingRulePlace Who follows a rule
 type CodingRulePlace string
+
+// CodingRulesAgainst The ids of two rules of one file that nobody can follow both
+type CodingRulesAgainst struct {
+	// Other It says the same as the rule that the user left out
+	Other string `json:"other"`
+
+	// Picked The one that the user picked
+	Picked string `json:"picked"`
+}
+
+// CodingRulesAlike defines model for CodingRulesAlike.
+type CodingRulesAlike struct {
+	// Compared The id of the rule in the contradiction
+	Compared string `json:"compared"`
+	Other    string `json:"other"`
+}
 
 // CodingSameChange defines model for CodingSameChange.
 type CodingSameChange struct {
@@ -4018,7 +4047,13 @@ type CodingSharedNearby struct {
 
 // CodingSharedPlan defines model for CodingSharedPlan.
 type CodingSharedPlan struct {
-	All int `json:"all"`
+	// Against What still contradicts a rule that the user picked, because it stays too
+	Against []CodingRulesAgainst `json:"against"`
+
+	// Alike Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule
+	// may not fit what the user picked.
+	Alike []CodingRulesAlike `json:"alike"`
+	All   int                `json:"all"`
 
 	// Files Those that change, or none
 	Files []CodingSharedFile `json:"files"`
@@ -4118,7 +4153,7 @@ type CodingSharedSetup struct {
 	OthersName string `json:"others_name"`
 
 	// Pairs Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the
-	// same or contradict each other, so the user picks.
+	// same or contradict each other, so the user picks one side. No rule is in two of them.
 	Pairs *[]CodingRulePair `json:"pairs,omitempty"`
 
 	// Repository The project of a session: a repository, with its worktrees and its subfolders, or a

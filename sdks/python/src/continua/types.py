@@ -4068,13 +4068,29 @@ class Found(Enum):
     same = "same"
 
 
+class More(Enum):
+    """
+    The side that also asks for something that the other one leaves out, when the agent says so
+    """
+
+    claude = "claude"
+    shared = "shared"
+
+
 class CodingRulePair(BaseModel):
     id: str
-    claude: str = Field(..., description="The id of the rule in CLAUDE.md")
-    shared: str = Field(..., description="The id of the rule in AGENTS.md")
+    claude: list[str] = Field(
+        ...,
+        description="The ids of the rules in CLAUDE.md. There can be several on a side when they contradict each other, because a\nfile can say something in more than one place.\n",
+    )
+    shared: list[str] = Field(..., description="The ids of the rules in AGENTS.md")
     found: Found | None = Field(
         None,
         description="What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when\nContinua found them, because they have nearly the same words.\n",
+    )
+    more: More | None = Field(
+        None,
+        description="The side that also asks for something that the other one leaves out, when the agent says so",
     )
     why: str | None = Field(None, description="The words of the agent about it")
 
@@ -4154,6 +4170,22 @@ class CodingSharedChange(BaseModel):
         None,
         description="The one of the plan for `save`, and that of the skills for `share_skills`",
     )
+
+
+class CodingRulesAgainst(BaseModel):
+    """
+    The ids of two rules of one file that nobody can follow both
+    """
+
+    picked: str = Field(..., description="The one that the user picked")
+    other: str = Field(
+        ..., description="It says the same as the rule that the user left out"
+    )
+
+
+class CodingRulesAlike(BaseModel):
+    compared: str = Field(..., description="The id of the rule in the contradiction")
+    other: str
 
 
 class CodingSharedFile(BaseModel):
@@ -5769,6 +5801,14 @@ class CodingSharedPlan(BaseModel):
         ...,
         description="The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place",
     )
+    against: list[CodingRulesAgainst] = Field(
+        ...,
+        description="What still contradicts a rule that the user picked, because it stays too",
+    )
+    alike: list[CodingRulesAlike] = Field(
+        ...,
+        description="Rules that stay and have nearly the same words as one of a contradiction. Nobody compared the two, so the rule\nmay not fit what the user picked.\n",
+    )
     all: int
     only_claude: int
     only_others: int
@@ -6630,7 +6670,7 @@ class CodingSharedSetup(BaseModel):
     rules: list[CodingSharedRule] | None = None
     pairs: list[CodingRulePair] | None = Field(
         None,
-        description="Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the\nsame or contradict each other, so the user picks.\n",
+        description="Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the\nsame or contradict each other, so the user picks one side. No rule is in two of them.\n",
     )
     compared: CodingComparedRules | None = None
     nearby: CodingSharedNearby | None = None

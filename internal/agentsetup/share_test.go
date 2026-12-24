@@ -313,6 +313,15 @@ func check(t *testing.T, random *rand.Rand, claude, shared string, n int) bool {
 	in.findRules(&ShareWith{Agents: twoAgents})
 	in.findPairs(nil)
 	in.State = TwoFiles
+	if len(in.Rules) > 1 { // An agent can find any pairs, also several of a rule.
+		found := make([]RulePair, random.IntN(5))
+		for i := range found {
+			a, b := in.Rules[random.IntN(len(in.Rules))].ID, in.Rules[random.IntN(len(in.Rules))].ID
+			found[i] = RulePair{Claude: a, Shared: b, Kind: []PairKind{PairAgainst, PairSame}[random.IntN(2)]}
+		}
+		in.Pairs = nil
+		in.findPairs(found)
+	}
 	choices := &Choices{Places: map[string]Place{}, Picks: map[string]Pick{}}
 	for i := range in.Rules {
 		choices.Places[in.Rules[i].ID] = []Place{"", PlaceAll, PlaceClaude, PlaceOthers}[random.IntN(4)]
@@ -322,7 +331,11 @@ func check(t *testing.T, random *rand.Rand, claude, shared string, n int) bool {
 		pair := &in.Pairs[i]
 		pick := []Pick{PickClaude, PickShared, PickBoth}[random.IntN(3)]
 		choices.Picks[pair.ID()] = pick
-		gone[pair.Claude], gone[pair.Shared] = pick == PickShared, pick == PickClaude
+		for _, id := range slices.Concat(pair.Claude, pair.Shared) {
+			_, isTwice := gone[id]
+			require.False(t, isTwice, "a rule is in one pair")
+			gone[id] = pick == PickShared && slices.Contains(pair.Claude, id) || pick == PickClaude && slices.Contains(pair.Shared, id)
+		}
 	}
 	if _, err := in.Plan(&Places{}, twoAgents, choices); err != nil {
 		require.ErrorIs(t, err, ErrCantShare)
