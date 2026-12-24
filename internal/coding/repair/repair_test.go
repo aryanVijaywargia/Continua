@@ -54,9 +54,14 @@ func read(t *testing.T, path string) string {
 // newPlace has a skill of a project with two files, one of the user, and a command.
 func newPlace(t *testing.T, agent agentFunc) *place {
 	t.Helper()
+	return newPlaceIn(t, ".continua", agent)
+}
+
+func newPlaceIn(t *testing.T, data string, agent agentFunc) *place {
+	t.Helper()
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	section := coding.NewService(filepath.Join(home, ".continua", "coding.db"))
+	section := coding.NewService(filepath.Join(home, data, "coding.db"))
 	require.NoError(t, section.Consent(t.Context(), nil, coding.SettingsChange{}))
 	project := filepath.Join(home, "harbor")
 	p := &place{section: section, home: home, Service: New(section, agent)}
@@ -329,6 +334,44 @@ func TestRepair_Stop(t *testing.T) {
 	assert.Equal(t, coding.RepairStopped, repairs[0].State)
 	_, err = next.Start(t.Context(), "gone", nil)
 	require.ErrorIs(t, err, ErrNothing)
+}
+
+// Claude Code writes nothing below a folder named .claude, so the copies are not beside such data.
+func TestRepair_DataBelowClaude(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", "")
+	var task helper.Task
+	p := newPlaceIn(t, "harbor/.claude/worktrees/data", func(_ context.Context, given *helper.Task) (string, error) {
+		task = *given
+		put(t, given.Folder, "2-ropes/SKILL.md", "Tie it.\n")
+		return "Done.", nil
+	})
+	r := p.ended(t, p.start(t))
+	require.Equal(t, coding.RepairReady, r.State, r.Problem)
+	assert.NotContains(t, task.Folder, ".claude")
+	assert.Equal(t, []string{p.section.Folder()}, task.Closed)
+	assert.NoDirExists(t, task.Folder)
+	put(t, filepath.Dir(task.Folder), "r-crashed/SKILL.md", "Text.\n")
+	require.NoError(t, p.section.DeleteAll(t.Context()))
+	assert.NoDirExists(t, filepath.Dir(task.Folder))
+}
+
+func TestRepair_RefusedWrite(t *testing.T) {
+	text := ""
+	p := newPlace(t, func(_ context.Context, given *helper.Task) (string, error) {
+		if text != "" {
+			put(t, given.Folder, "2-ropes/SKILL.md", text)
+		}
+		return "My permission settings denied the write.", helper.ErrWriteRefused
+	})
+	r := p.ended(t, p.start(t))
+	assert.Equal(t, coding.RepairFailed, r.State)
+	assert.Contains(t, r.Problem, "not allowed to write in the folder that Continua made")
+	assert.Equal(t, "My permission settings denied the write.", r.Says)
+	text = "Tie it.\n" // Another try of the agent worked.
+	r = p.ended(t, p.start(t))
+	assert.Equal(t, coding.RepairReady, r.State)
+	assert.Contains(t, r.Says, "did not allow all that the agent wanted to write")
 }
 
 // The user can delete all that Continua knows while an agent works.

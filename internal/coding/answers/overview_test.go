@@ -213,7 +213,7 @@ func TestGrouped(t *testing.T) {
 
 	large := make([]Claim, 12)
 	for i := range large {
-		large[i] = ofHabit(&coding.Habit{ID: fmt.Sprint(i), Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: fmt.Sprintf("cat %d.json", i), Bytes: 90_000})
+		large[i] = ofHabit(&coding.Habit{ID: fmt.Sprint(i), Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: fmt.Sprintf("cat %d.json", i), Bytes: 90_000}, nil)
 	}
 	large[11].Repository = blog
 	groups = Grouped(large)
@@ -226,7 +226,7 @@ func TestGrouped(t *testing.T) {
 
 	// Nobody can search what a tool returns.
 	tool := func(name string, arguments ...string) Claim {
-		return ofHabit(&coding.Habit{ID: name, Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: name, Arguments: arguments})
+		return ofHabit(&coding.Habit{ID: name, Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: name, Arguments: arguments}, nil)
 	}
 	page, js, click := tool("mcp__wiki__get_page", "title", "page", "maxTokens"), tool("mcp__repl__js", "code"), tool("mcp__screen__click", "x", "y")
 	assert.Equal(t, "Do not read all that the tool `get_page` of the MCP server `wiki` returns. Ask for less with its argument `maxTokens`.", page.Change)

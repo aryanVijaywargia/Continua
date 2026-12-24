@@ -53,7 +53,10 @@ type Task struct {
 	// Folder is where the agent works, the only place where it can write.
 	Folder string
 	// Read are folders that it can read too, such as those of projects.
-	Read   []string
+	Read []string
+	// Closed are folders of which it can read nothing but Folder. Of one with a folder of Read in it, only the files of
+	// Continua are closed.
+	Closed []string
 	Prompt string
 }
 
@@ -81,6 +84,10 @@ func quote(problem Problem, words string) error {
 
 // ErrNotReady reports that there is no agent that can work.
 var ErrNotReady = errors.New("the agent is not ready")
+
+// ErrWriteRefused reports that Claude Code refused a file in the folder of the task. The agent can still have written
+// it later, so it comes with the last words.
+var ErrWriteRefused = errors.New("Claude Code refused to write in the folder of the task")
 
 // Run lets the agent do the task, and returns its last words. It returns a Problem when the agent could not do it.
 func (c *Claude) Run(ctx context.Context, task *Task) (says string, err error) {
@@ -145,6 +152,9 @@ func (c *Claude) Run(ctx context.Context, task *Task) (says string, err error) {
 	case !read.hasResult:
 		return "", quote("Claude Code stopped without a result.", lastLine(said.String(), runErr))
 	}
+	if slices.ContainsFunc(read.refused, func(path string) bool { return isIn(task.Folder, path) }) {
+		return read.says, ErrWriteRefused
+	}
 	return read.says, nil
 }
 
@@ -160,13 +170,30 @@ func (c *Claude) rules(task *Task, person *settings) (string, error) {
 	deny := []string{"WebFetch", "WebSearch", "Bash", "Agent", "Task"}
 	for _, folder := range task.Read {
 		allow = append(allow, "Read(/"+folder+"/**)")
-		deny = append(deny, "Edit(/"+folder+"/**)")
+		closed := []string{folder}
+		if isIn(folder, task.Folder) { // A no for all of it would win against the yes for the folder of the task.
+			closed = beside(folder, task.Folder)
+		}
+		for _, path := range closed {
+			deny = append(deny, "Edit(/"+path+")", "Edit(/"+path+"/**)")
+		}
 	}
 	// Once for all folders: with a list for each, many projects are too long for the start of a program.
 	for _, name := range secret {
 		deny = append(deny, "Read(//**/"+name+")")
 	}
-	for _, path := range skilltest.Private(c.home(), c.places.ClaudeFolder) {
+	private := skilltest.Private(c.home(), c.places.ClaudeFolder)
+	for _, path := range task.Closed {
+		hasOpen := slices.ContainsFunc(task.Read, func(folder string) bool { return isIn(path, folder) })
+		switch {
+		case !skilltest.CanBeRule(path):
+		case hasOpen: // The data of Continua can stand beside a project.
+			deny = append(deny, "Read(/"+path+"/*.db*)", "Read(/"+path+"/mcp-servers.json)")
+		case !slices.Contains(private, path):
+			private = append(private, path)
+		}
+	}
+	for _, path := range private {
 		closed := []string{path}
 		if isIn(path, task.Folder) {
 			closed = beside(path, task.Folder)
@@ -221,6 +248,8 @@ type reading struct {
 	problem   Problem
 	// words are what the program says about the problem.
 	words string
+	// refused are the files that the agent wanted to write and could not.
+	refused []string
 }
 
 const maxLine = 32 << 20
@@ -259,6 +288,12 @@ func (r *reading) add(line []byte) {
 		Plan       struct {
 			IsOverage bool `json:"isUsingOverage"`
 		} `json:"rate_limit_info"`
+		Denials []struct {
+			Tool  string `json:"tool_name"`
+			Input struct {
+				File string `json:"file_path"`
+			} `json:"tool_input"`
+		} `json:"permission_denials"`
 	}
 	if json.Unmarshal(line, &e) != nil || r.problem != "" {
 		return
@@ -273,6 +308,11 @@ func (r *reading) add(line []byte) {
 		r.fail("The limit of your plan is used up, and more would cost money, so Continua stopped the agent.")
 	case e.Type == "result":
 		r.hasResult, r.says = true, strings.TrimSpace(e.Result)
+		for _, denied := range e.Denials {
+			if denied.Tool == "Write" || denied.Tool == "Edit" {
+				r.refused = append(r.refused, denied.Input.File)
+			}
+		}
 		switch {
 		case e.Subtype == "error_max_turns":
 			r.fail("The agent needed too many steps, so Continua stopped it. Try it with less at once.")

@@ -17,10 +17,6 @@ import (
 	"github.com/continua-ai/continua/internal/agentsetup"
 )
 
-// RepairsFolder has the copies in which agents work, beside coding.db. Each is gone after its repair, except after a
-// crash.
-const RepairsFolder = "repairs"
-
 // RepairState is how far a repair is.
 type RepairState string
 

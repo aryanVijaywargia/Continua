@@ -364,6 +364,8 @@ func writeRepairError(w http.ResponseWriter, err error) {
 		conflict("coding_nothing_to_repair", "The file of this skill is a link to a place outside its project, so Continua does not change it. Copy the prompt for your agent.")
 	case errors.Is(err, helper.ErrNotReady):
 		conflict("coding_no_helper", "No agent on this computer is ready. Sign in to Claude Code, or give it an API key.")
+	case errors.Is(err, coding.ErrNoRepairsFolder):
+		conflict("coding_no_helper", "Claude Code can't write files where Continua keeps its data, below a folder such as .claude or .git. Move the data of Continua, or copy the prompt for your agent.")
 	case errors.Is(err, coding.ErrRepairState):
 		conflict("coding_repair_state", "This repair is not in that state any more. Load the page again.")
 	case errors.Is(err, agentsetup.ErrChanged):

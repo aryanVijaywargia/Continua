@@ -2,11 +2,10 @@ package answers
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -19,10 +18,10 @@ var errorOfHook = regexp.MustCompile(`^(` +
 	`|\S+\.sh: \d+: .*(not found|Syntax error|parameter not set)` +
 	`|\S*[Pp]ython[\d.]*: can't open file ` +
 	`|usage: .*: error: ` +
-	`|panic: )`)
+	`|panic: |Traceback \(most recent call last\))`)
 
-// refused says what the user, a rule or a hook refused again and again.
-func (c *Claim) refused(h *coding.Habit) {
+// refused says what the user, a rule or a hook refused again and again. places can be nil.
+func (c *Claim) refused(h *coding.Habit, places *agentsetup.Places) {
 	what := command(h.Name)
 	switch {
 	case len(h.Programs) > 1:
@@ -48,8 +47,8 @@ func (c *Claim) refused(h *coding.Habit) {
 		if h.AlsoDenied {
 			c.Next = "Ask the user before you run it: the same command was also refused by the user or a rule. Do not look for a way around the hook."
 		}
-		if hookChangedSince(h) { // A task or a line could be about what the hook does no more.
-			c.Says += " The hook was changed after that, so this may be over."
+		if change := hookChange(h, places); change != "" { // A task or a line could be about what the hook does no more.
+			c.Says += change
 			return
 		}
 		if errorOfHook.MatchString(h.HookSays) {
@@ -68,41 +67,6 @@ func (c *Claim) refused(h *coding.Habit) {
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 	}
 }
-
-// wordOfCommand finds one word of a command, of which parts can be in quotes.
-var wordOfCommand = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|[^\s"'])+`)
-
-// hookChangedSince reports whether a file that the command of the hook names is newer than the last time that the hook
-// blocked something. Git also writes files anew. Then the suggestion only waits for the next time.
-func hookChangedSince(h *coding.Habit) bool {
-	inProject := strings.NewReplacer(`"`, "", `'`, "", "$CLAUDE_PROJECT_DIR", h.Repository.Path, "${CLAUDE_PROJECT_DIR}", h.Repository.Path)
-	for _, word := range wordOfCommand.FindAllString(h.HookCommand, -1) {
-		word = inProject.Replace(word)
-		if rest, ok := strings.CutPrefix(word, "~/"); ok {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				continue
-			}
-			word = filepath.Join(home, rest)
-		}
-		if !filepath.IsAbs(word) {
-			if h.Repository.Path == "" {
-				continue
-			}
-			word = filepath.Join(h.Repository.Path, word)
-		}
-		if interpreter.MatchString(filepath.Base(word)) {
-			continue
-		}
-		if info, err := os.Stat(word); err == nil && info.Mode().IsRegular() && info.ModTime().After(h.LastSeen) {
-			return true
-		}
-	}
-	return false
-}
-
-// interpreter is a program that an update of the computer can change, and not the hook.
-var interpreter = regexp.MustCompile(`^(env|(ba|da|z)?sh|python[\d.]*|node|deno|bun|npx|uv|uvx|ruby|perl|php)$`)
 
 // programs names them, or only says how many they are.
 func programs(names []string) string {
