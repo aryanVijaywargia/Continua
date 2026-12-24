@@ -256,7 +256,7 @@ function Ready({ repair }: { repair: CodingRepair }) {
       ) : null}
       {isNew ? (
         <p className="m-0 mt-1 max-w-[76ch] text-fg-2">
-          Read it before you save it. Nobody has tried it yet.
+          Read it before you save it. Your agent will follow it, and nobody has tried it yet.
         </p>
       ) : null}
       <FileChanges

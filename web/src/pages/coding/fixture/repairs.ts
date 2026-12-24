@@ -46,7 +46,7 @@ const LINE =
 
 const NEW_SKILL: CodingRepairFile = {
   skill: 'start-local-setup',
-  path: '~/code/harbor-api/.claude/skills/start-local-setup/SKILL.md',
+  path: '~/code/harbor-api/.agents/skills/start-local-setup/SKILL.md',
   saved: false,
   after: `---
 name: start-local-setup
@@ -68,7 +68,7 @@ description: Starts the services of this project and brings the database up to d
 
 const SAYS: Record<CodingRepairRequest['kind'], (count: number) => string> = {
   new_skill: () =>
-    'The skill starts the services, installs the packages and brings the database up to date. I could not run the commands, so nobody has tried it yet.',
+    'The skill starts the services, installs the packages and brings the database up to date. I am not sure if each task needs all three services.',
   line: () =>
     'The hook wants a pull request in place of a push with force. I saw that in its script, .claude/hooks/guard.sh.',
   no_description: (count) =>
