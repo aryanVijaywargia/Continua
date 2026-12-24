@@ -104,23 +104,27 @@ func TestCopyOld_Links(t *testing.T) {
 		was, is map[string]string // Each link and where it leads.
 		want    []string
 	}{
-		"out of the project":      {map[string]string{".agents": mine, ".claude": mine}, nil, nil},
-		"still out of it":         {map[string]string{".agents": mine}, map[string]string{".agents": mine}, []string{".agents/skills/tide/SKILL.md"}},
-		"one to the other":        {map[string]string{".agents": ".claude"}, map[string]string{".agents": ".claude"}, []string{".claude/skills/harbor/SKILL.md", ".agents/skills/harbor/SKILL.md"}},
-		"and the other way":       {map[string]string{".claude": ".agents"}, map[string]string{".claude": ".agents"}, []string{".claude/skills/harbor/SKILL.md", ".agents/skills/harbor/SKILL.md"}},
-		"a folder that is a link": {nil, map[string]string{".agents": ".claude"}, []string{".agents/skills/harbor/SKILL.md"}},
+		"by way of another folder": {map[string]string{"config": mine}, map[string]string{".claude": "config/ai"}, []string{".claude/skills/harbor/SKILL.md"}},
+		"to a folder with more":    {map[string]string{".claude": ".agents"}, map[string]string{".claude": ".agents"}, []string{".claude/rules/r.md", ".claude/settings.json"}},
+		"out of the project":       {map[string]string{".agents": mine, ".claude": mine}, nil, nil},
+		"still out of it":          {map[string]string{".agents": mine}, map[string]string{".agents": mine}, []string{".agents/skills/tide/SKILL.md"}},
+		"one to the other":         {map[string]string{".agents": ".claude"}, map[string]string{".agents": ".claude"}, []string{".claude/skills/harbor/SKILL.md", ".agents/skills/harbor/SKILL.md"}},
+		"and the other way":        {map[string]string{".claude": ".agents"}, map[string]string{".claude": ".agents"}, []string{".claude/skills/harbor/SKILL.md", ".agents/skills/harbor/SKILL.md"}},
+		"a folder that is a link":  {nil, map[string]string{".agents": ".claude"}, []string{".agents/skills/harbor/SKILL.md"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := filepath.Join(realDir(t), "ships")
 			links := func(links map[string]string) {
-				for _, folder := range []string{".claude", ".agents"} {
+				for _, folder := range []string{".claude", ".agents", "config"} {
 					require.NoError(t, os.RemoveAll(filepath.Join(project, folder)))
 				}
 				if links[".claude"] == "" {
 					put(t, project, ".claude/skills/harbor/SKILL.md", skillText)
 				}
-				if links[".claude"] == ".agents" {
-					put(t, project, ".agents/skills/harbor/SKILL.md", skillText)
+				if to := links[".claude"]; to == ".agents" || to == "config/ai" {
+					put(t, project, to+"/skills/harbor/SKILL.md", skillText)
+					put(t, project, to+"/rules/r.md", "A rule.")
+					put(t, project, to+"/settings.json", "{}")
 				}
 				for from, to := range links {
 					require.NoError(t, os.Symlink(to, filepath.Join(project, from)))
@@ -139,6 +143,7 @@ func TestCopyOld_Links(t *testing.T) {
 				assert.FileExists(t, filepath.Join(folder, name))
 			}
 			assert.FileExists(t, filepath.Join(mine, "skills/tide/SKILL.md"), "it is not the copy's")
+			assert.NoDirExists(t, filepath.Join(mine, "ai"), "and nothing new is in it")
 		})
 	}
 }

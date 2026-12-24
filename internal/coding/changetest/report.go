@@ -65,7 +65,7 @@ func wentOf(runs []verdict.ChangeRun) Went {
 	if len(runs) == 0 {
 		return went
 	}
-	went.CameUp = runs[0].CameUp
+	went.CameUp = runs[0].CameUp()
 	switch {
 	case runs[0].Right:
 		went.Word = Right
@@ -120,7 +120,9 @@ const (
 // Headline says the result in one line.
 func (r *Report) Headline() (string, Tone) {
 	v := r.Verdict
-	works := v.Kept >= verdict.FewestRequests && v.OnceWorse == 0
+	works := v.Kept >= verdict.FewestRequests && !slices.ContainsFunc(r.Requests, func(one RequestResult) bool {
+		return one.Without.Word == Right && one.With.Word != Right
+	})
 	switch {
 	case len(v.Worse) == 1:
 		return "With this line, one of your earlier requests does not work any more", Bad

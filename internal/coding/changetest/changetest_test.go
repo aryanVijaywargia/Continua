@@ -208,6 +208,18 @@ func TestPlay_Words(t *testing.T) {
 			},
 			runs: 8, headline: "Not sure: 8 runs do not say enough", tone: NotYet,
 		},
+		"one is always too long with the line": {
+			do: func(number int, with bool) *skilltest.Attempt {
+				switch {
+				case with && number == 1:
+					return &skilltest.Attempt{Broken: skilltest.Stopped, Why: "too long"}
+				case with:
+					return attempt(1, edit, bash("go test ./..."))
+				}
+				return attempt(1, edit, bash(piped), bash("go test ./..."))
+			},
+			runs: 8, headline: "The problem was gone with the line. It is not clear if your earlier requests still work", tone: NotYet,
+		},
 		"with the line it runs no check": {
 			do: func(_ int, with bool) *skilltest.Attempt {
 				if with {
@@ -359,6 +371,15 @@ func TestPlay_OtherModel(t *testing.T) {
 	_, err = second.Prepare(t.Context(), false)
 	require.NoError(t, err)
 	assert.Equal(t, "claude-sonnet-5-6", second.Model, "it stays with its own, and nothing is thrown away")
+	require.NoError(t, second.Close())
+	other := open("claude-opus-5-6")
+	_, err = other.Prepare(t.Context(), true)
+	require.NoError(t, err)
+	require.NoError(t, other.Close(), "the person said no")
+	second = open("claude-opus-5-6")
+	_, err = second.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-5-6", second.Model, "so the paused one is still there")
 	require.NoError(t, second.Close())
 
 	third := open("claude-opus-5-6")

@@ -109,3 +109,31 @@ func TestEditsFiles(t *testing.T) {
 		assert.True(t, Parse(line).EditsFiles(), line)
 	}
 }
+
+func TestRan(t *testing.T) {
+	t.Parallel()
+	for line, hides := range map[string]bool{
+		"go test ./...":                                     false,
+		"cd shop && timeout 60 go test ./...":               false,
+		"set -o pipefail; go test ./... | tail":             false,
+		"set -e; go test ./...; date":                       false,
+		"go test ./... | tail; exit ${PIPESTATUS[0]}":       false,
+		"go test ./... > out; rc=$?; tail out; exit $rc":    false,
+		"go test ./... || exit 1; date":                     false,
+		"go test ./... > out || { tail out; exit 1; }":      false,
+		"if ! go test ./...; then exit 1; fi":               false,
+		"go test ./... | tail; test ${PIPESTATUS[0]} -eq 0": false,
+		"go test ./... | tail":                              true,
+		"go test ./...; date":                               true,
+		"go test ./... | tail; exit 0":                      true,
+		"go test ./... || true":                             true,
+		"go test ./...; echo $?":                            true,
+		"for d in a b; do go test ./$d; done":               true,
+	} {
+		ran, got := Parse(line).Ran("go test", "ok  \tshop/cart\t0.1s")
+		assert.True(t, ran, line)
+		assert.Equal(t, hides, got, line)
+	}
+	ran, _ := Parse("go vet ./...").Ran("go test", "")
+	assert.False(t, ran)
+}

@@ -148,14 +148,11 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 		}
 		isPlan := done > 0 && json.Unmarshal(data, &was) == nil
 		if isPlan && was.Model != now.Model && isAgain {
-			if err := t.end("you asked for another model"); err != nil {
-				return err
-			}
 			number, err := strconv.Atoi(filepath.Base(t.started))
 			if err != nil {
 				return err
 			}
-			t.started, isPlan = filepath.Join(t.Folder, strconv.Itoa(number+1)), false
+			t.replaces, t.started, isPlan = t.started, filepath.Join(t.Folder, strconv.Itoa(number+1)), false
 		}
 		if isPlan {
 			if was.Line != now.Line {
@@ -198,20 +195,21 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 
 // over notes that a start can't go on.
 func (t *Test) over(why string) error {
-	return errors.Join(fmt.Errorf("%w: %s", skilltest.ErrOver, why), t.end(why))
+	return errors.Join(fmt.Errorf("%w: %s", skilltest.ErrOver, why), end(t.started, why), skilltest.TakeAway(t.Runs))
 }
 
-func (t *Test) end(why string) error {
-	return errors.Join(os.WriteFile(filepath.Join(t.started, overName), []byte(why), 0o600), t.forget())
+func end(started, why string) error {
+	return errors.Join(os.WriteFile(filepath.Join(started, overName), []byte(why), 0o600), forget(started))
 }
 
-// forget takes away the copies that the runs start from.
-func (t *Test) forget() error {
-	errs := make([]error, 0, 2*len(t.Requests)+1)
-	for i := range t.Requests {
-		errs = append(errs, skilltest.TakeAway(t.base(i, false)), skilltest.TakeAway(t.base(i, true)))
+// forget takes away the copies that the runs of a start begin with.
+func forget(started string) error {
+	copies, err := filepath.Glob(filepath.Join(started, "project-*"))
+	errs := append(make([]error, 0, len(copies)+1), err)
+	for _, folder := range copies {
+		errs = append(errs, skilltest.TakeAway(folder))
 	}
-	return errors.Join(append(errs, skilltest.TakeAway(t.Runs))...)
+	return errors.Join(errs...)
 }
 
 // base is the copy that the runs of a request start from.
@@ -334,6 +332,11 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.replaces != "" { // Only now the person said yes.
+		if err := end(t.replaces, "you asked for another model"); err != nil {
+			return nil, err
+		}
+	}
 	names := make([]string, len(t.Requests))
 	for i := range names {
 		names[i] = strconv.Itoa(i + 1)
@@ -373,7 +376,7 @@ func (t *Test) Play(ctx context.Context) (*Report, error) {
 	if err := errors.Join(os.WriteFile(name+".half", data, 0o600), os.Rename(name+".half", name)); err != nil {
 		return nil, fmt.Errorf("write the result: %w", err)
 	}
-	if err := t.forget(); err != nil {
+	if err := errors.Join(forget(t.started), skilltest.TakeAway(t.Runs)); err != nil {
 		t.Say(fmt.Sprintf("Copies of the project are left: %v", err))
 	}
 	return r, nil
@@ -406,7 +409,7 @@ func pairsOf(requests int, results []skilltest.Result) []verdict.ChangePair {
 		if r.With {
 			side = &pairs[at-1].With
 		}
-		*side = append(*side, verdict.ChangeRun{Right: r.Passed, Wrong: !r.Passed && !r.Unclear, CameUp: r.CameUp, Could: r.Could})
+		*side = append(*side, verdict.ChangeRun{Right: r.Passed, Wrong: !r.Passed && !r.Unclear, Problems: r.Problems})
 	}
 	return pairs
 }
@@ -448,13 +451,18 @@ func (t *Test) one(ctx context.Context, spec skilltest.Spec) (*skilltest.Result,
 
 // grade says from the calls of a run how it went.
 func (t *Test) grade(r *skilltest.Result, a *skilltest.Attempt, run string) {
-	work, couldShow := &coding.Work{}, false
+	work, isDone := &coding.Work{}, a.End == skilltest.EndDone && a.Broken == ""
+	r.Problems = make([]verdict.Shown, len(t.Faults))
 	for _, call := range a.Calls {
 		output, code := exitCode(call)
 		one := &coding.FaultCall{Tool: call.Tool, Line: call.Line, File: call.File, Output: output, Failed: call.Failed, ExitCode: code}
 		for i := range t.Faults {
-			r.CameUp = r.CameUp || t.Faults[i].CameUp(one, t.Change.Project, run)
-			couldShow = couldShow || t.Faults[i].CouldShow(one)
+			switch {
+			case t.Faults[i].CameUp(one, t.Change.Project, run):
+				r.Problems[i] = verdict.Present
+			case r.Problems[i] == verdict.Unknown && isDone && t.Faults[i].CouldShow(one):
+				r.Problems[i] = verdict.Absent
+			}
 		}
 		var check shell.Verdict
 		if call.Line != "" {
@@ -464,7 +472,6 @@ func (t *Test) grade(r *skilltest.Result, a *skilltest.Attempt, run string) {
 		}
 		work.Did(call.Tool, call.Line, !call.Failed, check)
 	}
-	r.Could = couldShow && a.End == skilltest.EndDone && a.Broken == ""
 	r.Passed = a.End == skilltest.EndDone && work.Changed && work.Check == shell.Passed
 	switch {
 	case r.Broken == skilltest.Stopped, r.Broken == skilltest.Refused:

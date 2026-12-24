@@ -1,5 +1,7 @@
 package verdict
 
+import "slices"
+
 // The rule for the test of a change, such as a new line in CLAUDE.md. It has two questions: did the problem that the change
 // is for get smaller, and do requests that worked before still work? Each request runs once without the change and once
 // with it. That is all, unless a request comes right without it and wrong with it: then both sides run again, until they
@@ -24,12 +26,34 @@ const (
 type ChangeRun struct {
 	// Right is a run that did its work, and Wrong one that did not. A run is neither when nobody can say it.
 	Right, Wrong bool
-	// CameUp is true when the problem did. Could is true when it had the chance to: the run came to its end, and did that in
-	// which the problem would show.
-	CameUp, Could bool
+	// Problems has what the run says of each thing that the change is for, in the same order in all runs.
+	Problems []Shown
 }
 
-func (r ChangeRun) shows() bool { return r.CameUp || r.Could }
+// CameUp is true when one of the problems did.
+func (r ChangeRun) CameUp() bool { return slices.Contains(r.Problems, Present) }
+
+// Shown is what a run says of a problem.
+type Shown string
+
+const (
+	// Unknown: it could not show, because the run was stopped or did nothing in which it would.
+	Unknown Shown = ""
+	// Absent: it had the chance to come up and did not.
+	Absent Shown = "absent"
+	// Present: it came up.
+	Present Shown = "present"
+)
+
+// together says if both runs could show the same problem, and if one of those came up in the first run.
+func together(without, with ChangeRun) (seen, cameUp bool) {
+	for i := range min(len(without.Problems), len(with.Problems)) {
+		if without.Problems[i] != Unknown && with.Problems[i] != Unknown {
+			seen, cameUp = true, cameUp || without.Problems[i] == Present
+		}
+	}
+	return seen, cameUp
+}
 
 // ChangePair has the runs of one request in their order.
 type ChangePair struct{ Without, With []ChangeRun }
@@ -54,8 +78,9 @@ const (
 // ChangeVerdict is what the runs of a test show.
 type ChangeVerdict struct {
 	Problem ProblemWord `json:"problem"`
-	// Seen are the requests of which the first run on each side could show the problem, and Without and With those of them
-	// in which it came up. Without the others a run that was stopped early would count as one without the problem.
+	// Seen are the requests of which the first run on each side could show the same problem, and Without are those of them in
+	// which it came up without the change. Otherwise a run that was stopped early would count as one without the problem.
+	// With has each request in which one came up with the change, also when the other side could not show it.
 	Seen    int `json:"seen"`
 	Without int `json:"without"`
 	With    int `json:"with"`
@@ -99,15 +124,17 @@ func Change(pairs []ChangePair, canCount bool) (v *ChangeVerdict, next []Next) {
 			continue
 		}
 		without, with := pair.Without[0], pair.With[0]
-		if without.shows() && with.shows() {
-			v.Seen++
-			v.Without += one(without.CameUp)
-			v.With += one(with.CameUp)
-		}
+		seen, cameUp := together(without, with)
+		v.Seen += one(seen)
+		v.Without += one(cameUp)
+		v.With += one(with.CameUp())
 		v.Kept += one(without.Right && with.Right)
 		v.Better += one(without.Wrong && with.Right)
 	}
-	if canCount {
+	switch {
+	case canCount && v.Seen == 0:
+		v.Problem = NotSeen
+	case canCount:
 		v.Problem = problemOf(v.Without, v.With)
 	}
 	return v, next

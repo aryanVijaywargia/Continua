@@ -70,7 +70,8 @@ func CopyOld(ctx context.Context, project, commitID, folder string) (copied *Cop
 // TakeAway deletes a folder of copies, also what the packages in it closed for writing.
 func TakeAway(folder string) error { return takeAway(folder) }
 
-// todaysInstructions puts the files of the setup as they are now in the place of the old ones.
+// todaysInstructions puts the files of the setup as they are now in the place of the old ones. Their folders are never links
+// in the copy, also when they are in the project, so no file is written or deleted outside of it.
 func todaysInstructions(project, old string) error {
 	names := []string{}
 	copied, err := os.OpenRoot(old) // Nothing that is deleted through it can be outside of the copy.
@@ -83,15 +84,10 @@ func todaysInstructions(project, old string) error {
 		if folder == "." {
 			continue
 		}
-		// What stands behind a link is not the copy's, or it has a name of its own.
-		wasLink, isLink := isLink(filepath.Join(old, folder)), isLink(filepath.Join(project, folder))
-		if wasLink || isLink {
-			if err := copied.RemoveAll(folder); err != nil {
+		if info, err := copied.Lstat(folder); err == nil && !info.IsDir() {
+			if err := copied.Remove(folder); err != nil {
 				return fmt.Errorf("take out the old instructions: %w", err)
 			}
-		}
-		if isLink {
-			names = append(names, filepath.ToSlash(folder))
 		}
 	}
 	for _, place := range instructions {
@@ -111,11 +107,6 @@ func todaysInstructions(project, old string) error {
 		}
 	}
 	return nil
-}
-
-func isLink(name string) bool {
-	info, err := os.Lstat(name)
-	return err == nil && info.Mode()&fs.ModeSymlink != 0
 }
 
 // Commit adds all that is in a copy to its repository, also a file that Git would ignore, so that a copy of it has that too.

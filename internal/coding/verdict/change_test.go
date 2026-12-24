@@ -9,8 +9,8 @@ import (
 
 func TestChange(t *testing.T) {
 	t.Parallel()
-	right, wrong, unclear := ChangeRun{Right: true, Could: true}, ChangeRun{Wrong: true, Could: true}, ChangeRun{}
-	hit := func(r ChangeRun) ChangeRun { r.CameUp = true; return r }
+	right, wrong, unclear := ChangeRun{Right: true, Problems: []Shown{Absent}}, ChangeRun{Wrong: true, Problems: []Shown{Absent}}, ChangeRun{Problems: []Shown{Unknown}}
+	hit := func(r ChangeRun) ChangeRun { r.Problems = []Shown{Present}; return r }
 	pair := func(without, with ChangeRun) ChangePair {
 		return ChangePair{Without: []ChangeRun{without}, With: []ChangeRun{with}}
 	}
@@ -27,6 +27,11 @@ func TestChange(t *testing.T) {
 		gone, not := pair(hit(right), right), pair(right, right)
 		came := pair(right, hit(right))
 		stopped, never := pair(hit(right), unclear), pair(hit(right), hit(unclear))
+		two := func(without, with []Shown) ChangePair {
+			return pair(ChangeRun{Problems: without}, ChangeRun{Problems: with})
+		}
+		other := two([]Shown{Present, Unknown}, []Shown{Unknown, Absent})
+		moved := two([]Shown{Unknown, Unknown}, []Shown{Unknown, Present})
 		for name, tt := range map[string]struct {
 			pairs []ChangePair
 			want  ProblemWord
@@ -42,6 +47,8 @@ func TestChange(t *testing.T) {
 			"stopped too early":    {[]ChangePair{stopped, stopped, stopped, stopped}, NotSeen},
 			"one was stopped":      {[]ChangePair{gone, gone, gone, stopped}, Gone},
 			"two that say it":      {[]ChangePair{gone, gone, stopped, stopped}, Fewer},
+			"it had no chance":     {[]ChangePair{other, other, other, other}, NotSeen},
+			"only with the change": {[]ChangePair{gone, gone, gone, moved}, Fewer},
 			"it came up before":    {[]ChangePair{gone, gone, gone, never}, Fewer},
 		} {
 			v, next := Change(tt.pairs, true)

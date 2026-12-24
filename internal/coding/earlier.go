@@ -112,7 +112,7 @@ func (p *Fault) CameUp(call *FaultCall, project, run string) bool {
 		}
 		_, hides := line.Ran(p.Key, call.Output)
 		check := line.Check(result)
-		return hides || !call.Failed && check != nil && check.Tool == p.Key && check.Verdict == shell.Failed
+		return !call.Failed && (hides || check != nil && check.Tool == p.Key && check.Verdict == shell.Failed)
 	case string(FindingWorkedInstead):
 		main := line.Main()
 		return main != nil && strings.TrimSpace(main.Program+" "+main.Subcommand)+" "+string(line.ErrorClass(result)) == p.Key

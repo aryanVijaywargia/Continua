@@ -140,6 +140,7 @@ type Test struct {
 	Do  Agent
 
 	started  string // The folder of this start in Folder.
+	replaces string // That of a paused one with another model, which can't go on after this one began.
 	supplies []*skilltest.Supplies
 	release  func() error
 }
