@@ -7,6 +7,8 @@ import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { zoomOf } from '../../../utils/zoomOf';
 import { ROOMY } from '../findings/look';
 import { Card, Dot, HERO, LoadError, PAGE, PageTitle, QUIET_ACTION, STACK, Waiting } from '../kit';
+import { OneSetupSuggestion } from '../oneSetup/SuggestionBox';
+import { useOpenProjects } from '../oneSetup/store';
 import { useDecideCoding } from '../queries';
 import { Answer, Purpose } from '../simple';
 import { PATHS, plainSentence, plural, shortText } from '../words';
@@ -108,6 +110,7 @@ function ToDo({
 }) {
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
   const problems = problemsOf(open);
+  const isTwoSetups = useOpenProjects().length > 0;
   if (failed?.error) {
     return (
       <LoadError
@@ -155,8 +158,9 @@ function ToDo({
           </>
         }
       >
-        {plural(problems.length, 'thing')} to improve
+        {plural(problems.length + (isTwoSetups ? 1 : 0), 'thing')} to improve
       </Answer>
+      <OneSetupSuggestion />
       <ToDecide problems={problems} />
     </>
   );

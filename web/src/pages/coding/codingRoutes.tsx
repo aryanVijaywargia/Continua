@@ -7,6 +7,7 @@ import { FindingPage } from './findings/FindingPage';
 import { CodingFrame } from './frame/CodingFrame';
 import { HomePage } from './home/HomePage';
 import { NotHere } from './NotHere';
+import { OneSetupPage } from './oneSetup/OneSetupPage';
 import { CodingSessionPage } from './session/CodingSessionPage';
 import { CodingSettingsPage } from './settings/CodingSettingsPage';
 import { SkillsPage } from './skills/SkillsPage';
@@ -28,6 +29,7 @@ export const codingRoutes = (
     <Route path="suggestions/:id" element={<FindingPage />} />
     <Route path="suggestions/:id/skill" element={<DraftPage kind="skill" />} />
     <Route path="suggestions/:id/eval" element={<DraftPage kind="eval" />} />
+    <Route path="one-setup/:project" element={<OneSetupPage />} />
     <Route path="clean-up" element={<Navigate replace to={PATHS.switchOff} />} />
     <Route path="changes" element={<Navigate replace to={PATHS.done} />} />
     <Route path="connect" element={<ConnectPage />} />
