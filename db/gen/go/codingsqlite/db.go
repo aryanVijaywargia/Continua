@@ -372,6 +372,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listChangesStmt, err = db.PrepareContext(ctx, listChanges); err != nil {
 		return nil, fmt.Errorf("error preparing query ListChanges: %w", err)
 	}
+	if q.listCheckedSessionsStmt, err = db.PrepareContext(ctx, listCheckedSessions); err != nil {
+		return nil, fmt.Errorf("error preparing query ListCheckedSessions: %w", err)
+	}
 	if q.listCommandRunsStmt, err = db.PrepareContext(ctx, listCommandRuns); err != nil {
 		return nil, fmt.Errorf("error preparing query ListCommandRuns: %w", err)
 	}
@@ -1353,6 +1356,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listChangesStmt: %w", cerr)
 		}
 	}
+	if q.listCheckedSessionsStmt != nil {
+		if cerr := q.listCheckedSessionsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listCheckedSessionsStmt: %w", cerr)
+		}
+	}
 	if q.listCommandRunsStmt != nil {
 		if cerr := q.listCommandRunsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listCommandRunsStmt: %w", cerr)
@@ -2168,6 +2176,7 @@ type Queries struct {
 	listBlocksStmt                *sql.Stmt
 	listCallsForTestsStmt         *sql.Stmt
 	listChangesStmt               *sql.Stmt
+	listCheckedSessionsStmt       *sql.Stmt
 	listCommandRunsStmt           *sql.Stmt
 	listCommandUsesStmt           *sql.Stmt
 	listCommandsAfterSkillsStmt   *sql.Stmt
@@ -2422,6 +2431,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listBlocksStmt:                q.listBlocksStmt,
 		listCallsForTestsStmt:         q.listCallsForTestsStmt,
 		listChangesStmt:               q.listChangesStmt,
+		listCheckedSessionsStmt:       q.listCheckedSessionsStmt,
 		listCommandRunsStmt:           q.listCommandRunsStmt,
 		listCommandUsesStmt:           q.listCommandUsesStmt,
 		listCommandsAfterSkillsStmt:   q.listCommandsAfterSkillsStmt,

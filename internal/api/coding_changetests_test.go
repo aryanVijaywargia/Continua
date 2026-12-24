@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,8 +38,9 @@ func TestCodingChangeTest(t *testing.T) {
 	test := getCoding[CodingChangeTest](t, router, target)
 	require.Nil(t, test.WhyNot)
 	require.Len(t, test.Requests, 4)
-	assert.Equal(t, "s3", test.Requests[0].SessionId, "the newest first")
+	assert.Equal(t, "s3", *test.Requests[0].SessionId, "the newest first")
 	assert.True(t, test.ShowsProblem)
+	assert.Nil(t, test.Unseen)
 	assert.Nil(t, test.Result)
 	assert.Equal(t, []any{"continua changes test " + w.Change.ID(), 8, 24}, []any{*test.Command, *test.UsualRuns, *test.MostRuns})
 	item := getCoding[CodingCleanUp](t, router, cleanUp).Done[0]
@@ -58,7 +60,7 @@ func TestCodingChangeTest(t *testing.T) {
 	require.NotNil(t, test.Result)
 	assert.Equal(t, CodingChangeTestAnswerToneGood, test.Result.Answer.Tone)
 	assert.Len(t, test.Result.Says, 2)
-	assert.Equal(t, []any{"s3", CodingChangeTestWordUnclear, CodingChangeTestWordRight}, []any{test.Result.Requests[0].SessionId, test.Result.Requests[0].Without, test.Result.Requests[0].With})
+	assert.Equal(t, []any{"s3", CodingChangeTestWordUnclear, CodingChangeTestWordRight}, []any{*test.Result.Requests[0].SessionId, test.Result.Requests[0].Without, test.Result.Requests[0].With})
 	done := getCoding[CodingCleanUp](t, router, cleanUp).Done
 	require.Len(t, done, 1)
 	assert.Equal(t, &test.Result.Answer, done[0].Test)
@@ -79,4 +81,43 @@ func TestCodingChangeTest(t *testing.T) {
 	require.NotNil(t, added.CanTest)
 	assert.True(t, *added.CanTest)
 	assert.Nil(t, getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+*added.Change+"/test").Result, "its own test is another one")
+}
+
+// TestCodingChangeTest_Commits has too few requests, so small commits fill up the test, and it can't promise to show the problem.
+func TestCodingChangeTest_Commits(t *testing.T) {
+	w := madeup.New(t, madeup.Home(t, "../coding/skilltest/testdata"), 2, nil)
+	for _, message := range []string{"Add a discount to the cart", "Round the price of the cart\n\nTo two digits."} {
+		w.Write(t, "more.go", "package cart\n\n"+strings.Repeat("// "+message[:9]+"\n", 3))
+		w.Commit(t, 0, message)
+	}
+	w.Close(t)
+	t.Setenv("HOME", w.Home)
+	platformStore := testutil.NewStore(t)
+	server := NewServer(platformStore, nil)
+	server.coding = coding.NewService(filepath.Join(w.Data, "coding.db"))
+	server.coding.Start(t.Context())
+	server.coding.SetPlaces(&agentsetup.Places{ClaudeFolder: filepath.Join(w.Home, ".claude"), ClaudeState: filepath.Join(w.Home, ".claude.json")})
+	t.Cleanup(func() { assert.NoError(t, server.coding.Close()) })
+	router := newProjectRouter(server, platformStore)
+
+	test := getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+w.Change.ID()+"/test")
+	require.Len(t, test.Requests, 4)
+	assert.Equal(t, "s1", *test.Requests[0].SessionId)
+	assert.Nil(t, test.Requests[0].Commit)
+	commit := test.Requests[2]
+	assert.Nil(t, commit.SessionId)
+	assert.Regexp(t, "^[0-9a-f]{8}$", *commit.Commit)
+	assert.Equal(t, "Round the price of the cart", *commit.Title)
+	assert.False(t, test.ShowsProblem)
+	assert.Contains(t, *test.Unseen, "came up in 2 of 2 earlier sessions")
+
+	change := func(action, id string) CodingSetupResult {
+		rec := codingRequestTo(router, http.MethodPut, "/api/coding/clean-up", `{"action":"`+action+`","ids":["`+id+`"]}`)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return decodeJSONBody[CodingSetupResults](t, rec).Results[0]
+	}
+	change("bring_back", w.Change.ID())
+	added := change("add_advice", w.Change.Subject)
+	require.True(t, added.Done, added.Problem)
+	assert.Nil(t, added.CanTest, "nobody is sent to a test that most likely does not show if the line helps")
 }

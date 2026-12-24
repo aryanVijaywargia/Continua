@@ -119,8 +119,9 @@ type Finding struct {
 	// DraftsOff says why no draft can be written, as in the contract, or is "".
 	DraftsOff string
 
-	// cases has the newest first.
+	// cases has the newest first, and uses are all runs of the command, in which it could have come up.
 	cases      []*run
+	uses       []*run
 	hint       string
 	answeredAs storedAs
 	// checks counts the runs of the check of an Unmarked until the change.
@@ -859,6 +860,7 @@ func (g *group) unmarkedFailures() (findings []Finding) {
 			}
 		}
 		f.Change = pipefailChange
+		f.uses = runs
 		// Only a failure says whether the log still has no mark for one.
 		f.OfSessions = len(sessionsOf(runs))
 		f.StillTrue = g.truth(cases, slices.DeleteFunc(slices.Clone(runs), func(r *run) bool { return r.verdict != string(shell.Failed) }))

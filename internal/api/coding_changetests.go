@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/answers"
@@ -38,9 +39,15 @@ func (s *Server) GetCodingChangeTest(w http.ResponseWriter, r *http.Request, id 
 			command += " --again"
 		}
 		usual, most := verdict.ChangeRuns(len(offer.Requests))
-		answer.Command, answer.UsualRuns, answer.MostRuns, answer.ShowsProblem = &command, &usual, &most, len(offer.Faults) > 0
+		answer.Command, answer.UsualRuns, answer.MostRuns, answer.ShowsProblem = &command, &usual, &most, offer.Unseen == ""
+		answer.Unseen = present(offer.Unseen)
 		answer.Requests = mapAll(offer.Requests, func(request *changetest.Request) CodingChangeTestRequest {
-			return CodingChangeTestRequest{SessionId: request.Session, At: request.At}
+			one := CodingChangeTestRequest{SessionId: present(request.Session), At: request.At}
+			if request.Change != "" {
+				title, _, _ := strings.Cut(request.Text(), "\n")
+				one.Commit, one.Title = present(request.ID()), &title
+			}
+			return one
 		})
 		return answer, nil
 	})
@@ -51,7 +58,7 @@ func codingChangeTestResult(r *changetest.Report) *CodingChangeTestResult {
 		Answer: *codingChangeTestAnswer(r), Says: r.Says(), RightMeans: changetest.RightMeans, Model: r.Model, Runs: r.Runs,
 		Requests: mapAll(r.Requests, func(request *changetest.RequestResult) CodingChangeTestRow {
 			return CodingChangeTestRow{
-				SessionId: request.Session, At: request.At,
+				SessionId: present(request.Session), Commit: present(changetest.ShortID(request.Change)), At: request.At,
 				Without: CodingChangeTestWord(request.Without.Word), With: CodingChangeTestWord(request.With.Word),
 			}
 		}),

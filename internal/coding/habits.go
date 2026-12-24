@@ -106,8 +106,9 @@ type Habit struct {
 	// Decision has no state while the user did not decide.
 	Decision Decision
 
-	// cases has the newest first.
+	// cases has the newest first, and among are the sessions in which a large result could have come up.
 	cases      []*run
+	among      []*Session
 	answeredAs storedAs
 	// rare is true for one that is none any more: since the user changed something, it comes back in
 	// too few of the sessions.
@@ -312,7 +313,9 @@ func (g *group) habits(failures []Finding) []Habit {
 		}
 		h := g.habit(HabitLargeOutput, key, cases)
 		h.Name, h.StillTrue, h.Arguments = shown(cases), g.lately(cases), g.arguments[key]
-		h.measured = h.Decision.measure(cases, g.readable())
+		readable := g.readable()
+		h.among = slices.DeleteFunc(slices.Clone(g.sessions), func(s *Session) bool { return !readable[s] })
+		h.measured = h.Decision.measure(cases, readable)
 		for _, r := range cases {
 			h.Bytes += r.bytes / int64(len(cases))
 		}

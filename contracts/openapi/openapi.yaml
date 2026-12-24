@@ -5431,10 +5431,9 @@ paths:
       operationId: getCodingChangeTest
       summary: Say how a line in the instructions can be tested, and what the test showed
       description: |
-        A test runs some earlier requests of the user in the same project again, with the line that
-        Continua added and without it. The user starts it in a terminal with `command`. This request
-        starts nothing. It looks for the requests in the stored sessions and in the Git history of
-        the project.
+        A test does some earlier tasks of the same project again, with the line that Continua added
+        and without it. The user starts it in a terminal with `command`. This request starts nothing.
+        It looks for the tasks in the stored sessions and in the Git history of the project.
       tags: [Coding agents]
       parameters:
         - name: id
@@ -13232,10 +13231,15 @@ components:
           type: integer
         shows_problem:
           type: boolean
-          description: False when no run can show the problem that the line is for
+          description: True when the runs can show if the problem that the line is for is gone
+        unseen:
+          type: string
+          description: |
+            Why the runs will most likely not show the problem, and what they say instead. Only with a
+            `command`, when `shows_problem` is false
         requests:
           type: array
-          description: The earlier requests that would run again
+          description: The earlier requests and commits whose work would be done again
           items:
             $ref: '#/components/schemas/CodingChangeTestRequest'
         result:
@@ -13243,10 +13247,17 @@ components:
 
     CodingChangeTestRequest:
       type: object
-      required: [session_id, at]
+      description: A request of the user, which has a `session_id`, or a commit, which has a `commit`
+      required: [at]
       properties:
         session_id:
           type: string
+        commit:
+          type: string
+          description: The start of its id
+        title:
+          type: string
+          description: The first line of the commit
         at:
           type: string
           format: date-time
@@ -13275,11 +13286,14 @@ components:
 
     CodingChangeTestRow:
       type: object
-      description: The first run of a request on each side
-      required: [session_id, at, without, with]
+      description: The first run of a request or a commit on each side
+      required: [at, without, with]
       properties:
         session_id:
           type: string
+        commit:
+          type: string
+          description: The start of its id
         at:
           type: string
           format: date-time

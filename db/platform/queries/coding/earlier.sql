@@ -9,6 +9,13 @@ WHERE requests.number = 1 AND requests.typed = 1 AND messages.counted_in IS NULL
   AND texts.state = 'stored' AND texts.cut = 0 AND texts.masked = 0 AND sources.session IN (sqlc.slice(sessions))
 ORDER BY requests.started_at DESC, sources.id DESC;
 
+-- name: ListCheckedSessions :many
+-- Which of these sessions had a test, build or lint that passed.
+SELECT DISTINCT sources.session
+FROM sources
+JOIN commands ON commands.source = sources.id AND commands.check_verdict = 'passed'
+WHERE sources.session IN (sqlc.slice(sessions));
+
 -- name: ListStepsOfFirstRequest :many
 -- What the agent did for the first request of a session, with what its subagents did in that time.
 SELECT steps.kind, steps.name, steps.is_command, CAST(coalesce(steps.mark, '') AS TEXT) AS mark,

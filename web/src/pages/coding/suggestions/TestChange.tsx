@@ -71,7 +71,7 @@ function Opened({ id }: { id: string }) {
   if (!data) {
     return isError ? (
       <LoadError
-        title="Could not look for earlier requests."
+        title="Could not look for earlier tasks."
         error={error}
         onRetry={() => void refetch()}
       />
@@ -96,7 +96,7 @@ function Opened({ id }: { id: string }) {
 /** The number of runs comes first, because it is what the test takes from the person. */
 function Start({
   command,
-  test: { most_runs, requests, result, shows_problem, usual_runs = 0 },
+  test: { most_runs, requests, result, shows_problem, unseen, usual_runs = 0 },
 }: {
   command: string;
   test: CodingChangeTest;
@@ -109,23 +109,31 @@ function Start({
         </strong>{' '}
         {result
           ? 'To test it again, start it in a terminal:'
-          : shows_problem
-            ? `${requests.length} of your earlier requests run again in copies of this project, with the line and without it. You see if the problem is gone, and if the requests still work. Start it in a terminal:`
-            : `${requests.length} of your earlier requests run again in copies of this project, with the line and without it. You see if they still work. The problem itself can’t show up in such a run. Start it in a terminal:`}
+          : `${requests.length} earlier tasks are done again in copies of this project, with the line and without it. ${
+              shows_problem
+                ? 'You see if the problem is gone, and if the tasks still work.'
+                : unseen
+            } Start it in a terminal:`}
       </p>
       <Command text={command} />
       {result ? null : (
         <details className="mt-1.5 text-xs text-fg-3">
           <summary className="w-fit cursor-pointer max-md:py-1.5">
-            What it costs, and <span className={TEXT_LINK}>which requests</span>
+            What it costs, and <span className={TEXT_LINK}>which tasks</span>
           </summary>
           <p className="m-0 mt-1">It asks before it starts. {PRICE} The result shows up here.</p>
           <ul className="m-0 mt-1 list-none p-0">
-            {requests.map(({ at, session_id }) => (
-              <li key={session_id}>
-                <Link to={sessionPath(session_id)} className={`${TEXT_LINK} max-md:py-1.5`}>
-                  The first request of {dayText(new Date(at))}
-                </Link>
+            {requests.map(({ at, commit, session_id, title }) => (
+              <li key={session_id ?? commit}>
+                {session_id ? (
+                  <Link to={sessionPath(session_id)} className={`${TEXT_LINK} max-md:py-1.5`}>
+                    Your first request of {dayText(new Date(at))}
+                  </Link>
+                ) : (
+                  <>
+                    Commit {commit}: {title}
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -151,7 +159,7 @@ function Result({
         <thead>
           <tr>
             <th scope="col" className={TH}>
-              Request
+              Task
             </th>
             <th scope="col" className={TH}>
               Without the line
@@ -162,12 +170,16 @@ function Result({
           </tr>
         </thead>
         <tbody>
-          {requests.map(({ at, session_id, with: withLine, without }) => (
-            <tr key={session_id}>
+          {requests.map(({ at, commit, session_id, with: withLine, without }) => (
+            <tr key={session_id ?? commit}>
               <td className={TD}>
-                <Link to={sessionPath(session_id)} className={TEXT_LINK}>
-                  {dayText(new Date(at))}
-                </Link>
+                {session_id ? (
+                  <Link to={sessionPath(session_id)} className={TEXT_LINK}>
+                    Request of {dayText(new Date(at))}
+                  </Link>
+                ) : (
+                  `Commit ${commit}`
+                )}
               </td>
               <td className={TD}>{WORDS[without]}</td>
               <td className={TD}>{WORDS[withLine]}</td>

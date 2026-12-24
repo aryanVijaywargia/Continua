@@ -4026,7 +4026,7 @@ describe('the buttons that do it here', () => {
     return api;
   };
   const answer = {
-    headline: 'The line works: the problem was gone, and your earlier requests still work',
+    headline: 'The line works: the problem was gone, and the earlier tasks still work',
     tone: 'good',
     finished_at: new Date().toISOString(),
   } as const;
@@ -4044,9 +4044,23 @@ describe('the buttons that do it here', () => {
     const added = await screen.findByRole('region', { name: 'Added to your instructions' });
     expect(await within(added).findByText('8 runs, at most 24.')).toBeVisible();
     expect(within(added).getByText('continua changes test change_12')).toBeVisible();
-    expect(added).toHaveTextContent('4 of your earlier requests run again in copies');
-    expect(within(added).getAllByRole('link', { name: /^The first request of / })).toHaveLength(4);
+    expect(added).toHaveTextContent('4 earlier tasks are done again in copies');
+    expect(within(added).getAllByRole('link', { name: /^Your first request of / })).toHaveLength(2);
+    expect(added).toHaveTextContent('Commit 91f2a3bc: Show the tax below the price');
     expect(screen.queryByRole('link', { name: 'Test it' })).not.toBeInTheDocument();
+  });
+
+  it('says before the start that the runs will most likely not show a rare problem', async () => {
+    const api = await withLine('claude_code');
+    const getTest = api.getChangeTest.bind(api);
+    const unseen =
+      'The problem came up in 3 of 16 earlier sessions. They say if earlier work still succeeds.';
+    api.getChangeTest = async (id) => ({ ...(await getTest(id)), shows_problem: false, unseen });
+    const { user } = open(PATHS.done, api);
+    await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
+    await user.click(await screen.findByRole('button', { name: /^Test it/ }));
+    expect(await screen.findByText(/came up in 3 of 16 earlier sessions/)).toBeVisible();
+    expect(screen.queryByText(/You see if the problem is gone/)).not.toBeInTheDocument();
   });
 
   it('shows what the test of a line came to', async () => {
@@ -4062,11 +4076,14 @@ describe('the buttons that do it here', () => {
       shows_problem: false,
       result: {
         answer,
-        says: ['A check hid its error in 4 of 4 requests without the line, and in 0 with it.'],
+        says: ['A check hid its error in 4 of 4 tasks without the line, and in 0 with it.'],
         right_means: 'Right means: it passed.',
         model: 'claude-opus-5-6',
         runs: 8,
-        requests: [{ session_id: 's1', at: answer.finished_at, without: 'right', with: 'unclear' }],
+        requests: [
+          { session_id: 's1', at: answer.finished_at, without: 'right', with: 'unclear' },
+          { commit: '91f2a3bc', at: answer.finished_at, without: 'right', with: 'right' },
+        ],
       },
     });
     const { user } = open(PATHS.done, api);
@@ -4075,6 +4092,7 @@ describe('the buttons that do it here', () => {
     await user.click(screen.getByRole('button', { name: /^Show the test: / }));
     const row = await screen.findByRole('row', { name: /Right Not sure$/ });
     expect(within(row).getByRole('link')).toHaveAttribute('href', '/agents/sessions/s1');
+    expect(screen.getByRole('row', { name: 'Commit 91f2a3bc Right Right' })).toBeVisible();
     expect(screen.getByText(/hid its error in 4 of 4/)).toBeVisible();
     expect(screen.getByText(/It can’t be tested again now\. You took it back\./)).toBeVisible();
   });

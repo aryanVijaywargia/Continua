@@ -72,7 +72,9 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return nil, err
 			}
-			mapped[i].CanTest = present(changetest.CanTest(change) == nil)
+			// The line is in the file by now, so an error here only leaves out the way to a test.
+			offer, err := changetest.Look(r.Context(), db, change)
+			mapped[i].CanTest = present(err == nil && offer.Unseen == "")
 		}
 		return CodingSetupResults{Results: mapped}, nil
 	})

@@ -57,26 +57,32 @@ func TestEarlierRequests(t *testing.T) {
 	_, err = db.SetupChange(t.Context(), "change_99")
 	require.ErrorIs(t, err, ErrNotFound)
 
-	list := func(change *SetupChange, most int) (prompts []string, faults []Fault) {
-		faults, err := db.EarlierRequests(t.Context(), change, func(r *EarlierRequest) (bool, error) {
+	list := func(change *SetupChange, most int) (prompts []string, past *Past) {
+		past, err := db.EarlierRequests(t.Context(), change, func(r *EarlierRequest) (bool, error) {
 			assert.Equal(t, len(prompts) < 2, r.HadProblem, r.Prompt)
 			prompts = append(prompts, r.Prompt)
 			return len(prompts) == most, nil
 		})
 		require.NoError(t, err)
-		return prompts, faults
+		return prompts, past
 	}
-	prompts, faults := list(change, 0)
+	prompts, past := list(change, 0)
 	assert.Equal(t, []string{"Round the price of the cart", "Add a discount to the cart", "Rename the total of the cart", "Show the tax in the cart"}, prompts,
 		"the ones with the problem first, then the newest, and none twice")
-	assert.Equal(t, []Fault{{Kind: "unmarked_failures", Key: "go test"}}, faults)
+	assert.Equal(t, []Fault{{Kind: "unmarked_failures", Key: "go test"}}, past.Faults)
+	assert.Equal(t, []any{7, 3, 3, true}, []any{past.Sessions, past.Showed, len(past.With), past.HasCheck}, "the ones that ran a test")
 	prompts, _ = list(change, 1)
 	assert.Len(t, prompts, 1)
 
 	other := *change
+	other.At = today.AddDate(0, 0, -9).Add(time.Hour)
+	_, past = list(&other, 2)
+	assert.Equal(t, []int{2, 2}, []int{past.Sessions, past.Showed}, "only what was before the change")
+	other = *change
 	other.Project = "/home/dev/other"
-	prompts, _ = list(&other, 0)
+	prompts, past = list(&other, 0)
 	assert.Empty(t, prompts)
+	assert.False(t, past.HasCheck)
 	other = *change
 	other.Agent = agentlog.Codex
 	prompts, _ = list(&other, 0)

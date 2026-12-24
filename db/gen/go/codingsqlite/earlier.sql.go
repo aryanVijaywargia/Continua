@@ -10,6 +10,47 @@ import (
 	"strings"
 )
 
+const listCheckedSessions = `-- name: ListCheckedSessions :many
+SELECT DISTINCT sources.session
+FROM sources
+JOIN commands ON commands.source = sources.id AND commands.check_verdict = 'passed'
+WHERE sources.session IN (/*SLICE:sessions*/?)
+`
+
+// Which of these sessions had a test, build or lint that passed.
+func (q *Queries) ListCheckedSessions(ctx context.Context, sessions []int64) ([]int64, error) {
+	query := listCheckedSessions
+	var queryParams []interface{}
+	if len(sessions) > 0 {
+		for _, v := range sessions {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:sessions*/?", strings.Repeat(",?", len(sessions))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:sessions*/?", "NULL", 1)
+	}
+	rows, err := q.query(ctx, nil, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var session int64
+		if err := rows.Scan(&session); err != nil {
+			return nil, err
+		}
+		items = append(items, session)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFirstRequests = `-- name: ListFirstRequests :many
 SELECT sources.session, sources.id AS source, requests.started_at, requests.ended_at, CAST(texts.text AS TEXT) AS prompt
 FROM requests

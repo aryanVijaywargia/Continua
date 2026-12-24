@@ -33,20 +33,26 @@ func changesTestCmd() *cobra.Command {
 	var model string
 	var atOnce int
 	var yes, again bool
+	var skip []string
 	cmd := &cobra.Command{
 		Use:   "test ID",
-		Short: "Try some of your earlier requests with the line and without it",
-		Long: `Try some of your earlier requests in the same project again, with the line that Continua added to
-CLAUDE.md and without it. The page "Done" of the suggestions has the command for each line.
+		Short: "Do some earlier tasks again with the line and without it",
+		Long: `Do some earlier tasks of the same project again, with the line that Continua added to CLAUDE.md and
+without it. The page "Done" of the suggestions has the command for each line.
 
-The test asks two things: did the problem that the line is for get smaller, and do your earlier
-requests still work? It takes 3 or 4 requests that changed files and ended with a passed test, build
-or lint, and that need only the files of the project. Each one runs once with the line and once
-without it, so 8 runs for 4 requests. A request that works without the line and not with it runs
-again on both sides, up to 3 times. So 24 runs are the most, not counting a run that Claude Code broke
-off and that is done again.
+The test asks two things: did the problem that the line is for get smaller, and do the tasks still
+work? A problem that comes up in few sessions will not show in so few runs, and then the test says so
+before it starts.
 
-Each run starts from your project as it was before the request, with the instructions, skills and
+It takes 3 or 4 tasks. The first choice are your own requests that changed files and ended with a
+passed test, build or lint, and that need only the files of the project. When there are too few of
+them, it takes small commits that changed code: Claude Code gets the text of the commit and makes the
+change anew. You see the tasks first, and --skip leaves one out. Each one runs once with the line and
+once without it, so 8 runs for 4 tasks. A task that works without the line and not with it runs again
+on both sides, up to 3 times. So 24 runs are the most, not counting a run that Claude Code broke off
+and that is done again.
+
+Each run starts from your project as it was before the task, with the instructions, skills and
 settings of today. It works in a copy, behind the sandbox and the permission rules of Claude Code: it
 can't change your project, reach the internet or read the rest of your home folder. Hooks, MCP servers
 and the memory of Claude Code are off, so a line about them can't be tested, and neither can one for
@@ -59,8 +65,8 @@ result, and --again starts a new test.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := skillSignals(cmd)
 			defer stop()
-			t, last, err := changeTest(ctx, cmd, args[0])
-			if last != nil && !again { // Its requests can be gone meanwhile.
+			t, last, err := changeTest(ctx, cmd, args[0], skip)
+			if last != nil && !again { // Its tasks can be gone meanwhile.
 				showLast(cmd.OutOrStdout(), last)
 				return nil
 			}
@@ -74,13 +80,14 @@ result, and --again starts a new test.`,
 	cmd.Flags().StringVar(&model, "model", skillsuite.Model, "the full name of the model; a test that goes on keeps its own")
 	cmd.Flags().IntVarP(&atOnce, "jobs", "j", 3, "how many runs at the same time, up to 8")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "start without asking")
+	cmd.Flags().StringSliceVar(&skip, "skip", nil, "leave out a task, by the id that the list before the start has for it")
 	cmd.Flags().BoolVar(&again, "again", false, "start a new test after one that is finished or can't go on, or with another --model")
 	return cmd
 }
 
-// changeTest finds the line and the requests. It closes the file of the sessions again, because the runs take a while.
+// changeTest finds the line and the tasks. It closes the file of the sessions again, because the runs take a while.
 // When no test is possible any more, last is what the one before came to.
-func changeTest(ctx context.Context, cmd *cobra.Command, id string) (_ *changetest.Test, last *changetest.Report, err error) {
+func changeTest(ctx context.Context, cmd *cobra.Command, id string, skip []string) (_ *changetest.Test, last *changetest.Report, err error) {
 	data, err := dataFolder()
 	if err != nil {
 		return nil, nil, err
@@ -104,7 +111,7 @@ func changeTest(ctx context.Context, cmd *cobra.Command, id string) (_ *changete
 	if err != nil {
 		return nil, nil, err
 	}
-	offer, err := changetest.Look(ctx, db, change)
+	offer, err := changetest.Look(ctx, db, change, skip...)
 	if errors.Is(err, changetest.ErrNoTest) {
 		last, lastErr := changetest.Last(data, change)
 		return nil, last, errors.Join(err, lastErr)
@@ -168,24 +175,28 @@ func showLast(out io.Writer, last *changetest.Report) {
 
 // describeChange says what is about to happen, before the person answers.
 func describeChange(out io.Writer, t *changetest.Test) {
-	fmt.Fprintf(out, "Line:    %s\nFile:    %s\nModel:   %s\n\nThese earlier requests run again:\n", skillsuite.Plain(t.Change.Name), t.Change.Edit.File, t.Model)
+	fmt.Fprintf(out, "Line:    %s\nFile:    %s\nModel:   %s\n\nThese earlier tasks are done again. --skip ID leaves one out:\n", skillsuite.Plain(t.Change.Name), t.Change.Edit.File, t.Model)
 	for i := range t.Requests {
-		fmt.Fprintf(out, "  %-11s  %s\n", t.Requests[i].At.Local().Format("2 Jan 2006"), firstWords(skillsuite.Plain(t.Requests[i].Prompt())))
+		one, sort := &t.Requests[i], "request"
+		if one.Change != "" {
+			sort = "commit"
+		}
+		fmt.Fprintf(out, "  %-8s  %-7s  %-11s  %s\n", one.ID(), sort, one.At.Local().Format("2 Jan 2006"), firstWords(skillsuite.Plain(one.Text())))
 	}
 	usual, most := verdict.ChangeRuns(len(t.Requests))
-	fmt.Fprintf(out, "\nThat is %d runs, each one starts Claude Code once: every request with the line and without it. If one goes wrong only\n"+
+	fmt.Fprintf(out, "\nThat is %d runs, each one starts Claude Code once: every task with the line and without it. If one goes wrong only\n"+
 		"with the line, it runs again to be sure, so %d runs are the most. On a plan the runs use a part of its limit; with a\n"+
 		"paid API key they cost money. Continua can't see which one you have. It stops when Claude Code says that the limit is\n"+
 		"near, and goes on later with the same command.\n", usual, most)
-	if len(t.Faults) == 0 {
-		fmt.Fprintln(out, "\nThese runs can't show the problem that the line is for. They only say if your earlier requests still work with it.")
+	if t.Unseen != "" {
+		fmt.Fprintln(out, "\n"+t.Unseen)
 	}
 	if runtime.GOOS != "darwin" {
 		fmt.Fprintln(out, "So far, only macOS was tried with a real model.")
 	}
 }
 
-// firstWords is the start of a request, on one line.
+// firstWords is the start of a task, on one line.
 func firstWords(text string) string {
 	const most = 90
 	for i := range text {
