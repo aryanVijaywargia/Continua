@@ -10,6 +10,7 @@ export function SetupButton({
   ids,
   label,
   main = false,
+  shown,
   what,
 }: {
   action: CodingSetupRequest['action'];
@@ -18,6 +19,8 @@ export function SetupButton({
   ids: readonly string[];
   label: string;
   main?: boolean;
+  /** The text on the page, for `add_advice`. The server adds no other one. */
+  shown?: string;
   /** What it is about, for a screen reader with several of these buttons on a page. */
   what?: string;
 }) {
@@ -38,7 +41,7 @@ export function SetupButton({
         main={main}
         onClick={() =>
           setup.mutate(
-            { action, ids: [...ids] },
+            { action, ids: [...ids], ...(shown ? { shown } : {}) },
             {
               onSuccess: ({ results }) => {
                 const changes = results.flatMap(({ change, done: isDone }) =>

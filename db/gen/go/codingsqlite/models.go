@@ -72,6 +72,8 @@ type Repair struct {
 	AliveAt   int64
 	EndedAt   *int64
 	DecidedAt *int64
+	Subject   *string
+	Line      *string
 }
 
 type RepairFile struct {

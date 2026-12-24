@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,17 +35,23 @@ const (
 	RepairFailed    RepairState = "failed"
 )
 
+// KindNewSkill is the kind of the repair in which an agent writes a skill for work that came back.
+const KindNewSkill = "new_skill"
+
 // ErrRepairState reports that a repair is in another state than the user saw.
 var ErrRepairState = errors.New("the repair is in another state")
 
-// Repair is one run of the user's own agent that repairs skills.
+// Repair is one run of the user's own agent that repairs skills, or writes a line for the instructions of a project.
 type Repair struct {
 	id int64
 	// Kind is the fault that the user saw.
 	Kind   string
 	Skills []string
-	Agent  agentlog.Agent
-	State  RepairState
+	// Subject is the id of the finding or the habit that asks for a line or a new skill. Line is what the agent wrote,
+	// and no file: the change of the instructions is an advice of the setup.
+	Subject, Line string
+	Agent         agentlog.Agent
+	State         RepairState
 	// Says is what the agent said at the end, and Problem why it failed.
 	Says, Problem string
 	// Quote is what the program of the agent said about the Problem.
@@ -81,6 +88,7 @@ func repairRow(id string) (int64, error) {
 func repairOf(row *codingsqlite.Repair) (*Repair, error) {
 	r := &Repair{
 		id: row.ID, Kind: row.Kind, Agent: agentlog.Agent(row.Agent), State: RepairState(row.State), Says: deref(row.Says), Problem: deref(row.Problem), Quote: deref(row.Quote),
+		Subject: deref(row.Subject), Line: deref(row.Line),
 		StartedAt: timeOf(row.StartedAt),
 	}
 	if row.EndedAt != nil {
@@ -95,14 +103,27 @@ func repairOf(row *codingsqlite.Repair) (*Repair, error) {
 	return r, nil
 }
 
-// StartRepair stores a repair that works now, and returns its id.
-func (db *DB) StartRepair(ctx context.Context, kind string, skills []string, agent agentlog.Agent) (id string, err error) {
-	names, err := json.Marshal(skills)
+// WrittenLines returns the lines that agents wrote and the user did not discard, by the id of what asks for each.
+func (db *DB) WrittenLines(ctx context.Context) (map[string]string, error) {
+	rows, err := db.q.ListWrittenLines(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the written lines: %w", err)
+	}
+	lines := make(map[string]string, len(rows))
+	for _, row := range rows {
+		lines[row.Subject] = row.Line
+	}
+	return lines, nil
+}
+
+// StartRepair stores a repair that works now, and returns its id. It has a Kind, Skills or a Subject, and an Agent.
+func (db *DB) StartRepair(ctx context.Context, r *Repair) (id string, err error) {
+	names, err := json.Marshal(append([]string{}, r.Skills...))
 	if err != nil {
 		return "", err
 	}
 	err = db.inTx(ctx, func(q *codingsqlite.Queries) error {
-		row, err := q.AddRepair(ctx, codingsqlite.AddRepairParams{Kind: kind, Skills: string(names), Agent: string(agent), Now: time.Now().UnixMicro()})
+		row, err := q.AddRepair(ctx, codingsqlite.AddRepairParams{Kind: r.Kind, Skills: string(names), Subject: orNull(r.Subject), Agent: string(r.Agent), Now: time.Now().UnixMicro()})
 		id = repairID(row)
 		return err
 	})
@@ -188,7 +209,7 @@ func getRepair(ctx context.Context, q *codingsqlite.Queries, id string) (*Repair
 	return r, nil
 }
 
-// EndRepair stores what became of the work: RepairReady with files, RepairFailed or RepairStopped. It changes
+// EndRepair stores what became of the work: RepairReady with files or a line, RepairFailed or RepairStopped. It changes
 // nothing when the user stopped the repair before.
 func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 	number, err := repairRow(id)
@@ -208,12 +229,26 @@ func (db *DB) EndRepair(ctx context.Context, id string, end *Repair) error {
 			}
 			return orNull(cleanAnswer(text).text)
 		}
-		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(end.State), Says: words(end.Says), Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
+		state, line := end.State, words(end.Line)
+		files := end.Files
+		if settings.HideText == 1 && (end.Line != "" || end.Kind == KindNewSkill) { // The user hides texts since the start.
+			state, files = RepairStopped, nil
+		}
+		var skills *string
+		if len(end.Skills) > 0 {
+			names, err := json.Marshal(end.Skills)
+			if err != nil {
+				return err
+			}
+			text := string(names)
+			skills = &text
+		}
+		n, err := q.EndRepair(ctx, codingsqlite.EndRepairParams{State: string(state), Skills: skills, Says: words(end.Says), Line: line, Problem: orNull(end.Problem), Quote: words(end.Quote), Now: &now, ID: number})
 		if err != nil || n == 0 {
 			return err
 		}
-		for i := range end.Files {
-			file := &end.Files[i]
+		for i := range files {
+			file := &files[i]
 			if err := q.AddRepairFile(ctx, codingsqlite.AddRepairFileParams{
 				Repair: number, Place: int64(i), Skill: file.Skill, File: file.File, Project: file.Project, Before: file.Before, After: *file.After,
 			}); err != nil {
@@ -234,6 +269,9 @@ func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error 
 	ctx = context.WithoutCancel(ctx)
 	isChosen := func(file *RepairFile) bool { return len(skills) == 0 || slices.Contains(skills, file.Skill) }
 	mark := func(r *Repair) error {
+		if r.Line != "" {
+			return fmt.Errorf("%w: a line is added as an advice", ErrRepairState)
+		}
 		if !slices.ContainsFunc(r.Files, func(file RepairFile) bool { return isChosen(&file) }) { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 			return ErrNotFound
 		}
@@ -254,7 +292,39 @@ func (db *DB) SaveRepair(ctx context.Context, id string, skills []string) error 
 		none := func(*RepairFile) bool { return false }
 		err = errors.Join(err, db.markRepair(ctx, id, none, func(*Repair) error { return nil }))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	db.answerRepair(ctx, id, DecisionApplied)
+	return nil
+}
+
+// answerRepair notes for the finding that asked for a new skill that it is there, or gone again. The file is written
+// already, so an error here is none of the user's: they can still say themselves what they did.
+func (db *DB) answerRepair(ctx context.Context, id string, state DecisionState) {
+	err := func() error {
+		r, err := db.Repair(ctx, id)
+		if err != nil || r.Kind != KindNewSkill || len(r.Skills) != 1 {
+			return err
+		}
+		f, err := db.Finding(ctx, r.Subject)
+		if errors.Is(err, ErrNotFound) {
+			return nil // Its sessions were deleted.
+		}
+		if err != nil {
+			return err
+		}
+		if state == DecisionOpen {
+			if f.Decision.State != DecisionApplied || f.Decision.Skill != r.Skills[0] {
+				return nil // The user said something else since.
+			}
+			return db.Decide(ctx, []string{f.ID}, &Decision{State: DecisionOpen})
+		}
+		return db.Decide(ctx, []string{f.ID}, &Decision{State: state, Skill: r.Skills[0]})
+	}()
+	if err != nil {
+		slog.Warn("coding_repair_not_answered", "id", id, "err", err)
+	}
 }
 
 // markRepair stores which files of a ready repair are about to change, and brings those back that a SaveRepair before
@@ -307,7 +377,7 @@ func (r *Repair) bringBack() error {
 
 // UndoRepair writes the text that was there before, and forgets the changes.
 func (db *DB) UndoRepair(ctx context.Context, id string) error {
-	return db.decideRepair(ctx, id, RepairSaved, RepairUndone, func(q *codingsqlite.Queries, r *Repair) error {
+	err := db.decideRepair(ctx, id, RepairSaved, RepairUndone, func(q *codingsqlite.Queries, r *Repair) error {
 		files := r.saved()
 		for i := range files {
 			files[i] = files[i].Back()
@@ -317,6 +387,11 @@ func (db *DB) UndoRepair(ctx context.Context, id string) error {
 		}
 		return forgetFiles(ctx, q, r)
 	})
+	if err != nil {
+		return err
+	}
+	db.answerRepair(context.WithoutCancel(ctx), id, DecisionOpen)
+	return nil
 }
 
 // forgetFiles takes away the text of the user's files, which nobody needs any more, and what the agent said of it.

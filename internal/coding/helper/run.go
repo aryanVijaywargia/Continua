@@ -275,9 +275,9 @@ func (r *reading) add(line []byte) {
 		r.hasResult, r.says = true, strings.TrimSpace(e.Result)
 		switch {
 		case e.Subtype == "error_max_turns":
-			r.fail("The agent needed too many steps, so Continua stopped it. Try it with fewer skills at once.")
+			r.fail("The agent needed too many steps, so Continua stopped it. Try it with less at once.")
 		case e.Subtype == "error_max_budget_usd":
-			r.fail(Problem(fmt.Sprintf("The agent used $%d, counted at API prices, so Continua stopped it. Try it with fewer skills at once.", maxDollars)))
+			r.fail(Problem(fmt.Sprintf("The agent used $%d, counted at API prices, so Continua stopped it. Try it with less at once.", maxDollars)))
 		case e.Subtype != "success" || e.IsError: // An error of the API comes as "success" with is_error.
 			r.words = short(orElse(r.says, e.Subtype))
 			r.fail("Claude Code stopped with an error.")

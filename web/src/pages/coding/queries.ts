@@ -620,7 +620,10 @@ export function useCodingRepairs() {
     queryFn: ({ signal }) => api.listRepairs(signal),
     staleTime: FRESH_MS,
     refetchInterval: ({ state }) =>
-      state.data?.repairs.some((repair) => repair.state === 'working') ? REPAIR_POLL_MS : false,
+      state.data?.repairs.some((repair) => repair.state === 'working')
+        ? REPAIR_POLL_MS
+        : GROWS.refetchInterval,
+    meta: GROWS.meta, // Another window can start or end one.
   });
 }
 
@@ -650,6 +653,15 @@ function showRepair(client: QueryClient, repair: CodingRepair) {
   client.setQueryData<CodingRepairList>(REPAIRS_KEY, (list) => ({
     repairs: [repair, ...(list?.repairs ?? []).filter(({ id }) => id !== repair.id)],
   }));
+}
+
+/** For a line that an agent wrote: it is the change of its claim then. */
+export function useRefreshClaims() {
+  const client = useQueryClient();
+  return useCallback(
+    () => client.invalidateQueries({ queryKey: [...CODING_KEY, 'claims'] }),
+    [client]
+  );
 }
 
 export function useStartRepair() {

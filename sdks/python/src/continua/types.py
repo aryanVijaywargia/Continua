@@ -3761,20 +3761,34 @@ class CodingHelperKey(BaseModel):
 
 class Kind10(Enum):
     """
-    The fault that the user saw. The agent repairs the other faults of the skills too.
+    The fault that the user saw. The agent repairs the other faults of the skills too. With
+    `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+    that came back.
+
     """
 
     gone = "gone"
     command_fails = "command_fails"
     no_description = "no_description"
+    line = "line"
+    new_skill = "new_skill"
 
 
 class CodingRepairRequest(BaseModel):
     kind: Kind10 = Field(
         ...,
-        description="The fault that the user saw. The agent repairs the other faults of the skills too.",
+        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back.\n",
     )
-    skills: list[str] = Field(..., max_length=50, min_length=1)
+    claim: str | None = Field(
+        None,
+        description="The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`\nis for the kind `repeated`, and `line` for the others.\n",
+    )
+    skills: list[str] | None = Field(
+        None,
+        description="The names of the skills, for the other kinds",
+        max_length=50,
+        min_length=1,
+    )
 
 
 class Action(Enum):
@@ -3797,6 +3811,8 @@ class Kind11(Enum):
     gone = "gone"
     command_fails = "command_fails"
     no_description = "no_description"
+    line = "line"
+    new_skill = "new_skill"
 
 
 class State7(Enum):
@@ -3868,6 +3884,10 @@ class CodingSetupRequest(BaseModel):
         description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The\nnames of skills for `switch_off_skills`, the ids of claims with `switch_off` for\n`switch_off_servers`, and the ids of claims or findings for `add_advice`.\n",
         max_length=1000,
         min_length=1,
+    )
+    shown: str | None = Field(
+        None,
+        description="For `add_advice`, the `change` that the person saw. Continua adds nothing when the text\nis another one since.\n",
     )
 
 
@@ -5335,6 +5355,13 @@ class CodingHelperList(BaseModel):
 class CodingRepair(BaseModel):
     id: str
     kind: Kind11
+    claim: str | None = Field(
+        None, description="The id of the claim that asks for a line or a new skill"
+    )
+    line: str | None = Field(
+        None,
+        description="The line that the agent wrote. It is the `change` of the claim until the user discards\nit, and `add_advice` writes it into the file.\n",
+    )
     skills: list[str]
     agent: CodingAgentId
     state: State7 = Field(
@@ -5444,6 +5471,10 @@ class CodingClaim(BaseModel):
     can_add: bool = Field(
         ...,
         description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` is a task and no line, so that `where` is absent, when the file is a link to\nanother place, and when it has the line already.\n",
+    )
+    can_write: bool | None = Field(
+        None,
+        description="Whether the user's agent can write the line or the skill that `change` asks for, with the\nkind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,\nand a skill waits in the repair.\n",
     )
     switch_off: CodingServerOff | None = None
     finding_id: str | None = Field(

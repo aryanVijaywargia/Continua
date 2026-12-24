@@ -33,6 +33,10 @@ func newCodingRouter(t *testing.T, histories ...agentlog.History) (http.Handler,
 	return newProjectRouter(server, platformStore), server.coding
 }
 
+// codingStart is when the stored sessions start: not long ago, because old text is not stored. It is an hour more than
+// seven days, so that such a session is over seven days before each time of a test, also in the first seconds of an hour.
+var codingStart = time.Now().UTC().Truncate(time.Hour).Add(-time.Hour).AddDate(0, 0, -7)
+
 // storeCodingSession stores a session with a prompt, an answer and a test run that failed
 // without an error mark.
 func storeCodingSession(t *testing.T, section *coding.Service, id string) {
@@ -44,7 +48,7 @@ func storeCodingSession(t *testing.T, section *coding.Service, id string) {
 // importCodingSession stores the session as the importer does, after the user said yes.
 func importCodingSession(t *testing.T, section *coding.Service, id string) {
 	t.Helper()
-	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7) // Old text is not stored.
+	at := codingStart
 	ctx := context.Background()
 	source := &agentlog.Source{Agent: agentlog.ClaudeCode, Key: "key-" + id, SessionID: id, MainKey: "key-" + id}
 	batch := &agentlog.Batch{

@@ -115,6 +115,9 @@ func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *codin
 	if len(kinds) > 0 {
 		claims = slices.DeleteFunc(claims, func(c Claim) bool { return !slices.Contains(kinds, c.Kind) })
 	}
+	if err := withLines(ctx, db, claims); err != nil {
+		return nil, err
+	}
 	slices.SortStableFunc(claims, func(a, b Claim) int {
 		return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(b.Sessions, a.Sessions), b.LastSeen.Compare(a.LastSeen), cmp.Compare(a.ID, b.ID))
 	})
@@ -135,11 +138,14 @@ func Decided(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ..
 		}
 	}
 	slices.SortStableFunc(claims, func(a, b Claim) int { return b.Decision.At.Compare(a.Decision.At) })
-	return claims, nil
+	return claims, withLines(ctx, db, claims)
 }
 
 // SubjectID returns the id of the finding or the habit that the user means with the id of a claim.
 func SubjectID(id string) string { return strings.TrimPrefix(id, idPrefix) }
+
+// ClaimID returns the id of the claim about a finding or a habit.
+func ClaimID(subject string) string { return idPrefix + subject }
 
 const idPrefix = "claim_"
 
@@ -164,7 +170,7 @@ func Grouped(claims []Claim) []Claim {
 			if c.Change != "" {
 				key.kind, key.text = c.Kind, ""
 			}
-		case string(coding.FindingRepeated), string(coding.HabitRefused):
+		case string(coding.FindingRepeated), string(coding.HabitRefused), string(coding.HabitFailing):
 			key.text = "" // Each one asks for a skill or a line of its own.
 		}
 		if key.kind == "" && key.text == "" {
@@ -453,6 +459,9 @@ func ofHabit(h *coding.Habit) Claim {
 		if h.Refused {
 			c.Next = "Ask the user how to go on. A command for this work was refused in this project, so none is suggested in its place."
 		}
+		if isWrongCommand(h) && h.Repository.ID != "" && !coding.IsChats(h.Repository.Path) {
+			c.Change = "Find out what to run in place of it, and write one line into " + InstructionFile(h.Agent) + " that says it."
+		}
 	case coding.HabitSaidPassed:
 		c.Says = fmt.Sprintf("The agent said in %s that the tests pass, and in %d of them no test run showed it: %s.",
 			sessions(h.OfSessions), h.Sessions, notShown(h.Said))
@@ -514,7 +523,13 @@ func notShown(said *coding.Said) string {
 // what a tool of a server returns, because all of it comes at once.
 func less(h *coding.Habit) string {
 	if !coding.IsMCPTool(h.Name) {
+		if saysNothing.MatchString(h.Name) {
+			return ""
+		}
 		return "Search it, or read the lines that you need."
+	}
+	if webSearch.MatchString(h.Name) {
+		return "Set its argument `response_length` to `short`, which often returns less, and ask for more only when that is not enough."
 	}
 	argument, isCode := narrowing(h.Arguments)
 	switch {
@@ -533,6 +548,17 @@ var (
 	runsCode = regexp.MustCompile(`^(code|script|sql|expression)$`)
 	hump     = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )
+
+// webSearch is the web search of Codex's own app server. In the histories only one value of its argument comes with
+// smaller results, so the line has to name it. The calls that Codex writes as code do not show that argument.
+var webSearch = regexp.MustCompile(`^mcp__codex_apps__(\w+[._])?web_run$`)
+
+// saysNothing finds the names of commands with which an agent does not know what was large, or that it has to read in
+// full: a part of a longer line or of a loop, a program that comes with the call, a folder that goes with the next
+// version of a plugin, and the instructions of an agent.
+var saysNothing = regexp.MustCompile(`\$|^(echo|printf|cd|export|set|sleep|true|test|\[+|for|while|if|do|time)( |$)` +
+	`|^(\S*/)?(python|node|deno|bun|ruby|perl|php|ba|z|da)?(sh)?[\d.]* (-|-c|-e|-lc|<<\S*)( |$)` +
+	`|/plugins/cache/|\b(SKILL|CLAUDE|AGENTS)\.md\b`)
 
 // narrowing returns the argument with which a tool returns less. What the histories show is all that
 // Continua knows of a tool.

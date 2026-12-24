@@ -178,6 +178,9 @@ func claimIn(scope *answers.SetupScope) func(*answers.Claim) CodingClaim {
 	return func(claim *answers.Claim) CodingClaim {
 		mapped := codingClaim(claim)
 		mapped.CanAdd = scope.CanAdd(claim)
+		if scope.CanWrite(claim) {
+			mapped.CanWrite = present(true)
+		}
 		return mapped
 	}
 }

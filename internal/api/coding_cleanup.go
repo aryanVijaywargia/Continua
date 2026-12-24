@@ -59,7 +59,12 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 		if scope.Projects, err = db.SetupProjects(r.Context()); err != nil {
 			return nil, err
 		}
-		results, err := answers.ChangeSetup(r.Context(), db, scope, action, body.Ids)
+		var results []answers.SetupResult
+		if shown := valueOf(body.Shown); action == answers.AddAdvice && shown != "" {
+			results, err = answers.AddLines(r.Context(), db, scope, body.Ids, func(text string) bool { return homePaths(text) == shown })
+		} else {
+			results, err = answers.ChangeSetup(r.Context(), db, scope, action, body.Ids)
+		}
 		if err != nil {
 			return nil, err
 		}

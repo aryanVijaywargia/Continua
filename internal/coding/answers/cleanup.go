@@ -637,7 +637,7 @@ func ChangeSetup(ctx context.Context, db *coding.DB, scope *SetupScope, action S
 	case SwitchOffServers:
 		return switchOffServers(ctx, db, scope, once)
 	case AddAdvice:
-		return addAdvice(ctx, db, scope, once)
+		return AddLines(ctx, db, scope, once, nil)
 	}
 	found, err := CleanUp(ctx, db, scope)
 	if err != nil {

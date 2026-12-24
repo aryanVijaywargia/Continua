@@ -111,6 +111,30 @@ func (g *group) setHook(h *Habit) {
 	}
 }
 
+// CaseText is a command of a habit, and what came back, as far as it is stored: for a blocked one the words of the hook.
+type CaseText struct{ Command, Says string }
+
+// CasesWithText returns some cases of a habit, the newest first, and each message once.
+func (db *DB) CasesWithText(ctx context.Context, h *Habit, limit int) (cases []CaseText, err error) {
+	const longest = 1500
+	seen := map[string]bool{}
+	for _, r := range h.cases {
+		if len(cases) == limit {
+			break
+		}
+		output, err := db.text(ctx, r.source, agentlog.Output, r.ref.Seq)
+		if err != nil {
+			return nil, err
+		}
+		if output.Text == "" || seen[output.Text] {
+			continue
+		}
+		seen[output.Text] = true
+		cases = append(cases, CaseText{Command: shorten(lineOf(r.text), longest), Says: shorten(output.Text, longest)})
+	}
+	return cases, nil
+}
+
 // lastRefused is the newest line of a habit that has a text.
 func (g *group) lastRefused(h *Habit) string {
 	i := slices.IndexFunc(h.cases, func(r *run) bool { return r.text != "" })

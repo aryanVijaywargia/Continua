@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { Code, MAIN_ACTION, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
-import { CopyForAgent } from '../simple';
 import {
   AGENT_NAMES,
   draftPath,
@@ -11,10 +10,12 @@ import {
   proofPath,
   whenInSentence,
 } from '../words';
+import { useWorkFor } from '../work/repairs';
 import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
 import { Block, Change, OneLine, Part } from './parts';
 import { placeInSentence, type Suggestion } from './useSuggestions';
+import { WriteLine, WriteSkill, WrittenBy } from './WriteLine';
 
 /** What Continua saw, what would help, and what the person can do with it. */
 export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
@@ -22,23 +23,23 @@ export function SuggestionDetail({ suggestion }: { suggestion: Suggestion }) {
   const [{ finding }] = reasons;
   if (reasons.length > 1) return <GroupBody suggestion={suggestion} />;
   return finding ? (
-    <FindingBody finding={finding} place={placeInSentence(claim)} reasons={reasons} />
+    <FindingBody claim={claim} finding={finding} place={placeInSentence(claim)} reasons={reasons} />
   ) : (
     <ClaimBody claim={claim} place={placeInSentence(claim)} reasons={reasons} />
   );
 }
 
 const WHAT_HELPS: Partial<Record<CodingFindingKind, string>> = {
-  unmarked_failures: 'Tell your agent to run its checks so that an error is not hidden.',
-  worked_instead: 'Tell your agent which command works.',
   repeated: 'Make a skill with these steps.',
 };
 
 function FindingBody({
+  claim,
   finding,
   place,
   reasons,
 }: {
+  claim: CodingClaim;
   finding: CodingFinding;
   place: string;
   reasons: Suggestion['reasons'];
@@ -46,6 +47,18 @@ function FindingBody({
   const { agent, change, drafts, drafts_off, id, kind, last_seen_at, repeated, session_count } =
     finding;
   const links = drafts_off || !change ? [] : drafts;
+  const own = (isMain: boolean) =>
+    change || drafts_off
+      ? null
+      : drafts.map((draft, index) => (
+          <Link
+            key={draft}
+            to={draftPath(id, draft)}
+            className={index === 0 && isMain ? MAIN_ACTION : SECOND_ACTION}
+          >
+            {draft === 'skill' && !isMain ? 'Write it yourself' : DRAFTS[draft]}
+          </Link>
+        ));
   return (
     <>
       <Part title={`What Continua saw in ${place}`}>
@@ -56,7 +69,7 @@ function FindingBody({
           Show the proof
         </Link>
       </Part>
-      <Part title="What to do">{WHAT_HELPS[kind]}</Part>
+      <Part title="What to do">{change ? <OneLine file={change.put_in} /> : WHAT_HELPS[kind]}</Part>
       {repeated ? (
         <Block className="mt-3">
           {(repeated.commands ?? [repeated.request]).map((line) => (
@@ -66,24 +79,19 @@ function FindingBody({
       ) : null}
       {change ? <Change file={change.put_in} text={change.text} /> : null}
       {/* The page of the finding asks for the name of a skill that the person made. */}
-      <Decide
-        reasons={reasons}
-        canApply={kind !== 'repeated'}
-        change={change?.text}
-        file={change?.can_add ? change.put_in : undefined}
-      >
-        {change || drafts_off
-          ? null
-          : drafts.map((draft, index) => (
-              <Link
-                key={draft}
-                to={draftPath(id, draft)}
-                className={index === 0 ? MAIN_ACTION : SECOND_ACTION}
-              >
-                {DRAFTS[draft]}
-              </Link>
-            ))}
-      </Decide>
+      {kind === 'repeated' ? (
+        <WriteSkill claim={claim} reasons={reasons}>
+          {(isMain) => own(isMain)}
+        </WriteSkill>
+      ) : (
+        <Decide
+          reasons={reasons}
+          change={change?.text}
+          file={change?.can_add ? change.put_in : undefined}
+        >
+          {own(true)}
+        </Decide>
+      )}
       {links.length > 0 ? (
         <p className="m-0 mt-5 flex flex-wrap gap-x-4 gap-y-1">
           {links.map((draft) => (
@@ -134,7 +142,8 @@ function ClaimBody({
   place: string;
   reasons: Suggestion['reasons'];
 }) {
-  const { can_add, change = '', proof, says, where } = claim;
+  const { can_add, change = '', id, proof, says, where } = claim;
+  const repair = useWorkFor(id);
   return (
     <>
       <Part title={`What Continua saw in ${place}`}>
@@ -148,14 +157,15 @@ function ClaimBody({
       <Part title="What to do">
         {where ? <OneLine file={where} /> : <Sentence>{change}</Sentence>}
       </Part>
-      {where ? <Change file={where} text={change} /> : null}
-      <Decide
-        reasons={reasons}
-        change={where ? change : undefined}
-        file={can_add ? where : undefined}
-      >
-        {where ? null : <CopyForAgent main text={taskPrompt(claim)} />}
-      </Decide>
+      {where ? (
+        <>
+          <Change file={where} text={change} />
+          {repair ? <WrittenBy repair={repair} /> : null}
+          <Decide reasons={reasons} change={change} file={can_add ? where : undefined} />
+        </>
+      ) : (
+        <WriteLine claim={claim} prompt={taskPrompt(claim)} reasons={reasons} />
+      )}
     </>
   );
 }

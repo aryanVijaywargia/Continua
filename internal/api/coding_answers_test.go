@@ -19,7 +19,7 @@ func TestCodingAnswers(t *testing.T) {
 		storeCodingSession(t, section, id)
 	}
 	searchCoding(t, section)
-	at := time.Now().UTC().Truncate(time.Hour).AddDate(0, 0, -7)
+	at := codingStart
 	overview := getCoding[CodingOverview](t, router, "/api/coding/overview")
 	require.NotNil(t, overview.Done.Total.EstimatedCost)
 	total := CodingTotals{
@@ -78,7 +78,8 @@ func TestCodingAnswers(t *testing.T) {
 
 	assert.Equal(t, list.Claims, getCoding[CodingClaimList](t, router, "/api/coding/claims?grouped=true").Claims, "nothing to group")
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?kind=repeated&kind=large_output").Claims)
-	later := url.Values{"from": {at.Add(time.Hour).Format(time.RFC3339)}}.Encode()
+	from := at.Add(2 * time.Hour) // Less than seven days ago, so the period before it ends seven days ago.
+	later := url.Values{"from": {from.Format(time.RFC3339)}}.Encode()
 	assert.Empty(t, getCoding[CodingClaimList](t, router, "/api/coding/claims?"+later).Claims)
 	empty := getCoding[CodingOverview](t, router, "/api/coding/overview?"+later)
 	assert.Zero(t, empty.Done.Total)
@@ -86,7 +87,7 @@ func TestCodingAnswers(t *testing.T) {
 		Sessions: empty.Previous.Sessions, WithProblems: empty.Previous.WithProblems, ActiveMs: empty.Previous.ActiveMs,
 		Tokens: empty.Previous.Tokens, EstimatedCost: empty.Previous.EstimatedCost,
 	})
-	assert.False(t, empty.Previous.To.After(at.Add(time.Hour)))
+	assert.False(t, empty.Previous.To.After(from))
 	assert.Equal(t, http.StatusNotFound, codingRequestTo(router, http.MethodGet, "/api/coding/claims/claim_gone", "").Code)
 }
 

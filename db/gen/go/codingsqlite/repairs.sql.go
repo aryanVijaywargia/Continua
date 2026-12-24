@@ -10,21 +10,23 @@ import (
 )
 
 const addRepair = `-- name: AddRepair :one
-INSERT INTO repairs (kind, skills, agent, state, started_at, alive_at)
-VALUES (?1, ?2, ?3, 'working', ?4, ?4) RETURNING id
+INSERT INTO repairs (kind, skills, subject, agent, state, started_at, alive_at)
+VALUES (?1, ?2, ?3, ?4, 'working', ?5, ?5) RETURNING id
 `
 
 type AddRepairParams struct {
-	Kind   string
-	Skills string
-	Agent  string
-	Now    int64
+	Kind    string
+	Skills  string
+	Subject *string
+	Agent   string
+	Now     int64
 }
 
 func (q *Queries) AddRepair(ctx context.Context, arg AddRepairParams) (int64, error) {
 	row := q.queryRow(ctx, q.addRepairStmt, addRepair,
 		arg.Kind,
 		arg.Skills,
+		arg.Subject,
 		arg.Agent,
 		arg.Now,
 	)
@@ -86,13 +88,15 @@ func (q *Queries) DeleteRepairFiles(ctx context.Context, repair int64) error {
 }
 
 const endRepair = `-- name: EndRepair :execrows
-UPDATE repairs SET state = ?1, says = ?2, problem = ?3, quote = ?4, ended_at = ?5
-WHERE id = ?6 AND state = 'working'
+UPDATE repairs SET state = ?1, skills = coalesce(?2, skills), says = ?3, line = ?4, problem = ?5, quote = ?6, ended_at = ?7
+WHERE id = ?8 AND state = 'working'
 `
 
 type EndRepairParams struct {
 	State   string
+	Skills  *string
 	Says    *string
+	Line    *string
 	Problem *string
 	Quote   *string
 	Now     *int64
@@ -102,7 +106,9 @@ type EndRepairParams struct {
 func (q *Queries) EndRepair(ctx context.Context, arg EndRepairParams) (int64, error) {
 	result, err := q.exec(ctx, q.endRepairStmt, endRepair,
 		arg.State,
+		arg.Skills,
 		arg.Says,
+		arg.Line,
 		arg.Problem,
 		arg.Quote,
 		arg.Now,
@@ -115,7 +121,7 @@ func (q *Queries) EndRepair(ctx context.Context, arg EndRepairParams) (int64, er
 }
 
 const forgetWordsOfRepair = `-- name: ForgetWordsOfRepair :exec
-UPDATE repairs SET says = NULL WHERE id = ?
+UPDATE repairs SET says = NULL, line = NULL WHERE id = ?
 `
 
 func (q *Queries) ForgetWordsOfRepair(ctx context.Context, id int64) error {
@@ -124,7 +130,7 @@ func (q *Queries) ForgetWordsOfRepair(ctx context.Context, id int64) error {
 }
 
 const getRepair = `-- name: GetRepair :one
-SELECT id, kind, skills, agent, state, says, problem, quote, started_at, alive_at, ended_at, decided_at FROM repairs WHERE id = ?
+SELECT id, kind, skills, agent, state, says, problem, quote, started_at, alive_at, ended_at, decided_at, subject, line FROM repairs WHERE id = ?
 `
 
 func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
@@ -143,12 +149,24 @@ func (q *Queries) GetRepair(ctx context.Context, id int64) (Repair, error) {
 		&i.AliveAt,
 		&i.EndedAt,
 		&i.DecidedAt,
+		&i.Subject,
+		&i.Line,
 	)
 	return i, err
 }
 
+const hideNewFiles = `-- name: HideNewFiles :exec
+DELETE FROM repair_files WHERE repair IN (SELECT id FROM repairs WHERE state = 'ready' AND subject IS NOT NULL)
+`
+
+// What an agent wrote because of a finding has words of the sessions. Undo needs the text of a saved one.
+func (q *Queries) HideNewFiles(ctx context.Context) error {
+	_, err := q.exec(ctx, q.hideNewFilesStmt, hideNewFiles)
+	return err
+}
+
 const hideRepairs = `-- name: HideRepairs :exec
-UPDATE repairs SET says = NULL, quote = NULL
+UPDATE repairs SET says = NULL, quote = NULL, line = NULL, state = iif(subject IS NOT NULL AND state = 'ready', 'discarded', state)
 `
 
 func (q *Queries) HideRepairs(ctx context.Context) error {
@@ -193,7 +211,7 @@ func (q *Queries) ListRepairFiles(ctx context.Context, repair int64) ([]RepairFi
 }
 
 const listRepairs = `-- name: ListRepairs :many
-SELECT id, kind, skills, agent, state, says, problem, quote, started_at, alive_at, ended_at, decided_at FROM repairs
+SELECT id, kind, skills, agent, state, says, problem, quote, started_at, alive_at, ended_at, decided_at, subject, line FROM repairs
 WHERE state IN ('working', 'ready', 'saved') OR started_at >= ?1
 ORDER BY id DESC LIMIT 200
 `
@@ -220,7 +238,70 @@ func (q *Queries) ListRepairs(ctx context.Context, since int64) ([]Repair, error
 			&i.AliveAt,
 			&i.EndedAt,
 			&i.DecidedAt,
+			&i.Subject,
+			&i.Line,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSubjects = `-- name: ListSubjects :many
+SELECT DISTINCT CAST(subject AS TEXT) AS subject FROM repairs WHERE state IN ('working', 'ready', 'saved') AND subject IS NOT NULL
+`
+
+// What agents work on, or wrote something for that waits or is saved.
+func (q *Queries) ListSubjects(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listSubjectsStmt, listSubjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var subject string
+		if err := rows.Scan(&subject); err != nil {
+			return nil, err
+		}
+		items = append(items, subject)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWrittenLines = `-- name: ListWrittenLines :many
+SELECT CAST(subject AS TEXT) AS subject, CAST(line AS TEXT) AS line FROM repairs
+WHERE state = 'ready' AND subject IS NOT NULL AND line IS NOT NULL ORDER BY id
+`
+
+type ListWrittenLinesRow struct {
+	Subject string
+	Line    string
+}
+
+func (q *Queries) ListWrittenLines(ctx context.Context) ([]ListWrittenLinesRow, error) {
+	rows, err := q.query(ctx, q.listWrittenLinesStmt, listWrittenLines)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWrittenLinesRow{}
+	for rows.Next() {
+		var i ListWrittenLinesRow
+		if err := rows.Scan(&i.Subject, &i.Line); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

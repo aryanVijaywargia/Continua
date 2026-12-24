@@ -73,6 +73,9 @@ func (r *Replacement) IsDone() bool {
 	return err == nil && now != nil && string(now) == *r.After
 }
 
+// Try reports why the file could not get the new text now.
+func (r *Replacement) Try() error { return r.check() }
+
 // check compares the file with Before.
 func (r *Replacement) check() error {
 	if r.After != nil && (!utf8.ValidString(*r.After) || len(*r.After) > maxFile) {
@@ -118,7 +121,13 @@ func (r *Replacement) write() (err error) {
 		return err
 	}
 	if r.After == nil {
-		return os.Remove(r.File)
+		if err := os.Remove(r.File); err != nil {
+			return err
+		}
+		if filepath.Base(r.File) == "SKILL.md" {
+			_ = os.Remove(filepath.Dir(r.File)) // The folder of the skill, only when nothing else is in it.
+		}
+		return nil
 	}
 	mode := fs.FileMode(0o644) // A skill can be in a repository, where others read it.
 	if r.Before == nil {

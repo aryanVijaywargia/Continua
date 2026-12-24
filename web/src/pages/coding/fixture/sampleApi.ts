@@ -616,6 +616,12 @@ class SampleApi implements CodingApi {
       list.claims.push(...fullClaims(sessions).filter((claim) => !isDecided(claim)));
       list.total = list.claims.length;
     }
+    list.claims = list.claims.map((claim) => {
+      const change = this.repairs.lineFor(claim.id);
+      return change
+        ? { ...claim, change, where: 'CLAUDE.md', can_add: true, can_write: false }
+        : claim;
+    });
     return list;
   }
 
@@ -834,12 +840,21 @@ class SampleApi implements CodingApi {
     const { skills } = await this.listSkills({});
     return this.repairs.start(
       body,
-      skills.filter(({ name }) => body.skills.includes(name))
+      skills.filter(({ name }) => body.skills?.includes(name))
     );
   }
 
   async changeRepair(id: string, body: CodingRepairChange) {
-    return this.repairs.change(id, body);
+    const repair = this.repairs.change(id, body);
+    if (repair.kind === 'new_skill' && repair.claim && ['save', 'undo'].includes(body.action)) {
+      await this.decide({
+        ids: [repair.claim],
+        ...(body.action === 'save'
+          ? { state: 'applied', skill: repair.skills[0] }
+          : { state: 'open' }),
+      });
+    }
+    return repair;
   }
 
   async listExtensions(query: CodingFilter) {

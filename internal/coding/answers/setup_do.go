@@ -72,9 +72,10 @@ func switchOffSkills(ctx context.Context, db *coding.DB, scope *SetupScope, name
 	return results, nil
 }
 
-// addAdvice writes what these claims or findings say into the instruction file of their project. Those with the same
-// text for the same file get one line and one change.
-func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []string) ([]SetupResult, error) {
+// AddLines writes what these claims or findings say into the instruction file of their project. Those with the same
+// text for the same file get one line and one change. wasShown reports whether the user saw this text, which can be
+// another one since: an agent can write a new line. Nil is for all texts.
+func AddLines(ctx context.Context, db *coding.DB, scope *SetupScope, ids []string, wasShown func(text string) bool) ([]SetupResult, error) {
 	claims, err := Claims(ctx, db, scope, &coding.Filter{})
 	if err != nil {
 		return nil, err
@@ -103,6 +104,10 @@ func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []stri
 		project, file := instructionsFor(claim, scope)
 		if !claim.hasLine() || file == "" {
 			results[i].Problem = "Continua does not know the file for it, so copy the text."
+			continue
+		}
+		if wasShown != nil && !wasShown(claim.Change) {
+			results[i].Problem = "The text is another one now. Look at it again."
 			continue
 		}
 		key := line{file, claim.Change}

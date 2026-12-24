@@ -2564,6 +2564,72 @@ describe('the suggestions', () => {
     expect(screen.queryByText('CLAUDE.md')).not.toBeInTheDocument();
   });
 
+  it('lets the agent write the line, and adds it only after a yes', async () => {
+    const api = createSampleApi({ fullSetup: true, helper: 'ready', repairMs: 0 });
+    const { claims } = await api.listClaims({ grouped: true });
+    const { id } = claims.find(({ kind }) => kind === 'refused_command')!;
+    const { user } = open(`${PATHS.suggestions}#${id}`, api);
+    const article = within(
+      await screen.findByRole('article', { name: /a command that is refused/ })
+    );
+    expect(await article.findByText(/You see the line before it is added/)).toHaveTextContent(
+      'uses a part of your plan’s limit'
+    );
+    const changeSetup = vi.spyOn(api, 'changeSetup');
+    const write = { name: 'Let Claude Code write the line' };
+    await user.click(article.getByRole('button', write));
+    const add = { name: 'Add it to CLAUDE.md' };
+    await article.findByRole('button', add, { timeout: 5000 });
+    expect(article.getByText(/Claude Code wrote this line/)).toHaveTextContent('I saw that in');
+    expect(changeSetup).not.toHaveBeenCalled();
+    await user.click(article.getByRole('button', { name: 'Discard the line' }));
+
+    await user.click(await article.findByRole('button', write));
+    await user.click(await article.findByRole('button', add, { timeout: 5000 }));
+    expect(changeSetup).toHaveBeenCalledWith({
+      action: 'add_advice',
+      ids: [id],
+      shown: expect.stringContaining('open a pull request'),
+    });
+  });
+
+  it('lets the agent write a skill for work that comes back', async () => {
+    const api = createSampleApi({ helper: 'ready', repairMs: 0 });
+    const { claims } = await api.listClaims({ grouped: true });
+    const { finding_id, id } = claims.find(({ kind }) => kind === 'repeated')!;
+    const { user } = open(`${PATHS.suggestions}#${id}`, api);
+    const write = await screen.findByRole('button', { name: 'Let Claude Code write the skill' });
+    expect(screen.getByText(/You see the file before it is saved/)).toHaveTextContent(
+      'uses a part of your plan’s limit'
+    );
+    expect(screen.getByRole('link', { name: 'Write it yourself' })).toBeInTheDocument();
+    await user.click(write);
+    const save = await screen.findByRole('button', { name: 'Save the skill' }, { timeout: 5000 });
+    expect(screen.getByText(/^Read it before you save it/)).toBeInTheDocument();
+    expect(await screen.findByText(/^# Start the local setup$/)).toBeInTheDocument();
+    await user.click(save);
+    expect(await screen.findByText('Saved. New sessions can use the skill.')).toBeInTheDocument();
+    const state = async () => (await api.getFinding(finding_id!)).finding.decision.state;
+    expect(await state()).toBe('applied');
+    await user.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(async () => expect(await state()).toBe('open'));
+  });
+
+  it('has a way on when the written line is not there', async () => {
+    const api = createSampleApi({ fullSetup: true, helper: 'ready', repairMs: 0 });
+    const list = await api.listClaims({ grouped: true });
+    const { id } = list.claims.find(({ kind }) => kind === 'refused_command')!;
+    vi.spyOn(api, 'listClaims').mockResolvedValue(list);
+    const { user } = open(`${PATHS.suggestions}#${id}`, api);
+    const write = { name: 'Let Claude Code write the line' };
+    await user.click(await screen.findByRole('button', write));
+    expect(
+      await screen.findByText(/Continua can’t show it here/, {}, { timeout: 5000 })
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Discard the line' }));
+    expect(await screen.findByRole('button', write)).toBeInTheDocument();
+  });
+
   describe('with one change for several checks', () => {
     /** The checks of all projects, as if they were of one. */
     async function sameChange() {

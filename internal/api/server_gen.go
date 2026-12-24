@@ -405,6 +405,8 @@ const (
 const (
 	CodingRepairKindCommandFails  CodingRepairKind = "command_fails"
 	CodingRepairKindGone          CodingRepairKind = "gone"
+	CodingRepairKindLine          CodingRepairKind = "line"
+	CodingRepairKindNewSkill      CodingRepairKind = "new_skill"
 	CodingRepairKindNoDescription CodingRepairKind = "no_description"
 )
 
@@ -431,6 +433,8 @@ const (
 const (
 	CodingRepairRequestKindCommandFails  CodingRepairRequestKind = "command_fails"
 	CodingRepairRequestKindGone          CodingRepairRequestKind = "gone"
+	CodingRepairRequestKindLine          CodingRepairRequestKind = "line"
+	CodingRepairRequestKindNewSkill      CodingRepairRequestKind = "new_skill"
 	CodingRepairRequestKindNoDescription CodingRepairRequestKind = "no_description"
 )
 
@@ -2193,6 +2197,11 @@ type CodingClaim struct {
 	// another place, and when it has the line already.
 	CanAdd bool `json:"can_add"`
 
+	// CanWrite Whether the user's agent can write the line or the skill that `change` asks for, with the
+	// kind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,
+	// and a skill waits in the repair.
+	CanWrite *bool `json:"can_write,omitempty"`
+
 	// Change What makes it better for good. Absent when the histories do not show it.
 	Change *string `json:"change,omitempty"`
 
@@ -3260,6 +3269,9 @@ type CodingRepair struct {
 	// Agent A coding agent whose session histories Continua can read
 	Agent CodingAgentId `json:"agent"`
 
+	// Claim The id of the claim that asks for a line or a new skill
+	Claim *string `json:"claim,omitempty"`
+
 	// DecidedAt When the user saved, discarded, stopped or undid it
 	DecidedAt *time.Time `json:"decided_at,omitempty"`
 
@@ -3268,6 +3280,10 @@ type CodingRepair struct {
 	Files   []CodingRepairFile `json:"files"`
 	Id      string             `json:"id"`
 	Kind    CodingRepairKind   `json:"kind"`
+
+	// Line The line that the agent wrote. It is the `change` of the claim until the user discards
+	// it, and `add_advice` writes it into the file.
+	Line *string `json:"line,omitempty"`
 
 	// Problem Why it failed
 	Problem *string `json:"problem,omitempty"`
@@ -3355,12 +3371,22 @@ type CodingRepairPlace struct {
 
 // CodingRepairRequest defines model for CodingRepairRequest.
 type CodingRepairRequest struct {
-	// Kind The fault that the user saw. The agent repairs the other faults of the skills too.
-	Kind   CodingRepairRequestKind `json:"kind"`
-	Skills []string                `json:"skills"`
+	// Claim The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`
+	// is for the kind `repeated`, and `line` for the others.
+	Claim *string `json:"claim,omitempty"`
+
+	// Kind The fault that the user saw. The agent repairs the other faults of the skills too. With
+	// `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+	// that came back.
+	Kind CodingRepairRequestKind `json:"kind"`
+
+	// Skills The names of the skills, for the other kinds
+	Skills *[]string `json:"skills,omitempty"`
 }
 
-// CodingRepairRequestKind The fault that the user saw. The agent repairs the other faults of the skills too.
+// CodingRepairRequestKind The fault that the user saw. The agent repairs the other faults of the skills too. With
+// `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
+// that came back.
 type CodingRepairRequestKind string
 
 // CodingRepeated Has either `commands` or `request`
@@ -3727,6 +3753,10 @@ type CodingSetupRequest struct {
 	// names of skills for `switch_off_skills`, the ids of claims with `switch_off` for
 	// `switch_off_servers`, and the ids of claims or findings for `add_advice`.
 	Ids []string `json:"ids"`
+
+	// Shown For `add_advice`, the `change` that the person saw. Continua adds nothing when the text
+	// is another one since.
+	Shown *string `json:"shown,omitempty"`
 }
 
 // CodingSetupRequestAction defines model for CodingSetupRequest.Action.
@@ -8393,7 +8423,7 @@ type ServerInterface interface {
 	// List the repairs of skills
 	// (GET /api/coding/repairs)
 	ListCodingRepairs(w http.ResponseWriter, r *http.Request)
-	// Let an agent repair skills
+	// Let an agent repair skills or write a line
 	// (POST /api/coding/repairs)
 	StartCodingRepair(w http.ResponseWriter, r *http.Request)
 	// Show a repair with the changed files
@@ -8930,7 +8960,7 @@ func (_ Unimplemented) ListCodingRepairs(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Let an agent repair skills
+// Let an agent repair skills or write a line
 // (POST /api/coding/repairs)
 func (_ Unimplemented) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)

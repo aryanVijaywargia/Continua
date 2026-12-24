@@ -1,26 +1,30 @@
-/** The repair of skills by an agent: the button, what the agent does, and the yes of the person. */
+/** The work of an agent, such as the repair of skills: the button, what the agent does, and the yes of the person. */
 
 import { useEffect, useState, type ReactNode } from 'react';
 import type { CodingRepair } from '../../../api/coding';
 import { Action, QUIET_ACTION } from '../kit';
 import { useChangeRepair, useCodingRepair, useRepairFiles, useStartRepair } from '../queries';
 import { AGENT_NAMES, plural } from '../words';
+import { ConnectLink } from './ConnectHelper';
 import { FileChanges } from './FileChanges';
 import { priceOf, useHelper } from './helper';
 import type { RepairKind } from './repairs';
 import { useNotice } from './useNotice';
 
 export function RepairButton({
+  claim,
   kind,
   label,
   main = false,
-  skills,
+  skills = [],
   what,
 }: {
+  /** What asks for a line, for that kind. The others have skills. */
+  claim?: string;
   kind: RepairKind;
   label: string;
   main?: boolean;
-  skills: readonly string[];
+  skills?: readonly string[];
   what?: string;
 }) {
   const start = useStartRepair();
@@ -29,7 +33,7 @@ export function RepairButton({
       <Action
         busy={start.isPending}
         main={main}
-        onClick={() => start.mutate({ kind, skills: [...skills] })}
+        onClick={() => start.mutate(claim ? { kind, claim } : { kind, skills: [...skills] })}
       >
         {label}
         {what ? <span className="sr-only">: {what}</span> : null}
@@ -148,14 +152,25 @@ export function SkillNotInGit({ name }: { name: string }) {
 }
 
 /** From the start of the agent to the yes or no of the person. */
-export function RepairPanel({ children, repair }: { children?: ReactNode; repair: CodingRepair }) {
+export function RepairPanel({
+  canRetry = true,
+  children,
+  repair,
+}: {
+  /** False when there is nothing to do for the agent any more. */
+  canRetry?: boolean;
+  children?: ReactNode;
+  repair: CodingRepair;
+}) {
+  const { helper, isReady } = useHelper();
   const { state } = repair;
   if (state === 'working') return <Working repair={repair} />;
   if (state === 'ready') return <Ready repair={repair} />;
   return (
     <div className={BOX} role="status">
       <p className="m-0 font-medium">
-        {repair.problem ?? `${AGENT_NAMES[repair.agent]} changed nothing.`}
+        {repair.problem ??
+          `${AGENT_NAMES[repair.agent]} ${repair.claim ? 'wrote nothing' : 'changed nothing'}.`}
       </p>
       {repair.says ? (
         <p className="m-0 mt-1 max-w-[76ch] whitespace-pre-line text-fg-2 [overflow-wrap:anywhere]">
@@ -163,9 +178,20 @@ export function RepairPanel({ children, repair }: { children?: ReactNode; repair
         </p>
       ) : null}
       <div className={BUTTONS}>
-        <RepairButton kind={repair.kind} label="Try again" skills={repair.skills} />
+        {canRetry && isReady ? (
+          <RepairButton
+            claim={repair.claim}
+            kind={repair.kind}
+            label="Try again"
+            skills={repair.skills}
+          />
+        ) : null}
         {children}
+        {canRetry && helper && !isReady ? <ConnectLink helper={helper} /> : null}
       </div>
+      {canRetry && isReady && helper ? (
+        <p className="m-0 mt-2 max-w-[76ch] text-xs text-fg-3">{priceOf(helper)}</p>
+      ) : null}
     </div>
   );
 }
@@ -186,7 +212,7 @@ function Working({ repair }: { repair: CodingRepair }) {
         className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-line-strong border-t-fg motion-reduce:animate-none"
       />
       <span role="status">
-        {AGENT_NAMES[agent]} works on {skills.length === 1 ? 'it' : `${skills.length} skills`}
+        {AGENT_NAMES[agent]} works on {skills.length > 1 ? `${skills.length} skills` : 'it'}
       </span>
       <span className="tabular-nums text-fg-3">
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
@@ -206,7 +232,8 @@ function Working({ repair }: { repair: CodingRepair }) {
 }
 
 function Ready({ repair }: { repair: CodingRepair }) {
-  const { agent, id, says } = repair;
+  const { agent, id, kind, says } = repair;
+  const isNew = kind === 'new_skill';
   const { data } = useCodingRepair(id, true);
   const change = useChangeRepair(id);
   const notify = useNotice();
@@ -217,11 +244,19 @@ function Ready({ repair }: { repair: CodingRepair }) {
   return (
     <div className={BOX}>
       <p role="status" className="m-0 font-medium">
-        {AGENT_NAMES[agent]} is done. Nothing is changed before you save it.
+        {AGENT_NAMES[agent]} is done.{' '}
+        {isNew
+          ? 'The skill is not in your project before you save it.'
+          : 'Nothing is changed before you save it.'}
       </p>
       {says ? (
         <p className="m-0 mt-1 max-w-[76ch] whitespace-pre-line text-fg-2 [overflow-wrap:anywhere]">
           {says}
+        </p>
+      ) : null}
+      {isNew ? (
+        <p className="m-0 mt-1 max-w-[76ch] text-fg-2">
+          Read it before you save it. Your agent will follow it, and nobody has tried it yet.
         </p>
       ) : null}
       <FileChanges
@@ -247,11 +282,23 @@ function Ready({ repair }: { repair: CodingRepair }) {
                 action: 'save',
                 ...(chosen.length < skills.length ? { skills: chosen } : {}),
               },
-              { onSuccess: () => notify({ text: 'Saved. New sessions use it.', repair: id }) }
+              {
+                onSuccess: () =>
+                  notify({
+                    text: isNew
+                      ? 'Saved. New sessions can use the skill.'
+                      : 'Saved. New sessions use it.',
+                    repair: id,
+                  }),
+              }
             )
           }
         >
-          {skills.length > 1 ? `Save ${plural(chosen.length, 'repair')}` : 'Save the repair'}
+          {skills.length > 1
+            ? `Save ${plural(chosen.length, 'repair')}`
+            : isNew
+              ? 'Save the skill'
+              : 'Save the repair'}
         </Action>
         <button
           type="button"

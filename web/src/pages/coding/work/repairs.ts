@@ -18,8 +18,15 @@ export const repairKindOf = (kind: string): RepairKind | undefined => KINDS[kind
 
 /** What goes on with these skills now. A repair that the person has decided about is over. */
 export function useRepairOf(skills: readonly string[]): CodingRepair | undefined {
-  const newest = useCodingRepairs().data?.repairs.find((repair) =>
-    repair.skills.some((skill) => skills.includes(skill))
+  return useNewest(
+    ({ claim, skills: own }) => !claim && own.some((skill) => skills.includes(skill))
   );
+}
+
+/** The same for the line or the skill that a claim asks for. */
+export const useWorkFor = (claim: string) => useNewest((repair) => repair.claim === claim);
+
+function useNewest(isIt: (repair: CodingRepair) => boolean): CodingRepair | undefined {
+  const newest = useCodingRepairs().data?.repairs.find(isIt);
   return newest && ['working', 'ready', 'failed'].includes(newest.state) ? newest : undefined;
 }

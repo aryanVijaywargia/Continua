@@ -55,7 +55,51 @@ func (g *group) repeated() []Finding {
 		f.OfSessions, f.StillTrue = len(g.sessions), g.lately(f.cases)
 		findings = append(findings, f)
 	}
-	return append(findings, g.repeatedRequests()...)
+	findings = append(findings, g.repeatedRequests()...)
+	for i := range findings {
+		findings[i].times = g.timesOf(&findings[i])
+	}
+	return findings
+}
+
+// oneTime is a request of repeated work, and what the agent ran for it.
+type oneTime struct {
+	start    *run
+	commands []*run
+}
+
+// timesOf returns the newest times of the finding, one for each session, without what was refused and what came after
+// it: somebody can write a skill from them.
+func (g *group) timesOf(f *Finding) (times []oneTime) {
+	const mostTimes, mostCommands = 3, 40
+	seen := map[*Session]bool{}
+	for _, start := range f.cases {
+		if len(times) == mostTimes {
+			break
+		}
+		if start.request == 0 || start.nearBlock || seen[start.session] {
+			continue
+		}
+		seen[start.session] = true
+		one := oneTime{start: start}
+		at, found := slices.BinarySearchFunc(g.lanes, start.source, func(lane []*run, source int64) int { return cmp.Compare(lane[0].source, source) })
+		if found {
+			for _, r := range g.lanes[at] {
+				if r.request != start.request || r.text == "" {
+					continue
+				}
+				if r.nearBlock || r.blocked() || g.project.staysRefused(r.text) || len(one.commands) == mostCommands {
+					break // What comes after it can be a way around it.
+				}
+				one.commands = append(one.commands, r)
+			}
+		}
+		if parts := g.project.withoutWaysAround(one.commands); len(parts) > 0 {
+			one.commands = parts[0]
+		}
+		times = append(times, one)
+	}
+	return times
 }
 
 // workLanes returns the commands that change something, one time for each row of equal ones.
@@ -127,10 +171,10 @@ func (g *group) repeatedChains(lanes [][]*run) (findings []Finding, inChains map
 			candidates = append(candidates, c)
 		}
 	}
-	// A chain that the user has answered stays the name of its finding.
+	// A chain that the user has answered, or for which an agent wrote a skill, stays the name of its finding.
 	answered := func(c candidate) int {
 		_, ok := g.answers.byID[c.finding.ID]
-		return int(flag(ok))
+		return int(flag(ok || g.answers.isWorkedOn[c.finding.ID]))
 	}
 	slices.SortStableFunc(candidates, func(a, b candidate) int {
 		return cmp.Or(cmp.Compare(answered(b), answered(a)), cmp.Compare(b.sessions, a.sessions), cmp.Compare(len(b.places), len(a.places)))
