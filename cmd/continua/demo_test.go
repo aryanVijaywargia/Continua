@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io"
 	"log"
-	"log/slog"
 	"net/http"
 	"os"
 	"testing"
@@ -21,20 +20,15 @@ import (
 	"github.com/continua-ai/continua/internal/api"
 )
 
-// continua demo migrates an empty database and loads the sample traces into
-// project demo, where the console's trace and session lists show them. A
-// second run adds no rows. demo logs no INFO line unless LOG_LEVEL asks for it.
+// continua demo sends the sample traces to the server, which stores them in project demo,
+// where the console's trace and session lists show them. A second run adds no rows.
 func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	databaseURL := newEmptyTestDatabase(t)
 	setServeTestEnv(t, databaseURL)
-	t.Setenv("PORT", "8080")
-	t.Setenv("LOG_LEVEL", "")
-	logs := captureDefaultLog(t)
 	ctx := context.Background()
 
 	started := time.Now()
 	out := runDemoCommand(t)
-	assert.NotContains(t, logs.String(), "batch_processing_completed", "demo logs only warnings by default")
 
 	pool, err := pgxpool.New(ctx, databaseURL)
 	require.NoError(t, err)
@@ -42,7 +36,7 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	var projectID uuid.UUID
 	require.NoError(t, pool.QueryRow(ctx, "SELECT id FROM projects WHERE name = 'demo'").Scan(&projectID))
 	assert.Contains(t, out, `Loaded 3 sample traces into project "demo".`)
-	assert.Contains(t, out, "http://127.0.0.1:8080/traces?project_id="+projectID.String())
+	assert.Contains(t, out, "/traces?project_id="+projectID.String())
 
 	var handler http.Handler
 	app := newServerApp(serveOptions{out: io.Discard}, fx.Populate(&handler))
@@ -72,34 +66,32 @@ func TestDemoLoadsTheSampleTracesOnce(t *testing.T) {
 	assert.Equal(t, map[string]int{"demo-research": 1, "demo-code-review": 1, "demo-incident": 1}, traceCounts)
 
 	before := countDemoRows(t, pool)
-	t.Setenv("LOG_LEVEL", "info")
 	out = runDemoCommand(t)
 	assert.Contains(t, out, `The sample traces are already in project "demo".`)
 	assert.Equal(t, before, countDemoRows(t, pool), "a second continua demo must add no rows")
-	assert.Contains(t, logs.String(), "demo_batch_already_loaded", "LOG_LEVEL=info shows the info lines")
 }
 
-// demo serves no requests: it needs no token for a non-loopback HOST, and it
-// builds the console link from HOST and PORT with no DNS lookup.
-func TestDemoRunsWithAnyHost(t *testing.T) {
-	databaseURL := newEmptyTestDatabase(t)
-	setServeTestEnv(t, databaseURL)
-	t.Setenv("PORT", "8080")
+// Without a server, continua demo says how to start one, and creates no data file.
+func TestDemoWithoutAServer(t *testing.T) {
+	home := setSQLiteServeTestEnv(t)
+	t.Setenv("CONTINUA_ENDPOINT", "http://127.0.0.1:1")
+	_, err := runCommand(t, nil, "demo")
+	require.ErrorContains(t, err, "no answer from Continua at http://127.0.0.1:1. Start it with `continua serve`")
+	assert.NoDirExists(t, home)
+}
 
-	testCases := []struct {
-		host string
-		link string
-	}{
-		{host: "0.0.0.0", link: "http://localhost:8080/traces?project_id="},
-		{host: "::", link: "http://localhost:8080/traces?project_id="},
-		{host: "nonexistent.invalid", link: "http://nonexistent.invalid:8080/traces?project_id="},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.host, func(t *testing.T) {
-			t.Setenv("HOST", tc.host)
-			assert.Contains(t, runDemoCommand(t), tc.link)
-		})
-	}
+// Without the token of the server, continua demo says which variable has it.
+func TestDemoWithoutTheToken(t *testing.T) {
+	setSQLiteServeTestEnv(t)
+	t.Setenv("CONTINUA_AUTH_TOKEN", "secret")
+	var serverOut bytes.Buffer
+	_, stop := startServer(t, serveOptions{out: &serverOut})
+	defer stop()
+	url, _ := requireRunningAt(t, serverOut.String())
+	t.Setenv("CONTINUA_ENDPOINT", url)
+	t.Setenv("CONTINUA_AUTH_TOKEN", "")
+	_, err := runCommand(t, nil, "demo")
+	require.ErrorContains(t, err, "Set CONTINUA_AUTH_TOKEN to the token of the server")
 }
 
 // captureDefaultLog sends the default logger's output, which slog's default
@@ -112,11 +104,15 @@ func captureDefaultLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-// runDemoCommand runs continua demo and returns what it printed. The default
-// log level that demo sets returns to info when the test ends.
+// runDemoCommand starts a server with the environment of the test, runs continua demo
+// against it, stops the server, and returns what demo printed.
 func runDemoCommand(t *testing.T) string {
 	t.Helper()
-	t.Cleanup(func() { slog.SetLogLoggerLevel(slog.LevelInfo) })
+	var serverOut bytes.Buffer
+	_, stop := startServer(t, serveOptions{out: &serverOut})
+	defer stop()
+	url, _ := requireRunningAt(t, serverOut.String())
+	t.Setenv("CONTINUA_ENDPOINT", url)
 	out, err := runCommand(t, nil, "demo")
 	require.NoError(t, err)
 	return out

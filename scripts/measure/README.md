@@ -2,7 +2,7 @@
 
 `make measure` records what the Continua server costs on this machine, so each phase of the local-first plan has a number to beat.
 
-The tool builds `./cmd/continua` into a temp directory and runs `continua migrate up`. By default it measures the server a user runs: no `DATABASE_URL`, data in SQLite in a temp `CONTINUA_HOME`. A run takes about 45 seconds.
+The tool builds `./cmd/continua` into a temp directory and starts it once, which applies the migrations. By default it measures the server a user runs: no `DATABASE_URL`, data in SQLite in a temp `CONTINUA_HOME`. A run takes about 45 seconds.
 
 `MEASURE_STORE=postgres make measure` measures the server on Postgres. It needs a running Postgres server: set `MEASURE_POSTGRES_URL` to a database on that server (default `postgres://continua:continua@localhost:5432/postgres?sslmode=disable`). The user must be able to create databases. The tool creates its own database and drops it at the end.
 

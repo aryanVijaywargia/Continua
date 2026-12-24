@@ -14,6 +14,7 @@ import (
 
 	"github.com/continua-ai/continua/internal/api"
 	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/continua-ai/continua/internal/testutil"
 )
 
 // An exported trace, put in a new CONTINUA_HOME as continua.db, reads back through the
@@ -87,8 +88,16 @@ func TestExportRefusals(t *testing.T) {
 	require.ErrorContains(t, err, "continua.db does not exist: there is no trace to export")
 
 	runDemoCommand(t)
+	before, err := os.ReadFile(filepath.Join(home, "continua.db"))
+	require.NoError(t, err)
+	remain := testutil.DirNames(t, home)
 	out, err := runCommand(t, nil, "export", "demo-code-review-agent")
 	require.NoError(t, err)
+	// export attaches the data file to a connection that writes, so check the bytes.
+	after, err := os.ReadFile(filepath.Join(home, "continua.db"))
+	require.NoError(t, err)
+	assert.True(t, bytes.Equal(before, after), "export must not change the data file")
+	assert.Equal(t, remain, testutil.DirNames(t, home), "export leaves no file beside it")
 	assert.Contains(t, out, " to demo-code-review-agent.continua.db.\n")
 	assert.FileExists(t, filepath.Join(dir, "demo-code-review-agent.continua.db"))
 

@@ -4,16 +4,18 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/continua-ai/continua/internal/config"
+	contract "github.com/continua-ai/continua/contracts/generated/go"
+	"github.com/continua-ai/continua/internal/engine/shim"
 	"github.com/continua-ai/continua/internal/ingest"
 )
 
@@ -22,8 +24,8 @@ const demoProjectName = "demo"
 
 // demoBatches holds the sample traces, one ingest batch per file. Every batch has a
 // fixed batch_key, so a second continua demo finds each batch already ingested and
-// writes nothing. Each run moves the timestamps to its own time, so ingest answers a
-// second run's batch with ingest.ErrBatchKeyConflict, not as a duplicate.
+// writes nothing. Each run moves the timestamps to its own time, so the server answers a
+// second run's batch with batch_key_conflict, not as a duplicate.
 //
 //go:embed demodata/*.json
 var demoBatches embed.FS
@@ -33,11 +35,10 @@ func demoCmd() *cobra.Command {
 		Use:   "demo",
 		Short: "Load sample traces into the demo project",
 		Long: `Load sample agent traces into the project named "demo", through the same ingest
-path that the API uses. demo opens the database itself (the SQLite file in
-$CONTINUA_HOME, or DATABASE_URL) and applies the migrations first, so the server does
-not need to run. A second run adds nothing.
+path that the API uses. demo sends them to the running server: start continua first. A
+second run adds nothing.
 
-demo logs only warnings and errors unless LOG_LEVEL is set.`,
+` + engineEnvironment,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDemo(cmd.Context(), cmd.OutOrStdout())
@@ -45,42 +46,39 @@ demo logs only warnings and errors unless LOG_LEVEL is set.`,
 	}
 }
 
-func runDemo(ctx context.Context, out io.Writer) (err error) {
-	if err := applyLogLevel(slog.LevelWarn); err != nil {
-		return err
-	}
-	// demo serves no requests, so it needs no token for a non-loopback HOST.
-	cfg, err := config.Load()
+func runDemo(ctx context.Context, out io.Writer) error {
+	server, err := continuaServer()
 	if err != nil {
 		return err
 	}
+	// The first request creates the project.
+	server.Project = demoProjectName
 	batches, err := loadDemoBatches(time.Now())
 	if err != nil {
 		return err
 	}
 
-	st, closeStore, err := openStore(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, closeStore()) }()
-
-	project, err := st.GetOrCreateProjectByName(ctx, demoProjectName)
-	if err != nil {
-		return fmt.Errorf("get or create the %q project: %w", demoProjectName, err)
-	}
-	service := ingest.NewService(st, ingest.NewProcessor(st))
 	var added int32
 	for _, batch := range batches {
-		resp, err := service.Ingest(ctx, project.ID, batch)
-		if errors.Is(err, ingest.ErrBatchKeyConflict) {
-			slog.Info("demo_batch_already_loaded", "batch_key", batch.BatchKey)
+		var stored contract.IngestResponse
+		err := server.Do(ctx, http.MethodPost, "/v1/ingest", batch, &stored)
+		if shim.ErrorCode(err) == "batch_key_conflict" {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("ingest sample batch %s: %w", batch.BatchKey, err)
+			return fmt.Errorf("load sample batch %s: %w", batch.BatchKey, err)
 		}
-		added += resp.TraceCount
+		if stored.TraceCount != nil {
+			added += *stored.TraceCount
+		}
+	}
+	var projects contract.ProjectList
+	if err := server.Do(ctx, http.MethodGet, "/api/projects", nil, &projects); err != nil {
+		return err
+	}
+	i := slices.IndexFunc(projects.Projects, func(p contract.Project) bool { return p.Name == demoProjectName })
+	if i < 0 {
+		return fmt.Errorf("the server at %s has no project %q", server.Endpoint, demoProjectName)
 	}
 
 	if added == 0 {
@@ -88,8 +86,7 @@ func runDemo(ctx context.Context, out io.Writer) (err error) {
 	} else {
 		fmt.Fprintf(out, "Loaded %d sample traces into project %q.\n", added, demoProjectName)
 	}
-	fmt.Fprintf(out, "With the server running (`continua`) at its default URL, open %s/traces?project_id=%s\n",
-		serverURL(cfg.Server.Host, cfg.Server.Port), project.ID)
+	fmt.Fprintf(out, "Open %s/traces?project_id=%s\n", strings.TrimRight(server.Endpoint, "/"), projects.Projects[i].Id)
 	return nil
 }
 

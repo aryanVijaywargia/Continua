@@ -53,6 +53,12 @@ func (s *Store) ExportTrace(ctx context.Context, ref, dest string) (export Trace
 		return TraceExport{}, err
 	}
 
+	// A connection with mode=ro cannot remove the -wal and -shm files of the store. A
+	// read connection of the store, which Close closes last, does.
+	var tables int
+	if err := s.read.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables); err != nil {
+		return TraceExport{}, fmt.Errorf("read %s: %w", s.path, err)
+	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return TraceExport{}, fmt.Errorf("open %s: %w", dest, err)

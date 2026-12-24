@@ -55,14 +55,19 @@ You can also get it in one of these ways:
 
 - **As a download.** The [releases page](https://github.com/aryanVijaywargia/Continua/releases) has archives for macOS, Linux and Windows.
 
-Now load three sample runs and start Continua:
+Now start Continua:
 
 ```bash
-continua demo
 continua --open
 ```
 
-Your browser opens the traces page. Click `incident_triage_agent`, the one that failed, to see what a broken run looks like.
+Your browser opens the console. Load three sample runs from a second terminal:
+
+```bash
+continua demo
+```
+
+Open the link that it prints. Click `incident_triage_agent`, the one that failed, to see what a broken run looks like.
 
 ## Trace your agent
 
@@ -120,7 +125,7 @@ Many OpenTelemetry libraries leave out prompts and outputs by default. If your s
 This is also the way to trace an agent in TypeScript or another language, because the only SDK today is the Python one. The [OpenTelemetry guide](https://www.continua.in/docs/guides/opentelemetry) has examples for Python and Node.js.
 
 > [!TIP]
-> Continua uses port 8080. If another program has that port, Continua takes the next free one and prints its address. Send your traces to that address: set `CONTINUA_ENDPOINT` for the Python SDK, or `OTEL_EXPORTER_OTLP_ENDPOINT` for OpenTelemetry.
+> Continua uses port 8080. If another program has that port, Continua takes the next free one and prints its address. Send your traces to that address: set `CONTINUA_ENDPOINT` for `continua demo` and the Python SDK, or `OTEL_EXPORTER_OTLP_ENDPOINT` for OpenTelemetry.
 
 ## Everyday commands
 

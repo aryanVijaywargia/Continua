@@ -75,7 +75,6 @@ func newRootCmd() *cobra.Command {
 	rootCmd.AddCommand(exportCmd())
 	rootCmd.AddCommand(mcpCmd())
 	rootCmd.AddCommand(migrateCmd())
-	rootCmd.AddCommand(repairTotalsCmd())
 	rootCmd.AddCommand(resetCmd())
 	rootCmd.AddCommand(runCmd())
 	rootCmd.AddCommand(toolsCmd())
@@ -85,11 +84,15 @@ func newRootCmd() *cobra.Command {
 
 // serveFlags are the flags of serve, which continua with no subcommand takes too.
 type serveFlags struct {
-	open bool
+	open         bool
+	repairTotals bool
 }
 
 func (f *serveFlags) add(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.open, "open", false, "open the console in the default browser once the server listens")
+	// Maintenance only: for a data file whose spans a program other than continua changed.
+	cmd.Flags().BoolVar(&f.repairTotals, "repair-totals", false, "recompute the totals of every trace from its spans (SQLite)")
+	_ = cmd.Flags().MarkHidden("repair-totals")
 }
 
 func serveCmd(flags *serveFlags) *cobra.Command {
@@ -101,7 +104,7 @@ func serveCmd(flags *serveFlags) *cobra.Command {
 		// serve takes no argument: continua serve 9000 must not start on 8080.
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			serve := serveOptions{out: cmd.OutOrStdout()}
+			serve := serveOptions{out: cmd.OutOrStdout(), repairTotals: flags.repairTotals}
 			if flags.open {
 				serve.openBrowser = openBrowser
 			}
@@ -118,6 +121,8 @@ type serveOptions struct {
 	out io.Writer
 	// openBrowser, when set, opens the console's URL once the server listens (--open).
 	openBrowser func(url string) error
+	// repairTotals recomputes the totals of every trace (--repair-totals).
+	repairTotals bool
 }
 
 // storageHelp says where the server stores its data, and the address settings.
@@ -177,6 +182,14 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 		// app.Err returns err, as for a constructor that failed.
 		return fx.New(logger, fx.Error(err))
 	}
+	repair := fx.Options()
+	if serve.repairTotals {
+		if cfg.Database.URL != "" {
+			return fx.New(logger, fx.Error(errors.New("--repair-totals repairs the SQLite store, and DATABASE_URL is set: "+
+				"Postgres computes a trace's totals from all its spans at each write")))
+		}
+		repair = fx.Invoke(repairTotals)
+	}
 
 	return fx.New(
 		logger,
@@ -190,6 +203,8 @@ func newServerApp(serve serveOptions, opts ...fx.Option) *fx.App {
 
 		// Provide API handlers
 		api.Module,
+
+		repair,
 
 		// Start HTTP server
 		fx.Invoke(fx.Annotate(startHTTPServer, fx.ParamTags(``, ``, ``, ``, ``, `optional:"true"`))),
@@ -313,15 +328,9 @@ func runMigrationsUp() error {
 
 	ctx := context.Background()
 	if cfg.Database.URL == "" {
-		// Open applies the SQLite migrations, as every start does.
-		s, err := sqlite.Open(ctx, cfg.Database.Path)
-		if err != nil {
-			return err
-		}
-		if err := s.Close(); err != nil {
-			return err
-		}
-	} else if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
+		return errors.New("migrate up needs DATABASE_URL: the server applies the SQLite migrations at each start")
+	}
+	if err := pg.MigratePlatform(ctx, cfg.Database.URL); err != nil {
 		return err
 	}
 

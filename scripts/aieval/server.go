@@ -27,7 +27,7 @@ type continua struct {
 	baseURL   string
 }
 
-// startContinua loads the demo traces and starts the server. env comes after the
+// startContinua starts the server and loads the demo traces. env comes after the
 // variables that pick the database and turn the AI features on, so it can change them.
 func startContinua(ctx context.Context, bin, home string, log io.Writer, env ...string) (*continua, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -40,14 +40,9 @@ func startContinua(ctx context.Context, bin, home string, log io.Writer, env ...
 	}
 	env = append(os.Environ(), append([]string{
 		"DATABASE_URL=", "CONTINUA_HOME=" + home, "CONTINUA_AUTH_TOKEN=", "HOST=127.0.0.1", "PORT=" + port,
-		"CONTINUA_AI_DISABLED=",
+		"CONTINUA_ENDPOINT=http://127.0.0.1:" + port, "CONTINUA_AI_DISABLED=",
 	}, env...)...)
 
-	demo := exec.CommandContext(ctx, bin, "demo")
-	demo.Env = env
-	if out, err := demo.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("continua demo: %w\n%s", err, out)
-	}
 	c := &continua{bin: bin, home: home, baseURL: "http://127.0.0.1:" + port}
 	c.cmd = exec.Command(bin, "serve")
 	c.cmd.Env = env
@@ -59,6 +54,11 @@ func startContinua(ctx context.Context, bin, home string, log io.Writer, env ...
 		if resp, err := http.Get(c.baseURL + "/api/health"); err == nil {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
+				demo := exec.CommandContext(ctx, bin, "demo")
+				demo.Env = env
+				if out, err := demo.CombinedOutput(); err != nil {
+					return nil, errors.Join(fmt.Errorf("continua demo: %w\n%s", err, out), c.stop())
+				}
 				return c, nil
 			}
 		}

@@ -32,7 +32,7 @@ To open it, copy it to an empty directory as continua.db and start continua with
   overwrite a file.
 - The `trace_id` that your SDK sent works too. When two projects have the same `trace_id`,
   export prints both IDs and you pick one.
-- The server can keep running.
+- The server can keep running. After an update of Continua, start it once before you export.
 - Export reads the SQLite file in `CONTINUA_HOME`, so use the same `CONTINUA_HOME` as your
   server. With `DATABASE_URL` set, it refuses.
 

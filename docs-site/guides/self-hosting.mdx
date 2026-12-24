@@ -147,8 +147,8 @@ docker run -d --name continua -p 8080:8080 \
   With `sslmode=verify-ca` or `verify-full`, mount the CA certificate file and name it with
   `sslrootcert` in `DATABASE_URL`.
 
-`continua migrate` and `continua demo` serve no requests, so they need no token, for
-example `docker run --rm -v continua-data:/data continua demo`.
+To load the sample traces, run `continua demo` where you have the binary, with
+`CONTINUA_ENDPOINT` set to the URL of the server and `CONTINUA_AUTH_TOKEN` to its token.
 
 ## Migrations
 

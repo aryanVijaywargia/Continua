@@ -180,7 +180,12 @@ func (to *Continua) Do(ctx context.Context, method, path string, body, out any) 
 	err := newClient(to).do(ctx, method, path, body, out)
 	var failed *sendError
 	if errors.As(err, &failed) {
-		return fmt.Errorf("no answer from Continua at %s. Start it with `continua serve`: %w", to.Endpoint, err)
+		return fmt.Errorf("no answer from Continua at %s. Start it with `continua serve`, or set CONTINUA_ENDPOINT "+
+			"to the address that it printed: %w", to.Endpoint, err)
+	}
+	var answered *apiError
+	if errors.As(err, &answered) && answered.status == http.StatusUnauthorized {
+		return fmt.Errorf("%w. Set CONTINUA_AUTH_TOKEN to the token of the server", err)
 	}
 	return err
 }

@@ -100,10 +100,13 @@ func run(ctx context.Context) error {
 		env = append(env, stub.env()...)
 	}
 
-	migrate := exec.CommandContext(ctx, bin, "migrate", "up")
-	migrate.Env = env
-	if out, err := migrate.CombinedOutput(); err != nil {
-		return fmt.Errorf("migrate: %w\n%s", err, out)
+	// The first start applies the migrations, so its time does not count.
+	first, err := startServer(ctx, bin, env)
+	if err != nil {
+		return err
+	}
+	if _, err := first.stop(); err != nil {
+		return err
 	}
 
 	startups := make([]time.Duration, 0, startupRuns)

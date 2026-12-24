@@ -28,9 +28,10 @@ console shows in the trace's URL, or its trace_id. The file is <trace>.continua.
 current directory unless -o names another path; export does not overwrite a file.
 
 To open the trace, put the file in an empty directory as continua.db and start continua
-with CONTINUA_HOME set to that directory. export opens the data file as a server does: it
-first applies the migrations that the file does not have yet. It reads the trace in one
-transaction, so the server may keep running. Ctrl-C stops export, and export then
+with CONTINUA_HOME set to that directory. export only reads the data file, in one
+transaction, so the server may keep running. (After a server was killed, SQLite first moves
+what it left in the -wal file into the data file.) After an update of continua, start it once
+before you export: only the server applies the migrations. Ctrl-C stops export, and export then
 deletes the file that it began.
 
 With DATABASE_URL export refuses: it reads the SQLite store only.`,
@@ -62,7 +63,10 @@ func runExport(ctx context.Context, out io.Writer, ref, output string) (err erro
 		output = exportFileName(ref)
 	}
 
-	s, err := sqlite.Open(ctx, cfg.Database.Path)
+	s, err := sqlite.OpenReadOnly(ctx, cfg.Database.Path)
+	if errors.Is(err, sqlite.ErrSchemaTooOld) {
+		return fmt.Errorf("start continua once to update the file: %w", err)
+	}
 	if err != nil {
 		return err
 	}
