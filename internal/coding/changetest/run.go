@@ -159,6 +159,9 @@ func (t *Test) goOn(ctx context.Context, isAgain bool) error {
 			}
 			for i := range was.Requests {
 				r := &was.Requests[i]
+				if _, err := os.Stat(t.base(r, false)); err != nil {
+					return t.over("its copies of the project are gone, or another version of Continua made them")
+				}
 				if t.isSkipped(r) {
 					return fmt.Errorf("%w: the test from before has the task %s. --again starts a new one without it", ErrNoTest, r.ID())
 				}

@@ -2,6 +2,7 @@ package skilltest
 
 import (
 	"encoding/json"
+	"go/build"
 	"os"
 	slashed "path"
 	"path/filepath"
@@ -17,7 +18,9 @@ var (
 	// checkScripts are those of a package.json that check it, the best first.
 	checkScripts = []string{"test", "typecheck", "lint", "build"}
 	// noScript is in one that checks nothing, or that never ends.
-	noScript = regexp.MustCompile(`no test specified|(^|[\s-])watch(\s|$)|--ui\b`)
+	noScript = regexp.MustCompile(`(?i)no test specified|(^|[\s-])watch(all)?(\s|$)|\s-w(\s|$)|--ui\b|react-scripts test`)
+	// usedModule is a folder in a go.work.
+	usedModule = regexp.MustCompile(`(?m)^\s*(?:use\s+)?"?([\w./@+-]+)"?\s*(?://.*)?$`)
 	// lockFiles have the program for each file that says which one a project uses. npm is for all others.
 	lockFiles = [][2]string{{"pnpm-lock.yaml", "pnpm"}, {"yarn.lock", "yarn"}, {"bun.lock", "bun"}, {"bun.lockb", "bun"}, {"package-lock.json", "npm"}}
 	// pytests are the files that say that a project uses pytest: by their name, or with its name in them.
@@ -41,9 +44,8 @@ func ChecksOf(folder string, files []string) (lines []string) {
 		}
 		switch {
 		case strings.HasSuffix(name, ".go"):
-			found, _ := filepath.Glob(filepath.Join(folder, filepath.FromSlash(at), "*.go")) // It can be new, and then it has no tests yet.
 			root, isIn := above(at, func(place string) bool { return isFile(folder, place, "go.mod") })
-			if !isIn || len(found) == 0 || slices.Contains(strings.Split(at, "/"), "testdata") {
+			if !isIn || !hasGo(filepath.Join(folder, filepath.FromSlash(at))) || slices.Contains(strings.Split(at, "/"), "testdata") {
 				continue
 			}
 			if !slices.Contains(places, root) {
@@ -84,9 +86,34 @@ func ChecksOf(folder string, files []string) (lines []string) {
 		}
 	}
 	for _, root := range places {
-		add(inPlace(root, "go test "+strings.Join(packages[root], " ")))
+		command := "go test " + strings.Join(packages[root], " ")
+		if !inWorkspace(folder, root) {
+			command = "GOWORK=off " + command
+		}
+		add(inPlace(root, command))
 	}
 	return lines
+}
+
+// hasGo reports whether a folder has Go files for this computer. It can be new, and then it has none before the commit.
+func hasGo(folder string) bool {
+	names, _ := filepath.Glob(filepath.Join(folder, "*.go")) // The pattern is a good one.
+	return slices.ContainsFunc(names, func(name string) bool {
+		is, err := build.Default.MatchFile(folder, filepath.Base(name))
+		return err == nil && is
+	})
+}
+
+// inWorkspace is false for a module that the go.work above it does not have. Go refuses to test it then.
+func inWorkspace(folder, root string) bool {
+	place, isIn := above(root, func(place string) bool { return isFile(folder, place, "go.work") })
+	if !isIn {
+		return true
+	}
+	text, err := os.ReadFile(filepath.Join(folder, filepath.FromSlash(place), "go.work")) //nolint:gosec // G304: in the copy.
+	return err != nil || slices.ContainsFunc(usedModule.FindAllStringSubmatch(string(text), -1), func(use []string) bool {
+		return slashed.Join(place, use[1]) == root
+	})
 }
 
 // above looks from a folder up to the top of the project, which is ".".

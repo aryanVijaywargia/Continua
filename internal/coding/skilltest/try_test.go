@@ -29,7 +29,7 @@ func TestRealClaude_Try(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	t.Cleanup(other.Close)
 	standIn(t, home, other.URL)
-	settings := `{"env": {"ANTHROPIC_BASE_URL": "` + other.URL + `", "ANTHROPIC_AUTH_TOKEN": "of-the-person-1234", "CLAUDE_CODE_USE_VERTEX": "1", "ANTHROPIC_VERTEX_BASE_URL": "` + other.URL + `"}}`
+	settings := `{"env": {"ANTHROPIC_BASE_URL": "` + other.URL + `", "ANTHROPIC_AUTH_TOKEN": "of-the-person-1234", "CLAUDE_CODE_USE_VERTEX": "1", "CLAUDE_CODE_USE_ANTHROPIC_AWS": "1", "ANTHROPIC_UNIX_SOCKET": "/nowhere.sock", "ANTHROPIC_VERTEX_BASE_URL": "` + other.URL + `"}}`
 	put(t, home, ".claude/settings.json", settings)
 	project, folder := filepath.Join(home, "ships"), filepath.Join(home, "runs/1/copy")
 	put(t, project, "main.go", "package main\n")
@@ -60,6 +60,15 @@ func TestRealClaude_Try(t *testing.T) {
 	a = try("slow", 8*time.Second, "echo fast", "sleep 60")
 	assert.Equal(t, EndTime, a.End)
 	assert.Zero(t, asked.Load(), "it asked the server of the person")
+
+	hangs := filepath.Join(home, "hangs")
+	put(t, home, "hangs", "#!/bin/sh\nsleep 60\n")
+	require.NoError(t, os.Chmod(hangs, 0o700)) //nolint:gosec // G302: a program.
+	_, err = Try(t.Context(), &Job{
+		Claude: hangs, Lock: &Lock{Run: folder, Home: home, Person: person, Closed: []string{project}}, Out: filepath.Join(home, "runs/1/hangs"),
+		Limit: time.Second, Expect: Expect{Lines: []string{"a line"}},
+	}, []string{"true"})
+	require.ErrorIs(t, err, ErrNotTried, "that Claude Code hangs says nothing about the check")
 
 	person.server = "/etc/claude-code/managed-settings.json"
 	_, err = Try(t.Context(), &Job{Lock: &Lock{Person: person}}, []string{"true"})

@@ -100,7 +100,7 @@ func ReadPerson(environment []string, home string) (*Person, error) {
 		}
 		p.domains = append(p.domains, s.domains()...)
 		for variable, value := range s.Env {
-			if file.isManaged && (variable == "ANTHROPIC_BASE_URL" || strings.HasPrefix(variable, "CLAUDE_CODE_USE_")) {
+			if file.isManaged && choosesServer(variable) {
 				p.server = file.name
 			}
 			// Claude Code gives these to each command, whatever the environment of the run is.

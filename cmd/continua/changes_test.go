@@ -67,16 +67,17 @@ func TestChanges(t *testing.T) {
 	assert.Contains(t, out, "so 24 runs are the most")
 	assert.NotContains(t, out, "most likely not show")
 	assert.NoFileExists(t, filepath.Join(home, "started"), "no run starts without a yes")
-	tried, err := os.ReadFile(filepath.Join(home, "tried"))
-	require.NoError(t, err)
-	assert.Regexp(t, `^(http://127\.0\.0\.1:\d+\n){4}$`, string(tried), "only the script was asked")
-	assert.Contains(t, out, "was not tried, and stays: Claude Code did not run them (failed).")
+	assert.NoFileExists(t, filepath.Join(home, "tried"), "nobody can say yes, so no check is tried")
 	assert.NoDirExists(t, filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1"), "no copy of the project stays")
 
 	out, err = run(w.Change.ID(), "--yes")
 	require.Error(t, err, "this claude does not work")
 	assert.Contains(t, out, "To go on later: continua changes test "+w.Change.ID())
 	assert.FileExists(t, filepath.Join(home, "started"))
+	tried, err := os.ReadFile(filepath.Join(home, "tried"))
+	require.NoError(t, err)
+	assert.Regexp(t, `^(http://127\.0\.0\.1:\d+\n){4}$`, string(tried), "only the script was asked")
+	assert.Contains(t, out, "was not tried, and stays: Claude Code did not run them (failed).")
 
 	// What a test came to can still be read when its requests are gone.
 	db, err := coding.Open(t.Context(), filepath.Join(w.Data, "coding.db"))

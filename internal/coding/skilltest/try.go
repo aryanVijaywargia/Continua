@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -32,8 +33,16 @@ func Try(ctx context.Context, job *Job, lines []string) (*Attempt, error) {
 	defer script.Close()
 	j, lock := *job, *job.Lock
 	lock.variables = map[string]string{"ANTHROPIC_BASE_URL": script.URL, "ANTHROPIC_API_KEY": standin.Key, "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_CUSTOM_HEADERS": ""}
-	for _, other := range []string{"BEDROCK", "VERTEX", "FOUNDRY"} { // A project can choose one of them for its agents.
-		lock.variables["CLAUDE_CODE_USE_"+other] = ""
+	for _, name := range []string{"settings.json", "settings.local.json"} { // A project can choose another server for its agents.
+		project, err := readSettings(filepath.Join(lock.Run, ".claude", name))
+		if err != nil {
+			return nil, err
+		}
+		for variable := range project.Env {
+			if _, isOurs := lock.variables[variable]; !isOurs && choosesServer(variable) {
+				lock.variables[variable] = ""
+			}
+		}
 	}
 	j.Lock, j.script, j.Model, j.Expect.Model = &lock, script.URL, standin.Model, standin.Model
 	j.Prompt, j.MaxTurns = "Try the checks.", len(lines)+1
@@ -41,10 +50,18 @@ func Try(ctx context.Context, job *Job, lines []string) (*Attempt, error) {
 	switch {
 	case err != nil:
 		return nil, err
+	case a.End == EndTime && a.Turns == 0:
+		return nil, fmt.Errorf("%w: Claude Code did not start in time", ErrNotTried)
 	case a.End != EndTime && a.Broken != "" && a.Broken != SawSecret, a.End != EndTime && len(a.Calls) < len(lines):
 		return nil, fmt.Errorf("%w: Claude Code did not run them (%s)", ErrNotTried, strings.TrimSpace(string(a.Broken)+" "+a.Why))
 	}
 	return a, nil
+}
+
+// choosesServer reports whether Claude Code asks another server for the model because of a variable.
+func choosesServer(variable string) bool {
+	return variable == "ANTHROPIC_BASE_URL" || variable == "ANTHROPIC_UNIX_SOCKET" ||
+		strings.HasPrefix(variable, "CLAUDE_CODE_USE_") && variable != "CLAUDE_CODE_USE_POWERSHELL_TOOL"
 }
 
 // withScript takes away what leads to the real model: the sign-in, the settings of the person, and the way out.

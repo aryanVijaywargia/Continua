@@ -142,6 +142,9 @@ func runChangeTest(ctx context.Context, cmd *cobra.Command, t *changetest.Test, 
 		command += " --model " + t.Model
 	}
 	out := cmd.OutOrStdout()
+	if !yes && !isTerminal(cmd.InOrStdin()) {
+		t.Try = nil // Nobody can say yes, so this only shows the tasks.
+	}
 	last, err := t.Prepare(ctx, again)
 	switch {
 	case ctx.Err() != nil:

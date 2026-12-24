@@ -4162,15 +4162,16 @@ describe('the buttons that do it here', () => {
   it('leads from an added line to its test only when that can show the problem', async () => {
     const api = createSampleApi();
     const getTest = api.getChangeTest.bind(api);
-    const looked = vi.fn();
-    api.getChangeTest = async (id) => {
-      looked(id);
-      return { ...(await getTest(id)), shows_problem: false };
-    };
+    const looked = vi.fn(async (id: string) => ({ ...(await getTest(id)), shows_problem: false }));
+    api.getChangeTest = looked;
     const { user } = open(PATHS.suggestions, api);
     await user.click((await screen.findAllByRole('button', { name: /^Add it to / }))[0]);
     expect(await screen.findByRole('button', { name: 'Undo' })).toBeVisible();
     await waitFor(() => expect(looked).toHaveBeenCalled());
+    await act(async () => {
+      await looked.mock.results[0].value;
+      await new Promise((done) => setTimeout(done, 20));
+    });
     expect(screen.queryByRole('link', { name: 'Test it' })).not.toBeInTheDocument();
   });
 

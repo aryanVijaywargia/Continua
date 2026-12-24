@@ -230,6 +230,36 @@ func TestPlay_Commits(t *testing.T) {
 	require.NoError(t, third.Close())
 }
 
+// TestPlay_OtherVersion goes on with a test whose copies have other names.
+func TestPlay_OtherVersion(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 4, nil)
+	errStop := errors.New("stop")
+	runs := 0
+	first := newTest(t, w, func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		if runs++; runs > 1 {
+			return nil, errStop
+		}
+		return careful(ctx, job)
+	})
+	first.AtOnce = 1
+	_, err := first.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	_, err = first.Play(t.Context())
+	require.ErrorIs(t, err, errStop)
+	require.NoError(t, first.Close())
+	require.NoError(t, os.Rename(first.base(&first.Requests[0], false), filepath.Join(first.started, "project-1-false")))
+	second := newTest(t, w, careful)
+	_, err = second.Prepare(t.Context(), false)
+	require.ErrorIs(t, err, skilltest.ErrOver)
+	require.ErrorContains(t, err, "another version of Continua made them")
+	require.NoError(t, second.Close())
+	third := newTest(t, w, careful)
+	_, err = third.Prepare(t.Context(), true)
+	require.NoError(t, err)
+	require.NoError(t, third.Close())
+}
+
 // TestPlay_CommitGone has a history that somebody wrote anew while the test waited.
 func TestPlay_CommitGone(t *testing.T) {
 	t.Parallel()

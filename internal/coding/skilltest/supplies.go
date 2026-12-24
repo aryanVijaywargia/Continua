@@ -279,7 +279,7 @@ func (s *Supplies) findSums(ctx context.Context, copied, modules, root string, h
 
 // completeSum adds the lines in a copy of its own, outside of the lock but with nothing that could run or load something:
 // `go list` reads the imports and compiles nothing, it finds no other program, its settings are only these, and its only
-// server is the folder of the modules that are on this computer.
+// server is the folder of the modules that are on this computer. As each build of the person does, it can unpack one of them.
 func (s *Supplies) completeSum(ctx context.Context, copied, name, modules, root string, text []byte) (_ []byte, err error) {
 	const longest = time.Minute
 	ctx, stop := context.WithTimeout(ctx, longest)

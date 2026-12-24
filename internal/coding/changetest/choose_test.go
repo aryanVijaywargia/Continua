@@ -20,6 +20,8 @@ import (
 type checks struct {
 	sync.Mutex
 	lines []string
+	// own is what the check of a request prints when it fails.
+	own string
 }
 
 func (c *checks) try(_ context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error) {
@@ -27,6 +29,10 @@ func (c *checks) try(_ context.Context, job *skilltest.Job, lines []string) (*sk
 	defer c.Unlock()
 	a := &skilltest.Attempt{End: skilltest.EndDone}
 	for _, line := range lines {
+		if line == "go test ./..." && c.own != "" {
+			a.Calls = append(a.Calls, &skilltest.Call{Tool: "Bash", Line: line, Failed: true, Output: "Exit code 1\n" + c.own})
+			continue
+		}
 		c.lines = append(c.lines, strings.ReplaceAll(line, job.Lock.Run, "RUN"))
 		folder := strings.TrimPrefix(line, "go test ")
 		text, _ := os.ReadFile(filepath.Join(job.Lock.Run, folder, "check.txt")) // The top has none.
@@ -102,7 +108,7 @@ func TestPrepare_TooFewLeft(t *testing.T) {
 	test.Try = (&checks{}).try
 	_, err := test.Prepare(t.Context(), false)
 	require.ErrorIs(t, err, ErrNoTest)
-	require.ErrorContains(t, err, "only 2 of the 3 that Continua tried do")
+	require.ErrorContains(t, err, "only 2 of 3 are left. 1 task was left out: its check does not pass")
 	require.NoError(t, test.Close())
 	assert.NoDirExists(t, test.started)
 	no, err := NoStart(w.Data, w.Change)
@@ -114,6 +120,52 @@ func TestPrepare_TooFewLeft(t *testing.T) {
 	no, err = NoStart(w.Data, w.Change)
 	require.NoError(t, err)
 	assert.Empty(t, no)
+}
+
+// TestPrepare_Requests has checks that pass only after the work of the request. That is no reason to leave it out.
+func TestPrepare_Requests(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 4, nil)
+	var said []string
+	test := newTest(t, w, careful)
+	test.Try, test.Say = (&checks{own: "FAIL\t./discount/... [setup failed]"}).try, func(line string) { said = append(said, line) }
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.Len(t, test.Requests, 4)
+	assert.Contains(t, strings.Join(said, "\n"), "was not tried, and stays: its check needs the work of the task (go test ./...): FAIL ./discount/... [setup failed].")
+	require.NoError(t, test.Close())
+
+	test = newTest(t, w, careful)
+	test.Try = (&checks{own: "listen tcp: bind: operation not permitted"}).try
+	_, err = test.Prepare(t.Context(), false)
+	require.ErrorContains(t, err, "only 0 of 4 are left. 4 tasks were left out: their checks do not pass")
+	require.NoError(t, test.Close())
+}
+
+func TestMovedTo(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]string{
+		"cd /home/u/shop/web && npm test":    "cd /run/$1/copy/web && npm test",
+		"cd /home/u/shop; make test":         "cd /run/$1/copy; make test",
+		"make -C /home/u/shop":               "make -C /run/$1/copy",
+		"go test ./...":                      "go test ./...",
+		"cd /home/u/shop-web && npm test":    "",
+		"cd ~/other && npm test":             "",
+		"go test ./... > /tmp/out.txt":       "",
+		`cd "$HOME/shop" && go test ./...`:   "",
+		"cd /home/u/shop && ls /home/u/data": "",
+	} {
+		got, isInside := movedTo(line, "/home/u/shop", "/run/$1/copy", "/home/u")
+		assert.Equal(t, want, got)
+		assert.Equal(t, want != "", isInside, line)
+	}
+}
+
+func TestLeftOutText(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, leftOutText(nil))
+	assert.Equal(t, "1 task was left out: its check takes longer than 5 minutes. 2 tasks were left out: their checks show a key or a token of yours.",
+		leftOutText([]LeftOut{{Why: Leaks}, {Why: Slow}, {Why: Leaks}}))
 }
 
 func TestReason(t *testing.T) {
