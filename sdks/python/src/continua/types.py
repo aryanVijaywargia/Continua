@@ -3668,7 +3668,13 @@ class CodingChangeTestAnswer(BaseModel):
 
 
 class CodingChangeTestRequest(BaseModel):
-    session_id: str
+    """
+    A request of the user, which has a `session_id`, or a commit, which has a `commit`
+    """
+
+    session_id: str | None = None
+    commit: str | None = Field(None, description="The start of its id")
+    title: str | None = Field(None, description="The start of the text of the commit")
     at: AwareDatetime
 
 
@@ -5582,10 +5588,11 @@ class CodingSetupItem(BaseModel):
 
 class CodingChangeTestRow(BaseModel):
     """
-    The first run of a request on each side
+    The first run of a request or a commit on each side
     """
 
-    session_id: str
+    session_id: str | None = None
+    commit: str | None = Field(None, description="The start of its id")
     at: AwareDatetime
     without: CodingChangeTestWord
     with_: CodingChangeTestWord = Field(..., alias="with")
@@ -6443,10 +6450,16 @@ class CodingChangeTest(BaseModel):
     )
     most_runs: int | None = None
     shows_problem: bool = Field(
-        ..., description="False when no run can show the problem that the line is for"
+        ...,
+        description="True when the runs can show if the problem that the line is for is gone",
+    )
+    unseen: str | None = Field(
+        None,
+        description="Why the runs will most likely not show the problem, and what they say instead. Only with a\n`command`, when `shows_problem` is false\n",
     )
     requests: list[CodingChangeTestRequest] = Field(
-        ..., description="The earlier requests that would run again"
+        ...,
+        description="The earlier requests and commits whose work would be done again",
     )
     result: CodingChangeTestResult | None = None
 

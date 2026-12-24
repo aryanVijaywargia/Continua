@@ -437,6 +437,9 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 		h := theHabit(t, db, HabitRefused)
 		assert.Equal(t, test.says, h.HookSays, name)
 		assert.Equal(t, test.byHook, h.ByHook, name)
+		if h.ByHook {
+			assert.Equal(t, "./hooks/guard.sh", h.HookCommand, name)
+		}
 	}
 }
 
@@ -450,7 +453,12 @@ func TestBlockOf(t *testing.T) {
 		"": "",
 	} {
 		assert.Equal(t, want, blockOf(output).says, output)
+		if want != "" && strings.Contains(output, "]: ") {
+			assert.Equal(t, "guard.sh", blockOf(output).command, output)
+		}
 	}
+	newer := blockOf("PreToolUse:Bash hook error: [command hook]: use rg, not grep") // Claude Code 2.1.358 names no hook.
+	assert.Equal(t, blockOf("PreToolUse:Bash hook error: use rg, not grep"), newer)
 	const guard, other = "PreToolUse:Bash hook error: [guard.sh]: ", "PreToolUse:Bash hook error: [other.sh]: "
 	long := strings.Repeat("this command writes to a device ", 4)
 	const end = " is off in this repository, use the edit tool so that the change is formatted, and ask the user first"

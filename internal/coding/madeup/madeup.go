@@ -62,11 +62,11 @@ func New(t testing.TB, home string, sessions int, change func(*coding.SetupChang
 	w.Write(t, "cart_test.go", "package cart\n\nimport \"testing\"\n\nfunc TestCart(t *testing.T) {}\n")
 	w.Write(t, "cart.go", "package cart // old\n")
 	w.Write(t, "CLAUDE.md", "Rules of last month.\n")
-	w.commit(t, 30)
+	w.Commit(t, 30, "Work")
 	w.Write(t, "cart.go", "package cart // new\n")
 	w.Write(t, "answer.go", "package cart\n")
 	w.Write(t, "CLAUDE.md", "Rules of today.\n")
-	w.commit(t, 1)
+	w.Commit(t, 1, "Work")
 
 	for i := range sessions {
 		w.session(t, i, 20-i, fmt.Sprintf("Add part %d to the cart", i+1),
@@ -144,10 +144,17 @@ func (w *World) git(t testing.TB, daysAgo int, args ...string) {
 	require.NoError(t, err, string(said))
 }
 
-func (w *World) commit(t testing.TB, daysAgo int) {
+// Commit makes a commit of all that is in the project.
+func (w *World) Commit(t testing.TB, daysAgo int, message string) {
 	t.Helper()
 	w.git(t, daysAgo, "add", ".")
-	w.git(t, daysAgo, "commit", "-q", "-m", "Work")
+	w.git(t, daysAgo, "commit", "-q", "-m", message)
+}
+
+// Forget takes the last commits out of the project.
+func (w *World) Forget(t testing.TB, commits int) {
+	t.Helper()
+	w.git(t, 0, "reset", "-q", fmt.Sprintf("HEAD~%d", commits))
 }
 
 // session writes a history file of Claude Code with one request.

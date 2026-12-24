@@ -4,6 +4,7 @@ package helper
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -122,6 +123,15 @@ func TestRun(t *testing.T) {
 			require.ErrorAs(t, err, &problem)
 			assert.Contains(t, err.Error(), tt.problem)
 		})
+	}
+
+	// The agent can write a file in another way after a no, so its words come too.
+	for file, want := range map[string]error{"/line.md": ErrWriteRefused, "/../other/line.md": nil} {
+		home := newHome(t)
+		denied := fmt.Sprintf(`{"type":"result","subtype":"success","result":"I could not.","permission_denials":[{"tool_name":"Write","tool_input":{"file_path":%q}}]}`, filepath.Join(home, file))
+		says, err := fakeClaude(t, home, onPlan, "echo '"+denied+"'").Run(t.Context(), &Task{Folder: home})
+		require.ErrorIs(t, err, want)
+		assert.Equal(t, "I could not.", says)
 	}
 
 	// Only a plan has no limit in dollars: a cloud can cost money too.

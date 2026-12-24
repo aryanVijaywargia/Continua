@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,7 +80,8 @@ func TestNewSkill(t *testing.T) {
 	ctx, project := t.Context(), filepath.Join(p.home, "harbor")
 	put(t, project, "Makefile", "changelog:\n")
 	put(t, project, ".claude/commands/mine.md", "x")
-	scope := &answers.SetupScope{Places: &agentsetup.Places{}, Projects: []coding.Repository{{ID: coding.RepositoryIn(project).ID, Name: "harbor", Path: project}}}
+	put(t, p.home, ".claude/skills/notes/SKILL.md", "---\nname: notes\ndescription: |\n  Writes notes\n  "+strings.Repeat("long ", 60)+"\n---\nx\n")
+	scope := &answers.SetupScope{Places: &agentsetup.Places{Home: p.home, ClaudeFolder: filepath.Join(p.home, ".claude")}, Projects: []coding.Repository{{ID: coding.RepositoryIn(project).ID, Name: "harbor", Path: project}}}
 	view := func(do func(db *coding.DB) error) {
 		t.Helper()
 		require.NoError(t, p.section.View(do))
@@ -125,7 +127,8 @@ func TestNewSkill(t *testing.T) {
 	}
 	assert.NotContains(t, task.Prompt, "git push\n", "it was refused")
 	assert.NotContains(t, task.Prompt, "git push --force", "it came after a refusal")
-	assert.Contains(t, task.Prompt, "\nmine, other, ship, tides\n")
+	assert.Contains(t, task.Prompt, "\nmine, notes, other, ropes, ship, tides\n")
+	assert.Regexp(t, `(?s)## Skills that agents have already\n\n.*- mine: no description\n.*- notes: Writes notes long [a-z ]*…\n`, task.Prompt)
 	file := filepath.Join(project, ".claude/skills/update-changelog/SKILL.md")
 	require.NoFileExists(t, file)
 	_, err = start()

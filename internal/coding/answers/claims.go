@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/continua-ai/continua/internal/agentlog"
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 	"github.com/continua-ai/continua/internal/coding/shell"
 )
@@ -101,6 +102,10 @@ func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *codin
 			return nil, err
 		}
 	}
+	var places *agentsetup.Places
+	if setup != nil {
+		places = setup.Places
+	}
 	var claims []Claim
 	for i := range findings {
 		if findings[i].Decision.State != coding.DecisionRejected && findings[i].Review.Verdict != "wrong" {
@@ -109,7 +114,7 @@ func Claims(ctx context.Context, db *coding.DB, setup *SetupScope, filter *codin
 	}
 	for i := range habits {
 		if !habits[i].Decided() && (habits[i].Kind != coding.HabitUnused || canGo[habits[i].ID]) {
-			claims = append(claims, ofHabit(&habits[i]))
+			claims = append(claims, ofHabit(&habits[i], places))
 		}
 	}
 	if len(kinds) > 0 {
@@ -134,7 +139,7 @@ func Decided(ctx context.Context, db *coding.DB, filter *coding.Filter, kinds ..
 	var claims []Claim
 	for i := range habits {
 		if habits[i].Decided() && (len(kinds) == 0 || slices.Contains(kinds, string(habits[i].Kind))) {
-			claims = append(claims, ofHabit(&habits[i]))
+			claims = append(claims, ofHabit(&habits[i], nil))
 		}
 	}
 	slices.SortStableFunc(claims, func(a, b Claim) int { return b.Decision.At.Compare(a.Decision.At) })
@@ -209,12 +214,9 @@ func largeResults(group *Claim) string {
 			names, hasCommand = append(names, call(h.Name)), true
 			continue
 		}
-		argument, isCode := narrowing(h.Arguments)
-		way := "ask for less with "
-		if isCode {
-			way = "return only what you need from "
+		if _, way := narrowed(h); way != "" { // The others are in no group.
+			names = append(names, call(h.Name)+" ("+way+")")
 		}
-		names = append(names, call(h.Name)+" ("+way+command(argument)+")")
 	}
 	rest := ""
 	if more := len(group.SameChange) + 1 - len(names); more > 0 {
@@ -439,7 +441,8 @@ var classWords = map[shell.ErrorClass]string{
 	shell.Timeout: "it ran out of time",
 }
 
-func ofHabit(h *coding.Habit) Claim {
+// ofHabit makes the claim about a habit. places says where the hooks of the user are, and can be nil.
+func ofHabit(h *coding.Habit, places *agentsetup.Places) Claim {
 	c := Claim{
 		ID: idPrefix + h.ID, Kind: string(h.Kind), Agent: h.Agent, Setup: h.Repository.ID == "", Repository: h.Repository,
 		Times: h.Times, Sessions: h.Sessions, OfSessions: h.OfSessions, FirstSeen: h.FirstSeen, LastSeen: h.LastSeen,
@@ -469,7 +472,7 @@ func ofHabit(h *coding.Habit) Claim {
 		c.Change = "Before you say that the tests pass, run them after your last change and quote the line that shows the result. If you did not run them, or one failed, say so."
 		c.Where = InstructionFile(h.Agent)
 	case coding.HabitRefused:
-		c.refused(h)
+		c.refused(h, places)
 	case coding.HabitLargeOutput:
 		what := call(h.Name)
 		c.Says = fmt.Sprintf("%s returned about %s tokens each time, %s in %s.",
@@ -528,17 +531,25 @@ func less(h *coding.Habit) string {
 		}
 		return "Search it, or read the lines that you need."
 	}
+	how, _ := narrowed(h)
+	return how
+}
+
+// narrowed says in a sentence, and in a few words for a list, with which argument a tool of a server returns less. Both
+// are "" when Continua knows none.
+func narrowed(h *coding.Habit) (how, way string) {
 	if webSearch.MatchString(h.Name) {
-		return "Set its argument `response_length` to `short`, which often returns less, and ask for more only when that is not enough."
+		return "Set its argument `response_length` to `short`, which often returns less, and ask for more only when that is not enough.",
+			"set `response_length` to `short`"
 	}
 	argument, isCode := narrowing(h.Arguments)
 	switch {
 	case argument == "":
-		return ""
+		return "", ""
 	case isCode:
-		return "Let the " + command(argument) + " that you give it return only what you need."
+		return "Let the " + command(argument) + " that you give it return only what you need.", "return only what you need from " + command(argument)
 	}
-	return "Ask for less with its argument " + command(argument) + "."
+	return "Ask for less with its argument " + command(argument) + ".", "ask for less with " + command(argument)
 }
 
 var (

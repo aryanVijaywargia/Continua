@@ -2775,10 +2775,9 @@ export interface paths {
         };
         /**
          * Say how a line in the instructions can be tested, and what the test showed
-         * @description A test runs some earlier requests of the user in the same project again, with the line that
-         *     Continua added and without it. The user starts it in a terminal with `command`. This request
-         *     starts nothing. It looks for the requests in the stored sessions and in the Git history of
-         *     the project.
+         * @description A test does some earlier tasks of the same project again, with the line that Continua added
+         *     and without it. The user starts it in a terminal with `command`. This request starts nothing.
+         *     It looks for the tasks in the stored sessions and in the Git history of the project.
          *
          */
         get: operations["getCodingChangeTest"];
@@ -7316,14 +7315,23 @@ export interface components {
             /** @description How often the test starts the agent, when no request has to run again */
             usual_runs?: number;
             most_runs?: number;
-            /** @description False when no run can show the problem that the line is for */
+            /** @description True when the runs can show if the problem that the line is for is gone */
             shows_problem: boolean;
-            /** @description The earlier requests that would run again */
+            /** @description Why the runs will most likely not show the problem, and what they say instead. Only with a
+             *     `command`, when `shows_problem` is false
+             *      */
+            unseen?: string;
+            /** @description The earlier requests and commits whose work would be done again */
             requests: components["schemas"]["CodingChangeTestRequest"][];
             result?: components["schemas"]["CodingChangeTestResult"];
         };
+        /** @description A request of the user, which has a `session_id`, or a commit, which has a `commit` */
         CodingChangeTestRequest: {
-            session_id: string;
+            session_id?: string;
+            /** @description The start of its id */
+            commit?: string;
+            /** @description The start of the text of the commit */
+            title?: string;
             /** Format: date-time */
             at: string;
         };
@@ -7336,9 +7344,11 @@ export interface components {
             runs: number;
             requests: components["schemas"]["CodingChangeTestRow"][];
         };
-        /** @description The first run of a request on each side */
+        /** @description The first run of a request or a commit on each side */
         CodingChangeTestRow: {
-            session_id: string;
+            session_id?: string;
+            /** @description The start of its id */
+            commit?: string;
             /** Format: date-time */
             at: string;
             without: components["schemas"]["CodingChangeTestWord"];

@@ -152,7 +152,7 @@ func (g *group) workedInstead(key string, failed, uses []*run) (Finding, bool) {
 	}
 	f.Change = "Run `" + f.WorkedInstead.Worked + "`, not `" + f.WorkedInstead.Failed + "`."
 	f.hint = "The command that worked: " + f.WorkedInstead.Worked
-	f.OfSessions, f.StillTrue = len(sessionsOf(uses)), g.truth(failed, uses)
+	f.uses, f.OfSessions, f.StillTrue = uses, len(sessionsOf(uses)), g.truth(failed, uses)
 
 	chances := map[*Session]bool{}
 	for _, r := range uses {

@@ -58,7 +58,7 @@ func (g *group) hookRules(tried map[string][]*run) (habits []Habit, explained ma
 			times[r.what()]++
 		}
 		h := g.habit(HabitRefused, "hook\x00"+rule, cases)
-		h.HookSays, h.ByHook, h.Programs = g.hooks[h.cases[0]].says, true, sortedKeys(times)
+		h.HookSays, h.HookCommand, h.ByHook, h.Programs = g.hooks[h.cases[0]].says, g.hooks[h.cases[0]].command, true, sortedKeys(times)
 		slices.SortStableFunc(h.Programs, func(a, b string) int { return cmp.Compare(times[b], times[a]) })
 		var uses, same []*run
 		for _, program := range h.Programs {
@@ -98,6 +98,7 @@ func (g *group) ruleEnded(rule string, last time.Time, same []*run) bool {
 // came in several sessions.
 func (g *group) setHook(h *Habit) {
 	h.ByHook = !slices.ContainsFunc(h.cases, func(r *run) bool { return r.mark != agentlog.HookBlocked })
+	h.HookCommand = g.hooks[h.cases[0]].command
 	said := map[string]map[*Session]bool{}
 	for _, r := range h.cases {
 		rule := g.hooks[r].rule
@@ -156,6 +157,8 @@ func lineOf(command string) string {
 // hookBlock is what a hook said when it blocked a command.
 type hookBlock struct {
 	says string
+	// command starts the hook, or is "" when the agent does not name it.
+	command string
 	// rule is equal for two messages that differ only in a file, a time or their end. No other block
 	// counts for it, so that the id of a habit stays when blocks come or go.
 	rule string
@@ -170,11 +173,14 @@ const saysNothing = "No stderr output"
 
 // blockOf takes what a hook said about a command out of the text that the agent makes of it.
 func blockOf(output string) hookBlock {
-	says := strings.TrimSpace(output)
+	says, command := strings.TrimSpace(output), ""
 	if _, rest, ok := strings.Cut(says, "hook error: "); ok && strings.HasPrefix(says, "PreToolUse:") { // Claude Code.
 		says = rest
 		if name, rest, named := strings.Cut(says, "]: "); named && strings.HasPrefix(name, "[") {
-			says = rest
+			command, says = name[1:], rest
+			if command == "command hook" { // Newer versions tell only the kind.
+				command = ""
+			}
 		}
 	} else if _, rest, ok := strings.Cut(says, "blocked by PreToolUse hook: "); ok { // Codex adds the command.
 		says, _, _ = strings.Cut(rest, ". Command: ")
@@ -183,7 +189,17 @@ func blockOf(output string) hookBlock {
 	if says == "" || says == saysNothing {
 		return hookBlock{}
 	}
-	return hookBlock{says: shorten(says, maxTitle), rule: shorten(changing.ReplaceAllString(says, "$1<…>"), maxRule)}
+	return hookBlock{says: shorten(says, maxTitle), command: command, rule: shorten(changing.ReplaceAllString(says, "$1<…>"), maxRule)}
+}
+
+// HookWords returns the parts of HookSays between which stood a file, a time or a long number. The end of a long message is
+// not in it.
+func (h *Habit) HookWords() []string {
+	says := h.HookSays
+	if cut, ok := strings.CutSuffix(says, "…"); ok {
+		says = cut[:max(0, strings.LastIndexByte(cut, ' '))]
+	}
+	return strings.Split(changing.ReplaceAllString(says, "$1\x00"), "\x00")
 }
 
 // changing is a file with its whole path, a time or a long number. A short number can be the name of

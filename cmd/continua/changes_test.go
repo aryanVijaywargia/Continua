@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -64,7 +65,7 @@ func TestChanges(t *testing.T) {
 	assert.Contains(t, out, "Add part 2 to the cart\n")
 	assert.Contains(t, out, "That is 8 runs, each one starts Claude Code once")
 	assert.Contains(t, out, "so 24 runs are the most")
-	assert.NotContains(t, out, "can't show the problem")
+	assert.NotContains(t, out, "most likely not show")
 	assert.NoFileExists(t, filepath.Join(home, "started"), "nothing starts without a yes")
 	assert.NoDirExists(t, filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1"), "no copy of the project stays")
 
@@ -82,6 +83,28 @@ func TestChanges(t *testing.T) {
 	require.NoError(t, db.Close())
 	_, err = run(w.Change.ID())
 	require.ErrorContains(t, err, "Continua found only 2")
+
+	// Small commits take the place of the requests that are missing.
+	for _, message := range []string{"Add a discount to the cart", "Round the price of the cart\n\nTo two digits.", "Show the tax in the cart"} {
+		w.Write(t, "more.go", "package cart\n\n"+strings.Repeat("// "+message[:9]+"\n", 3))
+		w.Commit(t, 0, message)
+	}
+	out, err = run(w.Change.ID())
+	require.ErrorContains(t, err, "--yes starts it without asking")
+	assert.Regexp(t, `s3 +request +.* +Add part 4 to the cart\n`, out)
+	assert.Contains(t, out, "Too few earlier sessions tell how often the problem comes up")
+	id := regexp.MustCompile(`([0-9a-f]{8})  commit .* Round the price of the cart \.\.\.\n`).FindStringSubmatch(out)
+	require.NotNil(t, id, out)
+	out, err = run(w.Change.ID(), "--skip", id[1])
+	require.ErrorContains(t, err, "--yes starts it without asking")
+	assert.NotContains(t, out, "Round the price")
+	assert.Contains(t, out, "Add a discount to the cart")
+	_, err = run(w.Change.ID(), "--skip", id[1]+",s3", "--skip", "s2")
+	require.ErrorContains(t, err, "Continua found only 2 without those that you leave out")
+	_, err = run(w.Change.ID(), "--skip", "abcdef1")
+	require.ErrorContains(t, err, "--skip abcdef1: no request")
+	w.Forget(t, 3)
+
 	result := filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1", "result.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(result), 0o700))
 	require.NoError(t, os.WriteFile(result, []byte("{\"line\":\"For tests, builds and lint: start the command with `set -o pipefail`.\",\"verdict\":{\"problem\":\"gone\",\"kept\":4},\"requests\":[{},{},{},{}]}"), 0o600))
@@ -90,11 +113,4 @@ func TestChanges(t *testing.T) {
 	assert.Contains(t, out, "The line works")
 	_, err = run(w.Change.ID(), "--again")
 	require.ErrorIs(t, err, changetest.ErrNoTest)
-}
-
-func TestFirstWords(t *testing.T) {
-	assert.Equal(t, "a", firstWords("a"))
-	assert.Equal(t, "a ...", firstWords("a\nb"))
-	assert.Equal(t, strings.Repeat("ä", 90), firstWords(strings.Repeat("ä", 90)))
-	assert.Equal(t, strings.Repeat("ä", 90)+" ...", firstWords(strings.Repeat("ä", 91)))
 }

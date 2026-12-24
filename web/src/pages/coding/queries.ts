@@ -686,6 +686,8 @@ export function useRepairFiles(skills: readonly string[]) {
 
 /** Puts the new state of a repair on the page before the list comes again. */
 function showRepair(client: QueryClient, repair: CodingRepair) {
+  // An answer that is on its way can be older than this, and would hide it until the next one.
+  void client.cancelQueries({ queryKey: REPAIRS_KEY });
   client.setQueryData(repairKey(repair.id), repair);
   client.setQueryData<CodingRepairList>(REPAIRS_KEY, (list) => ({
     repairs: [repair, ...(list?.repairs ?? []).filter(({ id }) => id !== repair.id)],

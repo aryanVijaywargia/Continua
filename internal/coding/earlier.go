@@ -133,19 +133,63 @@ func (db *DB) SetupChange(ctx context.Context, id string) (*SetupChange, error) 
 	return &all[i], nil
 }
 
-// faults returns what the change is for, and the first requests in which it came up, by their source.
-func (db *DB) faults(ctx context.Context, change *SetupChange) (faults []Fault, in map[int64]bool, err error) {
+// Past is what the sessions before a change say of what it is for.
+type Past struct {
+	Faults []Fault
+	// Sessions are those of the project that ran the command or could have had the problem, and Showed the ones of them in
+	// which it came up or could have been hidden. Both count only the faults that a run can show, and only sessions whose
+	// text is stored.
+	Sessions, Showed int
+	// With are the times of the sessions with the problem.
+	With []SessionTime
+	// HasCheck is true when a test, build or lint passed in a session at the top of the project. Without one, nobody could
+	// tell if a run is right.
+	HasCheck bool
+	// Prompts are the first requests of the sessions before the change whose text is stored, by their session.
+	Prompts map[string]string
+
+	// in are the first requests in which the problem came up, by their source.
+	in map[int64]bool
+}
+
+// SessionTime is when a session began and ended.
+type SessionTime struct{ From, To time.Time }
+
+// past reads what the change is for.
+func (db *DB) past(ctx context.Context, change *SetupChange) (*Past, error) {
 	found, err := db.findAll(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	in = map[int64]bool{}
-	add := func(fault Fault, cases []*run) {
-		faults = append(faults, fault)
+	past := &Past{Prompts: map[string]string{}, in: map[int64]bool{}}
+	sessions, showed, had := map[*Session]bool{}, map[*Session]bool{}, map[*Session]bool{}
+	add := func(fault Fault, cases, uses []*run, among []*Session) {
+		past.Faults = append(past.Faults, fault)
 		for _, r := range cases {
+			had[r.session] = true
 			if r.request == 1 {
-				in[r.source] = true
+				past.in[r.source] = true
 			}
+		}
+		if !fault.CanCount(change.Project) {
+			return
+		}
+		for _, s := range among {
+			sessions[s] = sessions[s] || s.StartedAt.Before(change.At)
+		}
+		for _, r := range slices.Concat(uses, cases) {
+			// Without the text nobody knows how a command ran. Only the sessions with a problem would count then.
+			isKnown := r.text != ""
+			if among != nil {
+				isKnown = sessions[r.session]
+			}
+			if !isKnown || !r.at.Before(change.At) {
+				continue
+			}
+			sessions[r.session] = true
+			line := shell.Parse(r.text)
+			hides := fault.Kind == string(FindingUnmarked) && line.Hides(fault.Key) && !line.LooksForFailures()
+			showed[r.session] = showed[r.session] || hides || slices.Contains(cases, r)
 		}
 	}
 	subjects := strings.Fields(change.Subject)
@@ -161,7 +205,7 @@ func (db *DB) faults(ctx context.Context, change *SetupChange) (faults []Fault, 
 		case FindingWorkedInstead:
 			fault.Key = f.cases[0].failure()
 		}
-		add(fault, f.cases)
+		add(fault, f.cases, f.uses, nil)
 	}
 	for _, h := range slices.Concat(found.habits, found.rare) { //nolint:gocritic // rangeValCopy: a few.
 		if !slices.Contains(subjects, h.ID) || len(h.cases) == 0 {
@@ -171,9 +215,18 @@ func (db *DB) faults(ctx context.Context, change *SetupChange) (faults []Fault, 
 		if h.Kind == HabitLargeOutput {
 			fault.Key = h.cases[0].normalized
 		}
-		add(fault, h.cases)
+		add(fault, h.cases, nil, h.among)
 	}
-	return faults, in, nil
+	for _, is := range sessions {
+		past.Sessions += int(flag(is))
+	}
+	for _, is := range showed {
+		past.Showed += int(flag(is))
+	}
+	for s := range had {
+		past.With = append(past.With, SessionTime{From: s.StartedAt, To: s.LastActivity})
+	}
+	return past, nil
 }
 
 const (
@@ -233,10 +286,9 @@ func (w *Work) Did(tool, line string, worked bool, check shell.Verdict) {
 
 // EarlierRequests gives the earlier requests that can run again to take, the ones with the problem first and then the
 // newest, until take says that it has enough. In each, one person asked for something in the first prompt, and the agent
-// changed files with nothing but the tools and commands of a run, and its last check passed. It also returns what the
-// change is for.
-func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take func(*EarlierRequest) (enough bool, err error)) ([]Fault, error) {
-	faults, in, err := db.faults(ctx, change)
+// changed files with nothing but the tools and commands of a run, and its last check passed.
+func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take func(*EarlierRequest) (enough bool, err error)) (*Past, error) {
+	past, err := db.past(ctx, change)
 	if err != nil {
 		return nil, err
 	}
@@ -248,24 +300,32 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 	var ids []int64
 	for i := range all {
 		s := &all[i]
-		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.Live && !s.inTemporary &&
+		if s.Agent == change.Agent && s.Repository.Path == change.Project && change.Project != "" && s.ContinuedFrom == nil && !s.inTemporary &&
 			s.StartedAt.Before(change.At) && s.startedAtTop() {
 			sessions[s.row.ID] = s
 			ids = append(ids, s.row.ID)
 		}
 	}
+	checked, err := inParts(ctx, "sessions with a check", ids, db.q.ListCheckedSessions)
+	if err != nil {
+		return nil, err
+	}
+	past.HasCheck = len(checked) > 0
 	rows, err := inParts(ctx, "first requests", ids, db.q.ListFirstRequests)
 	if err != nil {
 		return nil, err
 	}
 	slices.SortStableFunc(rows, func(a, b codingsqlite.ListFirstRequestsRow) int {
-		return 2*int(flag(in[b.Source])-flag(in[a.Source])) + compareInt(b.StartedAt, a.StartedAt)
+		return 2*int(flag(past.in[b.Source])-flag(past.in[a.Source])) + compareInt(b.StartedAt, a.StartedAt)
 	})
+	for i := range rows {
+		past.Prompts[sessions[rows[i].Session].ID] = strings.TrimSpace(rows[i].Prompt)
+	}
 	seen := map[string]bool{}
 	for i := range rows {
 		row := &rows[i]
 		prompt := strings.TrimSpace(row.Prompt)
-		if seen[prompt] || !standsAlone(prompt) || microseconds(row.EndedAt-row.StartedAt) > longestRequest {
+		if sessions[row.Session].Live || seen[prompt] || !StandsAlone(prompt) || microseconds(row.EndedAt-row.StartedAt) > longestRequest {
 			continue
 		}
 		canRun, err := db.canRunAgain(ctx, row)
@@ -277,7 +337,7 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 		}
 		seen[prompt] = true
 		s := sessions[row.Session]
-		enough, err := take(&EarlierRequest{SessionID: s.ID, Prompt: prompt, Branch: s.Branch, At: timeOf(row.StartedAt), HadProblem: in[row.Source]})
+		enough, err := take(&EarlierRequest{SessionID: s.ID, Prompt: prompt, Branch: s.Branch, At: timeOf(row.StartedAt), HadProblem: past.in[row.Source]})
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +345,7 @@ func (db *DB) EarlierRequests(ctx context.Context, change *SetupChange, take fun
 			break
 		}
 	}
-	return faults, nil
+	return past, nil
 }
 
 // startedAtTop is false for a session that began in a folder inside of the project, because a run begins at its top.
@@ -304,7 +364,8 @@ func compareInt(a, b int64) int {
 	return 0
 }
 
-func standsAlone(prompt string) bool {
+// StandsAlone reports whether a text says enough to work on it, without a page, a picture or a file from elsewhere.
+func StandsAlone(prompt string) bool {
 	return len(strings.Fields(prompt)) >= fewestWords && !notAlone.MatchString(prompt)
 }
 

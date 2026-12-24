@@ -79,6 +79,8 @@ type Habit struct {
 	// true when nothing but a hook refused the command.
 	HookSays string
 	ByHook   bool
+	// HookCommand is what started the hook that blocked the newest command, or "" when nothing says it.
+	HookCommand string
 	// Programs has what a hook blocked with one sentence, the most often blocked first. It is nil for
 	// a habit about one program or one line.
 	Programs []string
@@ -106,8 +108,9 @@ type Habit struct {
 	// Decision has no state while the user did not decide.
 	Decision Decision
 
-	// cases has the newest first.
+	// cases has the newest first, and among are the sessions in which a large result could have come up.
 	cases      []*run
+	among      []*Session
 	answeredAs storedAs
 	// rare is true for one that is none any more: since the user changed something, it comes back in
 	// too few of the sessions.
@@ -312,7 +315,9 @@ func (g *group) habits(failures []Finding) []Habit {
 		}
 		h := g.habit(HabitLargeOutput, key, cases)
 		h.Name, h.StillTrue, h.Arguments = shown(cases), g.lately(cases), g.arguments[key]
-		h.measured = h.Decision.measure(cases, g.readable())
+		readable := g.readable()
+		h.among = slices.DeleteFunc(slices.Clone(g.sessions), func(s *Session) bool { return !readable[s] })
+		h.measured = h.Decision.measure(cases, readable)
 		for _, r := range cases {
 			h.Bytes += r.bytes / int64(len(cases))
 		}

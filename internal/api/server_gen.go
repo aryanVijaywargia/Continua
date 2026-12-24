@@ -2172,12 +2172,16 @@ type CodingChangeTest struct {
 	Command  *string `json:"command,omitempty"`
 	MostRuns *int    `json:"most_runs,omitempty"`
 
-	// Requests The earlier requests that would run again
+	// Requests The earlier requests and commits whose work would be done again
 	Requests []CodingChangeTestRequest `json:"requests"`
 	Result   *CodingChangeTestResult   `json:"result,omitempty"`
 
-	// ShowsProblem False when no run can show the problem that the line is for
+	// ShowsProblem True when the runs can show if the problem that the line is for is gone
 	ShowsProblem bool `json:"shows_problem"`
+
+	// Unseen Why the runs will most likely not show the problem, and what they say instead. Only with a
+	// `command`, when `shows_problem` is false
+	Unseen *string `json:"unseen,omitempty"`
 
 	// UsualRuns How often the test starts the agent, when no request has to run again
 	UsualRuns *int `json:"usual_runs,omitempty"`
@@ -2196,10 +2200,16 @@ type CodingChangeTestAnswer struct {
 // CodingChangeTestAnswerTone defines model for CodingChangeTestAnswer.Tone.
 type CodingChangeTestAnswerTone string
 
-// CodingChangeTestRequest defines model for CodingChangeTestRequest.
+// CodingChangeTestRequest A request of the user, which has a `session_id`, or a commit, which has a `commit`
 type CodingChangeTestRequest struct {
-	At        time.Time `json:"at"`
-	SessionId string    `json:"session_id"`
+	At time.Time `json:"at"`
+
+	// Commit The start of its id
+	Commit    *string `json:"commit,omitempty"`
+	SessionId *string `json:"session_id,omitempty"`
+
+	// Title The start of the text of the commit
+	Title *string `json:"title,omitempty"`
 }
 
 // CodingChangeTestResult defines model for CodingChangeTestResult.
@@ -2215,10 +2225,13 @@ type CodingChangeTestResult struct {
 	Says []string `json:"says"`
 }
 
-// CodingChangeTestRow The first run of a request on each side
+// CodingChangeTestRow The first run of a request or a commit on each side
 type CodingChangeTestRow struct {
-	At        time.Time            `json:"at"`
-	SessionId string               `json:"session_id"`
+	At time.Time `json:"at"`
+
+	// Commit The start of its id
+	Commit    *string              `json:"commit,omitempty"`
+	SessionId *string              `json:"session_id,omitempty"`
 	With      CodingChangeTestWord `json:"with"`
 	Without   CodingChangeTestWord `json:"without"`
 }

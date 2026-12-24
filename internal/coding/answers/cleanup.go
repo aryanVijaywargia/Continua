@@ -285,7 +285,7 @@ func (c *cleaner) unused(habit *coding.Habit, projects []coding.Repository) {
 		return
 	}
 	all := slices.Contains(c.may.Agents, habit.Agent)
-	says := ofHabit(habit).Says
+	says := ofHabit(habit, nil).Says
 	found := false
 	for i := range c.setup.Items {
 		item := &c.setup.Items[i]

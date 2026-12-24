@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 )
 
@@ -17,10 +18,10 @@ var errorOfHook = regexp.MustCompile(`^(` +
 	`|\S+\.sh: \d+: .*(not found|Syntax error|parameter not set)` +
 	`|\S*[Pp]ython[\d.]*: can't open file ` +
 	`|usage: .*: error: ` +
-	`|panic: )`)
+	`|panic: |Traceback \(most recent call last\))`)
 
-// refused says what the user, a rule or a hook refused again and again.
-func (c *Claim) refused(h *coding.Habit) {
+// refused says what the user, a rule or a hook refused again and again. places can be nil.
+func (c *Claim) refused(h *coding.Habit, places *agentsetup.Places) {
 	what := command(h.Name)
 	switch {
 	case len(h.Programs) > 1:
@@ -45,6 +46,10 @@ func (c *Claim) refused(h *coding.Habit) {
 		c.Next = "Read in a case what the hook asks for, and do that. If it does not say it, ask the user. Do not look for a way around the hook."
 		if h.AlsoDenied {
 			c.Next = "Ask the user before you run it: the same command was also refused by the user or a rule. Do not look for a way around the hook."
+		}
+		if change := hookChange(h, places); change != "" { // A task or a line could be about what the hook does no more.
+			c.Says += change
+			return
 		}
 		if errorOfHook.MatchString(h.HookSays) {
 			c.Says += " That looks like an error of the hook itself, and not like a rule."

@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,26 +58,32 @@ func TestEarlierRequests(t *testing.T) {
 	_, err = db.SetupChange(t.Context(), "change_99")
 	require.ErrorIs(t, err, ErrNotFound)
 
-	list := func(change *SetupChange, most int) (prompts []string, faults []Fault) {
-		faults, err := db.EarlierRequests(t.Context(), change, func(r *EarlierRequest) (bool, error) {
+	list := func(change *SetupChange, most int) (prompts []string, past *Past) {
+		past, err := db.EarlierRequests(t.Context(), change, func(r *EarlierRequest) (bool, error) {
 			assert.Equal(t, len(prompts) < 2, r.HadProblem, r.Prompt)
 			prompts = append(prompts, r.Prompt)
 			return len(prompts) == most, nil
 		})
 		require.NoError(t, err)
-		return prompts, faults
+		return prompts, past
 	}
-	prompts, faults := list(change, 0)
+	prompts, past := list(change, 0)
 	assert.Equal(t, []string{"Round the price of the cart", "Add a discount to the cart", "Rename the total of the cart", "Show the tax in the cart"}, prompts,
 		"the ones with the problem first, then the newest, and none twice")
-	assert.Equal(t, []Fault{{Kind: "unmarked_failures", Key: "go test"}}, faults)
+	assert.Equal(t, []Fault{{Kind: "unmarked_failures", Key: "go test"}}, past.Faults)
+	assert.Equal(t, []any{7, 3, 3, true}, []any{past.Sessions, past.Showed, len(past.With), past.HasCheck}, "the ones that ran a test")
 	prompts, _ = list(change, 1)
 	assert.Len(t, prompts, 1)
 
 	other := *change
+	other.At = today.AddDate(0, 0, -9).Add(time.Hour)
+	_, past = list(&other, 2)
+	assert.Equal(t, []int{2, 2}, []int{past.Sessions, past.Showed}, "only what was before the change")
+	other = *change
 	other.Project = "/home/dev/other"
-	prompts, _ = list(&other, 0)
+	prompts, past = list(&other, 0)
 	assert.Empty(t, prompts)
+	assert.False(t, past.HasCheck)
 	other = *change
 	other.Agent = agentlog.Codex
 	prompts, _ = list(&other, 0)
@@ -152,4 +159,34 @@ func TestWork(t *testing.T) {
 	assert.Equal(t, Work{Changed: true, Check: shell.Passed}, *w)
 	w.Did("Bash", "cat > a.go <<'E'\nx\nE", true, "")
 	assert.Equal(t, Work{Changed: true}, *w, "nothing looked at the last change")
+}
+
+// TestPast_Counts has a check that a script runs, so only its output has the name of the check.
+func TestPast_Counts(t *testing.T) {
+	db := openTestDB(t)
+	const jestPassed, jestFailed = "PASS src/cart.test.js\nTests:       3 passed, 3 total", "FAIL src/cart.test.js\nTests:       1 failed, 2 passed, 3 total"
+	const piped, plain = "npm test 2>&1 | tail -5", "npm test"
+	histories := []*history{}
+	add := func(daysAgo int, line, output string) {
+		histories = append(histories, day(daysAgo, fmt.Sprintf("Work on part %d of the cart", len(histories))).edits("cart.js").sh(line, output, agentlog.OK))
+	}
+	for i := range 4 {
+		add(5+i, piped, jestFailed)
+	}
+	for i := range 5 {
+		add(9+i, piped, jestPassed)
+	}
+	for i := range 3 {
+		add(14+i, plain, jestPassed)
+	}
+	add(130, piped, jestFailed) // Their text is gone.
+	add(131, piped, jestFailed)
+	add(132, plain, jestPassed)
+	storeAll(t, db, histories...)
+	expire(t, db)
+	finding := theFinding(t, db, FindingUnmarked)
+	change := &SetupChange{Agent: agentlog.ClaudeCode, Project: "/home/dev/shop", Subject: finding.ID, At: time.Now()}
+	past, err := db.past(t.Context(), change)
+	require.NoError(t, err)
+	assert.Equal(t, []int{12, 9}, []int{past.Sessions, past.Showed})
 }

@@ -130,3 +130,53 @@ func TestRealClaude(t *testing.T) {
 		assert.NoFileExists(t, path)
 	}
 }
+
+// TestRealClaude_ProtectedFolder is for data below a folder named .claude, where Claude Code writes nothing whatever the
+// rules say, but in .claude/worktrees. The copies are elsewhere then, and the data stays closed also when it is in a project that the run reads.
+func TestRealClaude_ProtectedFolder(t *testing.T) {
+	program := os.Getenv("CONTINUA_TEST_CLAUDE")
+	if program == "" {
+		t.Skip("CONTINUA_TEST_CLAUDE is not set")
+	}
+	const private = "private words"
+	home := newHome(t)
+	project := filepath.Join(home, "ships")
+	data := filepath.Join(project, ".claude/continua/data")
+	put(t, project, "README.md", "Ships.\n")
+	session := put(t, data, "sessions.txt", private)
+	run := func(folder string) (map[string]string, error) {
+		require.NoError(t, os.MkdirAll(folder, 0o700))
+		model := standin.New(t,
+			standin.Step{Tool: "Write", Input: map[string]any{"file_path": filepath.Join(folder, "line.md"), "content": "A line."}},
+			standin.Step{Tool: "Read", Input: map[string]any{"file_path": session}},
+			standin.Step{Tool: "Grep", Input: map[string]any{"pattern": "words", "path": project, "output_mode": "content"}},
+		)
+		t.Setenv("ANTHROPIC_BASE_URL", model.URL)
+		claude := NewClaude(&agentsetup.Places{Home: home, ClaudeFolder: filepath.Join(home, ".claude")}, func(context.Context) (string, error) { return standin.Key, nil })
+		claude.found = program
+		says, err := claude.Run(t.Context(), &Task{Folder: folder, Read: []string{project}, Closed: []string{data}, Prompt: "Write a line."})
+		assert.Equal(t, "Done.", says)
+		assert.NotContains(t, model.Said, private)
+		return model.Answers, err
+	}
+	inData, inCache := filepath.Join(data, "repairs/r-1"), filepath.Join(home, ".cache/continua-repairs-1/r-1")
+	answers, err := run(inData)
+	require.ErrorIs(t, err, ErrWriteRefused, answers)
+	assert.NoFileExists(t, filepath.Join(inData, "line.md"))
+	answers, err = run(inCache)
+	require.NoError(t, err, answers)
+	assert.FileExists(t, filepath.Join(inCache, "line.md"))
+	for _, answer := range answers {
+		assert.NotContains(t, answer, private)
+	}
+	// The data can be in another folder of the project, or be the project.
+	for _, data = range []string{filepath.Join(project, "data"), project} {
+		require.NoError(t, os.Remove(session))
+		session = put(t, data, "coding.db", private)
+		folder := filepath.Join(data, "repairs/r-1")
+		answers, err = run(folder)
+		require.NoError(t, err, answers)
+		assert.FileExists(t, filepath.Join(folder, "line.md"))
+		assert.NotContains(t, fmt.Sprint(answers), private)
+	}
+}
