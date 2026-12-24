@@ -1,12 +1,14 @@
 package answers
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
 )
@@ -21,8 +23,34 @@ type SkillTarget struct {
 	Draft string
 	// Taken are the names of other skills and commands, in small letters.
 	Taken []string
+	// There are the skills and the commands that agents have in the project.
+	There []SkillThere
 	// Times are some of the times that the work came back, the newest first.
 	Times []coding.Repetition
+}
+
+// SkillThere is a skill that an agent has already.
+type SkillThere struct{ Name, Description string }
+
+// skillsIn returns the skills and the commands that agents have in the project, those of the project first.
+func (scope *SetupScope) skillsIn(project string) (there []SkillThere) {
+	if scope.Places == nil {
+		return nil
+	}
+	setup := agentsetup.ReadSkills(scope.Places, []string{project})
+	items := slices.DeleteFunc(slices.Concat(setup.Items, setup.Commands), func(item agentsetup.Item) bool {
+		return item.Kind != agentlog.Skill || item.Skill == nil || item.IsOff
+	})
+	slices.SortStableFunc(items, func(a, b agentsetup.Item) int {
+		return cmp.Or(cmp.Compare(b.Project, a.Project), cmp.Compare(a.Name, b.Name))
+	})
+	for i := range items {
+		one := SkillThere{Name: items[i].Name, Description: strings.Join(strings.Fields(items[i].Skill.Description), " ")}
+		if !slices.Contains(there, one) { // Two agents can have the same one.
+			there = append(there, one)
+		}
+	}
+	return there
 }
 
 func (scope *SetupScope) canWriteSkill(claim *Claim) bool {
@@ -83,6 +111,6 @@ func SkillTargetOf(ctx context.Context, db *coding.DB, scope *SetupScope, id str
 	project, _ := instructionsFor(claim, scope)
 	return &SkillTarget{
 		Subject: claim.finding.ID, Says: claim.Says, Project: project, Folder: coding.SkillFolder(claim.Agent), Draft: draft.Files[0].Text, Times: times,
-		Taken: scope.skillNames(project),
+		Taken: scope.skillNames(project), There: scope.skillsIn(project),
 	}, nil
 }

@@ -2,6 +2,8 @@ package answers
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -46,6 +48,10 @@ func (c *Claim) refused(h *coding.Habit) {
 		if h.AlsoDenied {
 			c.Next = "Ask the user before you run it: the same command was also refused by the user or a rule. Do not look for a way around the hook."
 		}
+		if hookChangedSince(h) { // A task or a line could be about what the hook does no more.
+			c.Says += " The hook was changed after that, so this may be over."
+			return
+		}
 		if errorOfHook.MatchString(h.HookSays) {
 			c.Says += " That looks like an error of the hook itself, and not like a rule."
 			c.Next = "Tell the user that the hook looks broken, and ask how to go on. Do not look for a way around it."
@@ -62,6 +68,41 @@ func (c *Claim) refused(h *coding.Habit) {
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 	}
 }
+
+// wordOfCommand finds one word of a command, of which parts can be in quotes.
+var wordOfCommand = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|[^\s"'])+`)
+
+// hookChangedSince reports whether a file that the command of the hook names is newer than the last time that the hook
+// blocked something. Git also writes files anew. Then the suggestion only waits for the next time.
+func hookChangedSince(h *coding.Habit) bool {
+	inProject := strings.NewReplacer(`"`, "", `'`, "", "$CLAUDE_PROJECT_DIR", h.Repository.Path, "${CLAUDE_PROJECT_DIR}", h.Repository.Path)
+	for _, word := range wordOfCommand.FindAllString(h.HookCommand, -1) {
+		word = inProject.Replace(word)
+		if rest, ok := strings.CutPrefix(word, "~/"); ok {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				continue
+			}
+			word = filepath.Join(home, rest)
+		}
+		if !filepath.IsAbs(word) {
+			if h.Repository.Path == "" {
+				continue
+			}
+			word = filepath.Join(h.Repository.Path, word)
+		}
+		if interpreter.MatchString(filepath.Base(word)) {
+			continue
+		}
+		if info, err := os.Stat(word); err == nil && info.Mode().IsRegular() && info.ModTime().After(h.LastSeen) {
+			return true
+		}
+	}
+	return false
+}
+
+// interpreter is a program that an update of the computer can change, and not the hook.
+var interpreter = regexp.MustCompile(`^(env|(ba|da|z)?sh|python[\d.]*|node|deno|bun|npx|uv|uvx|ruby|perl|php)$`)
 
 // programs names them, or only says how many they are.
 func programs(names []string) string {

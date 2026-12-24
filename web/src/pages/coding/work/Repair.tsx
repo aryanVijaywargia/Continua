@@ -35,7 +35,7 @@ export function RepairButton({
         main={main}
         onClick={() => start.mutate(claim ? { kind, claim } : { kind, skills: [...skills] })}
       >
-        {label}
+        {start.isPending ? 'Starting…' : label}
         {what ? <span className="sr-only">: {what}</span> : null}
       </Action>
       {start.isError ? (
