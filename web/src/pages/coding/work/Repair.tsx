@@ -136,9 +136,15 @@ function NotInGit({ files }: { files: InGit }) {
 
 /** The same for one skill, inside the text below its button. */
 export function SkillNotInGit({ name }: { name: string }) {
-  const { data } = useRepairFiles([name]);
-  const text = data && notInGit(data.files, 'its');
-  return text ? ` ${text}` : null;
+  const { data, isError } = useRepairFiles([name]);
+  if (data) {
+    const text = notInGit(data.files, 'its');
+    return text ? ` ${text}` : null;
+  }
+  // The button is there before the answer, so a missing line must not look like good news.
+  return isError
+    ? ' Continua could not find out if Git has the present text of the file.'
+    : ' Looking at the file…';
 }
 
 /** From the start of the agent to the yes or no of the person. */

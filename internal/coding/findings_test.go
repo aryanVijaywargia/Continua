@@ -36,10 +36,20 @@ func (h *history) sh(text, output string, mark agentlog.Mark) *history {
 	return h
 }
 
-// day returns a session at 01:00 UTC on the day so long ago, with a first prompt and answer. Before that
-// hour, today is still yesterday, so that no session is in the future.
+// today is when the session of today begins: one to 23 hours before the tests start, so that no session is in the
+// future and none begins at the same time of day as what a test does now. It is one time for all tests.
+var today = func() time.Time {
+	now := time.Now().UTC()
+	midnight := now.Truncate(24 * time.Hour)
+	if now.Hour() < 2 {
+		return midnight.Add(-11 * time.Hour)
+	}
+	return midnight.Add(time.Hour)
+}()
+
+// day returns a session on the day so long ago, with a first prompt and answer.
 func day(daysAgo int, prompt string) *history {
-	at := time.Now().UTC().Add(-time.Hour).Truncate(24*time.Hour).AddDate(0, 0, -daysAgo).Add(time.Hour)
+	at := today.AddDate(0, 0, -daysAgo)
 	return newHistory("/home/dev/shop", at).prompt(prompt).answer(1)
 }
 

@@ -165,7 +165,8 @@ func TestWorkerLongRunningLocalActivityHeartbeatsLease(t *testing.T) {
 		t.Fatalf("NewRegistry() error = %v", err)
 	}
 
-	leaseTTL := 300 * time.Millisecond
+	// The worker gives a heartbeat a quarter of this to finish, and one that is late loses the lease.
+	leaseTTL := time.Second
 	worker := NewWorker(store, registry, leaseTTL, nil)
 	workerDone := make(chan error, 1)
 	go func() {
