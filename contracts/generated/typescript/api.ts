@@ -7585,11 +7585,13 @@ export interface components {
             next: string;
             /** @description What makes it better for good. Absent when the histories do not show it. */
             change?: string;
-            /** @description The file of the repository where `change` belongs, such as `CLAUDE.md` */
+            /** @description The file of the repository where `change` belongs as a line, such as `CLAUDE.md`. Absent
+             *     when `change` is a task for somebody.
+             *      */
             where?: string;
             /** @description Whether `add_advice` can write `change` into that file. It can't when Continua does not
              *     know the folder of the project or may not read it, for chats without a project, when
-             *     `change` asks for a line that somebody has to write, when the file is a link to
+             *     `change` is a task and no line, so that `where` is absent, when the file is a link to
              *     another place, and when it has the line already.
              *      */
             can_add: boolean;

@@ -28,6 +28,7 @@ func TestSlowQueriesUseAnIndex(t *testing.T) {
 	for name, wants := range map[string][]string{
 		"HasTextBefore :one":     {"SEARCH texts USING COVERING INDEX idx_texts_stored_at"},
 		"ListLargeOutputs :many": {"SEARCH texts USING COVERING INDEX idx_texts_output_bytes"},
+		"ListArguments :many":    {"SCAN steps USING INDEX idx_steps_extensions", "SEARCH texts USING INDEX sqlite_autoindex_texts_1"},
 		// Not every step of the session for each call.
 		"ListExtensionUses :many": {
 			"SEARCH steps USING INDEX idx_steps_extensions", "SEARCH answer USING PRIMARY KEY (source=? AND seq<?)",

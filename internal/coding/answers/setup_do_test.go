@@ -41,9 +41,6 @@ func TestAddAdvice(t *testing.T) {
 	claim := &withChange[0]
 	assert.True(t, scope.CanAdd(claim))
 	assert.False(t, scope.CanAdd(&noFile[0]))
-	refused := *claim
-	refused.Kind = string(coding.HabitRefused)
-	assert.False(t, scope.CanAdd(&refused), "it asks the user to write the line")
 	state := func() coding.DecisionState {
 		again, err := FindClaim(ctx, db, scope, claim.ID)
 		require.NoError(t, err)

@@ -134,9 +134,9 @@ func addAdvice(ctx context.Context, db *coding.DB, scope *SetupScope, ids []stri
 	return results, nil
 }
 
-// hasLine reports whether Change is a line for the instruction file. That of a refused command asks for one, and is none.
+// hasLine reports whether Change is a line for the instruction file, and not a task for somebody.
 func (c *Claim) hasLine() bool {
-	return c.Where != "" && c.Change != "" && c.Kind != string(coding.HabitRefused)
+	return c.Where != "" && c.Change != ""
 }
 
 // CanAdd reports whether Continua can write the change of the claim into the instruction file. scope has all projects.

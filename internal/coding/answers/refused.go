@@ -2,10 +2,17 @@ package answers
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/continua-ai/continua/internal/coding"
 )
+
+// errorOfHook finds the words with which a shell or an interpreter ends. Claude Code takes the exit code 2 for a no of
+// the hook, and Python ends with it too when the file of the hook is gone.
+var errorOfHook = regexp.MustCompile(`(?i)^(\S*/)?(ba|da|z)?sh: .*(not found|no such file|permission denied|syntax error|unexpected|unbound variable)` +
+	`|: line \d+: .*(not found|no such file|permission denied|syntax error|unexpected|unbound variable)` +
+	`|can't open file|traceback \(most recent call last\)|cannot find module |modulenotfounderror|\bsyntaxerror: `)
 
 // refused says what the user, a rule or a hook refused again and again.
 func (c *Claim) refused(h *coding.Habit) {
@@ -34,13 +41,18 @@ func (c *Claim) refused(h *coding.Habit) {
 		if h.AlsoDenied {
 			c.Next = "Ask the user before you run it: the same command was also refused by the user or a rule. Do not look for a way around the hook."
 		}
-		// The words of the hook are not the line: they can name a way to skip it, or be an error of the hook.
+		if errorOfHook.MatchString(h.HookSays) {
+			c.Says += " That is an error of the hook itself, and no rule."
+			c.Next = "Tell the user that the hook is broken, and ask how to go on. Do not look for a way around it."
+			c.Change = "Repair the hook, or switch it off. It blocks commands because it ends with an error of its own, so no line in " + InstructionFile(h.Agent) + " helps."
+			return
+		}
+		// The words of the hook are not the line: they can name a way to skip it. So this is a task, and has no Where.
 		before := ""
 		if len(h.Programs) <= 1 { // Else the program is not the reason.
 			before = " before " + what
 		}
-		c.Change = "Say in one line what the hook asks for" + before + ", in your own words, so that agents do it from the start. Leave out any way to skip the hook. If the hook itself is broken, repair it instead."
-		c.Where = InstructionFile(h.Agent)
+		c.Change = "Write one line into " + InstructionFile(h.Agent) + " that says what the hook asks for" + before + ", so that agents do it from the start. Leave out any way to skip the hook."
 	default:
 		c.Next = "Ask the user before you run it. Do not look for another way to do the same."
 	}

@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Code, Sentence, TEXT_LINK } from '../kit';
-import { findingPath, findingTitle } from '../words';
+import { findingPath, findingTitle, toolName } from '../words';
 import { Decide } from './Decide';
-import { Change, Part } from './parts';
+import { Change, OneLine, Part } from './parts';
 import type { Suggestion } from './useSuggestions';
 
 /** So many are there at once. The others come with a click. */
@@ -14,11 +14,12 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
   return (
     <>
       <Part title="What to do">
-        One change helps with all {reasons.length} cases.
-        {claim.where || !claim.change ? null : (
+        {claim.where && claim.change ? (
+          <OneLine file={claim.where}>, and helps with all {reasons.length} cases</OneLine>
+        ) : (
           <>
-            {' '}
-            <Sentence>{claim.change}</Sentence>
+            One change helps with all {reasons.length} cases.{' '}
+            {claim.change ? <Sentence>{claim.change}</Sentence> : null}
           </>
         )}
       </Part>
@@ -45,7 +46,7 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
               </Link>
             ) : (
               <span className="block py-2">
-                {id === claim.id ? <Sentence>{about}</Sentence> : <Code>{about}</Code>}
+                {id === claim.id ? <Sentence>{about}</Sentence> : <Code>{toolName(about)}</Code>}
               </span>
             )}
           </li>

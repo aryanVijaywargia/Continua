@@ -5397,11 +5397,11 @@ class CodingClaim(BaseModel):
     )
     where: str | None = Field(
         None,
-        description="The file of the repository where `change` belongs, such as `CLAUDE.md`",
+        description="The file of the repository where `change` belongs as a line, such as `CLAUDE.md`. Absent\nwhen `change` is a task for somebody.\n",
     )
     can_add: bool = Field(
         ...,
-        description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` asks for a line that somebody has to write, when the file is a link to\nanother place, and when it has the line already.\n",
+        description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` is a task and no line, so that `where` is absent, when the file is a link to\nanother place, and when it has the line already.\n",
     )
     switch_off: CodingServerOff | None = None
     finding_id: str | None = Field(

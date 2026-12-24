@@ -360,6 +360,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listAnswersOfSessionStmt, err = db.PrepareContext(ctx, listAnswersOfSession); err != nil {
 		return nil, fmt.Errorf("error preparing query ListAnswersOfSession: %w", err)
 	}
+	if q.listArgumentsStmt, err = db.PrepareContext(ctx, listArguments); err != nil {
+		return nil, fmt.Errorf("error preparing query ListArguments: %w", err)
+	}
 	if q.listBlocksStmt, err = db.PrepareContext(ctx, listBlocks); err != nil {
 		return nil, fmt.Errorf("error preparing query ListBlocks: %w", err)
 	}
@@ -1324,6 +1327,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listAnswersOfSessionStmt: %w", cerr)
 		}
 	}
+	if q.listArgumentsStmt != nil {
+		if cerr := q.listArgumentsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listArgumentsStmt: %w", cerr)
+		}
+	}
 	if q.listBlocksStmt != nil {
 		if cerr := q.listBlocksStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listBlocksStmt: %w", cerr)
@@ -2140,6 +2148,7 @@ type Queries struct {
 	listAnswersStmt               *sql.Stmt
 	listAnswersByModelStmt        *sql.Stmt
 	listAnswersOfSessionStmt      *sql.Stmt
+	listArgumentsStmt             *sql.Stmt
 	listBlocksStmt                *sql.Stmt
 	listCallsForTestsStmt         *sql.Stmt
 	listChangesStmt               *sql.Stmt
@@ -2391,6 +2400,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAnswersStmt:               q.listAnswersStmt,
 		listAnswersByModelStmt:        q.listAnswersByModelStmt,
 		listAnswersOfSessionStmt:      q.listAnswersOfSessionStmt,
+		listArgumentsStmt:             q.listArgumentsStmt,
 		listBlocksStmt:                q.listBlocksStmt,
 		listCallsForTestsStmt:         q.listCallsForTestsStmt,
 		listChangesStmt:               q.listChangesStmt,

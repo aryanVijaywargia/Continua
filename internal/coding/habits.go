@@ -94,7 +94,9 @@ type Habit struct {
 	// Sessions is in how many it came back, of so many that could have had it.
 	Sessions, OfSessions int
 	// Bytes is the size of a large result, on average.
-	Bytes               int64
+	Bytes int64
+	// Arguments has those that agents gave to the MCP tool of a large result, the most frequent first.
+	Arguments           []string
 	FirstSeen, LastSeen time.Time
 	StillTrue           Truth
 	// Said is only there for HabitSaidPassed.
@@ -270,7 +272,7 @@ func (all *rows) addOutputs(sessions map[int64]*Session, groups map[int64]*group
 		}
 		key, text := deref(row.Normalized), deref(row.Command)
 		switch {
-		case strings.HasPrefix(row.Name, "mcp__"):
+		case IsMCPTool(row.Name):
 			key, text = row.Name, row.Name
 		case row.Command == nil && row.Title != nil:
 			text = row.Name + " " + *row.Title
@@ -283,7 +285,7 @@ func (all *rows) addOutputs(sessions map[int64]*Session, groups map[int64]*group
 		}
 		session := sessions[row.Session]
 		if g.outputs == nil {
-			g.outputs = map[string][]*run{}
+			g.outputs, g.arguments = map[string][]*run{}, all.arguments
 		}
 		g.outputs[key] = append(g.outputs[key], &run{
 			session: session, source: row.Source, request: row.Request, at: timeOf(row.StartedAt), bytes: row.OriginalBytes,
@@ -292,6 +294,9 @@ func (all *rows) addOutputs(sessions map[int64]*Session, groups map[int64]*group
 		})
 	}
 }
+
+// IsMCPTool reports whether the name is that of a tool of an MCP server.
+func IsMCPTool(name string) bool { return strings.HasPrefix(name, "mcp__") }
 
 // habits finds what came back in one project with one agent. failures has the findings about
 // commands that failed, which say more than a habit.
@@ -306,7 +311,7 @@ func (g *group) habits(failures []Finding) []Habit {
 			continue
 		}
 		h := g.habit(HabitLargeOutput, key, cases)
-		h.Name, h.StillTrue = shown(cases), g.lately(cases)
+		h.Name, h.StillTrue, h.Arguments = shown(cases), g.lately(cases), g.arguments[key]
 		h.measured = h.Decision.measure(cases, g.readable())
 		for _, r := range cases {
 			h.Bytes += r.bytes / int64(len(cases))

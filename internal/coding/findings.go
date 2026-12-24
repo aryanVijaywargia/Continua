@@ -258,6 +258,8 @@ type group struct {
 	skills   []skillUse
 	// outputs has the calls with a large result, by what they called.
 	outputs map[string][]*run
+	// arguments has those of the MCP tools among them.
+	arguments map[string][]string
 	// said has the answers that say that the tests pass.
 	said []*run
 	// compacted has when a session that filled its context again and again did it last.

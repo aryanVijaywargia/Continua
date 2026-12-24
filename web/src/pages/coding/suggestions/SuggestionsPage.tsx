@@ -348,7 +348,7 @@ function OneOf({
           <label htmlFor={id} className="block text-xs font-medium text-fg-3">
             {arePlaces
               ? 'Each project needs its own change. This is for'
-              : `There are ${suggestions.length} of them. This is about`}
+              : `There are ${suggestions.length} changes to decide about. This one is about`}
           </label>
           <select
             id={id}

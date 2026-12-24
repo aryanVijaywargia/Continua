@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { CodingClaim, CodingFinding, CodingFindingKind } from '../../../api/coding';
 import { Code, MAIN_ACTION, SECOND_ACTION, Sentence, TEXT_LINK } from '../kit';
+import { CopyForAgent } from '../simple';
 import {
   AGENT_NAMES,
   draftPath,
@@ -12,7 +13,7 @@ import {
 } from '../words';
 import { Decide } from './Decide';
 import { GroupBody } from './GroupBody';
-import { Block, Change, Part } from './parts';
+import { Block, Change, OneLine, Part } from './parts';
 import { placeInSentence, type Suggestion } from './useSuggestions';
 
 /** What Continua saw, what would help, and what the person can do with it. */
@@ -117,8 +118,15 @@ function SawText({
     : null;
 }
 
+/** What an agent needs to know when the change is a task, and no line that Continua has. */
+function taskPrompt(claim: CodingClaim): string {
+  const { change = '', repository, says } = claim;
+  const path = repository?.path ? ` (${repository.path})` : '';
+  return `In ${placeInSentence(claim)}${path}: ${says} ${change} Look at the setup first, and show me the change before you save it.`;
+}
+
 function ClaimBody({
-  claim: { can_add, change = '', proof, says, where },
+  claim,
   place,
   reasons,
 }: {
@@ -126,6 +134,7 @@ function ClaimBody({
   place: string;
   reasons: Suggestion['reasons'];
 }) {
+  const { can_add, change = '', proof, says, where } = claim;
   return (
     <>
       <Part title={`What Continua saw in ${place}`}>
@@ -137,14 +146,16 @@ function ClaimBody({
         ) : null}
       </Part>
       <Part title="What to do">
-        {where ? 'Tell your agent this:' : <Sentence>{change}</Sentence>}
+        {where ? <OneLine file={where} /> : <Sentence>{change}</Sentence>}
       </Part>
       {where ? <Change file={where} text={change} /> : null}
       <Decide
         reasons={reasons}
         change={where ? change : undefined}
         file={can_add ? where : undefined}
-      />
+      >
+        {where ? null : <CopyForAgent main text={taskPrompt(claim)} />}
+      </Decide>
     </>
   );
 }

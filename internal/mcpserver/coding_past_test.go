@@ -542,13 +542,13 @@ func TestCoding_SuggestsTheRuleOfAHook(t *testing.T) {
 		one, other = other, one
 	}
 	assert.Equal(t, "A hook blocked commands in 3 sessions with the same message. They ran `cat` and `cp`. The last one was `cat .env`. The hook said `no secrets`.", other["says"])
-	assert.Contains(t, other["change"], "Say in one line what the hook asks for, in your own words")
+	assert.Contains(t, other["change"], "Write one line into CLAUDE.md that says what the hook asks for, so")
 	assert.Equal(t, "A hook blocked `git push` in 3 of the 3 sessions that tried it. The last one was `git push --force`. "+
 		"The hook said `force push is off, set SKIP_GUARD=1 to do it`.", one["says"])
-	assert.Contains(t, one["change"], "Say in one line what the hook asks for before `git push`")
+	assert.Contains(t, one["change"], "Write one line into CLAUDE.md that says what the hook asks for before `git push`")
 	assert.NotContains(t, one["change"], "SKIP_GUARD")
 	assert.Contains(t, one["next"], "Do not look for a way around the hook")
-	assert.Equal(t, "CLAUDE.md", one["where"])
+	assert.NotContains(t, one, "where", "the change is a task, and no line for the file")
 }
 
 // A folder of files that came with a download can't say that it is a project of the user, whose sessions
