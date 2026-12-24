@@ -237,7 +237,7 @@ func (s *SharedSetup) Save(ctx context.Context, db *coding.DB, choices *agentset
 		result.Problem = "The files are not as you saw them any more, so Continua changed nothing. Look at them again."
 		return result
 	case len(plan.Open) > 0:
-		result.Problem = "First pick one of each two rules that are about the same thing."
+		result.Problem = "First choose who follows each rule that has no choice yet."
 		return result
 	case len(plan.Files) == 0:
 		result.Problem = "There is nothing to change."

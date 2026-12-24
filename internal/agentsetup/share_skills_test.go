@@ -191,6 +191,65 @@ func TestShareSkills_Stay(t *testing.T) {
 }
 
 // Nothing of the user goes, whatever happened since they saw it.
+// Codex reads .codex/skills and the folders of the user too, and shows two skills with one name.
+func TestShareSkills_OfCodex(t *testing.T) {
+	project := skillsProject(t, map[string]string{
+		".claude/skills/review/SKILL.md":   skillText("review", ""),
+		".codex/skills/review/SKILL.md":    skillText("review", "") + "In Codex.\n",
+		".claude/skills/check/SKILL.md":    skillText("check", ""),
+		".codex/skills/checks/SKILL.md":    skillText("check", ""),
+		".claude/skills/notes/SKILL.md":    skillText("notes", ""),
+		".claude/skills/mail/SKILL.md":     skillText("mail", ""),
+		".claude/skills/alone/SKILL.md":    skillText("alone", ""),
+		".codex/skills/trace/SKILL.md":     skillText("trace", ""),
+		".codex/skills/.system/x/SKILL.md": skillText("x", ""),
+		".claude/skills/linked/SKILL.md":   skillText("linked", ""),
+		".claude/skills/three/SKILL.md":    skillText("three", ""),
+		".agents/skills/three/SKILL.md":    skillText("three", "") + "Shared.\n",
+		".codex/skills/three/SKILL.md":     skillText("three", "") + "In Codex.\n",
+	})
+	require.NoError(t, os.Symlink("../../.claude/skills/linked", filepath.Join(project, ".codex/skills/linked")))
+	home := skillsProject(t, map[string]string{".codex/skills/notes/SKILL.md": skillText("notes", ""), ".agents/skills/post/SKILL.md": skillText("mail", "")})
+	places := &Places{CodexFolder: filepath.Join(home, ".codex"), SharedSkills: filepath.Join(home, ".agents/skills")}
+
+	type is struct {
+		state SkillState
+		stay  SkillStay
+	}
+	read := func(agents ...agentlog.Agent) map[string]is {
+		found := map[string]is{}
+		all := ReadProjectSkills(places, project, agents)
+		for i := range all.Skills {
+			found[all.Skills[i].Name] = is{all.Skills[i].State, all.Skills[i].Stay}
+		}
+		return found
+	}
+	assert.Equal(t, map[string]is{
+		"review": {SkillStays, StayCodex}, "check": {SkillStays, StayCodex}, "checks": {SkillStays, StayName}, "notes": {SkillStays, StayHome}, "mail": {SkillStays, StayHome},
+		"alone": {SkillAlone, ""}, "trace": {SkillAlone, ""}, "linked": {SkillShared, ""}, "three": {SkillDiffers, ""},
+	}, read(twoAgents...))
+	assert.Equal(t, is{SkillStays, StayCodex}, read(agentlog.ClaudeCode, agentlog.Codex, agentlog.Antigravity)["linked"], "Antigravity misses it, and Codex would see it twice")
+	assert.Equal(t, map[string]is{
+		"review": {SkillAlone, ""}, "check": {SkillAlone, ""}, "notes": {SkillAlone, ""}, "mail": {SkillAlone, ""}, "alone": {SkillAlone, ""}, "linked": {SkillAlone, ""}, "three": {SkillDiffers, ""},
+	}, read(agentlog.ClaudeCode, agentlog.Antigravity), "only Codex reads its folder")
+
+	before := treeOf(t, project)
+	all := ReadProjectSkills(places, project, twoAgents)
+	assert.True(t, skillNamed(t, all, "trace").InCodex)
+	_, err := all.Share([]string{"review"}, nil)
+	require.ErrorIs(t, err, ErrCantShare)
+	edit, err := all.Share([]string{"alone", "trace"}, nil)
+	require.NoError(t, err)
+	require.NoError(t, edit.Apply())
+	tree := treeOf(t, project)
+	assert.Equal(t, "-> ../../.claude/skills/alone", tree[".agents/skills/alone"])
+	assert.Equal(t, "-> ../../.codex/skills/trace", tree[".claude/skills/trace"])
+	again := read(twoAgents...)
+	assert.Equal(t, []is{{SkillShared, ""}, {SkillShared, ""}}, []is{again["alone"], again["trace"]})
+	require.NoError(t, edit.Undo())
+	assert.Equal(t, before, treeOf(t, project))
+}
+
 func TestShareSkills_Changed(t *testing.T) {
 	files := map[string]string{".claude/skills/a/SKILL.md": skillText("a", "") + "1\n", ".agents/skills/a/SKILL.md": skillText("a", "") + "2\n", ".claude/skills/b/SKILL.md": skillText("b", "disable-model-invocation: true\n")}
 	share := func(t *testing.T) (project string, edit *Edit) {
@@ -241,7 +300,7 @@ func TestShareSkills_Empty(t *testing.T) {
 	project := skillsProject(t, map[string]string{".claude/skills/a/SKILL.md": skillText("a", ""), ".gitignore": ".claude/\n"})
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", project).Run())
 	all := ReadProjectSkills(&Places{}, project, twoAgents)
-	assert.Equal(t, PickClaude, all.Ignored(t.Context()))
+	assert.Equal(t, []string{claudeSkills}, all.Ignored(t.Context()))
 	edit, err := all.Share([]string{"a"}, nil)
 	require.NoError(t, err)
 	require.NoError(t, edit.Apply())

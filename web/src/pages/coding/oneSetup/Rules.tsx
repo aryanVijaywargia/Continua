@@ -41,7 +41,8 @@ export function Rules({
   const { others_name, pairs = [], rules = [] } = setup;
   const words = agentWords(setup);
   const inPair = new Set(pairs.flatMap(({ claude, shared }) => [claude, shared]));
-  const single = rules.filter(({ id }) => !inPair.has(id));
+  const unsure = rules.filter(({ id, in_doubt }) => in_doubt && !inPair.has(id));
+  const single = rules.filter(({ id, in_doubt }) => !in_doubt && !inPair.has(id));
   const isFor = (place: CodingRulePlace) => (rule: CodingSharedRule) => rule.place === place;
   const inOne = single.filter(({ in_claude, in_shared }) => in_claude !== in_shared);
   const claude = inOne.filter(({ in_claude }) => in_claude);
@@ -50,8 +51,12 @@ export function Rules({
     isFor('others')
   );
   const both = single.filter((rule) => rule.in_claude && rule.in_shared && rule.place !== 'others');
-  const setPlace = (id: string, place: CodingRulePlace) =>
-    onChoose({ ...choices, places: { ...choices.places, [id]: place } });
+  const setPlace = (ids: readonly string[], place: CodingRulePlace) =>
+    onChoose({
+      ...choices,
+      places: { ...choices.places, ...Object.fromEntries(ids.map((id) => [id, place])) },
+    });
+  const left = unsure.filter(({ id }) => !choices.places?.[id]).map(({ id }) => id);
   const row = (rule: CodingSharedRule) => (
     <RuleRow
       key={rule.id}
@@ -60,8 +65,8 @@ export function Rules({
         label: rule.in_claude ? `Only ${CLAUDE}` : words.onlyOthers,
       }}
       everyone={words.all}
-      onPlace={(place) => setPlace(rule.id, place)}
-      place={choices.places?.[rule.id] ?? rule.place}
+      onPlace={(place) => setPlace([rule.id], place)}
+      place={choices.places?.[rule.id] ?? (rule.in_doubt ? undefined : rule.place)}
       rule={rule}
     />
   );
@@ -92,6 +97,27 @@ export function Rules({
     <Card label="Who follows which rule">
       <Compare setup={setup} />
       <Pairs choices={choices} onChoose={onChoose} setup={setup} />
+      <Group
+        all={unsure}
+        title={
+          unsure.length === 1
+            ? 'Who should follow this rule?'
+            : `Who should follow these ${unsure.length} rules?`
+        }
+        note="Each one names something of one agent, but the others may need it too. Continua can’t tell, so please choose."
+        extra={
+          left.length > 1 ? (
+            <p className="m-0 mt-1.5 text-xs text-fg-3">
+              For the {left.length} that are left:{' '}
+              <button type="button" className={LINK} onClick={() => setPlace(left, 'all')}>
+                {words.all} agents follow them
+              </button>
+            </p>
+          ) : null
+        }
+      >
+        {row}
+      </Group>
       <Group
         all={claudeOnly}
         title={`Only ${CLAUDE} gets ${these(claudeOnly.length)} now`}
@@ -141,16 +167,17 @@ function RuleRow({
   onPlace,
   own,
   place,
-  rule: { because, is_fixed, section, text },
+  rule: { because, in_doubt, is_fixed, section, text },
 }: {
   everyone: string;
   onPlace: (place: CodingRulePlace) => void;
   /** What the choice is besides all agents. */
   own: { place: CodingRulePlace; label: string };
-  place: CodingRulePlace;
+  /** Absent for a rule in doubt, until the person chooses. */
+  place: CodingRulePlace | undefined;
   rule: CodingSharedRule;
 }) {
-  const note: ReactNode = because ? BECAUSE[because] : section;
+  const note: ReactNode = because && !in_doubt ? BECAUSE[because] : section;
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-1.5 py-2.5">
       <div className="min-w-0 flex-[1_1_240px] leading-[1.45]">
@@ -158,10 +185,10 @@ function RuleRow({
         {note ? <span className="block text-xs leading-[1.5] text-fg-3">{note}</span> : null}
       </div>
       {is_fixed ? null : (
-        <Segmented<CodingRulePlace>
+        <Segmented<CodingRulePlace | ''>
           label={`Who follows: ${text}`}
-          value={place}
-          onChange={onPlace}
+          value={place ?? ''}
+          onChange={(value) => value && onPlace(value)}
           options={[
             { value: 'all', label: everyone },
             { value: own.place, label: own.label },

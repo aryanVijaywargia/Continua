@@ -508,7 +508,11 @@ func (r *reader) codex(projects []string) {
 				starts: server.starts(), ByHand: InTheFile,
 			})
 		}
-		add(filepath.Join(project, ".agents", "skills"), project)
+		folder, own := filepath.Join(project, filepath.FromSlash(sharedSkills)), filepath.Join(project, filepath.FromSlash(codexSkills))
+		add(folder, project)
+		if !sameFile(folder, own) {
+			add(own, project)
+		}
 	}
 }
 

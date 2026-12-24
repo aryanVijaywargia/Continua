@@ -538,7 +538,7 @@ func TestShare_Secrets(t *testing.T) {
 }
 
 func TestShare_Nothing(t *testing.T) {
-	in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- Ask a subagent.\n"}, nil)
+	in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- Think hard in Claude Code.\n"}, nil)
 	assert.False(t, in.IsOpen())
 	files, _ := after(t, in, nil)
 	assert.Empty(t, files, "an empty AGENTS.md helps nobody")
@@ -650,5 +650,85 @@ func TestWithoutSecrets(t *testing.T) {
 		"- `DB_PASSWORD`: `DB_PASSWORD_2`\n",
 	} {
 		assert.Equal(t, text, maskValues(text))
+	}
+}
+
+// When Continua can't tell who a rule is for, the user chooses its place.
+func TestShare_InDoubt(t *testing.T) {
+	const reading = "- Start here:\n  - `README.md`\n  - `docs/plan.md`\n  - `.claude/skills/`\n"
+	const files3 = "- The agents are in `.codex/agents/subagents.md`, `.codex/agents/review.md` and `.codex/config.toml`."
+	files := map[string]string{
+		"CLAUDE.md": "## Work\n\n" + reading + "- Read these: `Makefile.am`, `docs/plan.md` and `.claude/rules/`.\n- Set the hook in `.claude/settings.json` and/or ask.\n- Ask a subagent to search.\n- Read `docs/subagents.md`.\n- Look at `.claude/settings.json`.\n- Keep `.claude/` and `.codex/` the same.\n\nIn Claude Code:\n\n- Be brief.\n- Think first.\n",
+		"AGENTS.md": "## Work\n\n" + files3 + "\n- Look at:\n  - `.codex/config.toml`\n  - `go.mod`\n- In Codex, a subagent reads only.\n- Open `.codex/skills/<skill>/SKILL.md` when it fits.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	type is struct {
+		place   Place
+		inDoubt bool
+	}
+	for text, want := range map[string]is{
+		"README.md": {PlaceClaude, true}, "Ask a subagent": {PlaceClaude, true}, "docs/subagents": {PlaceAll, false}, "Makefile": {PlaceClaude, true}, "and/or": {PlaceClaude, false}, "settings.json`.": {PlaceClaude, false}, "the same": {PlaceClaude, true},
+		"Be brief": {PlaceClaude, false}, "review.md": {PlaceOthers, false}, "go.mod": {PlaceOthers, true}, "reads only": {PlaceOthers, false}, "when it fits": {PlaceOthers, false},
+	} {
+		rule := ruleWith(t, in, text)
+		assert.Equal(t, want, is{rule.Place, rule.InDoubt}, text)
+	}
+	id := func(text string) string { return ruleWith(t, in, text).ID }
+	_, plan := after(t, in, nil)
+	assert.ElementsMatch(t, []string{id("README.md"), id("Makefile"), id("Ask a subagent"), id("the same"), id("go.mod")}, plan.Open)
+	choices := &Choices{Places: map[string]Place{id("README.md"): PlaceAll, id("Makefile"): PlaceAll, id("Ask a subagent"): PlaceClaude, id("the same"): PlaceAll, id("go.mod"): PlaceOthers}}
+	out, plan := after(t, in, choices)
+	assert.Empty(t, plan.Open)
+	assert.Contains(t, out["AGENTS.md"], reading)
+	assert.Contains(t, out["CLAUDE.md"], "- Ask a subagent to search.\n")
+
+	// Nobody is asked again, only about what is new.
+	last := out["CLAUDE.md"]
+	in, _ = shareIn(t, out, &ShareWith{Last: &last})
+	assert.Equal(t, SharedAlready, in.State)
+	out["CLAUDE.md"] += "- Use plan mode for a big change.\n"
+	in, _ = shareIn(t, out, &ShareWith{Last: &last})
+	assert.Equal(t, SharedOnce, in.State)
+	out, plan = after(t, in, &Choices{})
+	assert.Len(t, plan.Open, 1)
+	assert.Contains(t, out["CLAUDE.md"], "- Use plan mode for a big change.\n")
+	out, plan = after(t, in, &Choices{Places: map[string]Place{plan.Open[0]: PlaceClaude}})
+	assert.Empty(t, plan.Open)
+	last = out["CLAUDE.md"]
+	in, _ = shareIn(t, map[string]string{"AGENTS.md": files["AGENTS.md"], "CLAUDE.md": last}, &ShareWith{Last: &last})
+	assert.Equal(t, SharedAlready, in.State)
+}
+
+// A pick is enough for a rule in doubt.
+func TestShare_InDoubtInPair(t *testing.T) {
+	in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- Ask a subagent before each big change.\n- x\n", "AGENTS.md": "- Ask a person before each big change.\n"}, nil)
+	require.Len(t, in.Pairs, 1)
+	_, plan := after(t, in, nil)
+	assert.Equal(t, []string{in.Pairs[0].ID()}, plan.Open)
+	files, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickBoth}})
+	assert.Empty(t, plan.Open)
+	assert.Contains(t, files["AGENTS.md"], "subagent")
+}
+
+// A program writes its part into both files, so Claude Code gets it twice.
+func TestShare_Twice(t *testing.T) {
+	block := func(name, text string) string {
+		return "<!-- " + name + ":start -->\n# Index\n\n" + text + "\n<!-- " + name + ":end -->\n"
+	}
+	const text = "This project has an index with 1200 symbols. Run the impact tool before you change a function."
+	for name, tt := range map[string]struct {
+		claude, shared string
+		want           int
+	}{
+		"the same":        {block("idx", text), block("idx", text), 1},
+		"nearly the same": {block("idx", text+" See .claude/skills."), block("idx", text+" See .agents/skills."), 1},
+		"other programs":  {block("idx", text), block("other", "Colors stand in theme.css, spacing in layout.css."), 0},
+		"one file":        {block("idx", text), "- b\n", 0},
+	} {
+		in, _ := shareIn(t, map[string]string{"CLAUDE.md": "- a\n\n" + tt.claude, "AGENTS.md": "- c\n\n" + tt.shared}, nil)
+		files, plan := after(t, in, nil)
+		assert.Equal(t, tt.want, plan.Twice, name)
+		assert.Contains(t, files["CLAUDE.md"], tt.claude, name)
+		assert.Contains(t, files["AGENTS.md"], tt.shared, name)
 	}
 }

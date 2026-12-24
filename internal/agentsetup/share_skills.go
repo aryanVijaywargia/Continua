@@ -66,6 +66,10 @@ const (
 	StayByHand SkillStay = "by_hand"
 	// StayOff is for one that the settings of an agent switch off or forbid.
 	StayOff SkillStay = "off"
+	// StayCodex is for one that Codex has in .codex/skills, and StayHome for one that it has in a folder of the user, with
+	// the same name: it would show both.
+	StayCodex SkillStay = "in_codex"
+	StayHome  SkillStay = "in_home"
 )
 
 // ProjectSkill is a skill of a project, by the name of its folder.
@@ -76,10 +80,13 @@ type ProjectSkill struct {
 	Stay        SkillStay
 	// InClaude and InShared say which side has it: Claude Code reads .claude/skills, and the others .agents/skills.
 	InClaude, InShared bool
+	// InCodex is true when .codex/skills has it, which only Codex reads.
+	InCodex bool
 	// OnlyUser is true when the folder of Claude Code gets one more file if it is for all agents, so that Codex does not
 	// start the skill itself.
 	OnlyUser bool
 
+	// shared is the one of .agents/skills, or the one of .codex/skills when only that folder has it.
 	claude, shared         *sharedFolder
 	takeClaude, takeShared bool
 }
@@ -140,6 +147,7 @@ type SkillLink struct {
 const (
 	claudeSkills = ".claude/skills"
 	sharedSkills = ".agents/skills"
+	codexSkills  = ".codex/skills"
 	policyFile   = "agents/openai.yaml"
 	asidePrefix  = ".continua-"
 	// onlyUserPolicy is what says to Codex the same as `disable-model-invocation: true`.
@@ -176,13 +184,20 @@ func ReadProjectSkills(places *Places, project string, agents []agentlog.Agent) 
 	all := &ProjectSkills{project: project}
 	with := &skillsOf{project: project, agents: agents, claudeOff: claudeOffIn(places, project), codexOff: codexOffIn(places)}
 	with.inClaude, with.inShared = foldersIn(project, claudeSkills), foldersIn(project, sharedSkills)
+	if slices.Contains(agents, agentlog.Codex) {
+		with.inCodex = foldersIn(project, codexSkills)
+		for _, folder := range []string{places.SharedSkills, filepath.Join(places.CodexFolder, "skills")} {
+			if filepath.IsAbs(folder) {
+				with.inHome = append(with.inHome, foldersAt(folder))
+			}
+		}
+	}
 	inClaude, inShared := with.inClaude, with.inShared
 	names := map[string]bool{}
-	for name := range inClaude {
-		names[name] = true
-	}
-	for name := range inShared {
-		names[name] = true
+	for _, folders := range []map[string]*sharedFolder{inClaude, inShared, with.inCodex} {
+		for name := range folders {
+			names[name] = true
+		}
 	}
 	sum := sha256.New()
 	for _, name := range sortedKeys(names) {
@@ -191,7 +206,10 @@ func ReadProjectSkills(places *Places, project string, agents []agentlog.Agent) 
 			skill.claude.copyFiles()
 			skill.shared.copyFiles()
 		}
-		skill.InClaude, skill.InShared = skill.claude != nil, skill.shared != nil
+		skill.InClaude, skill.InShared, skill.InCodex = skill.claude != nil, skill.shared != nil, with.inCodex[name] != nil
+		if skill.claude == nil && skill.shared == nil {
+			skill.shared = with.inCodex[name]
+		}
 		skill.Description = cmp.Or(skill.claude, skill.shared).head.Description
 		skill.settle(with)
 		all.Skills = append(all.Skills, skill)
@@ -211,6 +229,10 @@ type skillsOf struct {
 	project            string
 	agents             []agentlog.Agent
 	inClaude, inShared map[string]*sharedFolder
+	// inCodex are those of .codex/skills, and inHome those of the user, when Codex works in the project. It reads them
+	// besides .agents/skills, and shows two with one name.
+	inCodex map[string]*sharedFolder
+	inHome  []map[string]*sharedFolder
 	// claudeOff and codexOff report whether the settings of an agent switch a skill off or forbid it.
 	claudeOff, codexOff func(name string, folder *sharedFolder) bool
 	// links are the places that a link in one of the skills leads to, or nil before somebody asks.
@@ -246,7 +268,7 @@ func (w *skillsOf) isPartOfAnother(folder string) bool {
 
 func (w *skillsOf) readLinks() {
 	entries := 0
-	for _, place := range []string{claudeSkills, sharedSkills} {
+	for _, place := range []string{claudeSkills, sharedSkills, codexSkills} {
 		folder, err := filepath.EvalSymlinks(filepath.Join(w.project, filepath.FromSlash(place)))
 		if err != nil {
 			continue
@@ -275,13 +297,25 @@ func (s *ProjectSkill) settle(with *skillsOf) {
 	s.State = SkillStays
 	readsShared := slices.Contains(with.agents, agentlog.Codex) || slices.Contains(with.agents, agentlog.Antigravity)
 	switch {
-	case s.claude != nil && s.shared != nil && os.SameFile(s.claude.info, s.shared.info), s.shared == nil && !readsShared:
+	case s.claude != nil && s.shared != nil && os.SameFile(s.claude.info, s.shared.info), s.shared == nil && !readsShared,
+		s.isInCodexToo(with):
 		s.State = SkillShared
 	case s.claude != nil && s.shared != nil:
 		s.settleTwo(with)
 	default:
 		s.settleOne(with)
 	}
+}
+
+// isInCodexToo reports whether .codex/skills leads to the folder of Claude Code, and nobody else needs the skill.
+func (s *ProjectSkill) isInCodexToo(with *skillsOf) bool {
+	own := with.inCodex[s.Name]
+	return s.claude != nil && s.shared == nil && own != nil && os.SameFile(s.claude.info, own.info) && !slices.Contains(with.agents, agentlog.Antigravity)
+}
+
+// hasSkill reports whether one of the folders has a skill with this name, in its files or as a folder.
+func hasSkill(folders map[string]*sharedFolder, name string, one *sharedFolder) bool {
+	return folders[name] != nil || countName(folders, one.head.Name) > 0
 }
 
 // settleTwo looks at two folders with the same name.
@@ -313,6 +347,9 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 	if one == nil {
 		one, own, others, place = s.shared, with.inShared, with.inClaude, claudeSkills
 	}
+	if s.InCodex && s.claude == nil && !s.InShared {
+		own = with.inCodex
+	}
 	policy := onlyUserStarts(one.path)
 	s.OnlyUser = s.claude != nil && one.head.OnlyUser && !policy
 	_, err := os.Lstat(filepath.Join(with.project, filepath.FromSlash(place), s.Name))
@@ -321,6 +358,10 @@ func (s *ProjectSkill) settleOne(with *skillsOf) {
 		s.Stay = one.stay()
 	case with.isOff(s.Name, one):
 		s.Stay = StayOff
+	case s.claude != nil && hasSkill(with.inCodex, s.Name, one):
+		s.Stay = StayCodex
+	case s.claude != nil && slices.ContainsFunc(with.inHome, func(folders map[string]*sharedFolder) bool { return hasSkill(folders, s.Name, one) }):
+		s.Stay = StayHome
 	case !errors.Is(err, fs.ErrNotExist):
 		s.Stay = StayTaken
 	case countName(others, one.head.Name) > 0 || countName(own, one.head.Name) > 1:
@@ -445,7 +486,10 @@ func (f *sharedFolder) stay() SkillStay {
 }
 
 func foldersIn(project, place string) map[string]*sharedFolder {
-	folder := filepath.Join(project, filepath.FromSlash(place))
+	return foldersAt(filepath.Join(project, filepath.FromSlash(place)))
+}
+
+func foldersAt(folder string) map[string]*sharedFolder {
 	entries, err := os.ReadDir(folder)
 	if err != nil {
 		return nil
@@ -888,19 +932,15 @@ func (e *Edit) isUnshared() bool {
 // IsHalfDone reports whether something of a failed Apply is left, so that the way back must stay.
 func (e *Edit) IsHalfDone() bool { return e.Form == ShareSkills && !e.isUnshared() }
 
-// Ignored returns which one of the two folders Git leaves out, when it is only one. A link from the other one leads
+// Ignored returns which of the folders with skills Git leaves out. A link to one of them from another folder leads
 // nowhere for others who have the repository.
-func (all *ProjectSkills) Ignored(ctx context.Context) Pick {
+func (all *ProjectSkills) Ignored(ctx context.Context) (places []string) {
 	ctx, cancel := context.WithTimeout(ctx, gitFor)
 	defer cancel()
-	ignores := func(place string) bool {
-		return strings.TrimSpace(git(ctx, all.project, "check-ignore", "--", place+"/x")) != ""
+	for _, place := range []string{claudeSkills, sharedSkills, codexSkills} {
+		if strings.TrimSpace(git(ctx, all.project, "check-ignore", "--", place+"/x")) != "" {
+			places = append(places, place)
+		}
 	}
-	switch claude, shared := ignores(claudeSkills), ignores(sharedSkills); {
-	case claude && !shared:
-		return PickClaude
-	case shared && !claude:
-		return PickShared
-	}
-	return ""
+	return places
 }

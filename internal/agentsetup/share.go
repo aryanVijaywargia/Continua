@@ -89,6 +89,8 @@ type SharedRule struct {
 	Place   Place
 	Because Because
 	IsFixed bool
+	// InDoubt is true when Continua can't tell who the rule is for, so the user has to choose its place.
+	InDoubt bool
 	// HasSecret is true for one with a key or a password in it, or a part of one.
 	HasSecret bool
 
@@ -170,9 +172,13 @@ var (
 	toolFiles = []struct{ path, name string }{
 		{".agents/agentsync.toml", "agentsync"}, {".rulesync", "rulesync"}, {"rulesync.jsonc", "rulesync"}, {".ruler/ruler.toml", "Ruler"},
 	}
-	// namesClaude and namesOther are what only one agent can do something with.
-	namesClaude = regexp.MustCompile(`(?i)\bclaude code\b|\.claude/|\bCLAUDE(\.local)?\.md\b|\bmcp__\w|\bplan mode\b|\bsub-?agents?\b|\bslash commands?\b|\b(Task|TodoWrite|WebFetch|ExitPlanMode|AskUserQuestion) tool\b`)
+	// namesClaude and namesOther are what only one agent can do something with, and maybeClaude what others can have too,
+	// under the same name or another one.
+	namesClaude = regexp.MustCompile(`(?i)\bclaude code\b|\.claude/|\bCLAUDE(\.local)?\.md\b|\b(Task|TodoWrite|WebFetch|ExitPlanMode|AskUserQuestion) tool\b`)
+	maybeClaude = regexp.MustCompile(`(?i)\bmcp__\w|\bplan mode\b|\bsub-?agents?\b|\bslash commands?\b`)
 	namesOther  = regexp.MustCompile(`(?i)\bcodex\b|\bapply_patch\b|\bopencode\b|\bantigravity\b|\.codex/|\.opencode/`)
+	// aFile is the name of a file or a folder. A word in it, as in `docs/subagents.md`, says nothing about an agent.
+	aFile = regexp.MustCompile(`[\w.~-]*/[\w./~*<>{}-]*|\b[\w-]+\.\w{1,5}\b`)
 )
 
 // ReadInstructions reads the rules of a project.
@@ -426,6 +432,10 @@ func (in *Instructions) findRules(with *ShareWith) {
 		}
 		rule.Place = PlaceAll
 		text := withoutCode(p.text)
+		hasHeading := slices.ContainsFunc(p.path, func(t title) bool { return onlyForClaude.MatchString(t.text) })
+		isLearned := isBelow(p, learned) && (with.Last == nil || known[p.same] || advice[p.same])
+		isDecided := in.hasImport && (with.Last == nil || known[p.same])
+		names, inDoubt := isForClaude(p)
 		switch {
 		case p.kind == aManaged:
 			rule.Place, rule.IsFixed, rule.Because = PlaceClaude, true, BecauseManaged
@@ -434,16 +444,17 @@ func (in *Instructions) findRules(with *ShareWith) {
 		case imports.MatchString(inCode.ReplaceAllString(text, "")) && loadsFile(filepath.Dir(in.ClaudeFile), text):
 			rule.Place, rule.Because = PlaceClaude, BecauseImport
 			rule.IsFixed = filepath.Dir(in.ClaudeFile) != in.project || in.loadsShared(p.text) // The path in it begins at another folder.
-		case isShort(p) && namesClaude.MatchString(p.text):
+		case names:
 			rule.Place, rule.Because = PlaceClaude, BecauseClaude
-		case slices.ContainsFunc(p.path, func(t title) bool { return onlyForClaude.MatchString(t.text) }):
+			rule.InDoubt = inDoubt && !hasHeading && !isLearned && !isDecided
+		case hasHeading:
 			rule.Place = PlaceClaude // Somebody decided this already.
 			if !in.hasImport {
 				rule.Because = BecauseClaude
 			}
-		case isBelow(p, learned) && (with.Last == nil || known[p.same] || advice[p.same]):
+		case isLearned:
 			rule.Place, rule.Because = PlaceClaude, BecauseLearned
-		case in.hasImport && (with.Last == nil || known[p.same]):
+		case isDecided:
 			rule.Place = PlaceClaude // Somebody decided this already.
 		}
 		in.Rules = append(in.Rules, rule)
@@ -456,6 +467,8 @@ func (in *Instructions) findRules(with *ShareWith) {
 		rule := ruleOf(p)
 		rule.HasSecret = in.sharedSecrets[i]
 		rule.InShared, rule.inClaude, rule.inShared, rule.Place = true, -1, i, PlaceAll
+		hasHeading := slices.ContainsFunc(p.path, func(t title) bool { return onlyForOthers.MatchString(t.text) })
+		names, inDoubt := isForOthers(p)
 		switch {
 		case slices.ContainsFunc(ownHeadings[1:], func(name string) bool { return isBelow(p, name) }):
 			rule.Place, rule.IsFixed = PlaceOthers, true
@@ -463,9 +476,8 @@ func (in *Instructions) findRules(with *ShareWith) {
 			rule.IsFixed, rule.Because, rule.InClaude = true, BecauseManaged, in.hasImport
 		case in.hasImport: // Claude Code reads it already.
 			rule.InClaude = true
-		case slices.ContainsFunc(p.path, func(t title) bool { return onlyForOthers.MatchString(t.text) }),
-			isShort(p) && namesOther.MatchString(p.text) && !namesClaude.MatchString(p.text):
-			rule.Place, rule.Because = PlaceOthers, BecauseOther
+		case hasHeading, names:
+			rule.Place, rule.Because, rule.InDoubt = PlaceOthers, BecauseOther, inDoubt && !hasHeading
 		}
 		in.Rules = append(in.Rules, rule)
 	}
@@ -475,6 +487,71 @@ func (in *Instructions) findRules(with *ShareWith) {
 func isShort(p *piece) bool {
 	const mostWords = 40
 	return len(strings.Fields(p.text)) <= mostWords
+}
+
+// isForClaude reports whether a rule of CLAUDE.md names something of Claude Code. It is in doubt when other agents can
+// have that too, when only a part of a list is about it, or when the rule names another agent as well.
+func isForClaude(p *piece) (names, inDoubt bool) {
+	if !isShort(p) {
+		return false, false
+	}
+	if namesClaude.MatchString(p.text) {
+		return true, namesOther.MatchString(p.text) || isPartly(p, namesClaude)
+	}
+	names = maybeClaude.MatchString(aFile.ReplaceAllString(p.text, " "))
+	return names, names
+}
+
+// isForOthers is the same for a rule of AGENTS.md. One that names both sides is for all.
+func isForOthers(p *piece) (names, inDoubt bool) {
+	names = isShort(p) && namesOther.MatchString(p.text) && !namesClaude.MatchString(p.text)
+	return names, names && isPartly(p, namesOther)
+}
+
+// isPartly is true for a rule that names several files or has several points, when only some of them are about the agent.
+func isPartly(p *piece, name *regexp.Regexp) bool {
+	return areSomePoints(p, name) || !name.MatchString(aFile.ReplaceAllString(p.text, " ")) && areSomeFiles(p.text, name)
+}
+
+func areSomeFiles(text string, name *regexp.Regexp) bool {
+	files, named := 0, 0
+	for _, file := range aFile.FindAllString(text, -1) {
+		if strings.Contains(file, ".") || strings.Contains(text, "`"+file+"`") { // Else it is something like "and/or".
+			files++
+			if name.MatchString(file) {
+				named++
+			}
+		}
+	}
+	return named > 0 && named < files
+}
+
+func areSomePoints(p *piece, name *regexp.Regexp) bool {
+	lines := strings.Split(strings.TrimSpace(p.text), "\n")
+	if len(lines) == 1 || name.MatchString(lines[0]) && !pointLine.MatchString(lines[0]) {
+		return false // The sentence above a list is about all of it.
+	}
+	if p.isPoint {
+		if name.MatchString(lines[0]) {
+			return false
+		}
+		lines = lines[1:]
+	}
+	points, named := 0, 0
+	for i, line := range lines {
+		if !pointLine.MatchString(line) {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) && !pointLine.MatchString(lines[end]) {
+			end++
+		}
+		points++
+		if name.MatchString(strings.Join(lines[i:end], "\n")) {
+			named++
+		}
+	}
+	return points > 1 && named < points
 }
 
 func ruleOf(p *piece) SharedRule {
@@ -618,13 +695,7 @@ func (in *Instructions) findPairs(found []RulePair) {
 				all = append(all, candidate{i, j, 1})
 				continue
 			}
-			common := 0
-			for word := range words[i] {
-				if words[j][word] {
-					common++
-				}
-			}
-			if score := 2 * float64(common) / float64(len(words[i])+len(words[j])); common >= leastAlike && score >= alike {
+			if score := likeness(words[i], words[j]); score >= alike {
 				all = append(all, candidate{i, j, score})
 			}
 		}
@@ -682,7 +753,7 @@ func (in *Instructions) ToCompare() (claude, shared []SharedRule) {
 	for i := range in.Rules {
 		rule := &in.Rules[i]
 		switch {
-		case rule.Place != PlaceAll || rule.HasSecret:
+		case !rule.mayBeForAll() || rule.HasSecret:
 		case in.isOnlyIn(true, rule):
 			claude = append(claude, *rule)
 		case in.isOnlyIn(false, rule):
@@ -695,13 +766,47 @@ func (in *Instructions) ToCompare() (claude, shared []SharedRule) {
 	return claude, shared
 }
 
+// Twice is how many parts Claude Code reads two times when it loads the shared file: a program writes them, or nearly
+// the same words, into both files. None can go, because the program would write it again.
+func (in *Instructions) Twice() (count int) {
+	used := map[int]bool{}
+	for i := range in.claudeDoc.pieces {
+		if in.claudeDoc.pieces[i].kind != aManaged {
+			continue
+		}
+		words := wordsOf(in.claudeDoc.pieces[i].text)
+		for j := range in.sharedDoc.pieces {
+			if other := &in.sharedDoc.pieces[j]; other.kind == aManaged && !used[j] && likeness(words, wordsOf(other.text)) >= alike {
+				used[j] = true
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
+// likeness is 1 for the same words, and 0 when none is in both.
+func likeness(a, b map[string]bool) float64 {
+	common := 0
+	for word := range a {
+		if b[word] {
+			common++
+		}
+	}
+	if common < leastAlike {
+		return 0
+	}
+	return 2 * float64(common) / float64(len(a)+len(b))
+}
+
 func (in *Instructions) at(id string) int {
 	return slices.IndexFunc(in.Rules, func(rule SharedRule) bool { return rule.ID == id }) //nolint:gocritic // hugeParam: slices.IndexFunc takes it by value.
 }
 
 // settle finds the state, when nothing else decided it.
 func (in *Instructions) settle(project string, with *ShareWith) {
-	isNew := func(rule SharedRule) bool { return !rule.InShared && rule.Place == PlaceAll } //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+	isNew := func(rule SharedRule) bool { return !rule.InShared && rule.mayBeForAll() } //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
 	switch {
 	case in.State != "":
 	case in.hasImport && in.shared == nil:
@@ -723,7 +828,7 @@ func (in *Instructions) settle(project string, with *ShareWith) {
 	}
 	for i := range in.Rules {
 		if in.State == SharedAlready && !in.hasImport { // There is one text for all.
-			in.Rules[i].InClaude, in.Rules[i].InShared, in.Rules[i].Place, in.Rules[i].Because = true, true, PlaceAll, ""
+			in.Rules[i].InClaude, in.Rules[i].InShared, in.Rules[i].Place, in.Rules[i].Because, in.Rules[i].InDoubt = true, true, PlaceAll, "", false
 		}
 	}
 }
@@ -752,12 +857,14 @@ func (in *Instructions) IsOpen() bool {
 		return true
 	case SharedOnce, OnlyClaudeFile, OnlySharedFile, TwoFiles:
 		return in.Trouble == "" && slices.ContainsFunc(in.Rules, func(rule SharedRule) bool { //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
-			return rule.Place == PlaceAll && (!rule.InClaude || !rule.InShared)
+			return rule.mayBeForAll() && (!rule.InClaude || !rule.InShared)
 		})
 	default:
 		return false
 	}
 }
+
+func (r *SharedRule) mayBeForAll() bool { return r.Place == PlaceAll || r.InDoubt }
 
 // Counts returns how many rules reach all agents, only Claude Code, and only the others.
 func (in *Instructions) Counts() (all, claude, others int) {

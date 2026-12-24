@@ -23,6 +23,8 @@ interface Planned {
   gets: Gets;
   /** Why only one agent follows it. */
   because?: CodingSharedRule['because'];
+  /** Continua can't tell whether that is right. */
+  inDoubt?: true;
 }
 
 interface PlannedProject {
@@ -49,6 +51,7 @@ const skill = (
   state: more.because ? 'stays' : has === 'all' ? 'shared' : 'alone',
   in_claude: has !== 'others',
   in_shared: has !== 'claude',
+  in_codex: false,
   adds_policy: false,
   is_left: false,
   ...more,
@@ -87,7 +90,17 @@ const PROJECTS: readonly PlannedProject[] = [
       rule('errfile', 'claude', 'Code', 'Put new errors into `errors.go`.'),
       rule('deps', 'claude', 'Code', 'Ask before you add a new dependency.'),
       rule('width', 'claude', 'Code', 'A line has at most 100 characters.'),
-      rule('explore', 'claude', 'Code', 'Use the Explore subagent to search.', 'names_claude'),
+      rule('explore', 'claude', 'Code', 'Search with the Task tool of Claude Code.', 'names_claude'),
+      {
+        ...rule(
+          'start',
+          'claude',
+          'Code',
+          'Read these first: `README.md`, `docs/format.md` and `.claude/skills/`.',
+          'names_claude'
+        ),
+        inDoubt: true,
+      },
       rule('push', 'claude', 'Git', 'Never push to `main`. Open a pull request.'),
       rule('deps-x', 'others', 'Code', 'Add a new small dependency before you ask.'),
       rule('width-x', 'others', 'Code', 'A line has at most 120 characters.'),
@@ -147,6 +160,10 @@ const PROJECTS: readonly PlannedProject[] = [
       }),
       skill('pr-summary', 'claude', 'Sums up what a pull request changes.', {
         because: 'commands',
+      }),
+      skill('trace', 'claude', 'Finds the slow part of the parser.', {
+        because: 'in_codex',
+        in_codex: true,
       }),
       skill('bench', 'all', 'Compares the speed before and after a change.'),
     ],
@@ -309,7 +326,7 @@ export class SampleSharedSetups {
     const isShared = saved !== undefined && !saved.kept;
     const state = isShared ? 'shared' : project.state;
     const rules = this.rulesOf(project).map(
-      ({ place, rule: { because, gets, id: ruleId, section, text } }): CodingSharedRule => ({
+      ({ place, rule: { because, gets, id: ruleId, inDoubt, section, text } }): CodingSharedRule => ({
         id: ruleId,
         section,
         text,
@@ -318,6 +335,7 @@ export class SampleSharedSetups {
         place,
         ...(because ? { because } : {}),
         is_fixed: because === 'secret',
+        in_doubt: inDoubt === true && gets === 'claude' && !isShared,
       })
     );
     const { name, path } = REPOSITORIES[project.key];
@@ -386,11 +404,17 @@ export class SampleSharedSetups {
     ].filter((file) => file.before !== file.after);
     return {
       files: files.map((file) => (file.before === undefined ? file : { ...file, in_git: true })),
-      open: this.pairsOf(project).flatMap((pair) => (choices.picks?.[pair.id] ? [] : [pair.id])),
+      open: [
+        ...this.pairsOf(project).flatMap((pair) => (choices.picks?.[pair.id] ? [] : [pair.id])),
+        ...project.rules.flatMap((one) =>
+          one.inDoubt && !choices.places?.[one.id] ? [one.id] : []
+        ),
+      ],
       all: at('all').length,
       only_claude: at('claude').length,
       only_others: at('others').length,
       moved: at('all').filter(({ gets }) => gets !== 'both').length,
+      twice: 0,
       too_long: false,
       token: JSON.stringify(choices),
     };
