@@ -26,7 +26,7 @@ type LineTarget struct {
 // needsLine reports whether the claim is about something that a line would help with, but Continua has none: a hook that
 // works blocks commands, or a command is a wrong one. The same claim can be about another cause later.
 func (c *Claim) needsLine() bool {
-	if c.habit == nil || c.Where != "" {
+	if c.habit == nil || c.Where != "" || c.Change == "" {
 		return false
 	}
 	switch c.habit.Kind {

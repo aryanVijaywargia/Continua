@@ -79,6 +79,8 @@ type Habit struct {
 	// true when nothing but a hook refused the command.
 	HookSays string
 	ByHook   bool
+	// HookCommand is what started the hook that blocked the newest command, or "" when nothing says it.
+	HookCommand string
 	// Programs has what a hook blocked with one sentence, the most often blocked first. It is nil for
 	// a habit about one program or one line.
 	Programs []string

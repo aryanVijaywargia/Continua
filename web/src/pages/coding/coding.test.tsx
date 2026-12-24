@@ -2593,6 +2593,35 @@ describe('the suggestions', () => {
     });
   });
 
+  it('shows at once that the agent works, also with an old answer on its way', async () => {
+    const api = createSampleApi({ fullSetup: true, helper: 'ready', repairMs: 60_000 });
+    const { claims } = await api.listClaims({ grouped: true });
+    const { id } = claims.find(({ kind }) => kind === 'refused_command')!;
+    const { client, user } = open(`${PATHS.suggestions}#${id}`, api);
+    const button = await screen.findByRole('button', { name: 'Let Claude Code write the line' });
+    const wait: { over?: () => void } = {};
+    const until = () => new Promise<void>((resolve) => (wait.over = resolve));
+    const start = api.startRepair.bind(api);
+    vi.spyOn(api, 'startRepair').mockImplementationOnce(async (body) => {
+      await until();
+      return start(body);
+    });
+    await user.click(button);
+    expect(await screen.findByRole('button', { name: 'Starting…' })).toBeInTheDocument();
+    let answer = () => {};
+    vi.spyOn(api, 'listRepairs').mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve({ repairs: [] })))
+    );
+    void client.invalidateQueries({ queryKey: ['coding', 'repairs'] });
+    wait.over!();
+    expect(await screen.findByText('Claude Code works on it')).toBeInTheDocument();
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByText('Claude Code works on it')).toBeInTheDocument();
+  });
+
   it('lets the agent write a skill for work that comes back', async () => {
     const api = createSampleApi({ helper: 'ready', repairMs: 0 });
     const { claims } = await api.listClaims({ grouped: true });

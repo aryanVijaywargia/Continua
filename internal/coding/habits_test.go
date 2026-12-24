@@ -437,6 +437,9 @@ func TestHabits_WhatTheHookSays(t *testing.T) {
 		h := theHabit(t, db, HabitRefused)
 		assert.Equal(t, test.says, h.HookSays, name)
 		assert.Equal(t, test.byHook, h.ByHook, name)
+		if h.ByHook {
+			assert.Equal(t, "./hooks/guard.sh", h.HookCommand, name)
+		}
 	}
 }
 
@@ -450,6 +453,9 @@ func TestBlockOf(t *testing.T) {
 		"": "",
 	} {
 		assert.Equal(t, want, blockOf(output).says, output)
+		if want != "" && strings.Contains(output, "]: ") {
+			assert.Equal(t, "guard.sh", blockOf(output).command, output)
+		}
 	}
 	const guard, other = "PreToolUse:Bash hook error: [guard.sh]: ", "PreToolUse:Bash hook error: [other.sh]: "
 	long := strings.Repeat("this command writes to a device ", 4)

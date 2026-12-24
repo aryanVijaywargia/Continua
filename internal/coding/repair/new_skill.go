@@ -25,7 +25,7 @@ const skillFile = "SKILL.md"
 
 const skillInstructions = `You write a skill for the coding agents of a project. A skill is a file SKILL.md that tells an agent how to do a task. In this project the same work came back in several sessions. The skill lets an agent do it right at once, so that nobody has to ask for the steps or find them again.
 
-Find out what the work is and which steps led to a good result: from the sessions below, and from the project. Check each command, script and path against the files of the project, and use the present name when one was renamed. Leave out what was only an attempt. Look at the skills that are there already, in %s. When one of them does the same work, write nothing.
+Find out what the work is and which steps led to a good result: from the sessions below, and from the project. Check each command, script and path against the files of the project, and use the present name when one was renamed. Leave out what was only an attempt. The skills that agents have already are listed below. You can read only those of the project, in %s. When one of them does the same work, write nothing, and name it at the end.
 
 Write the skill into the new file %s, in your working folder, in this form:
 
@@ -63,10 +63,29 @@ func (j *newSkillJob) task(folder string) *helper.Task {
 	fmt.Fprintf(&text, skillInstructions, filepath.Join(j.Project, j.Folder), filepath.Join(folder, skillFile))
 	fmt.Fprintf(&text, "\nThe project: %s\nWhat Continua saw: %s\n\n## A first draft, made without a look at the project\n\n%s\n", j.Project, j.Says, j.Draft)
 	fmt.Fprintf(&text, "\n## Names that are taken\n\n%s\n", cmp.Or(strings.Join(j.Taken, ", "), "None."))
+	text.WriteString("\n## Skills that agents have already\n\n" + cmp.Or(listOf(j.There), "None.\n"))
 	for i, one := range j.Times {
 		fmt.Fprintf(&text, "\n## Session %d\n\nThe user asked:\n%s\n\nThe agent ran:\n%s\n", i+1, one.Request, strings.Join(one.Commands, "\n"))
 	}
 	return &helper.Task{Read: []string{j.Project}, Prompt: text.String()}
+}
+
+// listOf has a line for each skill, as far as they fit: each of them costs the agent some reading.
+func listOf(skills []answers.SkillThere) string {
+	const longest, most = 240, 24 << 10
+	var text strings.Builder
+	for i, one := range skills {
+		if text.Len() > most {
+			fmt.Fprintf(&text, "- and %d more\n", len(skills)-i)
+			break
+		}
+		about := []rune(cmp.Or(one.Description, "no description"))
+		if len(about) > longest {
+			about = append(about[:longest-1], '…')
+		}
+		fmt.Fprintf(&text, "- %s: %s\n", one.Name, string(about))
+	}
+	return text.String()
 }
 
 const (

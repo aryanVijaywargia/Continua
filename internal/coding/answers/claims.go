@@ -209,12 +209,9 @@ func largeResults(group *Claim) string {
 			names, hasCommand = append(names, call(h.Name)), true
 			continue
 		}
-		argument, isCode := narrowing(h.Arguments)
-		way := "ask for less with "
-		if isCode {
-			way = "return only what you need from "
+		if _, way := narrowed(h); way != "" { // The others are in no group.
+			names = append(names, call(h.Name)+" ("+way+")")
 		}
-		names = append(names, call(h.Name)+" ("+way+command(argument)+")")
 	}
 	rest := ""
 	if more := len(group.SameChange) + 1 - len(names); more > 0 {
@@ -528,17 +525,25 @@ func less(h *coding.Habit) string {
 		}
 		return "Search it, or read the lines that you need."
 	}
+	how, _ := narrowed(h)
+	return how
+}
+
+// narrowed says in a sentence, and in a few words for a list, with which argument a tool of a server returns less. Both
+// are "" when Continua knows none.
+func narrowed(h *coding.Habit) (how, way string) {
 	if webSearch.MatchString(h.Name) {
-		return "Set its argument `response_length` to `short`, which often returns less, and ask for more only when that is not enough."
+		return "Set its argument `response_length` to `short`, which often returns less, and ask for more only when that is not enough.",
+			"set `response_length` to `short`"
 	}
 	argument, isCode := narrowing(h.Arguments)
 	switch {
 	case argument == "":
-		return ""
+		return "", ""
 	case isCode:
-		return "Let the " + command(argument) + " that you give it return only what you need."
+		return "Let the " + command(argument) + " that you give it return only what you need.", "return only what you need from " + command(argument)
 	}
-	return "Ask for less with its argument " + command(argument) + "."
+	return "Ask for less with its argument " + command(argument) + ".", "ask for less with " + command(argument)
 }
 
 var (
