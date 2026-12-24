@@ -467,7 +467,7 @@ func ofHabit(h *coding.Habit) Claim {
 			upperFirst(what), tokens(h.Bytes), times(h.Times), sessions(h.Sessions))
 		how := less(h)
 		if how == "" { // A line would cost tokens in each session, and help in none.
-			c.Next = "Call it only when you need its result, because Continua saw no argument with which it returns less."
+			c.Next = "Call it only when you need its result. Continua knows no argument with which it returns less."
 			break
 		}
 		c.Next = "Do not read all of it. " + how
@@ -527,9 +527,9 @@ func less(h *coding.Habit) string {
 }
 
 var (
-	// narrows are the names of arguments that make a result smaller, and runsCode those of code whose
-	// writer decides what comes back.
-	narrows  = regexp.MustCompile(`^(limit|\w+_limit|max_\w+|offset|pages?|per_page|page_(size|number)|head|tail|lines|(start|end)_line|fields|filters?|depth|range|top_k)$`)
+	// narrows are the names of arguments that make a result smaller, and not those that only say where it starts.
+	// runsCode are those of code whose writer decides what comes back.
+	narrows  = regexp.MustCompile(`^(limit|\w+_limit|max_(\w+_)?(tokens|results|chars|characters|length|lines|items|count|rows|bytes|size|depth|output)|per_page|page_size|top_k|tail|lines|(start|end)_line|fields|filters?|depth|range)$`)
 	runsCode = regexp.MustCompile(`^(code|script|sql|expression)$`)
 	hump     = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 )

@@ -15,7 +15,7 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
     <>
       <Part title="What to do">
         {claim.where && claim.change ? (
-          <OneLine file={claim.where}>, and helps with all {reasons.length} cases</OneLine>
+          <OneLine file={claim.where}> It helps with all {reasons.length} cases.</OneLine>
         ) : (
           <>
             One change helps with all {reasons.length} cases.{' '}

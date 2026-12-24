@@ -228,7 +228,7 @@ func TestGrouped(t *testing.T) {
 	tool := func(name string, arguments ...string) Claim {
 		return ofHabit(&coding.Habit{ID: name, Kind: coding.HabitLargeOutput, Agent: claude, Repository: shop, Name: name, Arguments: arguments})
 	}
-	page, js, click := tool("mcp__wiki__get_page", "title", "maxTokens"), tool("mcp__repl__js", "code"), tool("mcp__screen__click", "x", "y")
+	page, js, click := tool("mcp__wiki__get_page", "title", "page", "maxTokens"), tool("mcp__repl__js", "code"), tool("mcp__screen__click", "x", "y")
 	assert.Equal(t, "Do not read all that the tool `get_page` of the MCP server `wiki` returns. Ask for less with its argument `maxTokens`.", page.Change)
 	assert.Contains(t, js.Change, "Let the `code` that you give it return only what you need.")
 	groups = Grouped([]Claim{large[0], page, click, js})
@@ -239,7 +239,7 @@ func TestGrouped(t *testing.T) {
 	// A line about a tool that can't return less costs tokens, and helps nobody.
 	assert.Equal(t, click.ID, groups[1].ID)
 	assert.Empty(t, groups[1].Change+groups[1].Where)
-	assert.Contains(t, groups[1].Next, "no argument with which it returns less")
+	assert.Contains(t, groups[1].Next, "knows no argument with which it returns less")
 }
 
 func TestAddLimits_Running(t *testing.T) {

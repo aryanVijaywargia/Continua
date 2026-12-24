@@ -700,7 +700,9 @@ func TestHabits_ArgumentsOfAToolWithALargeResult(t *testing.T) {
 			tool("mcp__wiki__get_page", `{"title":"Home"}`, large).
 			tool("mcp__wiki__get_page", `{"title":"Home","limit":20}`, "short").
 			tool("mcp__wiki__other", `{"offset":1}`, "short").
-			tool("mcp__screen__click", `not an object`, large))
+			tool("mcp__screen__click", `not an object`, large).
+			tool("mcp__wiki__get_page", `{"max_tokens":20}`, "I don't know max_tokens."))
+		histories[i].Steps[len(histories[i].Steps)-1].Mark = agentlog.Failed
 	}
 	storeAll(t, db, histories...)
 	habits, err := db.Habits(context.Background(), &Filter{})

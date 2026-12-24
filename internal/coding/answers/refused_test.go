@@ -26,8 +26,13 @@ func TestRefused_BrokenHook(t *testing.T) {
 		"/bin/sh: guard.sh: command not found":                                                         true,
 		".claude/hooks/guard.sh: line 4: jq: command not found":                                        true,
 		"bash: ./guard.sh: Permission denied":                                                          true,
-		"Traceback (most recent call last): File \"guard.py\", line 3, in <module>":                    true,
-		"node:internal/modules/cjs/loader:1143 throw err; Error: Cannot find module '/work/guard'":     true,
+		"guard.sh: 12: Syntax error: \"(\" unexpected":                                                 true,
+		"guard.sh: 2: BRANCH: parameter not set":                                                       true,
+		"usage: guard.py [-h] file guard.py: error: no file":                                           true,
+		"panic: runtime error: index out of range":                                                     true,
+		"src/a.ts(1,2): error TS2307: Cannot find module './b' or its types":                           false,
+		"Tests must pass before a commit. Traceback (most recent call last): File \"a.py\"":            false,
+		"app.py: line 12: unexpected indent (lint)":                                                    false,
 		"Refused: /work/data has files that Git does not have":                                         false,
 		"force push is off, set SKIP_GUARD=1 to do it":                                                 false,
 		"Say why you need sh: it is not found in the list of allowed programs":                         false,
@@ -36,6 +41,6 @@ func TestRefused_BrokenHook(t *testing.T) {
 		c := &Claim{}
 		c.refused(&coding.Habit{ByHook: true, Name: "git push", HookSays: says, Agent: agentlog.ClaudeCode})
 		assert.Equal(t, isBroken, strings.HasPrefix(c.Change, "Repair the hook"), says)
-		assert.Equal(t, isBroken, strings.Contains(c.Says, "an error of the hook itself"), says)
+		assert.Equal(t, isBroken, strings.Contains(c.Says, "looks like an error of the hook itself"), says)
 	}
 }

@@ -33,7 +33,7 @@ export function Block({ children, className = '' }: { children: ReactNode; class
 /** Says that a line goes into a file, because people took it for a change of the tool that it is about. */
 export const OneLine = ({ children, file }: { children?: ReactNode; file: string }) => (
   <>
-    One line in {file} tells your agent{children}. Nothing else changes.
+    Add this line to {file}, so that your agent knows it.{children} Nothing else changes.
   </>
 );
 

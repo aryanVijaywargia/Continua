@@ -608,3 +608,14 @@ func TestCoding_ADownloadIsNoOtherProject(t *testing.T) {
 		})
 	}
 }
+
+// What came back without a change that helps is no suggestion, but an agent must not say that nothing came back.
+func TestCoding_NoChangeIsNotNothing(t *testing.T) {
+	sessions := make([]*past, 0, 3)
+	for i, id := range []string{"a", "b", "c"} {
+		sessions = append(sessions, pastSession(id, shop, 9-i, "Send it").run("fly deploy", "The user doesn't want to proceed", agentlog.Denied))
+	}
+	answer := newCodingClient(t, pastFile(t, sessions...), shop).ask(t, "coding_suggestions", nil)
+	assert.Empty(t, answer["suggestions"])
+	assert.Contains(t, answer["next"], "Something came back, but Continua knows no change that helps.")
+}

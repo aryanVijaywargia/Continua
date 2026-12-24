@@ -13,12 +13,12 @@ WHERE texts.role = 'output' AND texts.original_bytes >= sqlc.arg(least_bytes) AN
 ORDER BY steps.started_at, steps.source, steps.seq;
 
 -- name: ListArguments :many
--- How often the calls of these MCP tools had each argument. The second condition on the name is that of the index.
+-- How often the calls of these MCP tools that worked had each argument. The second condition on the name is that of the index.
 SELECT steps.name, CAST(argument.key AS TEXT) AS argument, count(*) AS calls
 FROM steps
 CROSS JOIN texts ON texts.source = steps.source AND texts.role = 'input' AND texts.n = steps.seq
 CROSS JOIN json_each(iif(json_valid(texts.text) AND substr(texts.text, 1, 1) = '{', texts.text, '{}')) AS argument
-WHERE steps.name IN (sqlc.slice(names)) AND substr(steps.name, 1, 5) = 'mcp__'
+WHERE steps.name IN (sqlc.slice(names)) AND substr(steps.name, 1, 5) = 'mcp__' AND steps.mark = 'ok'
 GROUP BY steps.name, argument.key
 ORDER BY steps.name, calls DESC, argument.key;
 
