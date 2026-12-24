@@ -1,167 +1,113 @@
 ---
-title: "Engine foundation"
-description: "The durable engine: schema, store, control surface, and the workflow runtime that executes Go-defined workflows end-to-end (preview)."
+title: "How the engine works"
+description: "The engine keeps a journal of the calls of an agent, so that a run can continue after a crash, wait for your decision, or replay in a fork (preview)."
 ---
 
-Continua ships a working durable engine in **preview**. The `continua-engine` worker
-runtime executes Go-defined workflows end-to-end: it claims runs, schedules activities,
-fires timers, delivers signals, spawns child workflows, and replays event-sourced history
-to drive each run to a terminal result, recovering across process restarts. The schema,
-store, control endpoints, and runs console UI around it are real too.
-
-This page draws the line between what runs today and what's still preview-limited.
+The engine is a part of the Continua server. It writes each tool call of an agent or program to
+a journal before the call runs, and its result after that. The journal is in the same SQLite
+file as the traces, so there is nothing more to install or to start.
 
 <Warning>
-  The engine is preview. The `/v1/engine/*` endpoints are always on: they need no server
-  setting and no preview header. To run your own workflows, see
-  [Run your own workflows](/guides/run-your-own-workflows). See [Roadmap](/roadmap) for what is still preview.
+  The engine is a preview, and its API can still change. See [Roadmap](/roadmap).
 </Warning>
 
-## What's implemented
+## What you can do with it
 
-### Schema (real)
+- **Continue after a crash.** Start the agent again in the same run. A call that has a recorded
+  result gets it, and does not run again. A write that may have run is held, not repeated,
+  unless your policy marks the tool as safe to repeat.
+- **Decide on a held call.** A call that needs you opens a gate, and you decide in the console or
+  with `continua engine decide`. A Python program that uses `continua.run` waits for your decision.
+  An agent that uses MCP waits for a limited time. After that, it repeats the call, which takes
+  your decision. See [Approve a call](/guides/agents/approvals).
+- **Replay a run in a fork.** A fork serves the recorded results up to the step that you pick,
+  and the calls after it run live. See [Fork a run](/debugger/engine-runs#fork-a-run).
+- **Set rules for tool calls.** A policy allows or denies a tool, or asks you first. It also says
+  which tools are safe to repeat. See [Policy](/guides/agents/policy).
+- **Undo the writes of a run.** The policy says how to undo a tool, and Continua makes the calls in
+  the reverse order. See [Undo steps of a run](/debugger/engine-runs#undo-steps-of-a-run).
 
-A Postgres `engine` schema with reversible migrations under
-[`engine/db/migrations/`](https://github.com/aryanVijaywargia/Continua/tree/main/engine/db/migrations).
-Core tables:
+## How calls reach the journal
 
-| Table | Holds |
+| Way | For | Guide |
+| --- | --- | --- |
+| `continua mcp wrap` | An agent that starts an MCP server, or connects to one | [Record the calls to an MCP server](/concepts/overview#record-the-calls-to-an-mcp-server) |
+| `continua run -- COMMAND` | One agent as one run, with all its MCP servers | [Record an agent as one run](/concepts/overview#record-an-agent-as-one-run) |
+| `/mcp/{server}` of the server | An agent that uses MCP over HTTP | [Coverage](/guides/agents/coverage) |
+| `continua.run` and `@continua.tool` | Your own Python program | [Durable runs](/sdk/python/durable-runs) |
+
+The engine sees only these calls. It does not record the built-in tools of an agent or its
+model calls. See [What Continua records](/guides/agents/coverage).
+
+## The journal
+
+| Term | Meaning |
 | --- | --- |
-| `engine.instances` | The logical workflow instance keyed by `instance_key` |
-| `engine.runs` | Per-run lifecycle state (status, run_number, attempt_count, claim/lease fields) |
-| `engine.history` | Append-only event log per run |
-| `engine.inbox` | Pending inbox items (signals, child completions, etc.) |
-| `engine.activity_tasks` | Activity tasks ready for workers to claim |
-| `engine.request_dedupe` | Idempotency keys for engine control requests |
-| `engine.projection_checkpoints` | Projection rebuild progress |
+| Run | One task of an agent or program. It can last longer than one process |
+| Step | One call in a run: its arguments, its effect (`read` or `write`), its status and its result |
+| Pass | One life of the process that works on the run. A new start is a new pass |
+| Gate | A point where a call waits for a decision |
+| Executor | The process that makes a call. When it is gone and a write has no result, the step is `in_doubt`. A read runs again |
 
-### Store (real)
+Each run is also a trace, and each step is a span in it, so the debugger shows an agent run as
+it shows any other trace.
 
-[`engine/db/gen/go/`](https://github.com/aryanVijaywargia/Continua/tree/main/engine/db/gen/go)
-is the sqlc-generated store. The engine uses its own pgx pool and transaction boundary;
-it does not share a connection pool with the platform server.
+The first write of a run creates the tables of the journal (`engine_*` in `continua.db`). One
+server process for each data file writes them. [Architecture](/concepts/overview#the-engine)
+lists the endpoints and the exact limits.
 
-The standalone `continua-engine` runtime can point at a separate database via
-`ENGINE_DATABASE_URL`. The integrated control plane and debugger, however, read engine
-state from the platform server's own `DATABASE_URL` pool (the platform does not read
-`ENGINE_DATABASE_URL`) — so to see runs through `/v1/engine/*` and the `/engine/runs`
-console, the engine schema and its projections into `public.traces` must live in the
-**same** physical Postgres as the platform.
+## The old engine for Go workflows
 
-### Definition catalog (registry truth)
+Up to version 0.2.0, Continua also had another engine. It ran workflows written in Go, from
+programs that you built with the `continua-engine` packages, and needed a Postgres database.
+**Version 0.2.0 is the last release with it, and with the Postgres store and the setting
+`DATABASE_URL`.** The engine on this page does not run those workflows, and Continua does not copy
+data from Postgres to SQLite.
 
-`engine.definition_catalog` is a runtime-synced catalog of definitions registered in the
-live engine process. When an engine runtime starts (your embedded worker or
-`continua-engine serve`), it upserts its registered definitions and deletes all other
-catalog rows. The catalog is shared by all projects in the database, so all workers on one
-engine database must register the same definitions. `POST /v1/engine/runs` validates
-start requests against this catalog; inserting catalog rows directly is unsupported, and
-those rows are removed on the next runtime start. Richer liveness metadata is future work tracked
-by the "definition catalog as registry truth" issue (#163).
+Nothing in your Postgres database is changed or deleted. You have two choices:
 
-### Control endpoints (real)
+### Stay on version 0.2.0
 
-| Endpoint | Purpose |
-| --- | --- |
-| `POST /v1/engine/runs` | Start a run for a definition |
-| `GET /v1/engine/runs/{id}` | Read run state |
-| `GET /v1/engine/runs/{id}/result` | Read terminal result |
-| `GET /v1/engine/runs/{id}/history` | Read history events |
-| `GET /v1/engine/runs/{id}/pending-work` | Snapshot of pending activities + inbox |
-| `POST /v1/engine/runs/{id}/signal` | Send a signal |
-| `POST /v1/engine/runs/{id}/suspend` / `resume` / `cancel` / `terminate` | Lifecycle control |
-| `POST /v1/engine/runs/{id}/purge` / `repair` | Operator tools |
-| `GET /v1/engine/instances/{instance_key}` | Look up the instance + current run |
-| `POST /v1/engine/activities/claim` / `{id}/heartbeat` / `complete` / `fail` | Worker protocol |
-| `POST /v1/engine/projections/backfill` | Rebuild projection checkpoints |
+Pin the version, and do not update:
 
-### Runtime (real)
+```bash
+curl -fsSL https://raw.githubusercontent.com/aryanVijaywargia/Continua/main/install.sh |
+  CONTINUA_VERSION=0.2.0 sh
+pip install continua-sdk==0.2.0   # for Python activity workers
+```
 
-Each engine runtime (`engine/pkg/runtime`, embedded in your worker program or in the demo
-`continua-engine serve`) runs four workers in-process: a **workflow worker** (claims runs,
-replays history, drives them forward), an **activity worker** (claims tasks, runs
-handlers, records completions/failures with retry backoff), a **maintenance worker**
-(timers, lease expiry, dedupe TTLs), and a **projector** (mirrors run state into
-`public.traces`). Durable primitives: activities, timers, signals, child workflows,
-cancellation, and continue-as-new, all crash-recoverable across restarts via leases and
-history replay. The end-to-end behaviour is covered by the runtime suite in
-[`engine/cmd/continua-engine/`](https://github.com/aryanVijaywargia/Continua/tree/main/engine/cmd/continua-engine),
-including timer/signal persistence and mid-activity restart recovery.
+The source of `continua-engine` and of the packages for your workflows is at the tag
+[`v0.2.0`](https://github.com/aryanVijaywargia/Continua/tree/v0.2.0/engine), and so are
+[its guides](https://github.com/aryanVijaywargia/Continua/tree/v0.2.0/docs-site/guides).
+Version 0.2.0 gets no more fixes. If you installed Continua with Homebrew, uninstall it first and
+use the script above, because `brew upgrade` installs the newest version.
 
-An activation that returns an error, for example on history that does not decode, keeps
-its claim, and a worker tries the run again when the lease expires. After 5 failed
-activations in a row, the run is quarantined with failure code `activation_failed`. Fix
-the cause, then resume the run.
+### Export your data
 
-### Deterministic workflow authoring
+Copy the whole database into one file with the tool of Postgres. This is a complete backup, and
+version 0.2.0 can read it again after `pg_restore`:
 
-Workflow code is replayed from history after crashes, so wall-clock time, randomness, and
-other non-deterministic values must be captured through workflow APIs instead of calling
-process-local sources directly. Use `ctx.Now()` to read a replay-stable timestamp,
-`ctx.Sleep(key, duration)` for relative timers, and `ctx.SideEffect(key, fn, out)` to run
-non-deterministic code once and store its JSON value in history. On replay, recorded
-values are returned without re-running the side effect. If the function returns an error,
-or its value does not marshal to JSON, nothing is recorded and the run fails with error
-code `side_effect_failed`; the error does not return to the workflow code. To retry or
-handle a failure, put the call in an activity instead.
+```bash
+pg_dump --format=custom --file=continua.dump "$DATABASE_URL"
+```
 
-`ctx.SleepUntil(key, at)` remains available for absolute deadlines, but the deadline must
-already be deterministic. For example, prefer `ctx.Sleep("wait", 5*time.Minute)` over
-`ctx.SleepUntil("wait", time.Now().Add(5*time.Minute))`.
+When the engine used a database of its own (`ENGINE_DATABASE_URL`), make a second dump of that
+one.
 
-A cancel request reaches a workflow that waits. The first activity, child workflow, timer,
-or signal wait that would block after the request returns `workflow.ErrCancelled`, unless
-the code already saw the request through `ctx.CancellationRequested()`. Return the error
-to end the run cancelled and cancel its child workflows. Later waits block as usual, so
-the code can clean up first.
+To get single runs as JSON, start version 0.2.0 with `DATABASE_URL` set, and read them over its
+API:
 
-When a run continues as new, the signals and the cancel request that it did not receive
-go to the next run, in their order. A cancel request that the run received stays with
-that run: its code saw the request and chose to continue as new.
+```bash
+curl "http://127.0.0.1:8080/api/traces?engine_only=true&limit=50&offset=0"
+curl "http://127.0.0.1:8080/v1/engine/runs/<run_id>/result"
+curl "http://127.0.0.1:8080/v1/engine/runs/<run_id>/history?limit=1000"
+```
 
-### CLI (real)
+The `run_id` of a run is in the field `engine` of its trace. The answers come in pages. For more
+traces, add 50 to `offset`. When a history has `"has_more": true`, ask again with `&after=` and
+the value of `next_after`. A run that has not ended has no result, and answers `409`. For a
+project other than `default`, add `-H "X-Continua-Project: NAME"` to each request. Runs in a
+database of `ENGINE_DATABASE_URL` are not in this API: use the dump for them.
 
-A separate binary `continua-engine` with `version`, `migrate up` / `migrate down`, and the
-runtime commands `serve`, `start`, `signal`, `cancel`, and `inspect`. Migrations are
-independent from platform migrations. The platform server applies them on the first
-`/v1/engine/*` request. `serve` runs only the built-in dark-launch demo
-definitions, and `start` starts only those definitions on a fixed demo project. `signal`,
-`cancel`, and `inspect` work on any instance in the project that `ENGINE_PROJECT_ID` names,
-or in the demo project when it is not set. Your own workflows run in a worker program; see
-[Run your own workflows](/guides/run-your-own-workflows).
-
-### Runs console UI (real)
-
-See [Engine runs](/debugger/engine-runs). Lists runs, shows pending work, and exposes
-the control bar. Polling-based.
-
-## What's still limited in preview
-
-- **Go-only authoring.** Workflow logic and authoring remain Go-only; the Python SDK's
-  `ActivityWorker` / `@activity` and `EngineControlClient` support remote activity
-  execution and run control only.
-- **Workflows compile into a worker.** The supported way to run your own workflows is a
-  Go program that embeds `engine/pkg/runtime` and registers the definitions at startup;
-  see [Run your own workflows](/guides/run-your-own-workflows). The bundled `continua-engine serve` is only a demo
-  host. There's no dynamic definition loading, and all workers on one engine database
-  must register the same definitions.
-- **Explicit project provisioning.** Scoped workers must point at an existing platform
-  project with `ENGINE_PROJECT_ID` or `runtime.Options.ProjectID`; missing projects fail
-  startup. See [Engine project provisioning](/guides/engine-project-provisioning).
-- **Unfrozen REST contract.** The `/v1/engine/*` endpoints are always on, but their
-  shapes can still change while the engine is preview.
-
-## When to use the engine today
-
-- **Durable Go workflows (preview).** Go-defined workflows and activities registered with
-  the runtime execute end-to-end with retries, timers, signals, child workflows, and
-  crash-recovery. Running your *own* workflow means registering it in the Go runtime that
-  starts workers and provisioning a platform project for its projections, as there's no
-  dynamic definition loading yet. Don't put it on a production-critical path yet, it's
-  preview.
-- **Operator tooling & inspection.** The control endpoints + runs console are useful for
-  driving and observing run state, pending work, and history.
-
-For multi-tenant definition loading, non-Go authoring, and a GA REST control plane, track
-progress on [GitHub](https://github.com/aryanVijaywargia/Continua) or watch the
-[Roadmap](/roadmap).
+Then install a later version. It starts with a new, empty SQLite file, or with the one that
+is already in `~/.continua`.

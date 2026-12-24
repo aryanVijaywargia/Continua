@@ -18,20 +18,20 @@ erDiagram
   projects {
     uuid id PK
     string name UK
-    timestamptz created_at
+    integer created_at
   }
   ingest_batches {
     uuid id PK
     uuid project_id FK
     string batch_key
     string payload_hash
-    timestamptz created_at
+    integer created_at
   }
   sessions {
     uuid id PK
     uuid project_id FK
     string external_id
-    timestamptz created_at
+    integer created_at
   }
   traces {
     uuid id PK
@@ -39,8 +39,8 @@ erDiagram
     uuid session_id FK
     string trace_id
     string status
-    timestamptz start_time
-    timestamptz end_time
+    integer start_time
+    integer end_time
   }
   spans {
     uuid id PK
@@ -51,8 +51,8 @@ erDiagram
     string name
     string type
     string status
-    jsonb input
-    jsonb output
+    json input
+    json output
   }
   span_events {
     uuid id PK
@@ -61,12 +61,15 @@ erDiagram
     string span_id
     string event_type
     string level
-    timestamptz event_ts
-    timestamptz server_ingested_at
-    jsonb payload
+    integer event_ts
+    integer server_ingested_at
+    json payload
     string idempotency_key
   }
 ```
+
+Times are whole numbers: microseconds since 1970-01-01 UTC. IDs and JSON values are stored as
+text.
 
 ## Persisted entities
 
@@ -91,7 +94,7 @@ batch stored before the column existed.
 
 - An internal UUID primary key
 - A user-facing `external_id`
-- Optional narrative and workflow-facing metadata used by the debugger
+- Optional narrative metadata used by the debugger
 
 ### Trace
 
@@ -132,7 +135,7 @@ and semantic debugger events. Each row has:
 - An external `span_id` (TEXT, no foreign key) linking the event to its span; the link is
   intentionally soft so events that arrive before their span are still ingested
 - `event_type`, `level`, a client-supplied `event_ts`, a `server_ingested_at` stamp,
-  `sequence`, `message`, and a JSONB `payload`
+  `sequence`, `message`, and a JSON `payload`
 - An optional `idempotency_key`, deduplicated by a partial unique index on
   `(project_id, idempotency_key)`
 
@@ -169,10 +172,8 @@ encrypted with a key that is kept as an API key is.
 A thread can quote payload text in its tool results and in its answers. So the database
 deletes a thread, with its runs and steps, together with the first trace or session in
 `ai_thread_sources` that is deleted. This includes a project thread that read the trace. A
-thread that is about an engine run, or that read one, goes with the trace of the run. On
-SQLite it also goes with the run, when a run is deleted and its trace stays. On
-Postgres, engine retention counts as a delete too: when it purges the detail of a trace, the
-threads that read the trace go with it. An `aggregate` result names no trace, so it adds no
+thread that is about an engine run, or that read one, goes with the trace of the run, or with
+the run when the run is deleted and its trace stays. An `aggregate` result names no trace, so it adds no
 row. For a thread that is older than this table, only the trace or session that it is about
 is known. Nothing deletes
 threads or `ai_usage_daily` rows by age. A thread stays until you delete it or its project,
@@ -191,7 +192,7 @@ message that says so. A turn fails only when the model failed or the server stop
 
 Use one server for each database. At its first AI request for a project, a server marks the
 project's running runs as `interrupted`, because an earlier process can have left them. A
-second server on the same Postgres database stops the runs of the first one in this way.
+second server on the same data file stops the runs of the first one in this way.
 
 ### Context window of a local model (preview)
 
@@ -208,8 +209,7 @@ server, or the context length of the model in LM Studio. Then test the connectio
 
 ### Semantic index
 
-Only the SQLite store has these tables, and they stay empty until the first semantic search
-of a project. They hold vectors and ids, not text.
+These tables stay empty until the first semantic search of a project. They hold vectors and ids, not text.
 
 - `span_vec_state`: one row for each project with an index: the embedding model, the
   dimension, and what the index has read: every row up to a rowid, except those of one gap,
@@ -221,7 +221,7 @@ of a project. They hold vectors and ids, not text.
 
 ### Payload index (preview)
 
-Only the SQLite store has these tables, and they stay empty until the first search with
+These tables stay empty until the first search with
 `in_payloads` in a project. Each search adds unread spans for up to 2 seconds, in batches of
 200 rowids or about 1 MB of payload. A batch reads and redacts its spans first, and then
 writes the words of those that did not change meanwhile in one short write transaction.

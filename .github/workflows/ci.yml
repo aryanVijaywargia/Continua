@@ -104,7 +104,7 @@ jobs:
       # With -race, internal/engine/calls takes 10 to 17 minutes on these runners, and the
       # default limit of a package is 10.
       - name: Run tests
-        run: go test -v -race -timeout 30m -coverprofile=coverage.out ./...
+        run: go test -v -race -timeout 45m -coverprofile=coverage.out ./...
 
       - name: Check the tests left the tree clean
         run: ./scripts/check-clean-tree.sh "go test"

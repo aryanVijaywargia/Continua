@@ -2,7 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "name": "Continua",
-  "description": "Self-hosted observability for AI agent runs: capture traces, spans, sessions, and events, then investigate them in the debugger. Continua's durable workflow engine is available as a preview.",
+  "description": "Self-hosted observability for AI agent runs: capture traces, spans, sessions, and events, then investigate them in the debugger. A preview engine journals the calls of an agent, so a run can continue after a crash.",
   "colors": {
     "primary": "#2438d8",
     "light": "#93a3ff",
@@ -71,21 +71,12 @@
             "group": "Operate",
             "pages": [
               "guides/managing-projects",
-              "guides/share-a-trace",
-              "guides/engine-metrics",
-              "guides/engine-health"
+              "guides/share-a-trace"
             ]
           },
           {
-            "group": "Workflows",
+            "group": "Debug",
             "pages": [
-              "guides/workflow-code-versioning",
-              "guides/run-your-own-workflows",
-              "guides/engine-project-provisioning",
-              "guides/embed-engine",
-              "guides/go-workflows-python-activities",
-              "guides/remote-activity-fencing",
-              "guides/testing-workflows",
               "guides/debugging-failures",
               "guides/comparing-sessions"
             ]
@@ -225,6 +216,44 @@
       ]
     }
   },
+  "redirects": [
+    {
+      "source": "/guides/embed-engine",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/engine-health",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/engine-metrics",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/engine-project-provisioning",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/go-workflows-python-activities",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/remote-activity-fencing",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/run-your-own-workflows",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/testing-workflows",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    },
+    {
+      "source": "/guides/workflow-code-versioning",
+      "destination": "/concepts/engine-foundation#the-old-engine-for-go-workflows"
+    }
+  ],
   "api": {
     "baseUrl": "http://localhost:8080",
     "auth": {

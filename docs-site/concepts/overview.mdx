@@ -1,21 +1,17 @@
 ---
 title: "Architecture overview"
-description: "How the Go server, its SQLite or Postgres store, the engine retention timer, and embedded debugger fit together."
+description: "How the Go server, its SQLite file, the engine and the embedded debugger fit together."
 ---
 
-Continua has two runtimes: a **platform server** (REST ingest, reads, engine retention, and
-the embedded React debugger) and a **durable engine worker runtime** (`continua-engine`)
-that executes workflows. The platform stores its data in SQLite at
-`$CONTINUA_HOME/continua.db` by default, or in Postgres when `DATABASE_URL` is set. The
-worker runtime needs Postgres: it shares the platform's Postgres, and
-without `DATABASE_URL` every `/v1/engine/*` request answers `501 engine_unavailable`. The
-platform's active request path is:
+Continua is one server. It takes traces over REST, stores them, runs the engine, and serves the
+embedded React debugger. All its data is in one SQLite file, `$CONTINUA_HOME/continua.db`
+(`~/.continua/continua.db` by default). The path of a trace is:
 
 ```mermaid
 flowchart LR
   client["Python SDK or custom client"]
   ingest["REST ingest"]
-  store[("SQLite (default) or Postgres")]
+  store[("SQLite")]
   readapi["REST read APIs"]
   ui["Embedded React debugger"]
 
@@ -31,8 +27,8 @@ The Go server in `cmd/continua` is wired with Fx in `cmd/continua/main.go` and p
 
 - REST APIs defined in `contracts/openapi/openapi.yaml`
 - Ingest handling in `internal/api` and `internal/ingest`
-- The engine retention timer in `internal/maintenance` (with `DATABASE_URL` only)
-- The store interface in `internal/store`, with its SQLite implementation in `internal/store/sqlite` and its Postgres implementation in `internal/store/pg`
+- The engine in `internal/engine`: see [The engine](#the-engine)
+- The store interface in `internal/store`, with its SQLite implementation in `internal/store/sqlite`
 - The embedded web UI from `internal/web`
 
 The HTTP router is Chi-based (`internal/api/router.go`).
@@ -54,21 +50,15 @@ into the Go binary. Implemented surfaces include:
 
 ### Background work
 
-The platform server has no job queue. Its only background work is engine retention: one
-goroutine in `internal/maintenance` that runs once at start and then every 24 hours, only
-when `ENGINE_PROJECTION_RETENTION_AFTER` is set. Ingest writes each batch synchronously.
+The server has no job queue. Ingest writes each batch synchronously, and trace totals (span and
+error counts, duration, cost, token counts) are written in the same transaction. Three things
+run in the background:
 
-Trace totals (span and error counts, duration, cost, token counts) are written in the
-ingest transaction, not by a worker.
-
-### Engine worker runtime (preview)
-
-A separate `continua-engine` process runs the durable execution runtime: a workflow worker
-(claims runs, replays event-sourced history, drives them to a terminal result), an activity
-worker (retries with backoff), a maintenance worker (timers, leases), and a projector that
-mirrors run state into `public.traces`. It executes Go-defined workflows end-to-end with
-crash-recovery across restarts. Preview: Go-only authoring. See
-[Engine foundation](/concepts/engine-foundation).
+- Every hour, the server refreshes the statistics that SQLite uses to plan its queries.
+- When the engine starts, and then every 24 hours, it deletes the stored payloads that nothing
+  refers to any more.
+- After the first semantic search of a project, the server adds its new spans to the index twice
+  a minute, until you turn semantic search off.
 
 ### SDKs
 
@@ -102,17 +92,15 @@ PATCH /api/projects/{id}      (rename)
 DELETE /api/projects/{id}     (delete the project and its data)
 ```
 
-The full `/v1/engine/*` control surface is also implemented and always on: see
-[Engine foundation](/concepts/engine-foundation).
-
 The trace detail UI does not use a live WebSocket runtime today. It polls the timeline API
 for running traces and merges explicit stored events with synthetic lifecycle events
 derived from spans.
 
-## Engine v2 endpoints
+## The engine
 
-Engine v2 journals the tool calls of agents, so that a run can continue after a crash. It
-needs the SQLite store, and its contract is not frozen. These endpoints work:
+The engine journals the tool calls of agents, so that a run can continue after a crash. It is a
+preview, and its contract is not frozen. For a short introduction, see
+[How the engine works](/concepts/engine-foundation). These endpoints work:
 
 ```text
 POST /v1/runs                          (create a run, or get the one with this run_key)
@@ -143,7 +131,7 @@ POST /v1/policy:test                   (what the active policy says about a call
 ```
 
 The console shows the runs and their steps on the
-[Engine runs](/debugger/engine-runs#engine-v2-runs) page.
+[Engine runs](/debugger/engine-runs) page.
 
 Each call is a tool span in the trace of its run. A later ingest batch with the same span ID
 does not change that span. A gate is a child span of its call, from the request to the decision,
@@ -152,7 +140,7 @@ with the verdict, the actor, the comment, the scope, the policy version and the 
 The journal stores a value over 16 KiB, or one that nests over 500 levels deep, once, by its
 SHA-256, and runs, steps and gates refer to it. When the engine starts, and then every 24 hours,
 the server deletes each stored value that nothing refers to any more, for example after you
-delete a trace or a project.
+delete a project.
 
 Know these limits:
 
@@ -391,7 +379,7 @@ another project, and not one that ended.
 Source-of-truth files:
 
 - REST: `contracts/openapi/openapi.yaml`
-- SQLC inputs: `db/platform/queries/*.sql` (Postgres), `db/platform/queries/sqlite/*.sql` (SQLite) and `db/platform/queries/engine/*.sql` (the engine v2 journal)
+- SQLC inputs: `db/platform/queries/sqlite/*.sql` (the platform) and `db/platform/queries/engine/*.sql` (the journal of the engine)
 
 Run `make generate` after changing any of the above.
 
@@ -404,4 +392,4 @@ breakdown.
 - **Proxy capture runtime**.
 - **TypeScript SDK**.
 - **Trace-replay execution**: re-running recorded traces against new code or model versions.
-  This is distinct from engine crash-recovery workflow replay, which is implemented.
+  A fork of the engine is not that: it replays the recorded calls of one agent run.

@@ -1,11 +1,11 @@
 ---
 title: "Auth & headers"
-description: "What every Continua REST request looks like: auth schemes, project scoping, preview headers, and response codes."
+description: "What every Continua REST request looks like: auth, project scoping, and response codes."
 ---
 
 Every Continua REST endpoint is generated from
 [`contracts/openapi/openapi.yaml`](https://github.com/aryanVijaywargia/Continua/blob/main/contracts/openapi/openapi.yaml).
-This page covers the cross-cutting concerns: auth, scoping, and preview headers. They
+This page covers the cross-cutting concerns: auth, scoping, and errors. They
 don't fit on individual endpoint pages.
 
 ## Authentication
@@ -29,9 +29,11 @@ Before the token check, the server checks every request except `GET` and `HEAD /
   (not `0.0.0.0` or `::`), or a host in `CONTINUA_ALLOWED_HOSTS`. Any port matches.
   Otherwise the server returns `403` with code `host_not_allowed` or
   `origin_not_allowed`. A request without `Origin` passes.
-- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*` or `/v1/engine/*` must send its body
-  as `application/json`. Otherwise the server returns `415` with code
-  `unsupported_media_type`. A request without a body can omit `Content-Type`.
+- A `POST`, `PUT`, `PATCH`, or `DELETE` to `/api/*`, `/v1/*` or `/mcp/*` must send its
+  body as `application/json`. Otherwise the server returns `415` with code
+  `unsupported_media_type`. A request without a body can omit `Content-Type`. Trace ingest
+  is exempt: `POST /v1/traces` keeps its OTLP content types, and `POST /v1/ingest` does not
+  need the header.
 
 The server sends no CORS headers. See
 [Host and Origin checks](/guides/self-hosting#host-and-origin-checks) for the settings.
@@ -54,8 +56,7 @@ There is no cross-project read endpoint today.
 
 No endpoint needs a preview header today. `POST /v1/ingest` is synchronous only. It
 ignores the old `X-Continua-Async-Version` header and `sync` query parameter, so a client
-that still sends them keeps working. The `/v1/engine/*` endpoints and `POST /v1/traces`
-need no header and no server setting.
+that still sends them keeps working.
 
 ## Errors
 
@@ -221,9 +222,9 @@ Continua follows standard REST semantics:
 | `404` | Resource doesn't exist or isn't visible to this caller |
 | `409` | Idempotency / conflict (e.g. `batch_key` mismatch, or a taken project name) |
 | `413` | Payload too large (5MB limit on `POST /v1/ingest`) |
-| `415` | A write to `/api/*` or `/v1/engine/*` with a body that is not `application/json` |
+| `415` | A write to `/api/*`, `/v1/*` or `/mcp/*` with a body that is not `application/json`. `POST /v1/ingest` and `POST /v1/traces` are exempt |
 | `429` | Rate-limited |
-| `503` | A `POST /v1/ingest` (or OTLP export) lost a lock conflict with concurrent writes on every attempt. Nothing was stored. Retry the same batch |
+| `503` | A `POST /v1/ingest` (or OTLP export) waited too long for the write lock of the data file, which another program held. Nothing was stored. Retry the same batch |
 | `5xx` | Server error. Retry with backoff |
 
 ## Idempotency
@@ -233,9 +234,6 @@ idempotency token: re-sending the same batch with the same `batch_key` will not
 double-write, and answers `duplicate`. Use this to make retries safe. The same
 `batch_key` with other records gets `409 batch_key_conflict`, and nothing from that
 request is stored.
-
-Engine control endpoints accept an `Idempotency-Key` header for similar reasons.
-Re-sending the same request key has no additional effect.
 
 ## Pagination
 
@@ -257,4 +255,4 @@ your host and put the token into the auth box at the top right.
 - [Projects & auth](/concepts/projects-and-auth): auth model.
 - [Managing projects](/guides/managing-projects): create, rename, and delete projects.
 - [Ingest lifecycle](/concepts/ingest-lifecycle): what `POST /v1/ingest` actually does.
-- [Engine foundation](/concepts/engine-foundation): what the engine preview covers.
+- [How the engine works](/concepts/engine-foundation): the journal of agent calls.

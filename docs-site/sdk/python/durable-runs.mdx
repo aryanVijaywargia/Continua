@@ -43,7 +43,7 @@ that changes from pass to pass, such as the time, in a tool. For the answers of 
 | The process died | The run stays open, and the key goes on with it. |
 | The block raised | The run stays open, and the key goes on with it. When the cause was a write that raised, the key gets the same error again: see [Errors](#errors). With `on_failure="undo"`, see [Undo when the program fails](#undo-when-the-program-fails). |
 | The run ended as failed or cancelled | The key raises `RunEndedError`. To go on, fork the run: `continua run --fork RUN_ID -- python agent.py`. Do not fork a run whose steps were undone: the fork gets their recorded results. |
-| Retention deleted the run | The key starts a new run, and all steps run again. |
+| The project of the run was deleted | The key starts a new run, and all steps run again. |
 
 One pass at a time works on a run. The server refuses a second one: it waits for up to 5
 seconds, because the pass before can just have died, and then raises `RunBusyError`. When the

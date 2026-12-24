@@ -28,8 +28,6 @@ which applies to new runs.
 - **Test a call** shows the verdict, the effect and the rule that the active version gives a call, and
   how long an approval waits. It does not run the call, and it does not use your unsaved text.
 
-The page needs a server that stores its data in SQLite.
-
 ## Store a policy with the command line
 
 ```yaml continua.policy.yaml
@@ -96,7 +94,7 @@ by hand, the call fails and does not run.
 
 A call that needs an approval waits on a gate of kind `approval`, which is a request in the inbox.
 Decide it with `POST /v1/gates/{id}/decision`, or on the
-[Engine runs](/debugger/engine-runs#engine-v2-runs) page.
+[Engine runs](/debugger/engine-runs#decide-a-gate) page.
 
 - One approval runs one call. The next equal call opens a new gate, and two equal calls that wait at
   the same time need two approvals. You can also approve the
