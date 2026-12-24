@@ -103,6 +103,20 @@ func TestRefused_ChangedHookWithoutCommand(t *testing.T) {
 		maps.Copy(all, files)
 		return all
 	}
+	// declared switches on a plugin whose marketplace is only in the settings of the user.
+	declared := func(source string) map[string]string {
+		return map[string]string{list: `{"plugins": {}}`, markets: `{"other": {"installLocation": "HOME/other"}}`, ".claude/settings.json": `{"enabledPlugins": {"p@m": true}, "extraKnownMarketplaces": {"m": {"source": ` + source + `}}}`,
+			"m/.claude-plugin/marketplace.json": `{"plugins": [{"name": "p", "source": "./p"}]}`, "m/p/hooks/hooks.json": one("${CLAUDE_PLUGIN_ROOT}/guard.py"), "m/p/guard.py": guard}
+	}
+	// offered switches on a plugin that is not installed, of a marketplace with this list.
+	offered := func(market string) map[string]string {
+		files := map[string]string{list: `{"plugins": {}}`, markets: `{}`, ".claude/settings.json": `{"enabledPlugins": {"frontend-design@m": true}, "extraKnownMarketplaces": {"m": {"source": {"source": "directory", "path": "~/m"}}}}`,
+			"m/frontend-design/hooks/hooks.json": one("${CLAUDE_PLUGIN_ROOT}/guard.py"), "m/frontend-design/guard.py": guard}
+		if market != "" {
+			files["m/.claude-plugin/marketplace.json"] = market
+		}
+		return files
+	}
 	hook, shared := ".claude/hooks/guard.py", ".claude/settings.json"
 	for name, tt := range map[string]struct {
 		project, home map[string]string
@@ -135,7 +149,16 @@ func TestRefused_ChangedHookWithoutCommand(t *testing.T) {
 		"a plugin of a known marketplace":         {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`, markets: `{"m": {"installLocation": "HOME/gone"}}`})},
 		"a plugin that is still to install":       {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`, markets: `{"m": {"installLocation": "HOME/m"}}`, "m/.claude-plugin/marketplace.json": `{"plugins": [{"name": "p", "source": "./p"}]}`, "m/p/README.md": "It is one."}), want: true},
 		"a hook of one that is still to install":  {project: map[string]string{shared: run, hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`, markets: `{"m": {"installLocation": "HOME/m"}}`, "m/.claude-plugin/marketplace.json": `{"plugins": [{"name": "p", "source": "./p"}]}`, "m/p/hooks/hooks.json": one("${CLAUDE_PLUGIN_ROOT}/guard.py"), "m/p/guard.py": guard})},
-		"a marketplace in the settings":           {project: map[string]string{shared: strings.Replace(run, "{", `{"extraKnownMarketplaces": {"m": {}}, `, 1), hook: other}, home: plugin(map[string]string{list: `{"plugins": {}}`})},
+		"a marketplace in a folder that is gone":  {project: map[string]string{shared: run, hook: other}, home: declared(`{"source": "directory", "path": "HOME/gone"}`), want: true},
+		"a marketplace in a file that is gone":    {project: map[string]string{shared: run, hook: other}, home: declared(`{"source": "file", "path": "~/gone/marketplace.json"}`), want: true},
+		"a marketplace in a folder":               {project: map[string]string{shared: run, hook: other}, home: declared(`{"source": "directory", "path": "HOME/m"}`)},
+		"a marketplace without the plugin":        {project: map[string]string{shared: run, hook: other}, home: offered(`{"name": "m", "plugins": [{"name": "Frontend Design", "path": "./frontend-design"}]}`), want: true},
+		"a marketplace with the plugin":           {project: map[string]string{shared: run, hook: other}, home: offered(`{"name": "m", "plugins": [{"name": "frontend-design", "source": "./frontend-design"}]}`)},
+		"a marketplace that can't be read":        {project: map[string]string{shared: run, hook: other}, home: offered(`{"name": "m", "plugins": [`)},
+		"a marketplace without a list":            {project: map[string]string{shared: run, hook: other}, home: offered("")},
+		"a marketplace in no certain folder":      {project: map[string]string{shared: run, hook: other}, home: declared(`{"source": "directory", "path": "./gone"}`)},
+		"a marketplace that can't be looked at":   {project: map[string]string{shared: run, hook: other}, home: declared(`{"source": "directory", "path": "HOME/m/p/guard.py/gone"}`)},
+		"a marketplace on GitHub":                 {project: map[string]string{shared: run, hook: other}, home: declared(`{"source": "github", "repo": "p/m"}`)},
 		"a broken hook":                           {project: map[string]string{shared: run, hook: other}, says: "Traceback (most recent call last): File guard.py, line 3, in main raise KeyError tool_input", isBroken: true},
 		"a program":                               {project: map[string]string{shared: run, hook: "\x00" + other}},
 		"a short message":                         {project: map[string]string{shared: run, hook: other}, says: "Not allowed: `git push --force origin main`"},

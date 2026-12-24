@@ -3626,6 +3626,8 @@ class Kind9(Enum):
     plugin = "plugin"
     rule = "rule"
     advice = "advice"
+    shared_rules = "shared_rules"
+    shared_skills = "shared_skills"
 
 
 class Reason3(Enum):
@@ -3763,7 +3765,8 @@ class Kind10(Enum):
     """
     The fault that the user saw. The agent repairs the other faults of the skills too. With
     `line`, it writes the line that a claim asks for, and with `new_skill` a skill for work
-    that came back.
+    that came back. With `compare_rules`, it finds the rules in the two instruction files of a
+    project that do not fit together. They are the `pairs` of its shared setup then.
 
     """
 
@@ -3772,16 +3775,20 @@ class Kind10(Enum):
     no_description = "no_description"
     line = "line"
     new_skill = "new_skill"
+    compare_rules = "compare_rules"
 
 
 class CodingRepairRequest(BaseModel):
     kind: Kind10 = Field(
         ...,
-        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back.\n",
+        description="The fault that the user saw. The agent repairs the other faults of the skills too. With\n`line`, it writes the line that a claim asks for, and with `new_skill` a skill for work\nthat came back. With `compare_rules`, it finds the rules in the two instruction files of a\nproject that do not fit together. They are the `pairs` of its shared setup then.\n",
     )
     claim: str | None = Field(
         None,
         description="The id of the claim, only for `line` and `new_skill`. Its `can_write` is true. `new_skill`\nis for the kind `repeated`, and `line` for the others.\n",
+    )
+    project: str | None = Field(
+        None, description="The id of the project, only for `compare_rules`"
     )
     skills: list[str] | None = Field(
         None,
@@ -3813,6 +3820,7 @@ class Kind11(Enum):
     no_description = "no_description"
     line = "line"
     new_skill = "new_skill"
+    compare_rules = "compare_rules"
 
 
 class State7(Enum):
@@ -3849,6 +3857,277 @@ class CodingRepairFile(BaseModel):
     )
 
 
+class State8(Enum):
+    """
+    - `no_rules`: the project has no file with rules, but skills
+    - `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone
+    - `shared`: all agents read the same rules, except for those that are only for Claude Code
+    - `drifted`: Continua shared the rules, and new ones reach only Claude Code since
+    - `only_claude`: the rules are in CLAUDE.md, which other agents do not read
+    - `only_shared`: they are in AGENTS.md, which this Claude Code does not read
+    - `two_files`: both files are there, and nothing connects them
+    - `gone`: CLAUDE.md loads an AGENTS.md that is not there
+
+    """
+
+    no_rules = "no_rules"
+    tool = "tool"
+    shared = "shared"
+    drifted = "drifted"
+    only_claude = "only_claude"
+    only_shared = "only_shared"
+    two_files = "two_files"
+    gone = "gone"
+
+
+class Trouble(Enum):
+    """
+    Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md
+    (`override`), a file is a link (`link`), has a form that Continua cannot take apart safely (`form`), or has a key
+    or a password in a heading (`secret`)
+
+    """
+
+    override = "override"
+    link = "link"
+    form = "form"
+    secret = "secret"
+
+
+class State9(Enum):
+    """
+    - `shared`: all agents have it
+    - `alone`: only one side has it
+    - `copied`: both sides have the same files, two times
+    - `differs`: both sides have it, with other files. The user picks one.
+    - `stays`: Continua does not share it, see `because`
+
+    """
+
+    shared = "shared"
+    alone = "alone"
+    copied = "copied"
+    differs = "differs"
+    stays = "stays"
+
+
+class Because(Enum):
+    """
+    Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a
+    subagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description
+    (`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the
+    other folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project
+    (`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it
+    off, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`
+    (`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which
+    does not read that folder, works here too (`codex_folder`)
+
+    """
+
+    commands = "commands"
+    guard = "guard"
+    subagent = "subagent"
+    arguments = "arguments"
+    head = "head"
+    only_user = "only_user"
+    taken = "taken"
+    same_name = "same_name"
+    link = "link"
+    by_hand = "by_hand"
+    off = "off"
+    in_codex = "in_codex"
+    in_home = "in_home"
+    codex_folder = "codex_folder"
+
+
+class CodingSharedSkillTexts(BaseModel):
+    """
+    The two SKILL.md of a skill that `differs`. Keys and passwords are masked.
+    """
+
+    claude: str
+    shared: str
+    can_take_claude: bool = Field(
+        ...,
+        description="False when Continua could not bring the other one back, for example because it has a picture in it",
+    )
+    can_take_shared: bool
+
+
+class CodingSharedAgent(BaseModel):
+    agent: CodingAgentId
+    sessions: int
+    last_used_at: AwareDatetime
+
+
+class CodingSharedSaved(BaseModel):
+    """
+    The last time that Continua shared the rules
+    """
+
+    change: str = Field(..., description="The id for `bring_back`")
+    at: AwareDatetime
+
+
+class Because1(Enum):
+    """
+    Why it has its place: it has a key in it (`secret`), a program keeps it up to date (`managed`), it loads another
+    file (`import`), it names something of Claude Code (`names_claude`) or of another agent (`names_other`), or
+    Continua added it after a suggestion about Claude Code (`learned`)
+
+    """
+
+    secret = "secret"
+    managed = "managed"
+    import_ = "import"
+    names_claude = "names_claude"
+    names_other = "names_other"
+    learned = "learned"
+
+
+class CodingRulePlace(Enum):
+    """
+    Who follows a rule
+    """
+
+    all = "all"
+    claude = "claude"
+    others = "others"
+
+
+class CodingRulePick(Enum):
+    """
+    Whose words stay of two rules
+    """
+
+    claude = "claude"
+    shared = "shared"
+    both = "both"
+
+
+class CodingComparedRules(BaseModel):
+    """
+    Whether an agent looked for rules that do not fit together
+    """
+
+    can_start: bool = Field(
+        ...,
+        description="True when each of the two files has rules that the other one does not have",
+    )
+    is_done: bool
+    is_old: bool = Field(
+        ..., description="True when the rules are other ones since then"
+    )
+
+
+class Found(Enum):
+    """
+    What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when
+    Continua found them, because they have nearly the same words.
+
+    """
+
+    against = "against"
+    same = "same"
+
+
+class CodingRulePair(BaseModel):
+    id: str
+    claude: str = Field(..., description="The id of the rule in CLAUDE.md")
+    shared: str = Field(..., description="The id of the rule in AGENTS.md")
+    found: Found | None = Field(
+        None,
+        description="What an agent says about them: nobody can follow both (`against`), or one is enough (`same`). Absent when\nContinua found them, because they have nearly the same words.\n",
+    )
+    why: str | None = Field(None, description="The words of the agent about it")
+
+
+class CodingSharedNearby(BaseModel):
+    """
+    More rules that Continua does not share, and what to know before
+    """
+
+    has_local: bool = Field(
+        ..., description="True with a CLAUDE.local.md, which is only for one person"
+    )
+    has_second: bool = Field(
+        ..., description="True with a .claude/CLAUDE.md beside the CLAUDE.md"
+    )
+    rule_files: int = Field(..., description="How many files .claude/rules has")
+    folders: list[str] = Field(
+        ...,
+        description="The folders below the project with a CLAUDE.md and no AGENTS.md",
+    )
+    only_here: bool = Field(
+        ...,
+        description="True when Git ignores CLAUDE.md and not AGENTS.md, so that others would see what moves",
+    )
+    hooks: int = Field(
+        ...,
+        description="How many hooks Claude Code has in the project when Codex works there too and has none. Continua does not copy a hook.\n",
+    )
+    hook_files: list[str] = Field(
+        ..., description="The settings with these hooks, from the folder of the project"
+    )
+    claude_servers: list[str] = Field(
+        ...,
+        description="The names of the MCP servers of the project that Codex does not have, when it works there",
+    )
+    codex_servers: list[str] = Field(
+        ..., description="Those that Claude Code does not have"
+    )
+
+
+class CodingSharedChoices(BaseModel):
+    """
+    What the user chose. The rest stays as Continua suggests.
+    """
+
+    places: dict[str, CodingRulePlace] | None = Field(
+        None, description="By the id of a rule"
+    )
+    picks: dict[str, CodingRulePick] | None = Field(
+        None, description="By the id of a pair"
+    )
+
+
+class Action1(Enum):
+    save = "save"
+    keep = "keep"
+    share_skills = "share_skills"
+    keep_skills = "keep_skills"
+
+
+class SkillPicks(Enum):
+    claude = "claude"
+    shared = "shared"
+
+
+class CodingSharedChange(BaseModel):
+    action: Action1
+    skills: list[str] | None = Field(
+        None,
+        description="The names of the skills, for `share_skills` and `keep_skills`",
+    )
+    skill_picks: dict[str, SkillPicks] | None = Field(
+        None, description="Which one stays of a skill that `differs`, by its name"
+    )
+    choices: CodingSharedChoices | None = None
+    token: str | None = Field(
+        None,
+        description="The one of the plan for `save`, and that of the skills for `share_skills`",
+    )
+
+
+class CodingSharedFile(BaseModel):
+    path: str = Field(..., description="From the folder of the project")
+    before: str | None = Field(None, description="Absent for a new file")
+    after: str
+    in_git: bool | None = Field(
+        None, description="Whether Git has the text of `before`. Absent for a new file."
+    )
+
+
 class CodingRepairPlace(BaseModel):
     skill: str
     path: str = Field(
@@ -3868,7 +4147,7 @@ class CodingRepairFileList(BaseModel):
     )
 
 
-class Action1(Enum):
+class Action2(Enum):
     switch_off = "switch_off"
     keep = "keep"
     bring_back = "bring_back"
@@ -3878,7 +4157,7 @@ class Action1(Enum):
 
 
 class CodingSetupRequest(BaseModel):
-    action: Action1
+    action: Action2
     ids: list[str] = Field(
         ...,
         description="Those of `items` for `switch_off` and `keep`, and those of `done` for `bring_back`. The\nnames of skills for `switch_off_skills`, the ids of claims with `switch_off` for\n`switch_off_servers`, and the ids of claims or findings for `add_advice`.\n",
@@ -5299,7 +5578,9 @@ class CodingSetupItem(BaseModel):
     """
     A skill, an MCP server, a plugin with all that it has, or a rule of an instruction file. An item of `items` has a `change`
     when Continua can switch it off, or else `by_hand`. One of `done` has a `state`. An
-    `advice` is a sentence that Continua wrote into an instruction file, and is only in `done`.
+    `advice` is a sentence that Continua wrote into an instruction file, and `shared_rules` and
+    `shared_skills` are the rules and the skills of a project that it shared between the agents. These are only in
+    `done`.
 
     """
 
@@ -5354,6 +5635,10 @@ class CodingRepair(BaseModel):
     claim: str | None = Field(
         None, description="The id of the claim that asks for a line or a new skill"
     )
+    project: str | None = Field(
+        None,
+        description="The id of the project whose rules the agent compares. The setup of that project has the result.",
+    )
     line: str | None = Field(
         None,
         description="The line that the agent wrote. It is the `change` of the claim until the user discards\nit, and `add_advice` writes it into the file.\n",
@@ -5372,6 +5657,73 @@ class CodingRepair(BaseModel):
         None, description="When the user saved, discarded, stopped or undid it"
     )
     files: list[CodingRepairFile]
+
+
+class CodingSharedSkill(BaseModel):
+    name: str = Field(..., description="The name of its folder")
+    description: str | None = None
+    state: State9 = Field(
+        ...,
+        description="- `shared`: all agents have it\n- `alone`: only one side has it\n- `copied`: both sides have the same files, two times\n- `differs`: both sides have it, with other files. The user picks one.\n- `stays`: Continua does not share it, see `because`\n",
+    )
+    because: Because | None = Field(
+        None,
+        description="Why it stays: Claude Code runs commands in its text (`commands`), it has hooks or forbids tools (`guard`), it runs in a\nsubagent (`subagent`), Claude Code fills in a part of its text (`arguments`), it has no name or no description\n(`head`), only the user may start it, and the agents would not agree about that (`only_user`), its place in the\nother folder is taken (`taken`), another skill has its name (`same_name`), a link leads out of the project\n(`link`), Continua could not bring back either of two folders (`by_hand`), the settings of an agent switch it\noff, forbid it or ask before it starts (`off`), or Codex has one with this name already, in `.codex/skills`\n(`in_codex`) or for all projects (`in_home`), or Codex reads it through `.codex/skills` and Antigravity, which\ndoes not read that folder, works here too (`codex_folder`)\n",
+    )
+    in_claude: bool
+    in_shared: bool
+    in_codex: bool = Field(
+        ...,
+        description="True when `.codex/skills` has it, which only Codex reads. A skill that is only there gets its link in\n`.claude/skills`.\n",
+    )
+    adds_policy: bool = Field(
+        ...,
+        description="True when the one in `.claude/skills` also gets an `agents/openai.yaml`, so that Codex does not start it itself\n",
+    )
+    is_left: bool = Field(..., description="True when the user left it with its agent")
+    texts: CodingSharedSkillTexts | None = None
+
+
+class CodingSharedRule(BaseModel):
+    id: str
+    section: str = Field(..., description="The headings above it")
+    text: str = Field(
+        ..., description="Its lines, in Markdown. Keys and passwords are masked."
+    )
+    in_claude: bool = Field(..., description="True when Claude Code gets it")
+    in_shared: bool = Field(..., description="True when AGENTS.md has it")
+    place: CodingRulePlace
+    because: Because1 | None = Field(
+        None,
+        description="Why it has its place: it has a key in it (`secret`), a program keeps it up to date (`managed`), it loads another\nfile (`import`), it names something of Claude Code (`names_claude`) or of another agent (`names_other`), or\nContinua added it after a suggestion about Claude Code (`learned`)\n",
+    )
+    is_fixed: bool = Field(..., description="True when it can't have another place")
+    in_doubt: bool = Field(
+        ...,
+        description="True when Continua can't tell who the rule is for, for example because only a part of a list names an agent. The\nuser has to choose its place before the files are saved.\n",
+    )
+
+
+class CodingSharedPlan(BaseModel):
+    files: list[CodingSharedFile] = Field(..., description="Those that change, or none")
+    open: list[str] = Field(
+        ...,
+        description="The ids of the pairs of which the user has to pick one first, and of the rules in doubt without a place",
+    )
+    all: int
+    only_claude: int
+    only_others: int
+    moved: int = Field(
+        ..., description="How many rules reach an agent that did not get them"
+    )
+    twice: int = Field(
+        ...,
+        description="How many parts of the files Claude Code gets two times, because another program writes them into both files\n",
+    )
+    too_long: bool = Field(
+        ..., description="True when Codex would not read all of AGENTS.md"
+    )
+    token: str
 
 
 class CodingSetupResults(BaseModel):
@@ -5986,6 +6338,30 @@ class CodingRepairList(BaseModel):
     repairs: list[CodingRepair]
 
 
+class CodingSharedSkills(BaseModel):
+    """
+    The skills of the project. Claude Code reads `.claude/skills`, and the other agents read `.agents/skills`. Codex
+    reads `.codex/skills` too, and shows two skills with one name. Continua
+    gives a skill to all of them with a link from one folder to the other, so its files stay where they are.
+
+    """
+
+    items: list[CodingSharedSkill]
+    token: str = Field(
+        ...,
+        description="Stands for the skills as they are now. `share_skills` needs it.",
+    )
+    ignored_by_git: list[str] | None = Field(
+        None,
+        description="Those of the folders with skills that Git ignores, such as `.claude/skills`. A link to one of them from another\nfolder leads nowhere for others who have the repository.\n",
+    )
+    saved: CodingSharedSaved | None = None
+    kept: str | None = Field(
+        None,
+        description="The id of the change with which the user left some skills with their agents",
+    )
+
+
 class CodingExtensionList(BaseModel):
     extensions: list[CodingExtension]
     session_count: int = Field(
@@ -6137,5 +6513,57 @@ class CodingChangeTest(BaseModel):
     result: CodingChangeTestResult | None = None
 
 
+class CodingSharedSetup(BaseModel):
+    repository: CodingRepository
+    agents: list[CodingSharedAgent] = Field(
+        ...,
+        description="The agents that work there, the one with the most sessions first",
+    )
+    state: State8 = Field(
+        ...,
+        description="- `no_rules`: the project has no file with rules, but skills\n- `tool`: another tool, `tool`, writes the files for all agents, so Continua leaves them alone\n- `shared`: all agents read the same rules, except for those that are only for Claude Code\n- `drifted`: Continua shared the rules, and new ones reach only Claude Code since\n- `only_claude`: the rules are in CLAUDE.md, which other agents do not read\n- `only_shared`: they are in AGENTS.md, which this Claude Code does not read\n- `two_files`: both files are there, and nothing connects them\n- `gone`: CLAUDE.md loads an AGENTS.md that is not there\n",
+    )
+    tool: str | None = None
+    trouble: Trouble | None = Field(
+        None,
+        description="Why Continua does not change the files: Codex reads an AGENTS.override.md in the place of AGENTS.md\n(`override`), a file is a link (`link`), has a form that Continua cannot take apart safely (`form`), or has a key\nor a password in a heading (`secret`)\n",
+    )
+    is_open: bool = Field(
+        ..., description="True when Continua suggests to share something here"
+    )
+    has_open_rules: bool = Field(
+        ..., description="True when Continua suggests to share the rules"
+    )
+    open_skills: int = Field(
+        ..., description="How many skills Continua suggests to share"
+    )
+    claude_file: str = Field(
+        ..., description="The file of Claude Code, from the folder of the project"
+    )
+    all: int = Field(..., description="How many rules reach all agents")
+    only_claude: int
+    only_others: int
+    others_name: str = Field(
+        ..., description="The heading for rules that are not for Claude Code"
+    )
+    saved: CodingSharedSaved | None = None
+    kept: str | None = Field(
+        None,
+        description="The id of the change with which the user left the files as they are",
+    )
+    rules: list[CodingSharedRule] | None = None
+    pairs: list[CodingRulePair] | None = Field(
+        None,
+        description="Rules of the two files with nearly the same words, and those that an agent found (`compare_rules`). They say the\nsame or contradict each other, so the user picks.\n",
+    )
+    compared: CodingComparedRules | None = None
+    nearby: CodingSharedNearby | None = None
+    skills: CodingSharedSkills | None = None
+
+
 class CodingSkillTestList(BaseModel):
     tests: list[CodingSkillTest]
+
+
+class CodingSharedSetupList(BaseModel):
+    projects: list[CodingSharedSetup]

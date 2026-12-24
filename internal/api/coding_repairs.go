@@ -168,15 +168,18 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	skills, isLine, isNew := valueOf(body.Skills), string(body.Kind) == answers.KindLine, string(body.Kind) == coding.KindNewSkill
-	ofClaim := isLine || isNew
+	ofClaim, ofProject := isLine || isNew, string(body.Kind) == coding.KindCompareRules
 	switch {
-	case !ofClaim && !answers.CanRepair(string(body.Kind)):
-		writeError(w, http.StatusBadRequest, "invalid_request", "kind is gone, command_fails, no_description, line or new_skill.")
+	case ofProject && valueOf(body.Project) == "":
+		writeError(w, http.StatusBadRequest, "invalid_request", "project has the id of the project whose rules the agent compares.")
+		return
+	case !ofProject && !ofClaim && !answers.CanRepair(string(body.Kind)):
+		writeError(w, http.StatusBadRequest, "invalid_request", "kind is gone, command_fails, no_description, line, new_skill or compare_rules.")
 		return
 	case ofClaim && valueOf(body.Claim) == "":
 		writeError(w, http.StatusBadRequest, "invalid_request", "claim has the id of the claim that asks for it.")
 		return
-	case !ofClaim && (len(skills) == 0 || len(skills) > maxRepairSkills):
+	case !ofProject && !ofClaim && (len(skills) == 0 || len(skills) > maxRepairSkills):
 		writeError(w, http.StatusBadRequest, "invalid_request", "skills has 1 to 50 names.")
 		return
 	case s.helpers == nil:
@@ -189,6 +192,8 @@ func (s *Server) StartCodingRepair(w http.ResponseWriter, r *http.Request) {
 		start = s.startLine
 	case isNew:
 		start = s.startSkill
+	case ofProject:
+		start = s.startCompare
 	}
 	started, err := start(r, &body)
 	if err != nil {
@@ -225,7 +230,21 @@ func (s *Server) startSkill(r *http.Request, body *CodingRepairRequest) (*coding
 	return s.helpers.repairs.StartSkill(r.Context(), target)
 }
 
-// targetOf reads what an agent has to know for a claim.
+func (s *Server) startCompare(r *http.Request, body *CodingRepairRequest) (*coding.Repair, error) {
+	target, err := targetOf(s, r, *body.Project, func(ctx context.Context, db *coding.DB, scope *answers.SetupScope, project string) (*answers.RulesTarget, error) {
+		setup, err := answers.SharedSetupOf(ctx, db, scope, project)
+		if err != nil {
+			return nil, err
+		}
+		return setup.ToCompare(), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.helpers.repairs.StartCompare(r.Context(), target)
+}
+
+// targetOf reads what an agent has to know for a claim or a project.
 func targetOf[T any](s *Server, r *http.Request, claim string, read func(context.Context, *coding.DB, *answers.SetupScope, string) (*T, error)) (target *T, err error) {
 	err = s.coding.View(func(db *coding.DB) error {
 		scope, err := s.scopeOf(r, db, nil)
@@ -324,13 +343,13 @@ func (s *Server) ChangeCodingRepair(w http.ResponseWriter, r *http.Request, id s
 	ctx := r.Context()
 	var change func(db *coding.DB) error
 	switch body.Action {
-	case Save:
+	case CodingRepairChangeActionSave:
 		change = func(db *coding.DB) error { return db.SaveRepair(ctx, id, skills) }
-	case Undo:
+	case CodingRepairChangeActionUndo:
 		change = func(db *coding.DB) error { return db.UndoRepair(ctx, id) }
-	case Discard:
+	case CodingRepairChangeActionDiscard:
 		change = func(db *coding.DB) error { return db.DiscardRepair(ctx, id) }
-	case Stop:
+	case CodingRepairChangeActionStop:
 	default:
 		writeError(w, http.StatusBadRequest, "invalid_request", "action is save, discard, stop or undo.")
 		return
@@ -389,7 +408,9 @@ func codingRepair(r *coding.Repair) CodingRepair {
 		Says: present(r.Says), Problem: present(problem), StartedAt: r.StartedAt, EndedAt: present(r.EndedAt), DecidedAt: present(r.DecidedAt),
 		Files: []CodingRepairFile{}, Line: present(r.Line),
 	}
-	if r.Subject != "" {
+	if r.Kind == coding.KindCompareRules {
+		mapped.Project, mapped.Line = present(coding.ComparedProject(r.Subject)), nil // The setup of the project has the result.
+	} else if r.Subject != "" {
 		mapped.Claim = present(answers.ClaimID(r.Subject))
 	}
 	for i := range r.Files {

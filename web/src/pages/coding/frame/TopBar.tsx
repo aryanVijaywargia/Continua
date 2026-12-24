@@ -15,7 +15,7 @@ const ALL_AGENTS = 'all';
 /** What comes back does so over weeks, so these pages look at all the time. */
 const ALL_TIME = [PATHS.suggestions, PATHS.evals];
 /** No number on these pages is about the chosen projects, period or agent. */
-const NO_FILTERS = [PATHS.connect, PATHS.settings];
+const NO_FILTERS = [PATHS.connect, PATHS.settings, PATHS.oneSetup];
 /** With more projects than this, the bar says how many there are. */
 const NAMED = 3;
 

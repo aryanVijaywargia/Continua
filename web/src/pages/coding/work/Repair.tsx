@@ -16,14 +16,19 @@ export function RepairButton({
   kind,
   label,
   main = false,
+  onStarted,
+  project,
   skills = [],
   what,
 }: {
-  /** What asks for a line, for that kind. The others have skills. */
+  /** What asks for a line, for that kind. The others have a project or skills. */
   claim?: string;
   kind: RepairKind;
   label: string;
   main?: boolean;
+  onStarted?: () => void;
+  /** Whose rules an agent compares, for that kind. */
+  project?: string;
   skills?: readonly string[];
   what?: string;
 }) {
@@ -33,7 +38,12 @@ export function RepairButton({
       <Action
         busy={start.isPending}
         main={main}
-        onClick={() => start.mutate(claim ? { kind, claim } : { kind, skills: [...skills] })}
+        onClick={() =>
+          start.mutate(
+            claim ? { kind, claim } : project ? { kind, project } : { kind, skills: [...skills] },
+            { onSuccess: onStarted }
+          )
+        }
       >
         {start.isPending ? 'Starting…' : label}
         {what ? <span className="sr-only">: {what}</span> : null}
@@ -170,7 +180,7 @@ export function RepairPanel({
     <div className={BOX} role="status">
       <p className="m-0 font-medium">
         {repair.problem ??
-          `${AGENT_NAMES[repair.agent]} ${repair.claim ? 'wrote nothing' : 'changed nothing'}.`}
+          `${AGENT_NAMES[repair.agent]} ${repair.claim ? 'wrote nothing' : repair.project ? 'gave no answer' : 'changed nothing'}.`}
       </p>
       {repair.says ? (
         <p className="m-0 mt-1 max-w-[76ch] whitespace-pre-line text-fg-2 [overflow-wrap:anywhere]">
@@ -183,6 +193,7 @@ export function RepairPanel({
             claim={repair.claim}
             kind={repair.kind}
             label="Try again"
+            project={repair.project}
             skills={repair.skills}
           />
         ) : null}

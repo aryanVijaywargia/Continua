@@ -54,6 +54,17 @@ export type CodingMatch = Schemas['CodingMatch'];
 export type CodingMatchList = Schemas['CodingMatchList'];
 export type CodingMissedList = Schemas['CodingMissedList'];
 export type CodingOverview = Schemas['CodingOverview'];
+export type CodingRulePair = Schemas['CodingRulePair'];
+export type CodingRulePick = Schemas['CodingRulePick'];
+export type CodingRulePlace = Schemas['CodingRulePlace'];
+export type CodingSharedChange = Schemas['CodingSharedChange'];
+export type CodingSharedChoices = Schemas['CodingSharedChoices'];
+export type CodingSharedPlan = Schemas['CodingSharedPlan'];
+export type CodingSharedRule = Schemas['CodingSharedRule'];
+export type CodingSharedSetup = Schemas['CodingSharedSetup'];
+export type CodingSharedSkill = Schemas['CodingSharedSkill'];
+export type CodingSharedSkills = Schemas['CodingSharedSkills'];
+export type CodingSharedSetupList = Schemas['CodingSharedSetupList'];
 export type CodingSkillAdvice = Schemas['CodingSkillAdvice'];
 export type CodingSkillFact = Schemas['CodingSkillFact'];
 export type CodingSkillList = Schemas['CodingSkillList'];
@@ -119,11 +130,7 @@ export interface CodingActivityQuery extends CodingFilter {
 }
 
 export type CodingSessionSort =
-  | 'last_activity'
-  | 'length'
-  | 'output_tokens'
-  | 'longest_wait'
-  | 'estimated_cost';
+  'last_activity' | 'length' | 'output_tokens' | 'longest_wait' | 'estimated_cost';
 
 export interface CodingClaimsQuery extends CodingFilter {
   /** One claim for each change, with the others of the same change inside. */
@@ -231,6 +238,17 @@ export interface CodingApi {
   getCleanUp(query: CodingSetupQuery, signal?: AbortSignal): Promise<CodingCleanUp>;
   /** Changes one entry or adds one line in files of the person. */
   changeSetup(body: CodingSetupRequest): Promise<CodingSetupResults>;
+  /** The projects with several agents, and whether these follow the same rules. */
+  listSharedSetups(signal?: AbortSignal): Promise<CodingSharedSetupList>;
+  /** One of them, with its rules. */
+  getSharedSetup(project: string, signal?: AbortSignal): Promise<CodingSharedSetup>;
+  /** What the files become with these choices. It changes nothing. */
+  planSharedSetup(
+    project: string,
+    choices: CodingSharedChoices,
+    signal?: AbortSignal
+  ): Promise<CodingSharedPlan>;
+  changeSharedSetup(project: string, body: CodingSharedChange): Promise<CodingSetupResult>;
   /** The agents on this computer that can do work, and what a run of them uses. */
   listHelpers(signal?: AbortSignal): Promise<CodingHelperList>;
   /** An empty key deletes the stored one. */
@@ -253,8 +271,8 @@ const get = <T>(path: string, query: object = {}, signal?: AbortSignal) => {
   return fetchAPI<T>(`/api/coding/${path}${search.size > 0 ? `?${search}` : ''}`, { signal });
 };
 
-const send = <T>(method: 'POST' | 'PUT', path: string, body: object) =>
-  fetchAPI<T>(`/api/coding/${path}`, { method, body: JSON.stringify(body) });
+const send = <T>(method: 'POST' | 'PUT', path: string, body: object, signal?: AbortSignal) =>
+  fetchAPI<T>(`/api/coding/${path}`, { method, body: JSON.stringify(body), signal });
 
 const remove = async (path: string) => {
   await requestAPI(`/api/coding/${path}`, { method: 'DELETE' });
@@ -306,6 +324,11 @@ export const codingServerApi: CodingApi = {
   getChangeTest: (change, signal) => get(`changes/${id(change)}/test`, {}, signal),
   getCleanUp: (query, signal) => get('clean-up', query, signal),
   changeSetup: (body) => send('PUT', 'clean-up', body),
+  listSharedSetups: (signal) => get('shared-setup', {}, signal),
+  getSharedSetup: (project, signal) => get(`shared-setup/${id(project)}`, {}, signal),
+  planSharedSetup: (project, choices, signal) =>
+    send('POST', `shared-setup/${id(project)}/plan`, choices, signal),
+  changeSharedSetup: (project, body) => send('PUT', `shared-setup/${id(project)}`, body),
   listHelpers: (signal) => get('helpers', {}, signal),
   setHelperKey: (agent, key) => send('PUT', `helpers/${id(agent)}/key`, { api_key: key }),
   listRepairs: (signal) => get('repairs', {}, signal),

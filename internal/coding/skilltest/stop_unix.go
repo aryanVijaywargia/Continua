@@ -19,6 +19,8 @@ func StopWithChildren(cmd *exec.Cmd) {
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}
+		// A program that the group starts at this moment can miss the signal, and hold the output open until the kill.
+		time.AfterFunc(300*time.Millisecond, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) })
 		time.AfterFunc(5*time.Second, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 		return err
 	}

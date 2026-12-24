@@ -29,6 +29,7 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 	if project != "" {
 		files = append(files, filepath.Join(project, ".claude", "settings.json"), filepath.Join(project, ".claude", "settings.local.json"))
 	}
+	home := cmp.Or(places.Home, filepath.Dir(places.ClaudeFolder))
 	areAll = true
 	add := func(groups hookGroups, folder string) {
 		for _, group := range groups {
@@ -49,7 +50,7 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 		var settings struct {
 			Hooks                  map[string]json.RawMessage
 			EnabledPlugins         map[string]any
-			ExtraKnownMarketplaces map[string]any
+			ExtraKnownMarketplaces map[string]struct{ Source marketSource }
 		}
 		text := textAt(file)
 		if text != nil && json.Unmarshal(text, &settings) != nil {
@@ -61,9 +62,9 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 			areAll = false
 		}
 		add(groups, "")
-		for market := range settings.ExtraKnownMarketplaces { // Claude Code installs from these too.
-			if _, isThere := installed.markets[market]; !isThere {
-				installed.markets[market] = ""
+		for market, declared := range settings.ExtraKnownMarketplaces { // Claude Code installs from these too.
+			if _, isKnown := installed.markets[market]; !isKnown && !declared.Source.isGone(home) {
+				installed.markets[market] = declared.Source.path(home)
 			}
 		}
 		for key, on := range settings.EnabledPlugins {
@@ -92,6 +93,33 @@ func ShellHooks(places *Places, project string) (commands []string, areAll bool)
 		}
 	}
 	return commands, areAll
+}
+
+// marketSource is where the settings say that a marketplace is.
+type marketSource struct{ Source, Path string }
+
+// path is the folder or the file of a marketplace on this computer. It is "" for another one, and for a path that depends
+// on the folder in which Claude Code starts.
+func (m *marketSource) path(home string) string {
+	path := m.Path
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		path = filepath.Join(home, rest)
+	}
+	if m.Source != "directory" && m.Source != "file" || !filepath.IsAbs(path) {
+		return ""
+	}
+	return path
+}
+
+// isGone reports whether the marketplace was on this computer and is not there any more. Claude Code 2.1.358 then runs
+// nothing from it, not even from a copy in its cache.
+func (m *marketSource) isGone(home string) bool {
+	path := m.path(home)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // installedPlugins is what Claude Code has of the plugins that the settings switch on.
@@ -133,7 +161,10 @@ func (p *installedPlugins) folders(key string) (folders []string, isKnown bool) 
 	if !isInstalled && !isMarket {
 		return nil, !slices.Contains(notMarkets, market)
 	}
-	offer, source := offerOf(name, cmp.Or(place, filepath.Join(p.folder, "marketplaces", market)))
+	offer, source, isRead := offerOf(name, cmp.Or(place, filepath.Join(p.folder, "marketplaces", market)))
+	if !isInstalled && isRead && offer == nil { // Claude Code can't install it, and runs no older copy.
+		return nil, true
+	}
 	isKnown = offer["hooks"] == nil
 	if isInstalled {
 		folders = installPaths(entry)

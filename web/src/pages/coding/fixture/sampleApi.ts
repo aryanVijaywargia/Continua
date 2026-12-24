@@ -34,6 +34,8 @@ import type {
   CodingSessionSort,
   CodingSetupItem,
   CodingSetupRequest,
+  CodingSharedChange,
+  CodingSharedChoices,
   CodingSkillAdvice,
   CodingSkillList,
   CodingChangeTest,
@@ -57,6 +59,7 @@ import { countHours, drawActivity } from './activity';
 import { writeDraft } from './drafts';
 import { SampleSetup } from './cleanUp';
 import { SampleRepairs } from './repairs';
+import { SampleSharedSetups } from './sharedSetup';
 import { sampleEffects } from './effects';
 import { fullClaims, fullExtensions, fullSkills } from './fullSetup';
 import { moreServers, moreSkills, SERVER_ORIGINS } from './moreSkills';
@@ -121,6 +124,8 @@ export interface SampleApiOptions {
   manySkills?: boolean;
   /** With `manySkills`: as many faults and problems as a setup has after a year. */
   fullSetup?: boolean;
+  /** In some projects, two agents follow different rules. */
+  twoSetups?: boolean;
   /** Whether the agent of the person can repair skills here. Without it, there is none. */
   helper?: CodingHelper['state'];
   /** How long a repair takes. */
@@ -151,6 +156,7 @@ class SampleApi implements CodingApi {
   private readonly reviews = new Map<string, CodingReview>();
   private readonly setup = new SampleSetup();
   private readonly repairs: SampleRepairs;
+  private readonly shared: SampleSharedSetups;
 
   constructor({
     now = Date.now(),
@@ -160,10 +166,12 @@ class SampleApi implements CodingApi {
     withCopy = false,
     manySkills = false,
     fullSetup = false,
+    twoSetups = false,
     helper,
     repairMs = 6000,
   }: SampleApiOptions) {
     this.repairs = new SampleRepairs(helper, repairMs);
+    this.shared = new SampleSharedSetups(now, twoSetups, (id) => this.repairs.hasCompared(id));
     this.now = now;
     this.importTickMs = importTickMs;
     this.withCopy = withCopy;
@@ -761,7 +769,7 @@ class SampleApi implements CodingApi {
     return {
       ...list,
       items: list.items.map(named),
-      done: [...this.advice.values(), ...list.done.map(named)],
+      done: [...this.advice.values(), ...this.shared.done(), ...list.done.map(named)],
     };
   }
 
@@ -798,6 +806,7 @@ class SampleApi implements CodingApi {
       return { results: body.ids.map((id) => ({ id, done: true, change: change_id })) };
     }
     const [id] = body.ids;
+    if (this.shared.bringBack(id)) return { results: [{ id, done: true }] };
     const advice = this.advice.get(id);
     if (advice) {
       this.advice.delete(id);
@@ -812,6 +821,23 @@ class SampleApi implements CodingApi {
       });
     }
     return { results };
+  }
+
+  async listSharedSetups() {
+    this.requireConsent();
+    return this.shared.list();
+  }
+
+  async getSharedSetup(project: string) {
+    return this.shared.get(project);
+  }
+
+  async planSharedSetup(project: string, choices: CodingSharedChoices) {
+    return this.shared.plan(project, choices);
+  }
+
+  async changeSharedSetup(project: string, body: CodingSharedChange) {
+    return this.shared.change(project, body);
   }
 
   async listHelpers() {

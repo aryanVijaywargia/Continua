@@ -32,6 +32,8 @@ import type {
   CodingSessionsQuery,
   CodingSetupQuery,
   CodingSetupRequest,
+  CodingSharedChange,
+  CodingSharedChoices,
   CodingStatus,
   CodingStep,
 } from '../../api/coding';
@@ -587,6 +589,55 @@ export function useCodingCleanUp(filter: CodingFilter, enabled = true) {
 
 export const useChangeCodingSetup = () =>
   useCodingMutation((api, body: CodingSetupRequest) => api.changeSetup(body));
+
+/** The projects with several agents. The server reads the files each time. */
+export function useSharedSetups() {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'shared-setups'],
+    queryFn: ({ signal }) => api.listSharedSetups(signal),
+    staleTime: FRESH_MS,
+    ...GROWS,
+  });
+}
+
+/** One of them with its rules. The person or an agent can change the files at any time. */
+export function useSharedSetup(project: string) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'shared-setup', project],
+    queryFn: ({ signal }) => api.getSharedSetup(project, signal),
+    refetchOnWindowFocus: true,
+  });
+}
+
+/** For pairs of rules that an agent found: they are in the setup and in the plan then. */
+export function useRefreshSharedSetup(project: string) {
+  const client = useQueryClient();
+  return useCallback(
+    () =>
+      Promise.all(
+        ['shared-setup', 'shared-plan'].map((of) =>
+          client.invalidateQueries({ queryKey: [...CODING_KEY, of, project] })
+        )
+      ),
+    [client, project]
+  );
+}
+
+/** What the files become. The last answer stays while the next one is on its way. */
+export function useSharedPlan(project: string, choices: CodingSharedChoices) {
+  const api = useCodingApi();
+  return useQuery({
+    queryKey: [...CODING_KEY, 'shared-plan', project, choices],
+    queryFn: ({ signal }) => api.planSharedSetup(project, choices, signal),
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export const useChangeSharedSetup = (project: string) =>
+  useCodingMutation((api, body: CodingSharedChange) => api.changeSharedSetup(project, body));
 
 const HELPERS_KEY = [...CODING_KEY, 'helpers'];
 const REPAIRS_KEY = [...CODING_KEY, 'repairs'];
