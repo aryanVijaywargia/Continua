@@ -8,8 +8,16 @@ import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
 import { useCodingSkillUses } from '../queries';
 import { entryOf, SKILL_TESTS, type ToDo } from '../suggestions/toDo';
-import { useAllTime, useCodingView } from '../view';
-import { IN_PERIOD, plural, shareText, skillPath, skillsPath, toDoPath } from '../words';
+import { useCodingView } from '../view';
+import {
+  AGENT_NAMES,
+  IN_PERIOD,
+  plural,
+  shareText,
+  skillPath,
+  skillsPath,
+  toDoPath,
+} from '../words';
 import {
   faultRows,
   moveRows,
@@ -43,6 +51,8 @@ export function SkillOverview({
   entries: readonly ToDo[];
 }) {
   const { period, projects, query } = useCodingView();
+  // About the chosen projects alone, nobody can say that no other one uses a skill.
+  const hasMoves = projects.length === 0;
   const { data, error, isError, refetch } = useCodingSkillUses(query);
   if (!data) {
     return isError ? (
@@ -62,6 +72,7 @@ export function SkillOverview({
   const idOfFirst = ([first]: readonly CodingSkillAdvice[]) =>
     first && entryOf(entries, 'skills', first.name)?.id;
   const cost = startCost(used, isOneProject);
+  const agent = cost.agent ? `${AGENT_NAMES[cost.agent]} ` : '';
   return (
     <>
       <Tiles>
@@ -88,8 +99,8 @@ export function SkillOverview({
           count={tokensText(cost.all)}
           name={
             cost.unused > 0
-              ? `tokens at each start, ${shareText(cost.unused, cost.all)} for unused skills`
-              : 'tokens at the start of each session'
+              ? `tokens at each ${agent}start, ${shareText(cost.unused, cost.all)} unused`
+              : `tokens at the start of each ${agent}session`
           }
           hint={`About so much the names and descriptions of ${
             isOneProject ? 'your own skills and those of this project' : 'your own skills'
@@ -101,11 +112,11 @@ export function SkillOverview({
         <Unused inPeriod={inPeriod} skills={used} />
       </div>
       <div
-        className={`grid gap-2.5 min-[860px]:grid-cols-2 ${isOneProject ? '' : 'min-[1260px]:grid-cols-3'}`}
+        className={`grid gap-2.5 min-[860px]:grid-cols-2 ${hasMoves ? 'min-[1260px]:grid-cols-3' : ''}`}
       >
         <Faults entries={entries} skills={used} />
         <Tests skills={skills} toTest={toTest} />
-        {isOneProject ? null : <Moves skills={skills} />}
+        {hasMoves ? <Moves skills={skills} /> : null}
       </div>
     </>
   );
@@ -148,6 +159,7 @@ function Used({ inPeriod, skills }: Props) {
           <>
             <Key color={AGENT}>The agent opened it</Key>
             <Key color={USER}>Only you did: its description may be weak</Key>
+            {rows.some(({ unknown }) => unknown > 0) ? <Key color={UNUSED}>Not known</Key> : null}
             {rows.length > MANY ? (
               <More to={skillsPath('all')}>{rows.length - MANY} more</More>
             ) : null}
@@ -157,7 +169,7 @@ function Used({ inPeriod, skills }: Props) {
     >
       {rows.length === 0 ? <None>No session opened a skill{inPeriod}.</None> : null}
       <ul className={LIST}>
-        {rows.slice(0, MANY).map(({ byAgent, byUser, had, name, onlyByUser, opened }) => (
+        {rows.slice(0, MANY).map(({ byAgent, byUser, had, name, onlyByUser, opened, unknown }) => (
           <li
             key={name}
             className={`${ROW} grid-cols-[minmax(0,160px)_minmax(0,1fr)_56px] max-md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_56px]`}
@@ -166,10 +178,13 @@ function Used({ inPeriod, skills }: Props) {
             <CountBar
               most={most}
               parts={[
-                { color: AGENT, value: opened - onlyByUser },
+                { color: AGENT, value: opened - onlyByUser - unknown },
                 { color: USER, value: onlyByUser },
+                { color: UNUSED, value: unknown },
               ]}
-              says={`Started by the agent in ${plural(byAgent, 'session')}, by you in ${byUser}`}
+              says={`Started by the agent in ${plural(byAgent, 'session')}, by you in ${byUser}${
+                unknown > 0 ? `, not known in ${unknown}` : ''
+              }`}
             />
             <span className={ROW_NOTE}>
               {opened} <span className="text-fg-3">of {had}</span>
@@ -182,7 +197,7 @@ function Used({ inPeriod, skills }: Props) {
 }
 
 function Unused({ inPeriod, skills }: Props) {
-  const { all, rows, unknown } = unusedRows(skills);
+  const { all, hidden, rows, unknown } = unusedRows(skills);
   const shown = rows.slice(0, MANY);
   const most = Math.max(1, ...rows.map(({ tokens = 0 }) => tokens));
   const rest = all - shown.length;
@@ -205,7 +220,13 @@ function Unused({ inPeriod, skills }: Props) {
         ) : null
       }
     >
-      {all === 0 ? <None>Each of your skills was used{inPeriod}.</None> : null}
+      {all === 0 ? (
+        <None>
+          {hidden > 0
+            ? `No use was seen of ${plural(hidden, 'skill')}${inPeriod}, but a hook or a subagent can load ${hidden === 1 ? 'it' : 'them'}.`
+            : `Each of your skills was used${inPeriod}.`}
+        </None>
+      ) : null}
       <ul className={LIST}>
         {shown.map(({ canGo, had, name, tokens }) => (
           <li
@@ -363,9 +384,11 @@ function Tests({ skills, toTest }: Record<'skills' | 'toTest', readonly CodingSk
   );
 }
 
-/** A week is too short to say that no other project needs a skill, so this is about all time. */
+const ALL = {};
+
+/** A week or one agent is too little to say that no other project needs a skill. */
 function Moves({ skills }: { skills: readonly CodingSkillAdvice[] }) {
-  const { data } = useCodingSkillUses(useAllTime());
+  const { data } = useCodingSkillUses(ALL);
   const lookOf = useProjectLook();
   const rows = data ? moveRows(withUses(skills, data.skills)) : undefined;
   return (

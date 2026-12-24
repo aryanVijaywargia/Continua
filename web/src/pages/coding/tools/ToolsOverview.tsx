@@ -20,6 +20,7 @@ import {
 import {
   failsText,
   idleText,
+  idOf,
   isOwn,
   markOf,
   ORIGIN_WORDS,
@@ -215,7 +216,12 @@ function Servers({
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Dot color={MARKS[mark === 'repair' || mark === 'decide' ? mark : 'plain']} />
-                <Link to={serverPath(name)} title={serverName(name)} className={ROW_NAME}>
+                <Link
+                  id={idOf(name)}
+                  to={serverPath(name)}
+                  title={serverName(name)}
+                  className={ROW_NAME}
+                >
                   {serverName(name)}
                 </Link>
                 <span className="shrink-0 text-[11px] text-fg-3 max-md:hidden">

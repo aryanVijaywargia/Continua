@@ -37,7 +37,7 @@ function Tools() {
   // A table needs more room than the panels of the overview.
   const isWide = show ? isLarge : hasRoom;
   const keep = useKeepList();
-  const { entries } = useToDo();
+  const { entries, isPending } = useToDo();
   const scope = useAllTime();
   const serversQuery = useCodingExtensions(scope);
   const claimsQuery = useCodingClaims(scope);
@@ -79,7 +79,7 @@ function Tools() {
     cleanUp.data?.items ?? [],
     scope.project
   );
-  const isKnown = claimsQuery.data && cleanUp.data && !reading;
+  const isKnown = claimsQuery.data && cleanUp.data && !reading && !isPending;
   const failing = servers.filter(({ claims }) => claims.length > 0);
   const picked = servers.find(({ row }) => row.name === wanted);
   // Without a server there is nothing to draw.

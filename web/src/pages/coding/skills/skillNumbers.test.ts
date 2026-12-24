@@ -77,6 +77,11 @@ describe('usedRows', () => {
       // Nobody but the user can start a command.
       ['command', 1, 1, false],
     ]);
+    // For some uses, nothing says who it was.
+    const [row] = usedRows(
+      withUses([skill('old')], [use('old', { opened_sessions: 6, by_user: 2 })])
+    );
+    expect(row).toMatchObject({ onlyByUser: 2, unknown: 4 });
   });
 });
 
@@ -107,7 +112,34 @@ describe('unusedRows', () => {
   });
 });
 
+describe('what a hook or a subagent can load', () => {
+  it('is not called unused, because no session shows such a use', () => {
+    const skills = withUses(
+      [
+        skill('loaded', { hidden_use: true, start_tokens: 90 }),
+        skill('idle', { start_tokens: 10 }),
+      ],
+      []
+    );
+    expect(unusedRows(skills)).toMatchObject({ all: 1, hidden: 1, rows: [{ name: 'idle' }] });
+    expect(startCost(skills, false)).toMatchObject({ all: 100, unused: 10 });
+  });
+});
+
 describe('startCost', () => {
+  it('is that of one agent, because none loads the skills of another one', () => {
+    const inCodex = (name: string, start_tokens: number) =>
+      skill(name, {
+        start_tokens,
+        facts: [{ kind: 'in_use', agent: 'codex', says: 'Sessions use it.' }],
+      });
+    const skills = withUses(
+      [skill('one', { start_tokens: 100 }), inCodex('two', 70), inCodex('three', 60)],
+      []
+    );
+    expect(startCost(skills, false)).toEqual({ agent: 'codex', all: 130, unused: 130 });
+  });
+
   it('has the skills of a project only when it is the chosen one', () => {
     const skills = withUses(
       [
@@ -153,6 +185,8 @@ describe('moveRows', () => {
       [
         skill('both'),
         skill('one'),
+        skill('chat'),
+        skill('try'),
         skill('rare'),
         skill('there', { origin: { kind: 'project', repository: api } }),
       ],
@@ -170,6 +204,15 @@ describe('moveRows', () => {
           agent: 'codex',
           by_agent: 1,
           used_in: [{ repository: api, opened_sessions: 1 }],
+        }),
+        // A chat and a folder for a test are no place for a skill.
+        use('chat', {
+          by_agent: 4,
+          used_in: [{ repository: repository('none'), opened_sessions: 4 }],
+        }),
+        use('try', {
+          by_agent: 4,
+          used_in: [{ repository: { ...repository('tmp'), temporary: true }, opened_sessions: 4 }],
         }),
         // One session is too few to say that no other project needs it.
         use('rare', { by_agent: 1, used_in: [{ repository: api, opened_sessions: 1 }] }),

@@ -25,7 +25,12 @@ type Of =
   | { is: 'setups'; setups: readonly CodingSharedSetup[] }
   | { is: 'servers'; claims: readonly CodingClaim[] }
   | { is: 'skills'; task: SkillTask }
-  | { is: 'off'; items: readonly CodingSetupItem[]; others?: SkillTask }
+  | {
+      is: 'off';
+      items: readonly CodingSetupItem[];
+      /** Unused skills that only go together with their plugin. */
+      ofPlugins?: readonly CodingSkillAdvice[];
+    }
   | { is: 'notes'; notes: SkillNotes }
   | { is: 'tests'; skills: readonly CodingSkillAdvice[] };
 
@@ -152,6 +157,9 @@ function entryOfServers(claims: readonly CodingClaim[]): ToDo[] {
 export const entryOf = (entries: readonly ToDo[], area: Area, name: string) =>
   entries.find((entry) => entry.area === area && entry.names.includes(name));
 
+/** Continua can switch off only the whole plugin, which is an entry of the tools. */
+export const isOfPlugin = ({ origin }: CodingSkillAdvice) => origin?.kind === 'plugin';
+
 type Unused = ReturnType<typeof useSuggestions>['unused'];
 
 /** Everything about the skills themselves. What Continua can switch off is a list with a choice. */
@@ -162,15 +170,15 @@ function entriesOfSkills(
 ): ToDo[] {
   if (!data) return [];
   const off = items.filter(({ kind }) => kind === 'skill');
-  const canSwitch = new Set(off.map(({ name }) => name));
   const tasks = tasksOf(data.skills).map((task): ToDo => {
     const { kind, mark, part, skills, why } = task;
     const [{ name }] = skills;
-    const isOff = kind === 'unused' && off.length > 0;
-    const others = skills.filter((skill) => !canSwitch.has(skill.name));
+    const own = off.filter(({ name: item }) => skills.some((skill) => skill.name === item));
+    const ofPlugins = skills.filter(isOfPlugin);
+    const isOff = kind === 'unused' && (own.length > 0 || ofPlugins.length > 0);
     return {
       id: `skills-${kind}`,
-      ids: [`skills-${kind}`, ...(isOff ? idsOfOff(off, unused, ['skill']) : [])],
+      ids: [`skills-${kind}`, ...(isOff && own.length > 0 ? idsOfOff(own, unused, ['skill']) : [])],
       area: 'skills',
       mark,
       title:
@@ -186,16 +194,7 @@ function entriesOfSkills(
       note: skills.length > 1 ? few(skills.map((skill) => skill.name)) : plainSentence(why),
       why,
       names: skills.map((skill) => skill.name),
-      of: isOff
-        ? {
-            is: 'off',
-            items: off,
-            others:
-              others.length > 0 && others.length < skills.length
-                ? tasksOf(others).find((other) => other.kind === kind)
-                : undefined,
-          }
-        : { is: 'skills', task },
+      of: isOff ? { is: 'off', items: own, ofPlugins } : { is: 'skills', task },
     };
   });
   // Codex shows only the names of all skills, so nothing is wrong with these.
@@ -243,7 +242,7 @@ function entriesOfSetup(
   skills: readonly ToDo[]
 ): ToDo[] {
   const of = (area: Area, kinds: readonly CodingSetupItem['kind'][], id: string): ToDo[] => {
-    const own = items.filter(({ kind }) => kinds.includes(kind));
+    const own = left.filter(({ kind }) => kinds.includes(kind));
     if (own.length === 0) return [];
     const isUnused = own.every(({ reason }) => reason === 'unused');
     const rules = own.filter(({ kind }) => kind === 'rule' || kind === 'advice').length;
@@ -266,10 +265,13 @@ function entriesOfSetup(
       },
     ];
   };
-  const hasSkills = skills.some((entry) => entry.of.is === 'off');
+  const listed = new Set(
+    skills.flatMap(({ of: { is, ...of } }) => (is === 'off' && 'items' in of ? of.items : []))
+  );
+  const left = items.filter((item) => !listed.has(item));
   return [
-    // Such as one that is there two times. Most are in the entry of the skills that nobody used.
-    ...(hasSkills ? [] : of('skills', ['skill'], 'skills-off')),
+    // Such as one that needs a repair too. Most are in the entry of the skills that nobody used.
+    ...of('skills', ['skill'], 'skills-off'),
     ...of('tools', ['mcp_server', 'plugin'], SERVERS_OFF),
     ...of('instructions', ['rule', 'advice'], 'rules-off'),
   ];

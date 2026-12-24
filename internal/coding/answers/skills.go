@@ -177,7 +177,7 @@ func skillsWithFiles(ctx context.Context, db *coding.DB, scope *SetupScope, filt
 		return nil, nil, err
 	}
 	a.notes()
-	a.origins(files)
+	a.origins(files, setup.setup)
 	return a.list(), files, nil
 }
 
@@ -199,7 +199,7 @@ type adviser struct {
 
 // origins says where each skill comes from. The user's own skill goes before that of a project, because all
 // projects have it.
-func (a *adviser) origins(files map[skillOf][]*agentsetup.Item) {
+func (a *adviser) origins(files map[skillOf][]*agentsetup.Item, setup *agentsetup.Setup) {
 	for name, advice := range a.byName {
 		var projects []coding.Repository
 		isUsers := false
@@ -223,7 +223,8 @@ func (a *adviser) origins(files map[skillOf][]*agentsetup.Item) {
 			advice.Origin = &SkillOrigin{}
 		case len(projects) > 0:
 			advice.Origin = &SkillOrigin{Projects: projects}
-		case isNamedSo: // No file is listed for a plugin, but its name is always in front.
+		case isNamedSo && slices.ContainsFunc(setup.Plugins, func(p agentsetup.Plugin) bool { return p.Name == plugin }): //nolint:gocritic // hugeParam: slices.ContainsFunc takes it by value.
+			// No file is listed for a plugin, but its name is always in front. A command of a subfolder has one there too.
 			advice.Origin = &SkillOrigin{Plugin: plugin}
 		}
 	}

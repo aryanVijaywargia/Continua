@@ -193,13 +193,6 @@ export function usedText(server: Server): string {
   return `${claims.length > 0 ? `${failsText(server)}. ` : ''}${used}`;
 }
 
-/** "1 server fails often, and you could switch off 3", or nothing when none of this is so. */
-export function faultsIn(failing: number, idle: number): string | undefined {
-  if (failing === 0) return idle > 0 ? `You could switch off ${plural(idle, 'server')}` : undefined;
-  const fails = `${plural(failing, 'server')} ${failing === 1 ? 'fails' : 'fail'} often`;
-  return idle > 0 ? `${fails}, and you could switch off ${idle}` : fails;
-}
-
 /** A connector is not in the setup, and an app can write its server there again. */
 export const isOwn = ({ row: { origin } }: Server) =>
   origin !== 'provider' && origin !== 'other_app';

@@ -1,6 +1,11 @@
 /** What the pictures of the skills show. Each one answers a question that ends in something to do. */
 
-import type { CodingRepository, CodingSkillAdvice, CodingSkillUse } from '../../../api/coding';
+import type {
+  CodingAgentId,
+  CodingRepository,
+  CodingSkillAdvice,
+  CodingSkillUse,
+} from '../../../api/coding';
 import { isCommand, skillsOf, tasksOf, type SkillTask } from './skillWords';
 import { answerOf, type SkillResult, type TestsOfSkill } from './testWords';
 
@@ -39,7 +44,18 @@ export function withUses(
 const byUse = (a: UsedSkill, b: UsedSkill) =>
   b.opened - a.opened || a.skill.name.localeCompare(b.skill.name);
 
-/** About how many tokens the skills take at the start of each session, and how many are for unused ones. */
+/** The agents that have it, from their sessions and from their files. */
+const agentsOf = ({ facts, seen }: CodingSkillAdvice) => [
+  ...new Set([...seen, ...facts].map(({ agent }) => agent)),
+];
+
+/** No session shows a use by a hook or a subagent, so such a skill can be in use all the same. */
+const isUnused = ({ opened, skill }: UsedSkill) => opened === 0 && !skill.hidden_use;
+
+/**
+ * About how many tokens the skills take at the start of each session, and how many are for unused ones. With
+ * several agents, it is the one whose skills take most.
+ */
 export function startCost(skills: readonly UsedSkill[], isOneProject: boolean) {
   const there = skills.filter(
     ({ skill: { origin } }) =>
@@ -47,7 +63,22 @@ export function startCost(skills: readonly UsedSkill[], isOneProject: boolean) {
   );
   const tokens = (some: readonly UsedSkill[]) =>
     sum(some.map(({ skill }) => skill.start_tokens ?? 0));
-  return { all: tokens(there), unused: tokens(there.filter(({ opened }) => opened === 0)) };
+  const costOf = (own: readonly UsedSkill[], agent?: CodingAgentId) => ({
+    agent,
+    all: tokens(own),
+    unused: tokens(own.filter(isUnused)),
+  });
+  // Each agent loads only its own, so the sum of all is what no session has.
+  const agents = [...new Set(there.flatMap(({ skill }) => agentsOf(skill)))];
+  if (agents.length < 2) return costOf(there);
+  return agents
+    .map((agent) =>
+      costOf(
+        there.filter(({ skill }) => agentsOf(skill).includes(agent)),
+        agent
+      )
+    )
+    .reduce((most, cost) => (cost.all > most.all ? cost : most));
 }
 
 /** The skills that were used in the chosen time, the most used first. */
@@ -65,6 +96,7 @@ export function usedRows(skills: readonly UsedSkill[]) {
         byAgent,
         byUser,
         onlyByUser,
+        unknown: Math.max(0, opened - byAgent - onlyByUser),
         /** The agent could open it and never did. */
         isAsked: byUser > 0 && byAgent === 0 && !isOnlyForUser(skill),
       };
@@ -81,18 +113,18 @@ export function unusedRows(skills: readonly UsedSkill[]) {
       ({ name }) => name
     )
   );
-  const unused = skills
-    .filter(({ opened }) => opened === 0)
-    .map(({ had, skill }) => ({
-      name: skill.name,
-      had,
-      canGo: canGo.has(skill.name),
-      isPlugin: skill.origin?.kind === 'plugin',
-      tokens: skill.start_tokens,
-    }));
+  const unused = skills.filter(isUnused).map(({ had, skill }) => ({
+    name: skill.name,
+    had,
+    canGo: canGo.has(skill.name),
+    isPlugin: skill.origin?.kind === 'plugin',
+    tokens: skill.start_tokens,
+  }));
   const isShown = ({ canGo: can, tokens }: (typeof unused)[number]) => can || tokens !== undefined;
   return {
     all: unused.length,
+    /** Without a use that a session shows, but a hook or a subagent can load them. */
+    hidden: skills.filter(({ opened, skill }) => opened === 0 && skill.hidden_use).length,
     /** Those of plugins that nothing else is known about. */
     unknown: unused.filter((row) => !isShown(row) && row.isPlugin).length,
     rows: unused
@@ -175,6 +207,9 @@ const isOnlyForUser = (skill: CodingSkillAdvice) =>
   isCommand(skill) ||
   skill.facts.some(({ kind, says }) => kind === 'user_starts' && says.startsWith('Only you'));
 
+/** The id of all chats without a project. */
+const NO_PROJECT = 'none';
+
 /** With fewer sessions, one project only can be chance. */
 const ENOUGH = 3;
 
@@ -189,6 +224,8 @@ export function moveRows(skills: readonly UsedSkill[]) {
         places.set(repository.id, repository);
       }
       const [only] = places.values();
-      return places.size === 1 ? [{ name: skill.name, opened, repository: only }] : [];
+      // Chats without a project and folders for a test are no place for a skill.
+      const isPlace = only && only.id !== NO_PROJECT && !only.temporary;
+      return places.size === 1 && isPlace ? [{ name: skill.name, opened, repository: only }] : [];
     });
 }

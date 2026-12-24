@@ -71,6 +71,14 @@ export function DoNext({ newest }: { newest?: CodingActivity['new_models'][numbe
             </Row>
           </li>
         ))}
+        {failed ? (
+          <li className="flex flex-wrap items-center gap-x-3 px-2 py-2 text-fg-2">
+            Could not load all of them.
+            <button type="button" className={QUIET_ACTION} onClick={() => void failed.refetch()}>
+              Try again
+            </button>
+          </li>
+        ) : null}
         {entries.length === 0 ? (
           <li className="px-2 py-2 text-fg-2">
             {cleanUp.data?.reading

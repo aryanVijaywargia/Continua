@@ -50,7 +50,10 @@ export function withPlaces(skill: CodingSkillAdvice): CodingSkillAdvice {
   const start_tokens = isNameOnly
     ? Math.ceil(name.length / 4) + 3
     : (START_TOKENS[name] ?? 24 + ((number * number) % 191));
-  const isUnused = seen.every(({ opened_sessions }) => opened_sessions === 0);
+  // One that a hook can load is never called unused.
+  const isNotKnown =
+    seen.every(({ opened_sessions }) => opened_sessions === 0) &&
+    !skill.facts.some(({ kind }) => kind === 'unused');
   return {
     ...skill,
     files:
@@ -59,7 +62,7 @@ export function withPlaces(skill: CodingSkillAdvice): CodingSkillAdvice {
         : files,
     origin,
     ...(origin.kind === 'plugin' ? {} : { start_tokens }),
-    ...(isUnused && number % 9 === 0 ? { hidden_use: true } : {}),
+    ...(isNotKnown && number % 9 === 0 ? { hidden_use: true } : {}),
   };
 }
 

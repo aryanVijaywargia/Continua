@@ -21,6 +21,7 @@ import { setMatchMediaMatches } from '../../test/matchMedia';
 import { CodingApiContext } from './CodingApiContext';
 import { codingRoutes } from './codingRoutes';
 import { CHANGE_TEXT } from './fixture/findings';
+import { REPOSITORIES } from './fixture/plans';
 import { createSampleApi } from './fixture/sampleApi';
 import { sampleSkillTests } from './fixture/skillTests';
 import { StartPage } from './StartPage';
@@ -2982,8 +2983,13 @@ describe('the other pages', () => {
     await user.click(screen.getByRole('button', { name: /^5 skills were never used/ }));
     const remove = within(screen.getByRole('article', { name: '5 skills were never used' }));
     expect(remove.getByRole('checkbox', { name: 'pdf-forms' })).toBeChecked();
-    // What Continua can't switch off is there too.
+    // Those of a plugin only go with all of it, so no button here can switch them off.
     expect(remove.getByRole('link', { name: 'design-kit:icons' })).toBeInTheDocument();
+    expect(remove.queryByRole('button', { name: /^Switch (it|them) off/ })).toBeNull();
+    expect(remove.getByRole('link', { name: 'Look at the plugin' })).toHaveAttribute(
+      'href',
+      toDoPath('tools', SERVERS_OFF)
+    );
 
     await act(() => router.navigate(PATHS.skills));
     await user.click(await screen.findByRole('link', { name: /^All skills/ }));
@@ -3001,6 +3007,56 @@ describe('the other pages', () => {
     // The table stays as it is beside the skill, with the focus.
     expect(all.getAllByRole('rowheader')).toHaveLength(1);
     expect(all.getByRole('link', { name: 'sql-review' })).toHaveFocus();
+  });
+
+  it('leads to the plugin of a skill that no session used', async () => {
+    const api = createSampleApi();
+    const cleanUp = await api.getCleanUp({});
+    const items = cleanUp.items.filter(({ kind }) => kind === 'plugin');
+    api.getCleanUp = async () => ({ ...cleanUp, items });
+    const { user } = open('/agents/skills/design-kit:icons', api);
+    await user.click(await screen.findByRole('link', { name: 'Switch the plugin off' }));
+    const plugin = await screen.findByRole('article', { name: 'You could switch off 1 plugin' });
+    expect(within(plugin).getByRole('checkbox', { name: 'design-kit' })).toBeChecked();
+  });
+
+  it('keeps what it knows in view when a part does not load', async () => {
+    const api = createSampleApi();
+    api.listClaims = async () => Promise.reject(new Error('It broke'));
+    open(PATHS.suggestions, api);
+    expect(await screen.findByText('Could not load all suggestions.')).toBeVisible();
+    const rows = await toDecide();
+    expect(rows.length).toBeGreaterThan(1);
+    expect(screen.getByRole('link', { name: `Suggestions ${rows.length}` })).toBeInTheDocument();
+  });
+
+  it('opens with a hash that is no text', async () => {
+    open(`${PATHS.suggestions}#100%`);
+    expect((await toDecide()).length).toBeGreaterThan(1);
+  });
+
+  it('does not say that one project only uses a skill when others are left out', async () => {
+    const projects = [REPOSITORIES.harbor.id, REPOSITORIES.quill.id];
+    sessionStorage.setItem('continua_coding_scope', JSON.stringify({ projects }));
+    open(PATHS.skills);
+    expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Which belong in one project?' })).toBeNull();
+  });
+
+  it('does not say 0 while it still looks for what can go', async () => {
+    const api = createSampleApi();
+    const listSkills = api.listSkills.bind(api);
+    let answer = () => {};
+    const wait = new Promise<void>((resolve) => (answer = resolve));
+    api.listSkills = async (query) => {
+      await wait;
+      return listSkills(query);
+    };
+    open(PATHS.tools, api);
+    const tile = await screen.findByRole('link', { name: /could be switched off/ });
+    expect(tile).toHaveTextContent('–');
+    await act(async () => answer());
+    await waitFor(() => expect(tile).toHaveTextContent(/[1-9]/));
   });
 
   it('sorts a table by each column, and shows only what comes from one place', async () => {

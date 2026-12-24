@@ -255,11 +255,12 @@ func TestStartTokens(t *testing.T) {
 	}
 }
 
-// The user's own skill goes before that of a project, and no file is known for one of a plugin.
+// The user's own skill goes before that of a project, and no file is known for one of a plugin. A command that is
+// gone has a colon in its name too when it was in a subfolder.
 func TestOrigins(t *testing.T) {
 	const agent = agentlog.ClaudeCode
 	a := adviser{projects: map[string]coding.Repository{"/shop": {ID: "shop"}, "/shop-tree": {ID: "shop"}}, byName: map[string]*SkillAdvice{}}
-	for _, name := range []string{"both", "off", "tree", "kit:logo", "gone"} {
+	for _, name := range []string{"both", "off", "tree", "kit:logo", "plan:old", "gone"} {
 		a.of(name)
 	}
 	a.origins(map[skillOf][]*agentsetup.Item{
@@ -267,9 +268,9 @@ func TestOrigins(t *testing.T) {
 		{agentlog.Codex, "both"}: {{}},
 		{agent, "off"}:           {{IsOff: true}, {Project: "/shop"}},
 		{agent, "tree"}:          {{Project: "/shop"}, {Project: "/shop-tree"}},
-	})
+	}, &agentsetup.Setup{Plugins: []agentsetup.Plugin{{Name: "kit"}}})
 	shop := &SkillOrigin{Projects: []coding.Repository{{ID: "shop"}}}
-	for name, want := range map[string]*SkillOrigin{"both": {}, "off": shop, "tree": shop, "kit:logo": {Plugin: "kit"}, "gone": nil} {
+	for name, want := range map[string]*SkillOrigin{"both": {}, "off": shop, "tree": shop, "kit:logo": {Plugin: "kit"}, "plan:old": nil, "gone": nil} {
 		assert.Equal(t, want, a.byName[name].Origin, name)
 	}
 }

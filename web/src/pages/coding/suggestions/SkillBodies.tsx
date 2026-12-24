@@ -7,13 +7,14 @@ import { Action, QUIET_ACTION, SECOND_ACTION, Sentence } from '../kit';
 import { CopyForAgent, Item } from '../simple';
 import { usedText, whyIn, type SkillTask } from '../skills/skillWords';
 import { answerOf, isOutdated, useSkillTests } from '../skills/testWords';
-import { plural, skillPath } from '../words';
+import { LIST, plural, skillPath, toDoPath } from '../words';
 import { ConnectLink } from '../work/ConnectHelper';
 import { priceOf, useHelper } from '../work/helper';
 import { RepairButton, RepairPanel, RepairPreview } from '../work/Repair';
 import { MOST_AT_ONCE, repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
 import { Part } from './parts';
+import { isOfPlugin, SERVERS_OFF } from './toDo';
 
 const NAME =
   'font-mono text-[12.5px] underline decoration-fg-3 underline-offset-[4px] hover:decoration-fg max-md:-my-1 max-md:inline-block max-md:py-1';
@@ -65,13 +66,17 @@ export function SkillsBody({ task: { kind, part, request, skills, title } }: { t
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {part === 'can_go' ? (
-            <SetupButton
-              action="switch_off_skills"
-              done={isOne ? `${name} is switched off.` : `${names.length} skills are switched off.`}
-              ids={names}
-              label={isOne ? 'Switch it off' : 'Switch them off'}
-              what={title ?? name}
-            />
+            skills.some(isOfPlugin) ? null : (
+              <SetupButton
+                action="switch_off_skills"
+                done={
+                  isOne ? `${name} is switched off.` : `${names.length} skills are switched off.`
+                }
+                ids={names}
+                label={isOne ? 'Switch it off' : 'Switch them off'}
+                what={title ?? name}
+              />
+            )
           ) : canStart ? (
             isOne ? (
               <RepairButton main kind={canDo} label="Repair it" skills={names} what={name} />
@@ -96,6 +101,27 @@ export function SkillsBody({ task: { kind, part, request, skills, title } }: { t
         <Names kind={kind} skills={skills} />
       </Part>
     </>
+  );
+}
+
+/** The unused skills of plugins. The person decides about a plugin where all of it is one thing. */
+export function PluginSkills({ skills }: { skills: readonly CodingSkillAdvice[] }) {
+  const plugins = [...new Set(skills.flatMap(({ origin }) => origin?.plugin ?? []))];
+  const isOne = plugins.length === 1;
+  return (
+    <Part title={isOne ? 'From a plugin' : 'From plugins'}>
+      <span className="block">
+        {plural(skills.length, 'skill')} {skills.length === 1 ? 'belongs' : 'belong'} to{' '}
+        {isOne ? `the plugin ${plugins[0]}` : LIST.format(plugins)}. You can only switch off the
+        whole plugin, with all that it has.
+      </span>
+      <Link to={toDoPath('tools', SERVERS_OFF)} className={`mt-3 ${SECOND_ACTION}`}>
+        {isOne ? 'Look at the plugin' : 'Look at the plugins'}
+      </Link>
+      <div className="mt-4">
+        <Names kind="unused" skills={skills} />
+      </div>
+    </Part>
   );
 }
 

@@ -38,7 +38,7 @@ import { BELOW_BAR, Linked, Updating } from './parts';
 import { SavedContext } from './saved';
 import { ServersBody } from './ServersBody';
 import { SetupResult } from './SetupResult';
-import { NotesBody, SkillsBody, TestsBody } from './SkillBodies';
+import { NotesBody, PluginSkills, SkillsBody, TestsBody } from './SkillBodies';
 import { SuggestionDetail } from './SuggestionDetail';
 import { NothingToSwitchOff, SwitchOffList } from './SwitchOff';
 import { useToDo, type ToDo } from './toDo';
@@ -155,15 +155,6 @@ function ToDoList({ setup, toDo }: { setup: SetupChange; toDo: ReturnType<typeof
   const { cleanUp, isPending, skillsQuery, suggestions } = toDo;
   const { claimsQuery, findingsQuery, noted, outdated, unused } = suggestions;
   const failed = [findingsQuery, claimsQuery].find(({ data, isError }) => isError && !data);
-  if (failed?.error) {
-    return (
-      <LoadError
-        title="Could not load the suggestions."
-        error={failed.error}
-        onRetry={() => void failed.refetch()}
-      />
-    );
-  }
   if (isPending) {
     return (
       <div className={LIST_AND_ONE}>
@@ -178,6 +169,13 @@ function ToDoList({ setup, toDo }: { setup: SetupChange; toDo: ReturnType<typeof
   const hasNothingOff = wantsOff && !entries.some(({ of }) => of.is === 'off');
   return (
     <>
+      {failed?.error ? (
+        <LoadError
+          title="Could not load all suggestions."
+          error={failed.error}
+          onRetry={() => void failed.refetch()}
+        />
+      ) : null}
       {cleanUp.isError && !cleanUp.data ? (
         <LoadError
           title="Could not look at your setup."
@@ -200,7 +198,7 @@ function ToDoList({ setup, toDo }: { setup: SetupChange; toDo: ReturnType<typeof
               : 'A suggestion shows up here when a problem happens in several sessions, or when something in your setup is broken or never used.'
           }
         >
-          {cleanUp.data && skillsQuery.data && !isReading
+          {!failed && cleanUp.data && skillsQuery.data && !isReading
             ? `Nothing to change ${area ? `in ${IN_AREA[area]} ` : ''}right now`
             : 'Nothing found so far'}
         </Answer>
@@ -252,6 +250,15 @@ function showStart(article: HTMLElement | null) {
   if (article.getBoundingClientRect().top < bar * zoomOf(article)) article.scrollIntoView();
 }
 
+/** The id in an address. A person can type one that is no text. */
+function idIn(hash: string): string {
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return hash.slice(1);
+  }
+}
+
 /** Closes the open one, where it opens below its title. */
 const NONE = '';
 
@@ -263,7 +270,7 @@ function ToDecide({ entries, setup }: { entries: readonly ToDo[]; setup: SetupCh
   const navigate = useNavigate();
   const has = (id: string | undefined) => (entry: ToDo) =>
     id !== undefined && entry.ids.includes(id);
-  const wanted = decodeURIComponent(hash.slice(1));
+  const wanted = idIn(hash);
   const linked = entries.some(has(wanted)) ? wanted : undefined;
   // In the history, so that the way back from a proof finds it as it was.
   const picked = (state as { picked?: string } | null)?.picked ?? linked;
@@ -418,13 +425,15 @@ function Body({
     case 'off':
       return (
         <>
-          <SwitchOffList
-            key={area}
-            isReading={Boolean(setup.cleanUp.data?.reading)}
-            items={of.items}
-            setup={setup}
-          />
-          {of.others ? <SkillsBody task={of.others} /> : null}
+          {of.items.length > 0 ? (
+            <SwitchOffList
+              key={area}
+              isReading={Boolean(setup.cleanUp.data?.reading)}
+              items={of.items}
+              setup={setup}
+            />
+          ) : null}
+          {of.ofPlugins?.length ? <PluginSkills skills={of.ofPlugins} /> : null}
         </>
       );
   }

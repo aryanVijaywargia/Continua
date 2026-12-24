@@ -17,6 +17,7 @@ import {
 } from '../kit';
 import { NotHere } from '../NotHere';
 import { useCodingSkills } from '../queries';
+import { isOfPlugin, SERVERS_OFF } from '../suggestions/toDo';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { CopyForAgent, Fold } from '../simple';
 import { useAllTime } from '../view';
@@ -362,8 +363,13 @@ function Verdict({
       <Says title="No session used this skill." why={<Sentence>{fact.do ?? fact.says}</Sentence>}>
         {advice.clean_up ? (
           <Actions>
-            <Link to={toDoPath('skills', SWITCH_OFF)} className={MAIN_ACTION}>
-              Switch it off
+            <Link
+              to={
+                isOfPlugin(advice) ? toDoPath('tools', SERVERS_OFF) : toDoPath('skills', SWITCH_OFF)
+              }
+              className={MAIN_ACTION}
+            >
+              {isOfPlugin(advice) ? 'Switch the plugin off' : 'Switch it off'}
             </Link>
           </Actions>
         ) : null}

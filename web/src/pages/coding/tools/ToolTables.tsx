@@ -54,7 +54,8 @@ export function ToolTables({
       options={[
         { value: 'servers', label: label('MCP servers', servers.length) },
         { value: 'own', label: label('Built-in tools', data?.built_in.length) },
-        { value: 'commands', label: label('Commands', data?.commands.length) },
+        // Without a number, because only those that failed most are here.
+        { value: 'commands', label: 'Commands' },
       ]}
     />
   );

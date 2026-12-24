@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingClaim, CodingExtension, CodingSetupItem } from '../../../api/coding';
-import { faultsIn, failureText, idleText, repairPrompt, serversOf, usedText } from './serverWords';
+import { failureText, idleText, repairPrompt, serversOf, usedText } from './serverWords';
 
 const DAY = 24 * 3_600_000;
 const row = (more: Partial<CodingExtension> = {}): CodingExtension => ({
@@ -109,12 +109,6 @@ describe('a server that is not used', () => {
     expect(idleText(serverOf([], [unused('codex'), unused('claude_code')]), 'them')).toBe(
       'No Claude Code or Codex session used them'
     );
-  });
-
-  it('is counted beside those that fail', () => {
-    expect(faultsIn(0, 0)).toBeUndefined();
-    expect(faultsIn(0, 1)).toBe('You could switch off 1 server');
-    expect(faultsIn(2, 3)).toBe('2 servers fail often, and you could switch off 3');
   });
 });
 
