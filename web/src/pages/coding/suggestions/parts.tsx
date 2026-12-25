@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Label } from '../kit';
+import { Code, Label } from '../kit';
 
 /** For what is scrolled to, below the bar. */
 export const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
@@ -40,11 +40,22 @@ export const OneLine = ({ children, file }: { children?: ReactNode; file: string
   </>
 );
 
-/** A line to add to a file. */
-export function Change({ file, text }: { file: string; text: string }) {
+/**
+ * A line to add to a file. The path is there when Continua can write it: the name of the project is not enough for
+ * somebody who has several copies of it.
+ */
+export function Change({ file, path, text }: { file: string; path?: string; text: string }) {
   return (
     <div className="mt-2.5 overflow-hidden rounded-[8px] border border-line font-mono text-xs leading-[1.7] [overflow-wrap:anywhere]">
-      <div className="border-b border-line bg-soft px-3 py-1.5 text-fg-2">{file}</div>
+      <div className="border-b border-line bg-soft px-3 py-1.5 text-fg-2">
+        {path ? (
+          <>
+            <span className="font-sans">Continua writes into this file:</span> <Code>{path}</Code>
+          </>
+        ) : (
+          file
+        )}
+      </div>
       <div className="flex gap-3 bg-good px-3 py-2.5 text-fg">
         <span className="select-none text-ok">+</span>
         <span className="min-w-0">{text}</span>

@@ -7,7 +7,7 @@ import type {
   CodingSetupItem,
   CodingSetupRequest,
 } from '../../../api/coding';
-import { fullName } from '../projectLook';
+import { folderPath, fullName } from '../projectLook';
 import type { Mark } from '../simple';
 import { AGENT_NAMES, hasNoName, plainSentence, plural } from '../words';
 
@@ -30,7 +30,7 @@ export const ORIGIN_NAMES: Record<NonNullable<CodingExtension['origin']>, string
   user: 'Yours',
   project: 'Project',
   plugin: 'Plugin',
-  provider: 'Your provider',
+  provider: 'Provider',
   other_app: 'Another app',
 };
 
@@ -69,16 +69,19 @@ const isAbout = ({ kind, name }: CodingSetupItem, server: string) =>
     ? server.startsWith(`plugin_${name.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_')}_`)
     : kind === 'mcp_server' && name === server;
 
+const allOf = (agent: CodingAgentId) => `all projects of ${AGENT_NAMES[agent]}`;
+
 /** What the sessions of each project and agent show about one server is a claim of its own. */
 function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[]): Server['off'] {
   if (claims.length > 0) {
     const known = claims.flatMap(({ agent, id, repository, switch_off }) => {
       if (!switch_off) return [];
       const { all_projects, change } = switch_off;
-      const project = repository ? fullName(repository) : 'its project';
-      return all_projects
-        ? { id, change, where: `all projects of ${AGENT_NAMES[agent]}` }
-        : { id, change: `In ${project}: ${change}`, where: project };
+      return {
+        id,
+        change,
+        where: all_projects ? allOf(agent) : repository ? folderPath(repository) : 'its project',
+      };
     });
     if (known.length === 0) return undefined;
     return {
@@ -90,10 +93,9 @@ function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[])
   // Several places, or a whole plugin, are a choice that Suggestions shows.
   const [item] = idle;
   if (idle.length !== 1 || item.kind !== 'mcp_server' || !item.change) return undefined;
-  const project = item.repository && fullName(item.repository);
   return {
-    change: project ? `In ${project}: ${item.change}` : item.change,
-    where: project ?? `all projects of ${AGENT_NAMES[item.agent]}`,
+    change: item.change,
+    where: item.repository ? folderPath(item.repository) : allOf(item.agent),
     request: { action: 'switch_off', ids: [item.id] },
   };
 }

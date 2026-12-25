@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CodingSetupItem, CodingSetupRequest, CodingSetupResult } from '../../../api/coding';
-import { fullName } from '../projectLook';
+import { folderPath } from '../projectLook';
 import { useChangeCodingSetup, useCodingCleanUp } from '../queries';
 import { useAllTime } from '../view';
 import { AGENT_NAMES, serverName } from '../words';
@@ -33,7 +33,7 @@ export const setupName = ({ kind, name }: CodingSetupItem) =>
 export const setupPlace = ({ agent, kind, repository }: CodingSetupItem) =>
   [
     SETUP_KINDS[kind],
-    repository ? fullName(repository) : WHOLE_SETUP,
+    repository ? folderPath(repository) : WHOLE_SETUP,
     ...(kind === 'shared_rules' || kind === 'shared_skills' ? [] : [AGENT_NAMES[agent]]),
   ].join(' · ');
 

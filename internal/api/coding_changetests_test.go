@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,7 +78,14 @@ func TestCodingChangeTest(t *testing.T) {
 	assert.Equal(t, "You took it back.", *test.WhyNot)
 	assert.Nil(t, test.Command)
 	assert.Empty(t, test.Requests)
+	claims := getCoding[CodingClaimList](t, router, "/api/coding/claims").Claims
+	open := slices.IndexFunc(claims, func(claim CodingClaim) bool { return claim.CanAdd })
+	require.GreaterOrEqual(t, open, 0)
+	require.NotNil(t, claims[open].File)
+	path := *claims[open].Repository.Path + "/CLAUDE.md"
+	assert.Equal(t, path, *claims[open].File, "with the home folder as ~")
 	added := change("add_advice", w.Change.Subject)
+	assert.Contains(t, getCoding[CodingCleanUp](t, router, cleanUp).Done[0].Says, "`"+path+"`")
 	assert.Nil(t, getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+*added.Change+"/test").Result, "its own test is another one")
 }
 

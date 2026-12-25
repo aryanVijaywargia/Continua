@@ -3256,6 +3256,10 @@ class CodingChange(BaseModel):
     can_add: bool = Field(
         ..., description="Whether `add_advice` can write it there, as for a claim"
     )
+    file: str | None = Field(
+        None,
+        description="The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.",
+    )
 
 
 class State2(Enum):
@@ -5925,6 +5929,10 @@ class CodingClaim(BaseModel):
     can_add: bool = Field(
         ...,
         description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` is a task and no line, so that `where` is absent, when the file is a link to\nanother place, and when it has the line already.\n",
+    )
+    file: str | None = Field(
+        None,
+        description="The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than\n`where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.\n",
     )
     can_write: bool | None = Field(
         None,

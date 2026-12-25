@@ -51,10 +51,10 @@ describe('the switch of a server that no session used', () => {
   it('names the project, or says that it is for all', () => {
     const change = 'Continua switches it off in .claude/settings.local.json.';
     const item = { ...unused('claude_code'), change };
-    const repository = { id: 'shop', name: 'shop' };
+    const repository = { id: 'shop', name: 'shop', path: '~/code/shop' };
     expect(serverOf([], [{ ...item, repository }]).off).toMatchObject({
-      change: `In shop: ${change}`,
-      where: 'shop',
+      change,
+      where: '~/code/shop',
     });
     expect(serverOf([], [item]).off).toMatchObject({
       change,
@@ -118,8 +118,8 @@ describe('what switches a server off', () => {
   it('is there for the places where Continua can do it', () => {
     const server = serverOf([claim('one', { switch_off: off }), claim('two')]);
     expect(server.off).toEqual({
-      change: 'In one: It changes a file.',
-      where: 'one',
+      change: 'It changes a file.',
+      where: '~/code/one',
       request: { action: 'switch_off_servers', ids: ['claim_one'] },
     });
     expect(serverOf([claim('two')]).off).toBeUndefined();

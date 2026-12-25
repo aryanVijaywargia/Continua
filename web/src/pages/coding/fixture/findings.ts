@@ -116,6 +116,18 @@ const ownCases = ({ sessions }: Group): FoundCase[] =>
   );
 
 /** What every finding has. */
+/** Where the file for a line is. */
+export const fileIn = ({ path }: { path?: string }, name: string): string =>
+  `${path ?? '~/.claude'}/${name}`;
+
+/** The line for the instructions of a group. */
+const lineFor = ({ agent, repository }: Group, text: string) => ({
+  text,
+  put_in: INSTRUCTION_FILES[agent],
+  can_add: true,
+  file: fileIn(repository, INSTRUCTION_FILES[agent]),
+});
+
 function common(
   { agent, repository }: Group,
   what: string,
@@ -162,7 +174,7 @@ function unmarkedFailures(group: Group, answers: Answers): Found | undefined {
         feeds_pipe: before.filter(({ step }) => step.check?.unmarked && step.check.feeds_pipe)
           .length,
       },
-      change: { text: CHANGE_TEXT, put_in: INSTRUCTION_FILES[group.agent], can_add: true },
+      change: lineFor(group, CHANGE_TEXT),
       drafts: ['skill', 'eval'],
       ...(base.decision.state === 'applied' ? { comparison: compare(before, after) } : {}),
     },
@@ -198,11 +210,7 @@ function workedInstead(group: Group, answers: Answers): Found | undefined {
         worked_sessions: workedSessions,
         within: SOON,
       },
-      change: {
-        text: `Run \`${fallback.worked}\`, not \`${fallback.failed}\`.`,
-        put_in: INSTRUCTION_FILES[group.agent],
-        can_add: true,
-      },
+      change: lineFor(group, `Run \`${fallback.worked}\`, not \`${fallback.failed}\`.`),
       drafts: ['skill', 'eval'],
       ...sinceChange(
         base.decision,

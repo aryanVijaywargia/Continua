@@ -2178,6 +2178,9 @@ type CodingChange struct {
 	// CanAdd Whether `add_advice` can write it there, as for a claim
 	CanAdd bool `json:"can_add"`
 
+	// File The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.
+	File *string `json:"file,omitempty"`
+
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
 	PutIn string `json:"put_in"`
 
@@ -2323,6 +2326,10 @@ type CodingClaim struct {
 
 	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
 	Extension *CodingClaimExtension `json:"extension,omitempty"`
+
+	// File The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than
+	// `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
+	File *string `json:"file,omitempty"`
 
 	// FindingId The finding to draft from. Absent when there is none.
 	FindingId   *string   `json:"finding_id,omitempty"`

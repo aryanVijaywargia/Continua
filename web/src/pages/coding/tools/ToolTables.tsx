@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { CodingFailingCommand, CodingTool } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
 import { Bar, CutName, LoadError, Segmented, Waiting } from '../kit';
-import { Agents, BAR, NAME_LINK, Nothing, State, UsedIn } from '../listCells';
+import { Agents, BAR, BESIDE_BAR, NAME_LINK, Nothing, State, UsedIn } from '../listCells';
 import { ListTable, type Column, type Filter } from '../ListTable';
 import { useCodingTools } from '../queries';
 import { FAILING_SERVERS, SERVERS_OFF } from '../suggestions/toDo';
@@ -116,7 +116,7 @@ const SOURCES: ReadonlyArray<Filter<Server>> = [
   { id: 'temporary', name: 'Temporary folders', has: isTemporary },
 ];
 const sourceOf = (server: Server) =>
-  isTemporary(server) ? 'Temporary folder' : server.row.origin && ORIGIN_NAMES[server.row.origin];
+  isTemporary(server) ? 'Temporary' : server.row.origin && ORIGIN_NAMES[server.row.origin];
 
 const hadOf = ({ row }: Server) => Math.max(row.listed_sessions, row.used_sessions);
 
@@ -142,7 +142,7 @@ function ServerTable({
     {
       id: 'name',
       title: 'Server',
-      share: 21,
+      share: 26,
       by: ({ row }) => serverName(row.name).toLowerCase(),
       cell: (server) => (
         <Link
@@ -159,7 +159,7 @@ function ServerTable({
     {
       id: 'source',
       title: 'From',
-      share: 11,
+      isWhole: true,
       isExtra: true,
       by: sourceOf,
       cell: (server) => (
@@ -207,7 +207,7 @@ function ServerTable({
     {
       id: 'state',
       title: 'State',
-      share: 20,
+      share: 24,
       by: (server) => `${rankOf(server)} ${stateOf(server)}`,
       cell: (server) => {
         const mark = markOf(server);
@@ -385,7 +385,7 @@ function Commands({
       isNumber: true,
       by: ({ failed }) => failed,
       cell: ({ failed, runs }) => (
-        <span className="flex items-center justify-between gap-2 max-md:block">
+        <span className={BESIDE_BAR}>
           <span className={BAR}>
             <Bar color="var(--alarm)" share={failed / runs} />
           </span>
@@ -423,7 +423,7 @@ function Commands({
 }
 
 const Amount = ({ most, value }: { most: number; value: number }) => (
-  <span className="flex items-center justify-between gap-2 max-md:block">
+  <span className={BESIDE_BAR}>
     <span className={BAR}>
       <Bar share={value / most} />
     </span>

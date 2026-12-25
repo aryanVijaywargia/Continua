@@ -12493,6 +12493,9 @@ components:
         can_add:
           type: boolean
           description: Whether `add_advice` can write it there, as for a claim
+        file:
+          type: string
+          description: The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.
 
     CodingDecision:
       type: object
@@ -14733,6 +14736,11 @@ components:
             know the folder of the project or may not read it, for chats without a project, when
             `change` is a task and no line, so that `where` is absent, when the file is a link to
             another place, and when it has the line already.
+        file:
+          type: string
+          description: |
+            The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than
+            `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
         can_write:
           type: boolean
           description: |

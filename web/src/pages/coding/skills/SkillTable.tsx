@@ -47,7 +47,7 @@ export function SkillTable({
     {
       id: 'name',
       title: 'Skill',
-      share: 24,
+      share: 28,
       by: ({ name }) => name,
       cell: (skill) => (
         <span className="flex items-baseline gap-2">

@@ -77,13 +77,13 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
       {change ? (
         <>
           <p className="m-0 text-fg-2">Put this line into {fullName(finding.repository)}:</p>
-          <Change file={change.put_in} text={change.text} />
+          <Change file={change.put_in} path={change.file} text={change.text} />
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             {finding.decision.state === 'open' && change.can_add ? (
               <SetupButton
                 main
                 action="add_advice"
-                done={`Added to ${change.put_in}.`}
+                done={`Added to ${change.file ?? change.put_in}.`}
                 ids={[finding.id]}
                 label={`Add it to ${change.put_in}`}
               />

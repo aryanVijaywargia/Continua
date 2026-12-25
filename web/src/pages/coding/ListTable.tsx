@@ -16,6 +16,8 @@ export interface Column<Row> {
   share?: number;
   /** A number, a date or a bar is as wide as it needs, and never cut. */
   isNumber?: boolean;
+  /** Fixed short words, which are never cut either. */
+  isWhole?: boolean;
   /** Only where there is room: not on a phone, and not beside an open one. */
   isExtra?: boolean;
 }
@@ -192,7 +194,7 @@ export function ListTable<Row>({
                       <Cell
                         key={column.id}
                         scope={place === 0 ? 'row' : undefined}
-                        className={`h-[30px] whitespace-nowrap border-b border-line px-2 font-normal max-md:h-11 [tr:last-child>&]:border-b-0 ${column.isNumber ? 'text-right tabular-nums' : 'max-w-0 truncate text-left'} ${hide(column)}`}
+                        className={`h-[30px] whitespace-nowrap border-b border-line px-2 font-normal max-md:h-11 [tr:last-child>&]:border-b-0 ${column.isNumber ? 'text-right tabular-nums' : column.isWhole ? 'text-left' : 'max-w-0 truncate text-left'} ${hide(column)}`}
                       >
                         {column.cell(row)}
                       </Cell>

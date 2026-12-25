@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { RankedBars } from '../charts/RankedBars';
 import { useModelColor } from '../home/useHomeChart';
-import { Card, Label, SECOND_ACTION } from '../kit';
+import { Card, Label, SECOND_ACTION, Sentence } from '../kit';
 import { SessionsWith } from '../sessions/SessionsWith';
 import { Spark } from '../skills/UseList';
 import { CopyForAgent } from '../simple';
@@ -92,7 +92,11 @@ export function ServerPeek({ isBeside, server }: { isBeside: boolean; server: Se
           See what you can switch off
         </Link>
       ) : null}
-      {off ? <p className="m-0 mt-2.5 max-w-[70ch] text-xs text-fg-3">{off.change}</p> : null}
+      {off ? (
+        <p className="m-0 mt-2.5 max-w-[70ch] text-xs text-fg-3">
+          <Sentence>{off.change}</Sentence>
+        </p>
+      ) : null}
 
       {uses > 0 ? (
         <section aria-label="Calls over time" className="mt-5">

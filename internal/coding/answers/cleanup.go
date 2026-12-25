@@ -412,7 +412,7 @@ func (c *cleaner) plugin(plugin *agentsetup.Plugin, habits []*coding.Habit) {
 	}
 	if plugin.Off != nil && plugin.Off.Try() == nil {
 		item.ByHand = ""
-		item.Change = fmt.Sprintf("Continua switches it off in %s. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.", shownFile("", plugin.Off.File))
+		item.Change = fmt.Sprintf("Continua switches it off in %s. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.", fullPath(plugin.Off.File))
 		item.change = changeOf(&item, "", "", plugin.Off)
 	}
 	c.Items = append(c.Items, item)
@@ -471,9 +471,9 @@ func (c *cleaner) rule(rule *agentsetup.Rule) {
 		}
 	}
 	if rule.Off == nil {
-		item.ByHand = "Take it out of " + where(rule.File, rule.Line) + "."
+		item.ByHand = fmt.Sprintf("Take it out of line %d of %s.", rule.Line, fullPath(rule.File))
 	} else {
-		item.Change = "Continua takes the rule out of " + shownFile(rule.Project, rule.File) + " and keeps it to bring it back." + inGit(rule.Project, rule.File)
+		item.Change = "Continua takes the rule out of " + fullPath(rule.File) + " and keeps it to bring it back." + inGit(rule.Project, rule.File)
 		if rule.Gone != "" {
 			item.Change += " If the rule still matters, ask your agent to correct it instead."
 		}
@@ -541,14 +541,14 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 }
 
 func wasOff(change *coding.SetupChange) string {
-	file := shownFile(change.Project, change.Edit.File)
+	file := fullPath(change.Edit.File)
 	switch change.Kind {
 	case KindRule:
 		return fmt.Sprintf("Continua took it out of %s on %s.", file, day(change.At))
 	case KindAdvice:
 		return fmt.Sprintf("Continua added it to %s on %s.", file, day(change.At))
 	case coding.KindSharedSkills:
-		return fmt.Sprintf("Continua gave them to all agents of the project with links on %s.", day(change.At))
+		return fmt.Sprintf("Continua gave them to all agents of the project in %s with links on %s.", fullPath(change.Project), day(change.At))
 	case coding.KindSharedRules:
 		return fmt.Sprintf("Continua wrote the rules for all agents of the project into %s on %s.", file, day(change.At))
 	}
@@ -557,7 +557,7 @@ func wasOff(change *coding.SetupChange) string {
 
 // howOff says what Continua changes. What it switches off stays where it is.
 func howOff(item *agentsetup.Item, off *agentsetup.Edit) string {
-	file := shownFile(off.Project, off.File)
+	file := fullPath(off.File)
 	what := "server stays set up"
 	if item.Kind == agentlog.Skill {
 		what = "files of the skill stay"
@@ -588,7 +588,7 @@ func inGit(project, file string) string {
 }
 
 func byHand(item *agentsetup.Item) string {
-	file := shownFile(item.Project, item.File)
+	file := fullPath(item.File)
 	switch {
 	case item.ByHand == agentsetup.InMCPMenu:
 		return "Type /mcp in Claude Code to switch it off, because Claude Code keeps this in its own file."
@@ -616,6 +616,10 @@ func shownFile(project, file string) string {
 	}
 	return file
 }
+
+// fullPath is the path of a file that a change is about. It says which one, because a person can have several copies of
+// a project.
+func fullPath(file string) string { return coding.Code(shownFile("", file)) }
 
 // SetupAction is what the user wants to do with items of their setup.
 type SetupAction string

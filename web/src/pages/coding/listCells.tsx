@@ -19,14 +19,18 @@ export const Agents = ({ agents }: { agents: readonly CodingAgentId[] }) =>
     </span>
   );
 
-/** Of the same length in each row, so that they can be compared. */
-export const BAR = 'w-[44px] shrink-0 max-md:hidden min-[1400px]:w-[72px] min-[1700px]:w-[120px]';
+/** Of the same length in each row, so that they can be compared. A narrow window needs the room for the names. */
+export const BAR = 'hidden w-[72px] shrink-0 min-[1400px]:block min-[1700px]:w-[120px]';
+
+/** A number with its bar, where that is. */
+export const BESIDE_BAR =
+  'min-[1400px]:flex min-[1400px]:items-center min-[1400px]:justify-between min-[1400px]:gap-2';
 
 /** In how many of the sessions that had it. */
 export function UsedIn({ had, used }: { had: number; used: number }) {
   if (had === 0) return <span className="text-fg-3">In no session</span>;
   return (
-    <span className="flex items-center justify-between gap-2 max-md:block">
+    <span className={BESIDE_BAR}>
       <span className={BAR}>
         <CountBar
           hasTrack
@@ -41,6 +45,9 @@ export function UsedIn({ had, used }: { had: number; used: number }) {
     </span>
   );
 }
+
+/** A phone has no hover for what is cut, so it takes a second line there. */
+const WHOLE_ON_PHONE = 'max-md:whitespace-normal max-md:leading-[1.35]';
 
 /** What is so for it. When there is something to do, a click leads to it. */
 export function State({
@@ -57,7 +64,7 @@ export function State({
 }) {
   if (!to || !mark)
     return (
-      <span title={children} className="text-fg-3">
+      <span title={children} className={`text-fg-3 ${WHOLE_ON_PHONE}`}>
         {children}
       </span>
     );
@@ -66,7 +73,7 @@ export function State({
       <MarkDot mark={mark} />
       <Link
         to={to}
-        className="relative truncate font-medium underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg"
+        className={`relative truncate font-medium underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg ${WHOLE_ON_PHONE}`}
       >
         {children}
         <span className="sr-only">: {name}</span>

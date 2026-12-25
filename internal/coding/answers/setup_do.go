@@ -144,18 +144,25 @@ func (c *Claim) hasLine() bool {
 	return c.Where != "" && c.Change != ""
 }
 
-// CanAdd reports whether Continua can write the change of the claim into the instruction file. scope has all projects.
-func (scope *SetupScope) CanAdd(claim *Claim) bool {
+// FileFor returns the instruction file that AddLines writes the change of the claim into, or "" when Continua can't do
+// that. scope has all projects.
+func (scope *SetupScope) FileFor(claim *Claim) string {
 	if !claim.hasLine() {
-		return false
+		return ""
 	}
 	project, file := instructionsFor(claim, scope)
-	return file != "" && agentsetup.Advice(project, file, claim.Change).Try() == nil // Not for a link, or a line that is there.
+	if file == "" || agentsetup.Advice(project, file, claim.Change).Try() != nil { // Such as for a link, or a line that is there.
+		return ""
+	}
+	return file
 }
 
-// CanAddOf is CanAdd for the change of a finding.
-func (scope *SetupScope) CanAddOf(f *coding.Finding) bool {
-	return f.Review.Verdict != "wrong" && scope.CanAdd(&Claim{Agent: f.Agent, Repository: f.Repository, Change: f.Change, Where: InstructionFile(f.Agent)})
+// FileForFinding is FileFor for the change of a finding.
+func (scope *SetupScope) FileForFinding(f *coding.Finding) string {
+	if f.Review.Verdict == "wrong" {
+		return ""
+	}
+	return scope.FileFor(&Claim{Agent: f.Agent, Repository: f.Repository, Change: f.Change, Where: InstructionFile(f.Agent)})
 }
 
 // instructionsFor returns the file with the instructions for all that the claim is about. The file is "" when

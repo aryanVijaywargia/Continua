@@ -3079,7 +3079,7 @@ describe('the other pages', () => {
       await user.click(table.getByRole('button', { name: 'Last use' }));
       expect(table.getAllByRole('row').at(-1)!.querySelectorAll('td')[4]).toHaveTextContent('–');
     }
-    await user.click(screen.getByRole('button', { name: /^Your provider/ }));
+    await user.click(screen.getByRole('button', { name: /^Provider/ }));
     expect(names()).toContain('browser');
     expect(names()).not.toContain('calendar');
     // The way back from another page finds it as it was.
@@ -3087,7 +3087,7 @@ describe('the other pages', () => {
     await act(() => router.navigate(PATHS.home));
     await act(() => router.navigate(-1));
     await screen.findByRole('table', { name: 'MCP servers' });
-    expect(screen.getByRole('button', { name: /^Your provider/ })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Provider/ })).toHaveAttribute(
       'aria-pressed',
       'true'
     );
@@ -3754,7 +3754,7 @@ describe('the other pages', () => {
     const table = within(await screen.findByRole('table', { name: 'MCP servers' }));
     const row = (name: string) => table.getByRole('link', { name }).closest('tr');
     expect(row('calendar')).toHaveTextContent('Yours');
-    expect(row('browser')).toHaveTextContent('Your provider');
+    expect(row('browser')).toHaveTextContent('Provider');
     await user.click(table.getByRole('link', { name: 'tracker' }));
     const server = await screen.findByRole('region', { name: 'The server tracker' });
     expect(server).toHaveTextContent(/Used in \d+ of \d+ sessions/);
@@ -3988,9 +3988,7 @@ describe('the other pages', () => {
       'href',
       toDoPath('tools', FAILING_SERVERS)
     );
-    expect(server).toHaveTextContent(
-      `In ${claim.repository!.name}: Continua switches it off in a file. And in another one.`
-    );
+    expect(server).toHaveTextContent('Continua switches it off in a file. And in another one.');
     await user.click(within(server).getByRole('button', { name: 'Switch it off' }));
     expect(change).toHaveBeenLastCalledWith({
       action: 'switch_off_servers',
@@ -4258,6 +4256,9 @@ describe('the buttons that do it here', () => {
     await act(() => client.invalidateQueries());
     await user.click(screen.getByRole('link', { name: 'Done' }));
     await user.click(await screen.findByRole('button', { name: /^Repaired here/ }));
+    expect(await screen.findByText(/Undo changes/)).toHaveTextContent(
+      /Undo changes ~\/.+\/SKILL\.md/
+    );
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /^Repaired here/ })).not.toBeInTheDocument()
@@ -4354,12 +4355,16 @@ describe('the buttons that do it here', () => {
       if (adds().length > 0) break;
       await user.click(row);
     }
+    // Several copies of a project can have the same name, so the path is there before and after.
+    const says = screen.getByText('Continua writes into this file:').parentElement!;
+    const [, path] = says.textContent!.match(/file: (~\/projects\/.+\/(?:CLAUDE|AGENTS)\.md)$/)!;
     await user.click(adds()[0]);
-    expect(await screen.findByText(/^Added to /)).toBeVisible();
+    expect(await screen.findByText(`Added to ${path}.`)).toBeVisible();
     await act(() => router.navigate(PATHS.done));
     await user.click(await screen.findByRole('button', { name: /^What you decided/ }));
     const added = await screen.findByRole('region', { name: 'Added to your instructions' });
     expect(within(added).getAllByRole('listitem')).toHaveLength(1);
+    expect(added).toHaveTextContent(`Continua added it to ${path}.`);
     const text = within(added)
       .getByRole('button', { name: /^Undo: / })
       .ariaLabel!.slice(6);

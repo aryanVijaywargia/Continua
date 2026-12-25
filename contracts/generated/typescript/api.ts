@@ -6778,6 +6778,8 @@ export interface components {
             put_in: string;
             /** @description Whether `add_advice` can write it there, as for a claim */
             can_add: boolean;
+            /** @description The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`. */
+            file?: string;
         };
         CodingDecision: {
             /** @enum {string} */
@@ -8156,6 +8158,10 @@ export interface components {
              *     another place, and when it has the line already.
              *      */
             can_add: boolean;
+            /** @description The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than
+             *     `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
+             *      */
+            file?: string;
             /** @description Whether the user's agent can write the line or the skill that `change` asks for, with the
              *     kind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,
              *     and a skill waits in the repair.

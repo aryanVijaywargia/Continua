@@ -39,8 +39,8 @@ func TestAddAdvice(t *testing.T) {
 	require.NotEmpty(t, withChange)
 	require.NotEmpty(t, noFile)
 	claim := &withChange[0]
-	assert.True(t, scope.CanAdd(claim))
-	assert.False(t, scope.CanAdd(&noFile[0]))
+	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileFor(claim))
+	assert.Empty(t, scope.FileFor(&noFile[0]))
 	state := func() coding.DecisionState {
 		again, err := FindClaim(ctx, db, scope, claim.ID)
 		require.NoError(t, err)
@@ -58,13 +58,13 @@ func TestAddAdvice(t *testing.T) {
 	assert.Equal(t, madeUpRules+"\n"+agentsetup.AdviceHeading+"\n\n- "+claim.Change+"\n", s.read(t, "harbor/CLAUDE.md"))
 	assert.Equal(t, coding.DecisionApplied, state())
 	assert.Contains(t, do(t, db, scope, AddAdvice, claim.ID)[0].Problem, "CLAUDE.md has this sentence already.")
-	assert.False(t, scope.CanAdd(claim), "it is there")
+	assert.Empty(t, scope.FileFor(claim), "it is there")
 
 	cleaning, err := CleanUp(ctx, db, scope)
 	require.NoError(t, err)
 	require.Len(t, cleaning.Done, 1)
 	assert.Equal(t, []string{KindAdvice, results[0].Change, "harbor"}, []string{cleaning.Done[0].Kind, cleaning.Done[0].ID, cleaning.Done[0].Project.Name})
-	assert.Contains(t, cleaning.Done[0].Says, "Continua added it to CLAUDE.md on ")
+	assert.Contains(t, cleaning.Done[0].Says, "Continua added it to `~/harbor/CLAUDE.md` on ")
 	assert.Equal(t, []string{SubjectID(claim.ID)}, cleaning.Done[0].Answers)
 
 	// The changes have it as the suggestion that the user took, and as nothing that is off.
@@ -84,24 +84,24 @@ func TestAddAdvice(t *testing.T) {
 	// Continua writes only in a project that it may read.
 	none := *scope
 	none.Projects = []coding.Repository{}
-	assert.False(t, none.CanAdd(claim))
+	assert.Empty(t, none.FileFor(claim))
 	assert.NotEmpty(t, do(t, db, &none, AddAdvice, claim.ID)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))
 }
 
-func TestCanAddOf(t *testing.T) {
+func TestFileForFinding(t *testing.T) {
 	s := newMadeUpSetup(t)
 	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, s.project)}
 	finding := &coding.Finding{Agent: "claude_code", Repository: scope.Projects[0], Change: "Run `make check`."}
-	assert.True(t, scope.CanAddOf(finding))
+	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileForFinding(finding))
 	finding.Review.Verdict = "wrong"
-	assert.False(t, scope.CanAddOf(finding))
+	assert.Empty(t, scope.FileForFinding(finding))
 	finding.Review.Verdict = ""
 	rules := filepath.Join(s.project, "CLAUDE.md")
 	require.NoError(t, os.Remove(rules))
 	s.write(t, "shared/CLAUDE.md", "# Shared\n")
 	require.NoError(t, os.Symlink(filepath.Join(s.root, "shared/CLAUDE.md"), rules))
-	assert.False(t, scope.CanAddOf(finding), "it is a link to another place")
+	assert.Empty(t, scope.FileForFinding(finding), "it is a link to another place")
 }
 
 func TestInstructionsFor(t *testing.T) {
@@ -199,7 +199,7 @@ func TestSwitchOffServers(t *testing.T) {
 	assert.Nil(t, items["claim_gone"])
 	says, err := ServersOff(ctx, db, scope, claims)
 	require.NoError(t, err)
-	assert.Contains(t, says["claim_c"].Change, "Continua switches it off in .claude/settings.local.json.")
+	assert.Contains(t, says["claim_c"].Change, "Continua switches it off in `~/harbor/.claude/settings.local.json`.")
 	assert.True(t, says["claim_a"].AllProjects)
 	assert.False(t, says["claim_c"].AllProjects)
 

@@ -177,7 +177,8 @@ func codingTotals(totals *answers.Totals) CodingTotals {
 func claimIn(scope *answers.SetupScope) func(*answers.Claim) CodingClaim {
 	return func(claim *answers.Claim) CodingClaim {
 		mapped := codingClaim(claim)
-		mapped.CanAdd = scope.CanAdd(claim)
+		mapped.File = present(homePath(scope.FileFor(claim)))
+		mapped.CanAdd = mapped.File != nil
 		if scope.CanWrite(claim) {
 			mapped.CanWrite = present(true)
 		}
