@@ -46,7 +46,8 @@ test('answers about the project in the scope of the chips, and keeps the chat in
   // The scripted model asked for all traces, and the server kept to the scope.
   await expect(work.getByText('Searches and counts were limited')).toBeVisible();
   await work.getByRole('button', { name: /search_traces/ }).click();
-  await expect(work.getByText('{}', { exact: true })).toBeVisible();
+  // Only the arguments: the stored result, which loads later, can have empty objects too.
+  await expect(work.locator('pre').filter({ hasText: /^\{\}$/ })).toBeVisible();
   await work.getByRole('button', { name: /search_traces/ }).click();
   // An aggregate names no record, so only its stored result shows what the model read.
   await work.getByRole('button', { name: /aggregate\s*1 group/ }).click();
@@ -109,6 +110,8 @@ test('goes on with a running answer after a reload, and stops one', async ({ pag
   await expect(chat.getByRole('button', { name: 'Stop' })).toBeVisible();
   await expect(chat.getByText(/The last trace that matches is/)).toBeVisible();
   await expect(chat.getByText('I will search the traces.')).toHaveCount(1);
+  // The text of an answer comes before its end, and until then the page sends no question.
+  await expect(chat.getByRole('button', { name: 'Stop' })).toBeHidden();
 
   await ask(page, 'Think forever');
   await chat.getByRole('button', { name: 'Stop' }).click();

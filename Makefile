@@ -126,9 +126,14 @@ docker: build-web ## Build the Docker image `continua` (deploy/docker/Dockerfile
 
 test: test-go test-js ## Run all tests
 
+# The race detector watches all code except SQLite itself, which modernc.org translates from C to Go.
+# Watching that too takes most of the time of a run, and finds no race of ours. The CI workflow has the
+# same flags.
+RACE_FLAGS := -race -gcflags=modernc.org/sqlite/lib=-race=false -gcflags=modernc.org/libc=-race=false
+
 test-go: ## Run Go tests
 	@echo "==> Running Go tests..."
-	go test -v -race -timeout 30m ./...
+	go test -v $(RACE_FLAGS) -timeout 30m ./...
 
 test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."
