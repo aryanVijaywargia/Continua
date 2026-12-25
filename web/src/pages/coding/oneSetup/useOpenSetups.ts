@@ -29,3 +29,7 @@ export function agentWords({ agents }: Pick<CodingSharedSetup, 'agents'>) {
     all: others.length === 1 ? 'Both' : 'All',
   };
 }
+
+/** The folder of a project. Two copies of it can have the same name, and only the path tells them apart. */
+export const folderOf = ({ repository }: Pick<CodingSharedSetup, 'repository'>): string =>
+  repository.path ?? repository.name;

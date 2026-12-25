@@ -3,7 +3,7 @@ import { Action } from '../kit';
 import { useChangeCodingSetup } from '../queries';
 import { useNotice } from './useNotice';
 
-/** Makes a change that needs no agent, at once. The notice has the way back. */
+/** Makes a change that needs no agent, at once, or takes one back. The notice of a change has the way back. */
 export function SetupButton({
   action,
   done,
@@ -44,6 +44,11 @@ export function SetupButton({
             { action, ids: [...ids], ...(shown ? { shown } : {}) },
             {
               onSuccess: ({ results }) => {
+                if (action === 'bring_back') {
+                  // It is the way back itself. Without a word, the notice of the change would stay.
+                  if (results.every(({ done: isDone }) => isDone)) notify({ text: done });
+                  return;
+                }
                 const changes = results.flatMap(({ change, done: isDone }) =>
                   isDone && change ? [change] : []
                 );

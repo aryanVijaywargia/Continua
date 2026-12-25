@@ -54,7 +54,7 @@ function Shown({
       <span className="[overflow-wrap:anywhere]">
         {problem ?? (isUndone ? 'Undone. It is as it was before.' : text)}
       </span>
-      {isUndone ? null : (
+      {isUndone || (changes.length === 0 && !repair) ? null : (
         <button
           type="button"
           className={LINK}

@@ -7,6 +7,7 @@ import type {
   CodingSharedRule,
   CodingSharedSetup,
 } from '../../../api/coding';
+import { plural } from '../words';
 
 export type Side = 'claude' | 'shared';
 
@@ -37,7 +38,7 @@ export const rulesOf = (
 export function sayingMore(
   pair: CodingRulePair,
   rules: readonly CodingSharedRule[]
-): { side: Side; isSure: boolean } | undefined {
+): { side: Side | 'both'; isSure: boolean } | undefined {
   if (pair.found === 'against') return undefined;
   if (pair.more) return { side: pair.more, isSure: true };
   const claude = wordsIn(rulesOf(pair, 'claude', rules));
@@ -49,6 +50,9 @@ export function sayingMore(
   return { side: claude > shared ? 'claude' : 'shared', isSure: false };
 }
 
+/** So many of a long list a warning names. */
+const NAMED = 3;
+
 const LONGEST = 140;
 const quoted = (text = '') => {
   const plain = withoutComments(text)
@@ -57,10 +61,17 @@ const quoted = (text = '') => {
   return `“${plain.length > LONGEST ? `${plain.slice(0, LONGEST).trimEnd()}…` : plain}”`;
 };
 
+/** Whether a rule goes that says something else than the one that the person picked. */
+export const hasDecided = (
+  { picks }: CodingSharedChoices,
+  { pairs = [] }: CodingSharedSetup
+): boolean =>
+  pairs.some(({ found, id }) => found !== 'same' && picks?.[id] && picks[id] !== 'both');
+
 /** What the person should know about their picks before they save. */
 export function warningsOf(
   { picks }: CodingSharedChoices,
-  { against, alike }: CodingSharedPlan,
+  { against, alike, repeated }: CodingSharedPlan,
   { claude_file, pairs = [], rules = [] }: CodingSharedSetup
 ): string[] {
   const ruleOf = (id: string) => rules.find((rule) => rule.id === id);
@@ -74,6 +85,14 @@ export function warningsOf(
       `${rule?.in_claude ? claude_file : 'AGENTS.md'} has a rule that stays: ${quoted(rule?.text)} It has nearly the same words as ${quoted(ruleOf(compared)?.text)} Look if it still fits what you picked.`
     );
   }
+  if (repeated.length > 0) {
+    const isOne = repeated.length === 1;
+    const named = repeated.slice(0, NAMED).map((id) => quoted(ruleOf(id)?.text));
+    const rest = repeated.length > NAMED ? `, and ${repeated.length - NAMED} more` : '';
+    warnings.push(
+      `${plural(repeated.length, 'more rule')} ${isOne ? 'stays and says' : 'stay and say'} the same as one that you picked: ${named.join(', ')}${rest}. Nothing is lost, but your agents read it twice.`
+    );
+  }
   const less = pairs.filter((pair) => {
     const more = sayingMore(pair, rules);
     const pick = picks?.[pair.id];
@@ -81,7 +100,7 @@ export function warningsOf(
   }).length;
   if (less > 0) {
     warnings.push(
-      `${less === 1 ? 'One rule that you picked says' : `${less} rules that you picked say`} less than the other one, or ${less === 1 ? 'is' : 'are'} much shorter. What only the other one says is gone after it. ${less === 1 ? 'It is' : 'They are'} marked in the list.`
+      `${less === 1 ? 'One rule that you picked leaves' : `${less} rules that you picked leave`} out something that the other one says, or ${less === 1 ? 'is' : 'are'} much shorter. What only the other one says is gone after it. ${less === 1 ? 'It is' : 'They are'} marked in the list.`
     );
   }
   return warnings;

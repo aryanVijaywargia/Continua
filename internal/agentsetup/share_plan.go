@@ -44,6 +44,9 @@ type SharePlan struct {
 	// Alike are pairs with a rule of a contradiction and one that stays and has nearly the same words, so that it may not
 	// fit any more. Nobody compared the two.
 	Alike []AlikeRules
+	// Repeated are the ids of rules that stay beside one that the user picked, and say the same. Only one pair of a rule
+	// is a choice.
+	Repeated []string
 	// Twice is how many parts Claude Code gets two times, see Instructions.Twice.
 	Twice int
 	// All, Claude and Others are how many rules have each place, and Moved how many reach an agent that did not get them.
@@ -95,6 +98,7 @@ func (in *Instructions) Plan(places *Places, agents []agentlog.Agent, choices *C
 		}
 	}
 	plan.Against = in.stillAgainst(isLeftOut)
+	plan.Repeated = in.repeated(isLeftOut, isWaiting, paired)
 	for _, two := range in.alike {
 		if !isWaiting[two.Compared] {
 			plan.Alike = append(plan.Alike, two)
@@ -236,7 +240,7 @@ func (in *Instructions) takeClaude(pair *RuleSides, goneShared map[int]bool, ins
 }
 
 // stillAgainst finds what contradicts a rule that the user picked, and stays: one of the same file that says the same as
-// the rule that they left out.
+// the rule that they left out. When each of those two says something more, nobody knows if it contradicts too.
 func (in *Instructions) stillAgainst(isLeftOut map[string]bool) (all []RulesAgainst) {
 	for _, pair := range in.Found {
 		if pair.Kind != PairAgainst || isLeftOut[pair.Claude] == isLeftOut[pair.Shared] {
@@ -248,9 +252,28 @@ func (in *Instructions) stillAgainst(isLeftOut map[string]bool) (all []RulesAgai
 				one = RulesAgainst{pair.Shared, same.Shared}
 			}
 			isSame := same.Claude == pair.Claude || same.Shared == pair.Shared
-			if same.Kind == PairSame && isSame && one.Picked != one.Other && !isLeftOut[one.Other] && !slices.Contains(all, one) {
+			if same.Kind == PairSame && same.More != PickBoth && isSame && one.Picked != one.Other && !isLeftOut[one.Other] && !slices.Contains(all, one) {
 				all = append(all, one)
 			}
+		}
+	}
+	return all
+}
+
+// repeated finds the rules that stay and say the same as one that the user picked, and nothing more. When they keep both
+// rules of a pair, or have not picked yet, that is no surprise.
+func (in *Instructions) repeated(isLeftOut, isWaiting, isPicked map[string]bool) (all []string) {
+	goes := func(id string) bool { return isLeftOut[id] || isWaiting[id] }
+	for _, pair := range in.Found {
+		other, more := pair.Shared, PickShared
+		if isPicked[other] && !isPicked[pair.Claude] {
+			other, more = pair.Claude, PickClaude
+		}
+		if pair.Kind != PairSame || pair.More == PickBoth || pair.More == more || goes(pair.Claude) || goes(pair.Shared) {
+			continue
+		}
+		if (isPicked[pair.Claude] || isPicked[pair.Shared]) && !slices.Contains(all, other) {
+			all = append(all, other)
 		}
 	}
 	return all

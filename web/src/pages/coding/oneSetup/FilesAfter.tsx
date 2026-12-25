@@ -9,9 +9,9 @@ import { LIST, plural } from '../words';
 import { FileChanges } from '../work/FileChanges';
 import { useNotice } from '../work/useNotice';
 import { NotCompared } from './Compare';
-import { warningsOf } from './pairs';
+import { hasDecided, warningsOf } from './pairs';
 import { FileText, SaveDialog, Warnings } from './parts';
-import { agentWords } from './useOpenSetups';
+import { agentWords, folderOf } from './useOpenSetups';
 
 export function FilesAfter({
   choices,
@@ -57,8 +57,8 @@ export function FilesAfter({
           notify({
             text:
               plan.moved > 0
-                ? `Saved. ${words.all} agents get these rules from their next session on.`
-                : 'Saved.',
+                ? `Saved in ${folderOf(setup)}. ${words.all} agents get these rules from their next session on.`
+                : `Saved in ${folderOf(setup)}.`,
             ...(id ? { changes: [id] } : {}),
           });
         },
@@ -139,6 +139,7 @@ export function FilesAfter({
       {isAsking ? (
         <SaveDialog
           title={`Save this change in ${fullName(repository)}?`}
+          folder={folderOf(setup)}
           isSaving={change.isPending || isOld}
           onClose={() => setIsAsking(false)}
           onSave={save}
@@ -147,6 +148,12 @@ export function FilesAfter({
             You can undo it, as long as nobody changes the files after it. Sessions that are open
             now keep the old rules.
           </p>
+          {hasDecided(choices, setup) ? (
+            <p className="m-0 mt-2.5 max-w-[76ch]">
+              Other rules may still say the opposite of what you picked, or speak of the ones that
+              go. Continua can’t be sure to find them, so read the new files once.
+            </p>
+          ) : null}
           <NotCompared
             onStarted={() => {
               setIsAsking(false);
@@ -157,7 +164,10 @@ export function FilesAfter({
           <Before choices={choices} plan={plan} setup={setup} />
           {plan.files.map((one) => (
             // Each on its own, because a file that stands alone is open.
-            <FileChanges key={one.path} files={[{ ...one, skill: '', saved: false }]} />
+            <FileChanges
+              key={one.path}
+              files={[{ ...one, path: `${folderOf(setup)}/${one.path}`, skill: '', saved: false }]}
+            />
           ))}
         </SaveDialog>
       ) : null}

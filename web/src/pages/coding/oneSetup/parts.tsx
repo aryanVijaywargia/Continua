@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Dialog } from '../../../components/ui/Dialog';
-import { Action, HERO, SECOND_ACTION, SectionTitle, Sentence } from '../kit';
+import { Action, Code, HERO, SECOND_ACTION, SectionTitle, Sentence } from '../kit';
 
 /** What to decide on the left, and beside it what comes of it. */
 export const TWO =
@@ -107,15 +107,17 @@ export const Warnings = ({ of }: { of: readonly string[] }) =>
     </p>
   ));
 
-/** Shows the exact change once more, before anything is saved. */
+/** Shows the exact change once more, before anything is saved, and in which folder it is. */
 export function SaveDialog({
   children,
+  folder,
   isSaving,
   onClose,
   onSave,
   title,
 }: {
   children: ReactNode;
+  folder: string;
   isSaving: boolean;
   onClose: () => void;
   onSave: () => void;
@@ -130,6 +132,9 @@ export function SaveDialog({
       className="logbook flex max-h-full w-full max-w-[720px] flex-col rounded-[10px] border border-line-strong !bg-raised shadow-[0_16px_40px_rgba(0,0,0,.35)]"
     >
       <h2 className={`${HERO} px-5 pt-[18px]`}>{title}</h2>
+      <p className="m-0 px-5 pt-1.5 text-fg-2 [overflow-wrap:anywhere]">
+        Continua writes into this folder: <Code>{folder}</Code>
+      </p>
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3 text-fg-2">{children}</div>
       <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3.5">
         <button type="button" autoFocus className={SECOND_ACTION} onClick={onClose}>
