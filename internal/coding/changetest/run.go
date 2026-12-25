@@ -277,7 +277,7 @@ func (t *Test) isAsPlanned(folder string, with bool) (bool, error) {
 func (t *Test) supply(ctx context.Context, requests []Request) error {
 	t.sayOnce("Getting the packages that the project needs. This can take a minute.")
 	if t.supplies == nil {
-		t.supplies = map[string]*skilltest.Supplies{}
+		t.supplies, t.gets = map[string]*skilltest.Supplies{}, map[string][]string{}
 	}
 	for i := range requests {
 		if i > 0 {
@@ -291,6 +291,7 @@ func (t *Test) supply(ctx context.Context, requests []Request) error {
 		for _, text := range []string{join("To build and test the project the runs also get", s.About), join("What the runs do not get, on both sides", s.Missing)} {
 			if text != "" {
 				t.sayOnce(text)
+				t.gets[requests[i].key()] = append(t.gets[requests[i].key()], text)
 			}
 		}
 	}
@@ -380,6 +381,9 @@ func runsIn(started string) (n int, err error) {
 
 // Play does the runs and writes the report. After a stop it goes on where it was.
 func (t *Test) Play(ctx context.Context) (*Report, error) {
+	if err := t.makeReady(ctx); err != nil {
+		return nil, err
+	}
 	before, err := skilltest.State(ctx, t.Change.Project)
 	if err != nil {
 		return nil, err

@@ -31,7 +31,6 @@ var (
 // ChecksOf are commands that check these files of a copy, as an agent could choose them: the tests of their Go packages, the
 // test script of their package.json, and pytest. None means that nobody knows it here. The names have slashes.
 func ChecksOf(folder string, files []string) (lines []string) {
-	packages, places := map[string][]string{}, []string{}
 	add := func(line string) {
 		if !slices.Contains(lines, line) {
 			lines = append(lines, line)
@@ -39,25 +38,10 @@ func ChecksOf(folder string, files []string) (lines []string) {
 	}
 	for _, name := range files {
 		at := slashed.Dir(name)
-		if !plainName.MatchString(name) || strings.HasPrefix(name, "-") || !filepath.IsLocal(filepath.FromSlash(name)) {
+		if !isPlainName(name) {
 			continue
 		}
 		switch {
-		case strings.HasSuffix(name, ".go"):
-			root, isIn := above(at, func(place string) bool { return isFile(folder, place, "go.mod") })
-			if !isIn || !hasGo(filepath.Join(folder, filepath.FromSlash(at))) || slices.Contains(strings.Split(at, "/"), "testdata") {
-				continue
-			}
-			if !slices.Contains(places, root) {
-				places = append(places, root)
-			}
-			one, err := filepath.Rel(filepath.FromSlash(root), filepath.FromSlash(at))
-			if one = filepath.ToSlash(one); one != "." {
-				one = "./" + one
-			}
-			if err == nil && !slices.Contains(packages[root], one) {
-				packages[root] = append(packages[root], one)
-			}
 		case strings.HasSuffix(name, ".py"):
 			if root, isIn := pytestRoot(folder, at); isIn {
 				add(inPlace(root, pythonFor(folder, root)+" -m pytest -q"))
@@ -78,6 +62,7 @@ func ChecksOf(folder string, files []string) (lines []string) {
 			}
 		}
 	}
+	places, packages := goPackages(folder, files)
 	for _, root := range places {
 		command := "go test " + strings.Join(packages[root], " ")
 		if !inWorkspace(folder, root) {
@@ -86,6 +71,36 @@ func ChecksOf(folder string, files []string) (lines []string) {
 		add(inPlace(root, command))
 	}
 	return lines
+}
+
+func isPlainName(name string) bool {
+	return plainName.MatchString(name) && !strings.HasPrefix(name, "-") && filepath.IsLocal(filepath.FromSlash(name))
+}
+
+// goPackages are the Go packages with these files, as arguments for go in the folder of their module. places are these folders.
+func goPackages(folder string, files []string) (places []string, packages map[string][]string) {
+	packages = map[string][]string{}
+	for _, name := range files {
+		at := slashed.Dir(name)
+		if !strings.HasSuffix(name, ".go") || !isPlainName(name) {
+			continue
+		}
+		root, isIn := above(at, func(place string) bool { return isFile(folder, place, "go.mod") })
+		if !isIn || !hasGo(filepath.Join(folder, filepath.FromSlash(at))) || slices.Contains(strings.Split(at, "/"), "testdata") {
+			continue
+		}
+		if !slices.Contains(places, root) {
+			places = append(places, root)
+		}
+		one, err := filepath.Rel(filepath.FromSlash(root), filepath.FromSlash(at))
+		if one = filepath.ToSlash(one); one != "." {
+			one = "./" + one
+		}
+		if err == nil && !slices.Contains(packages[root], one) {
+			packages[root] = append(packages[root], one)
+		}
+	}
+	return places, packages
 }
 
 // hasGo reports whether a folder has Go files for this computer. It can be new, and then it has none before the commit.

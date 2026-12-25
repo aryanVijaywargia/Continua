@@ -65,7 +65,7 @@ func TestPrepare_DataInCopy(t *testing.T) {
 		w.Commit(t, 0, fmt.Sprintf("Add sum %d to the cart", i))
 	}
 	test := newTest(t, w, careful)
-	test.Requests = test.spare
+	test.Requests, test.Try = test.spare, (&checks{}).try
 	test.Data, test.apart = filepath.Join(w.Project, "data"), map[string]error{w.Project: nil}
 	_, err := test.Prepare(t.Context(), false)
 	require.ErrorIs(t, err, ErrNoTest)

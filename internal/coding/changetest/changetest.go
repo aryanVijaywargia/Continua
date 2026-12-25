@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -347,6 +348,9 @@ type Test struct {
 	started  string                         // The folder of this start in Folder.
 	replaces string                         // That of a paused one with another model, which can't go on after this one began.
 	supplies map[string]*skilltest.Supplies // By the key of the request.
+	canRun   atomic.Bool                    // Claude Code did work in a closed copy.
+	noStart  error                          // Why it did not work in one of them.
+	gets     map[string][]string            // What the runs of a request get and do not get, for the person. By its key.
 	said     []string
 	release  func() error
 }

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 const (
 	// mostTried is how many tasks a start tries, and longestCheck how long each of them can take.
 	mostTried    = 12
+	mostLacking  = 30 // Commits that need a module that is not here. To see that takes a second or two for each.
 	longestCheck = 5 * time.Minute
 
 	startName = "last-start.json"
@@ -42,6 +44,7 @@ const (
 	Fails Why = "fails"
 	Slow  Why = "slow"
 	Leaks Why = "leaks"
+	Lacks Why = "lacks"
 )
 
 // choose tries the tasks in copies of the project and keeps those whose check passes there, until it has enough. A check
@@ -56,19 +59,41 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 	if t.Try != nil {
 		t.Say("Continua tries the check of each task in a closed copy, before anything is changed. This asks no model, and can take some minutes.")
 	}
+	lacking := 0
 	for tried := 0; len(t.Requests) < verdict.MostRequests && tried < mostTried; {
 		size := verdict.MostRequests - len(t.Requests)
 		if t.Try != nil { // More than it needs, at the same time, because the first one can fail.
 			size = max(size, t.AtOnce)
 		}
 		var some []Request
-		for ; len(next) > 0 && len(some) < min(size, mostTried-tried); next = next[1:] {
-			if one, isKnown := known.of(&next[0]); t.Try != nil && isKnown && one.Why != "" { // So the next start gets to other ones.
-				t.leaveOut(&next[0], one.Why)
-				t.Say(next[0].ID() + ": left out, as at the last start. --again tries it once more.")
+		sure := len(t.Requests)
+		for ; len(next) > 0 && len(some) < min(size, mostTried-tried) && sure < verdict.MostRequests && lacking < mostLacking; next = next[1:] {
+			one := &next[0]
+			last, isKnown := known.of(one)
+			if t.Try == nil || isKnown && last.Why == "" {
+				sure++
+				some = append(some, *one)
 				continue
 			}
-			some = append(some, next[0])
+			if isKnown { // So the next start gets to other ones.
+				t.leaveOut(one, last.Why)
+				t.Say(one.ID() + ": left out, as at the last start. --again tries it once more.")
+				continue
+			}
+			module, err := skilltest.MissingModule(ctx, t.Change.Project, one.Commit, one.files, filepath.Join(t.Runs, "modules"))
+			if err != nil {
+				return err
+			}
+			if module != "" {
+				lacking++
+				t.leaveOut(one, Lacks)
+				t.Say(fmt.Sprintf("%s: left out: its check needs the Go module %s, which is not on this computer.", one.ID(), module))
+				if err := known.add(one, Lacks, nil); err != nil {
+					return err
+				}
+				continue
+			}
+			some = append(some, *one)
 		}
 		if len(some) == 0 {
 			break
@@ -101,23 +126,28 @@ type failure struct {
 	why  Why
 }
 
-// tryCopies makes the copies for some tasks and keeps the tasks that can stay, as many as the test takes.
+// tryCopies makes the copies for the tasks whose check it has to try, and keeps the tasks that can stay, as many as the test
+// takes.
 func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, first int) error {
-	what := "Copying your project as it was before the next task."
-	if len(some) > 1 {
-		what = fmt.Sprintf("Copying your project as it was before each of %d tasks.", len(some))
-	}
-	t.Say(what)
-	for i := range some {
-		if err := t.copyProject(ctx, &some[i]); err != nil {
+	if t.Try != nil {
+		if err := t.copyAll(ctx, slices.DeleteFunc(slices.Clone(some), func(r Request) bool {
+			_, isKnown := known.of(&r)
+			return isKnown
+		})); err != nil {
 			return err
 		}
-	}
-	if err := t.supply(ctx, some); err != nil {
-		return err
+		for i := range some {
+			one, _ := known.of(&some[i])
+			for _, text := range one.Gets { // Of the last start, because nothing was copied for it now.
+				t.sayOnce(text)
+			}
+		}
 	}
 	whys, untried, err := t.tryAll(ctx, some, known, first)
 	if err != nil {
+		return err
+	}
+	if err := t.mustWork(ctx, some, whys, known); err != nil {
 		return err
 	}
 	keeps := map[int]bool{}
@@ -141,6 +171,73 @@ func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, firs
 		}
 	}
 	return nil
+}
+
+// mustWork is an error when Claude Code did not work in any closed copy, because the runs could not work either. When it
+// worked at an earlier start, one of those tasks says if it still does. When its check does not pass any more, it is left out:
+// whys are the failures of some.
+func (t *Test) mustWork(ctx context.Context, some []Request, whys []*failure, known *tries) error {
+	if t.noStart == nil || t.canRun.Load() {
+		return nil
+	}
+	all := slices.Concat(t.Requests, some)
+	for i := range all {
+		one := &all[i]
+		if last, isKnown := known.of(one); !isKnown || last.Why != "" {
+			continue
+		}
+		t.Say("Claude Code did not work there. Continua tries it once more with a task whose check passed at the last start.")
+		if err := t.copyAll(ctx, all[i:i+1]); err != nil {
+			return err
+		}
+		why, err := t.try(ctx, one)
+		if err != nil && !errors.Is(err, skilltest.ErrNotTried) {
+			return err
+		}
+		if why != nil {
+			t.Say(one.ID() + ": left out: " + why.text + ".")
+			if n := len(t.Requests); i >= n {
+				whys[i-n] = why
+			} else {
+				t.leaveOut(one, why.why)
+				t.Requests = slices.Delete(t.Requests, i, i+1)
+			}
+			return known.add(one, why.why, nil)
+		}
+		if t.canRun.Load() {
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("Claude Code does not work in a closed copy of your project, so no run could: %s. No run was started", strings.TrimPrefix(t.noStart.Error(), skilltest.ErrNotTried.Error()+": ")) //nolint:staticcheck // ST1005: a name.
+}
+
+func (t *Test) copyAll(ctx context.Context, some []Request) error {
+	switch n := len(some); n {
+	case 0:
+		return nil
+	case 1:
+		t.Say("Copying your project as it was before the next task.")
+	default:
+		t.Say(fmt.Sprintf("Copying your project as it was before each of %d tasks.", n))
+	}
+	for i := range some {
+		if err := t.copyProject(ctx, &some[i]); err != nil {
+			return err
+		}
+	}
+	return t.supply(ctx, some)
+}
+
+// makeReady makes the copies for the tasks that have none yet, because nobody had to try them at this start.
+func (t *Test) makeReady(ctx context.Context) error {
+	var some []Request
+	for i := range t.Requests {
+		if t.supplies[t.Requests[i].key()] == nil {
+			some = append(some, t.Requests[i])
+		}
+	}
+	return t.copyAll(ctx, some)
 }
 
 func (t *Test) leaveOut(r *Request, why Why) {
@@ -169,6 +266,9 @@ func (t *Test) try(ctx context.Context, request *Request) (*failure, error) {
 	}
 	job.Limit = longestCheck
 	a, err := t.Try(ctx, job, lines)
+	if !errors.Is(err, skilltest.ErrNoStart) {
+		t.canRun.Store(true)
+	}
 	switch {
 	case err != nil:
 		return nil, err
@@ -212,6 +312,8 @@ var byLock = regexp.MustCompile(`(?im)^deny \S+|not permitted|missing go\.sum|no
 // says are the words in the line of an output that most likely says why a check failed, the best first.
 // Claude Code adds the ones with "deny" for what its sandbox did not allow.
 var says = []*regexp.Regexp{
+	// Go names the module that it could not get, after the one that asks for it.
+	regexp.MustCompile(`\S@v\S+: (Get |reading |missing go\.sum|module lookup)`),
 	regexp.MustCompile(`^deny \S+`), regexp.MustCompile(`(?i)not permitted|denied|missing go\.sum|cannot find|not on the allow`),
 	regexp.MustCompile(`^\S+:\d+:\d+: |^--- FAIL`), regexp.MustCompile(`(?i)\berror\b`), regexp.MustCompile(`\S`),
 }
@@ -281,7 +383,7 @@ func leftOutText(left []LeftOut) string {
 		if n == 1 {
 			return "1 task was left out: its check " + why
 		}
-		return fmt.Sprintf("%d tasks were left out: their checks ", n) + strings.NewReplacer("does ", "do ", "takes ", "take ", "shows ", "show ").Replace(why)
+		return fmt.Sprintf("%d tasks were left out: their checks ", n) + strings.NewReplacer("does ", "do ", "takes ", "take ", "shows ", "show ", "needs ", "need ").Replace(why)
 	}
 	var texts []string
 	for _, one := range []struct {
@@ -291,6 +393,7 @@ func leftOutText(left []LeftOut) string {
 		{Fails, "does not pass in a closed copy of the project, even before a change."},
 		{Slow, fmt.Sprintf("takes longer than %d minutes.", int(longestCheck.Minutes()))},
 		{Leaks, "shows a key or a token of yours."},
+		{Lacks, "needs a Go module that is not on this computer."},
 	} {
 		if n := count[one.why]; n > 0 {
 			texts = append(texts, tasks(n, one.text))

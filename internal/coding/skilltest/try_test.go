@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -73,4 +74,31 @@ func TestRealClaude_Try(t *testing.T) {
 	person.server = "/etc/claude-code/managed-settings.json"
 	_, err = Try(t.Context(), &Job{Lock: &Lock{Person: person}}, []string{"true"})
 	assert.ErrorIs(t, err, ErrNotTried)
+}
+
+// TestTry_NoStart has a Claude Code that starts, and whose commands do not run.
+func TestTry_NoStart(t *testing.T) {
+	t.Parallel()
+	home := newHome(t)
+	project, folder := filepath.Join(home, "ships"), filepath.Join(home, "runs/1/copy")
+	put(t, project, "main.go", "package main\n")
+	require.NoError(t, commit(t.Context(), project))
+	_, err := Copy(t.Context(), project, folder, "")
+	require.NoError(t, err)
+	person, err := ReadPerson(nil, home)
+	require.NoError(t, err)
+	for i, says := range []string{noSandbox, "This command requires approval"} {
+		fake := filepath.Join(home, "fake"+strconv.Itoa(i))
+		put(t, home, filepath.Base(fake), "#!/bin/sh\ncat <<'X'\n"+
+			`{"type":"system","subtype":"init","claude_code_version":"2.1.356","permissionMode":"dontAsk","tools":["Bash"],"mcp_servers":[]}`+"\n"+
+			`{"type":"assistant","message":{"id":"m","model":"claude-opus-5-6","content":[{"type":"tool_use","id":"1","name":"Bash","input":{"command":"go test ."}}]}}`+"\n"+
+			`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1","is_error":true,"content":"`+says+`"}]}}`+"\n"+
+			`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"done"}`+"\nX\n")
+		require.NoError(t, os.Chmod(fake, 0o700)) //nolint:gosec // G302: a program.
+		_, err = Try(t.Context(), &Job{
+			Claude: fake, Lock: &Lock{Run: folder, Home: home, Person: person, Closed: []string{project}},
+			Out: filepath.Join(home, "runs/1/out"+strconv.Itoa(i)), Limit: 20 * time.Second, Expect: Expect{Lines: []string{"a line"}},
+		}, []string{"go test ."})
+		require.ErrorIs(t, err, ErrNoStart, says)
+	}
 }

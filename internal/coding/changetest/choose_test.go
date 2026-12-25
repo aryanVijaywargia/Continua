@@ -3,6 +3,7 @@ package changetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/coding/madeup"
 	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
@@ -182,6 +184,7 @@ func TestPrepare_Remembers(t *testing.T) {
 
 	_, tried, said = start(false, nil)
 	assert.Equal(t, 1, tried, "only the ill one")
+	assert.Contains(t, said, "Copying your project as it was before the next task.", "only for the ill one")
 	assert.Equal(t, 1, strings.Count(said, "left out, as at the last start."))
 	assert.Equal(t, 3, strings.Count(said, "its check passed at the last start."))
 	assert.Equal(t, 1, strings.Count(said, "it could not be tried"), "that is no answer, so it is tried again")
@@ -244,6 +247,148 @@ func TestPrepare_GoesOn(t *testing.T) {
 	assert.Len(t, test.Requests, 4)
 	assert.Len(t, test.leftOut, mostTried)
 	assert.Len(t, is.lines, 4, "one more port, and the good ones")
+
+	// All is known now, so nothing is copied before the person said yes.
+	var said []string
+	test = newTest(t, w, careful)
+	test.Try, test.Say = is.try, func(line string) { said = append(said, line) }
+	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.Len(t, test.Requests, 4)
+	assert.Len(t, is.lines, 4)
+	copies, err := filepath.Glob(filepath.Join(test.started, "project-*"))
+	require.NoError(t, err)
+	assert.Empty(t, copies)
+	assert.NoDirExists(t, test.Runs)
+	assert.Contains(t, strings.Join(said, "\n"), "the runs also get", "it is known from the last start")
+	assert.Len(t, is.lines, 4)
+	r, err := test.Play(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 8, r.Runs)
+	require.NoError(t, test.Close())
+}
+
+// numbered makes a commit with a change in each of some folders. The name of a folder without its number says how its check ends.
+func numbered(t *testing.T, w *madeup.World, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n")
+		w.Write(t, name+"/check.txt", strings.TrimRight(name, "0123456789"))
+	}
+	w.Commit(t, 0, "Work")
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+		w.Commit(t, 0, "Add the number of "+name)
+	}
+}
+
+// TestPrepare_SameAgain has a request whose check nobody can try, so nothing remembers it. It stays before the commits.
+func TestPrepare_SameAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	numbered(t, w, "good1", "good2", "good3", "good4", "good5", "good6")
+	var first []string
+	for i := range 3 {
+		test := newTest(t, w, careful)
+		test.Try = (&checks{own: "FAIL\t./discount/... [setup failed]"}).try
+		_, err := test.Prepare(t.Context(), false)
+		require.NoError(t, err)
+		if i == 0 {
+			first = texts(test.Requests)
+			assert.Contains(t, first, "Add part 1 to the cart")
+			assert.Contains(t, first, "Add part 2 to the cart")
+		}
+		assert.Equal(t, first, texts(test.Requests))
+		require.NoError(t, test.Close())
+	}
+}
+
+// TestPrepare_NoMoreThanNeeded has places for more checks than the test needs. A second start tries none beside those it knows.
+func TestPrepare_NoMoreThanNeeded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	numbered(t, w, "good1", "good2", "good3", "good4", "good5", "good6", "port1", "port2")
+	var first []string
+	for i := range 2 {
+		is := &checks{}
+		test := newTest(t, w, careful)
+		test.Try, test.AtOnce = is.try, 6
+		_, err := test.Prepare(t.Context(), false)
+		require.NoError(t, err)
+		require.NoError(t, test.Close())
+		if i == 0 {
+			first = texts(test.Requests)
+			assert.Len(t, is.lines, 6)
+			continue
+		}
+		assert.Equal(t, first, texts(test.Requests))
+		assert.Empty(t, is.lines)
+	}
+}
+
+// TestPrepare_OneIll has one task that Claude Code never works for. At the next start the others are known, and not tried.
+func TestPrepare_OneIll(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	numbered(t, w, "good1", "ill1")
+	is, works, breaks := (&checks{}).try, true, false
+	start := func() (*Test, error) {
+		test := newTest(t, w, careful)
+		test.Try = func(ctx context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error) {
+			if !works || strings.Contains(strings.Join(lines, ""), "ill") {
+				return nil, fmt.Errorf("%w: %w: it did not start in time", skilltest.ErrNotTried, skilltest.ErrNoStart)
+			}
+			if breaks {
+				return (&checks{own: "FAIL\tlisten: operation not permitted"}).try(ctx, job, lines)
+			}
+			return is(ctx, job, lines)
+		}
+		_, err := test.Prepare(t.Context(), false)
+		return test, errors.Join(err, test.Close())
+	}
+	for range 2 {
+		test, err := start()
+		require.NoError(t, err)
+		assert.Len(t, test.Requests, 4)
+	}
+	breaks = true
+	test, err := start()
+	require.NoError(t, err)
+	assert.Len(t, test.Requests, 3, "the check of the one that it tried does not pass any more")
+	assert.Len(t, test.leftOut, 1)
+	works = false
+	_, err = start()
+	require.ErrorContains(t, err, "Claude Code does not work in a closed copy of your project")
+}
+
+// TestPrepare_ManyLack has more commits that lack a module than a start looks at.
+func TestPrepare_ManyLack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	sum := "h1:" + strings.Repeat("A", 43) + "=\n"
+	w.Write(t, "go.mod", "module shop\n\ngo 1.24\n\nrequire example.com/none v1.2.3\n")
+	w.Write(t, "go.sum", "example.com/none v1.2.3 "+sum+"example.com/none v1.2.3/go.mod "+sum)
+	numbered(t, w, "good1", "good2")
+	for i := range mostLacking + 1 {
+		w.Write(t, fmt.Sprintf("far%d/a.go", i), "package far\n\nimport _ \"example.com/none\"\n")
+	}
+	w.Commit(t, 0, "More work")
+	for i := range mostLacking + 1 {
+		w.Write(t, fmt.Sprintf("far%d/b.go", i), "package far\n\n// B is new.\nconst B = 1\n")
+		w.Commit(t, 0, fmt.Sprintf("Add the number of the far shop %d", i))
+	}
+	for _, want := range []int{2, 4} {
+		test := newTest(t, w, careful)
+		test.Try = (&checks{}).try
+		_, err := test.Prepare(t.Context(), false)
+		if want == 4 {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "There are more commits. The same command goes on with them")
+		}
+		assert.Len(t, test.Requests, want)
+		require.NoError(t, test.Close())
+	}
 }
 
 // TestPrepare_Untried has a commit that nobody could try beside enough that passed.
@@ -275,6 +420,7 @@ func TestTryAll_Says(t *testing.T) {
 	test := newTest(t, w, careful)
 	_, err := test.Prepare(t.Context(), false)
 	require.NoError(t, err)
+	require.NoError(t, test.makeReady(t.Context()))
 	synctest.Test(t, func(t *testing.T) {
 		said := []string{}
 		test.Say = func(line string) { said = append(said, line) }
@@ -293,6 +439,59 @@ func TestTryAll_Says(t *testing.T) {
 			name + "its check passed, in 45s.",
 		}, said)
 	})
+	require.NoError(t, test.Close())
+}
+
+// TestPrepare_NoStart has a Claude Code that does not work behind the lock. Nobody is asked to start runs with it.
+func TestPrepare_NoStart(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 5, nil)
+	test, tries := newTest(t, w, careful), 0
+	is := (&checks{}).try
+	test.AtOnce = 1
+	test.Try = func(context.Context, *skilltest.Job, []string) (*skilltest.Attempt, error) {
+		tries++
+		return nil, fmt.Errorf("%w: %w: it did not run them (failed no sandbox here)", skilltest.ErrNotTried, skilltest.ErrNoStart)
+	}
+	_, err := test.Prepare(t.Context(), false)
+	require.EqualError(t, err, "Claude Code does not work in a closed copy of your project, so no run could: Claude Code did not work: it did not run them (failed no sandbox here). No run was started")
+	assert.Equal(t, 4, tries)
+	require.NoError(t, test.Close())
+	assert.NoDirExists(t, test.started)
+
+	test, tries = newTest(t, w, careful), 0
+	test.AtOnce = 1
+	test.Try = func(ctx context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error) {
+		if tries++; tries == 1 {
+			return nil, fmt.Errorf("%w: %w: it did not start in time", skilltest.ErrNotTried, skilltest.ErrNoStart)
+		}
+		return is(ctx, job, lines)
+	}
+	_, err = test.Prepare(t.Context(), false)
+	require.NoError(t, err, "it works for the others")
+	assert.Len(t, test.Requests, 4)
+	require.NoError(t, test.Close())
+}
+
+// TestPrepare_LacksModule has a commit whose tests need a module that is not here. Nothing is copied for it.
+func TestPrepare_LacksModule(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 3, nil)
+	sum := "h1:" + strings.Repeat("A", 43) + "=\n"
+	w.Write(t, "go.mod", "module shop\n\ngo 1.24\n\nrequire example.com/none v1.2.3\n")
+	w.Write(t, "go.sum", "example.com/none v1.2.3 "+sum+"example.com/none v1.2.3/go.mod "+sum)
+	w.Write(t, "far/a.go", "package far\n\nimport _ \"example.com/none\"\n")
+	w.Commit(t, 0, "Work")
+	w.Write(t, "far/b.go", "package far\n\n// B is new.\nconst B = 1\n")
+	w.Commit(t, 0, "Add the number of the far shop")
+	var said []string
+	test := newTest(t, w, careful)
+	test.Try, test.Say = (&checks{}).try, func(line string) { said = append(said, line) }
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	assert.Len(t, test.Requests, 3)
+	assert.Contains(t, strings.Join(said, "\n"), ": left out: its check needs the Go module example.com/none v1.2.3, which is not on this computer.")
+	assert.Equal(t, "1 task was left out: its check needs a Go module that is not on this computer.", test.LeftOutText())
 	require.NoError(t, test.Close())
 }
 
@@ -329,6 +528,7 @@ func TestReason(t *testing.T) {
 	assert.Equal(t, ": FAIL", reason("\nFAIL\n"))
 	assert.Equal(t, ": deny network-outbound 0.0.0.0:4 (host is not on the allow list)", reason("--- FAIL: TestA\nit was denied\n<sandbox_violations>\ndeny network-outbound 0.0.0.0:4 (host is not on the allow list)\n"))
 	assert.Equal(t, ": --- FAIL: TestA (0.00s)", reason("a warning: no error\n--- FAIL: TestA (0.00s)\n"))
+	assert.Equal(t, ": a.go:8:2: example.com/none@v1.2.3: module lookup disabled by GOPROXY=off", reason("# shop\na.go:8:2: example.com/none@v1.2.3: module lookup disabled by GOPROXY=off\nFAIL\n"))
 	assert.Empty(t, reason(" \n"))
 	assert.Len(t, []rune(reason(strings.Repeat("ä", 300))), 206)
 }
