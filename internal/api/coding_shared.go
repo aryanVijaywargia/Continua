@@ -33,7 +33,7 @@ func (s *Server) GetCodingSharedSetup(w http.ResponseWriter, r *http.Request, pr
 	s.withSharedSetup(w, r, project, func(_ *coding.DB, setup *answers.SharedSetup) (any, error) {
 		mapped := codingSharedSetup(setup)
 		isDone, isOld := setup.Compared()
-		mapped.Compared = &CodingComparedRules{CanStart: setup.ToCompare() != nil, IsDone: isDone, IsOld: isOld, LeftOut: setup.LeftOut(), Apart: setup.Rules.Apart}
+		mapped.Compared = &CodingComparedRules{CanStart: setup.ToCompare() != nil, IsDone: isDone, IsOld: isOld, LeftOut: setup.Rules.LeftOut, Apart: setup.Rules.Apart}
 		rules := mapAll(setup.Rules.Rules, codingSharedRule)
 		pairs := mapAll(setup.Rules.Pairs, func(pair *agentsetup.RuleSides) CodingRulePair {
 			return CodingRulePair{

@@ -2493,7 +2493,8 @@ type CodingComparedRules struct {
 	// IsOld True when the rules are other ones since then
 	IsOld bool `json:"is_old"`
 
-	// LeftOut How many more pairs the agent found, for which the list has no place
+	// LeftOut How many more pairs with the same meaning the agent found that are not in the list, because one of the rules is
+	// in another pair or the list is long enough
 	LeftOut int `json:"left_out"`
 }
 

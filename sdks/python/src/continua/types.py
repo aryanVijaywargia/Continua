@@ -4057,7 +4057,7 @@ class CodingComparedRules(BaseModel):
     )
     left_out: int = Field(
         ...,
-        description="How many more pairs the agent found, for which the list has no place",
+        description="How many more pairs with the same meaning the agent found that are not in the list, because one of the rules is\nin another pair or the list is long enough\n",
     )
     apart: int = Field(
         ...,

@@ -20,13 +20,8 @@ import (
 
 const (
 	pairsFile = "pairs.json"
-	// mostSame is how many pairs with the same meaning a person can look through at one time. Without the others, a rule is
-	// in the file twice. Of contradictions, only a list that is no work of an agent has more than mostAgainst.
-	mostSame    = 40
-	mostAgainst = 200
-	// eachMore stands for the pairs of PairSame in which each rule says something more. Nobody has to look through them, so
-	// they take no place from the others.
-	eachMore agentsetup.PairKind = "each_more"
+	// mostPairs of a kind is more than an agent finds. Only a list that is no work of it has more.
+	mostPairs = 200
 	// longestWhy is in letters.
 	longestWhy = 200
 )
@@ -122,17 +117,10 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 	at, count := func(mine, other string) int {
 		return slices.IndexFunc(found.Pairs, func(one answers.FoundPair) bool { return one.Claude == mine && one.Shared == other })
 	}, map[agentsetup.PairKind]int{}
-	placeOf := func(pair answers.FoundPair) agentsetup.PairKind {
-		if pair.More == agentsetup.PickBoth {
-			return eachMore
-		}
-		return pair.Kind
-	}
 	for _, pair := range j.Known {
-		count[placeOf(pair)]++
+		count[pair.Kind]++
 	}
-	most := map[agentsetup.PairKind]int{agentsetup.PairAgainst: mostAgainst, agentsetup.PairSame: mostSame, eachMore: mostAgainst}
-	hasPair, left := false, map[[2]string]bool{}
+	hasPair := false
 	for _, kind := range []agentsetup.PairKind{agentsetup.PairAgainst, agentsetup.PairSame} { // First what matters more.
 		for _, pair := range written {
 			mine, other := ids[pair.Claude], ids[pair.Shared]
@@ -144,13 +132,11 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 			if kind == agentsetup.PairSame && slices.Contains([]agentsetup.Pick{agentsetup.PickClaude, agentsetup.PickShared, agentsetup.PickBoth}, pair.More) {
 				one.More = pair.More
 			}
-			i, place := at(mine, other), placeOf(one)
+			i := at(mine, other)
 			switch {
-			case i < 0 && count[place] < most[place]:
-				count[place]++
+			case i < 0 && count[kind] < mostPairs:
+				count[kind]++
 				found.Pairs = append(found.Pairs, one)
-			case i < 0:
-				left[[2]string{mine, other}] = true
 			case i >= 0 && found.Pairs[i].Kind == agentsetup.PairSame && (kind == agentsetup.PairAgainst || one.More == agentsetup.PickBoth || one.More != "" && found.Pairs[i].More == ""):
 				found.Pairs[i] = one // It saw more this time.
 			}
@@ -159,7 +145,6 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 	if len(written) > 0 && !hasPair {
 		return nil, errNoPairs
 	}
-	found.Left = len(left)
 	return found, nil
 }
 

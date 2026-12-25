@@ -116,16 +116,10 @@ func TestCompare(t *testing.T) {
 	assert.Contains(t, stored(), `"more":"both","why":"Each."}]`)
 
 	// A long list of what is the same leaves the place for a contradiction.
-	target.Known = slices.Repeat([]answers.FoundPair{{Claude: "rule_x", Shared: "rule_y", Kind: agentsetup.PairSame}}, mostSame)
-	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
-	assert.Contains(t, stored(), `"left":1}`)
+	target.Known = slices.Repeat([]answers.FoundPair{{Claude: "rule_x", Shared: "rule_y", Kind: agentsetup.PairSame}}, mostPairs)
+	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
 	assert.Contains(t, stored(), `"kind":"against"`)
 	assert.NotContains(t, stored(), "rule_c2")
-	for i := range target.Known {
-		target.Known[i].More = agentsetup.PickBoth
-	}
-	run(`[{"claude":"C2","shared":"S2","kind":"same"}]`)
-	assert.Contains(t, stored(), "rule_c2", "nobody looks through the others")
 	target.Known = []answers.FoundPair{{Claude: "rule_c2", Shared: "rule_s2", Kind: agentsetup.PairAgainst, Why: "Before."}}
 	run("[]")
 

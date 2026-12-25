@@ -107,10 +107,10 @@ export function Compare({ setup }: { setup: CodingSharedSetup }) {
         }
       >
         {apart > 0
-          ? `In ${apart === 1 ? 'one other pair' : `${apart} other pairs`}, each rule says something that the other one leaves out, so both rules stay. `
+          ? `In ${found.length > 0 ? plural(apart, 'other pair') : plural(apart, 'pair')}, each rule says something that the other one leaves out, so both rules stay. `
           : ''}
         {left_out > 0
-          ? `It found ${plural(left_out, 'more pair')} of rules, left out here so that the list does not get too long. `
+          ? `${plural(left_out, 'more pair')} of rules ${left_out === 1 ? 'says' : 'say'} the same, but ${left_out === 1 ? 'is' : 'are'} not in the list: a rule can be in one pair only, and the list ends somewhere. `
           : ''}
         It can miss something, so look at the rules yourself too.
       </Box>

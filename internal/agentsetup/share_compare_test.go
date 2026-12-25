@@ -1,6 +1,8 @@
 package agentsetup
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -169,7 +171,7 @@ func TestShare_EachSaysMore(t *testing.T) {
 		{Claude: id("Be brief"), Shared: id("Short"), Kind: PairSame},
 	}})
 	require.Len(t, in.Pairs, 2)
-	assert.Equal(t, 1, in.Apart, "ask first, and say what you plan")
+	assert.Equal(t, []int{1, 1}, []int{in.Apart, in.LeftOut}, "ask first and say what you plan, be brief and short answers")
 	assert.Equal(t, []any{PickBoth, []string{"A."}}, []any{in.Pairs[0].More, in.Pairs[0].Why})
 	first, second := in.Pairs[0].ID(), in.Pairs[1].ID()
 	out, plan := after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: PickClaude}})
@@ -213,4 +215,27 @@ func TestShare_TokenOfFolder(t *testing.T) {
 	_, other := after(t, two, nil)
 	assert.NotEqual(t, planned.Token, other.Token)
 	assert.NotEqual(t, ReadProjectSkills(&Places{}, first, twoAgents).Token, ReadProjectSkills(&Places{}, second, twoAgents).Token)
+}
+
+// The list for the user ends somewhere, and Continua says how many pairs are not in it. What the agent said about two
+// rules with nearly the same words is there anyway.
+func TestShare_ManyPairs(t *testing.T) {
+	var claude, shared strings.Builder
+	for i := range mostSame + 3 {
+		fmt.Fprintf(&claude, "- Mine%d apple%d pear%d.\n", i, i, i)
+		fmt.Fprintf(&shared, "- Other%d stone%d brick%d.\n", i, i, i)
+	}
+	claude.WriteString("- Always run the linter and the tests before you push a commit.\n")
+	shared.WriteString("- Always run the linter and the build before you push a commit.\n")
+	files := map[string]string{"CLAUDE.md": claude.String(), "AGENTS.md": shared.String()}
+	in, _ := shareIn(t, files, nil)
+	found := make([]RulePair, 0, mostSame+4)
+	for i := range mostSame + 3 {
+		found = append(found, RulePair{Claude: ruleWith(t, in, fmt.Sprintf("Mine%d ", i)).ID, Shared: ruleWith(t, in, fmt.Sprintf("Other%d ", i)).ID, Kind: PairSame})
+	}
+	found = append(found, RulePair{Claude: ruleWith(t, in, "the tests").ID, Shared: ruleWith(t, in, "the build").ID, Kind: PairSame, More: PickClaude})
+	in, _ = shareIn(t, files, &ShareWith{Found: found})
+	require.Len(t, in.Pairs, mostSame+1)
+	assert.Equal(t, []int{0, 3}, []int{in.Apart, in.LeftOut})
+	assert.Equal(t, PickClaude, in.Pairs[mostSame].More)
 }

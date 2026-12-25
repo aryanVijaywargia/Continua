@@ -249,7 +249,7 @@ describe('one setup for all agents', () => {
       })
     );
     expect(await screen.findByText(/^In 3 other pairs, each rule says/)).toHaveTextContent(
-      'so both rules stay. It found 7 more pairs of rules, left out here'
+      'so both rules stay. 7 more pairs of rules say the same, but are not in the list'
     );
     expect(screen.getByText(/1 pair of rules that say the same only in part/)).toBeVisible();
     expect(screen.getByText(/^One of them keeps both rules/)).toBeVisible();
