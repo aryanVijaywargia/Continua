@@ -72,7 +72,7 @@ export function Compare({ setup }: { setup: CodingSharedSetup }) {
     };
   }, [ready, refresh]);
   if (!compared) return null;
-  const { can_start, is_done, is_old } = compared;
+  const { apart, can_start, is_done, is_old, left_out } = compared;
   if (!can_start) return null;
   const prompt = <CopyForAgent quiet text={promptOf(setup)} what="Compare the rules" />;
   if (work?.state === 'working' || work?.state === 'failed') {
@@ -88,12 +88,14 @@ export function Compare({ setup }: { setup: CodingSharedSetup }) {
   const start = (label: string) =>
     isReady ? <RepairButton kind="compare_rules" label={label} project={repository.id} /> : null;
   if (is_done && !is_old) {
-    const count = (kind: 'against' | 'same') => pairs.filter(({ found }) => found === kind).length;
-    const against = count('against');
-    const same = count('same');
+    const against = pairs.filter(({ found }) => found === 'against').length;
+    const alike = pairs.filter(({ found }) => found === 'same');
+    const partly = alike.filter(({ more }) => more === 'both').length;
+    const same = alike.length - partly;
     const found = [
       ...(against > 0 ? [plural(against, 'contradiction')] : []),
       ...(same > 0 ? [`${plural(same, 'rule')} that both files have in other words`] : []),
+      ...(partly > 0 ? [`${plural(partly, 'pair')} of rules that say the same only in part`] : []),
     ];
     return (
       <Box
@@ -104,6 +106,12 @@ export function Compare({ setup }: { setup: CodingSharedSetup }) {
             : `${name} compared the rules and found nothing that does not fit together.`
         }
       >
+        {apart > 0
+          ? `In ${apart === 1 ? 'one other pair' : `${apart} other pairs`}, each rule says something that the other one leaves out, so both rules stay. `
+          : ''}
+        {left_out > 0
+          ? `It found ${plural(left_out, 'more pair')} of rules, left out here so that the list does not get too long. `
+          : ''}
         It can miss something, so look at the rules yourself too.
       </Box>
     );

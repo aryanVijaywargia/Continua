@@ -169,6 +169,7 @@ func TestShare_EachSaysMore(t *testing.T) {
 		{Claude: id("Be brief"), Shared: id("Short"), Kind: PairSame},
 	}})
 	require.Len(t, in.Pairs, 2)
+	assert.Equal(t, 1, in.Apart, "ask first, and say what you plan")
 	assert.Equal(t, []any{PickBoth, []string{"A."}}, []any{in.Pairs[0].More, in.Pairs[0].Why})
 	first, second := in.Pairs[0].ID(), in.Pairs[1].ID()
 	out, plan := after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: PickClaude}})

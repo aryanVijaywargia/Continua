@@ -14009,7 +14009,7 @@ components:
     CodingComparedRules:
       type: object
       description: Whether an agent looked for rules that do not fit together
-      required: [can_start, is_done, is_old]
+      required: [can_start, is_done, is_old, left_out, apart]
       properties:
         can_start:
           type: boolean
@@ -14019,6 +14019,14 @@ components:
         is_old:
           type: boolean
           description: True when the rules are other ones since then
+        left_out:
+          type: integer
+          description: How many more pairs the agent found, for which the list has no place
+        apart:
+          type: integer
+          description: |
+            How many pairs of the agent are no choice, because each rule says something that the other one leaves out. Both
+            rules stay.
 
     CodingRulePair:
       type: object

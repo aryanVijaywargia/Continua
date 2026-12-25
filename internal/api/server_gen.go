@@ -2482,12 +2482,19 @@ type CodingCleanUp struct {
 
 // CodingComparedRules Whether an agent looked for rules that do not fit together
 type CodingComparedRules struct {
+	// Apart How many pairs of the agent are no choice, because each rule says something that the other one leaves out. Both
+	// rules stay.
+	Apart int `json:"apart"`
+
 	// CanStart True when each of the two files has rules that the other one does not have
 	CanStart bool `json:"can_start"`
 	IsDone   bool `json:"is_done"`
 
 	// IsOld True when the rules are other ones since then
 	IsOld bool `json:"is_old"`
+
+	// LeftOut How many more pairs the agent found, for which the list has no place
+	LeftOut int `json:"left_out"`
 }
 
 // CodingComparison The check before and after the user applied the change, for the same repository, agent,

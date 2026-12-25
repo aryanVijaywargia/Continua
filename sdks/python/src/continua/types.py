@@ -4055,6 +4055,14 @@ class CodingComparedRules(BaseModel):
     is_old: bool = Field(
         ..., description="True when the rules are other ones since then"
     )
+    left_out: int = Field(
+        ...,
+        description="How many more pairs the agent found, for which the list has no place",
+    )
+    apart: int = Field(
+        ...,
+        description="How many pairs of the agent are no choice, because each rule says something that the other one leaves out. Both\nrules stay.\n",
+    )
 
 
 class Found(Enum):

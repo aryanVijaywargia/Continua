@@ -117,7 +117,8 @@ func TestCompare(t *testing.T) {
 
 	// A long list of what is the same leaves the place for a contradiction.
 	target.Known = slices.Repeat([]answers.FoundPair{{Claude: "rule_x", Shared: "rule_y", Kind: agentsetup.PairSame}}, mostSame)
-	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
+	run(`[{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C2","shared":"S2","kind":"same"},{"claude":"C1","shared":"S1","kind":"against"}]`)
+	assert.Contains(t, stored(), `"left":1}`)
 	assert.Contains(t, stored(), `"kind":"against"`)
 	assert.NotContains(t, stored(), "rule_c2")
 	for i := range target.Known {

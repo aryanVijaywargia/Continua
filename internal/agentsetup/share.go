@@ -151,7 +151,9 @@ type Instructions struct {
 	Rules                  []SharedRule
 	Pairs                  []RuleSides
 	// Found are the pairs of the user's agent that count.
-	Found   []RulePair
+	Found []RulePair
+	// Apart is how many pairs of Found are no choice, because each rule says something more and so both stay.
+	Apart   int
 	Trouble Trouble
 	// alike are two rules with nearly the same words that are no pair, because one of them contradicts another rule.
 	alike []AlikeRules
@@ -779,6 +781,11 @@ func (in *Instructions) findPairs(found []RulePair) {
 			pair = known
 		}
 		add(pair)
+	}
+	for _, pair := range each {
+		if !used[pair.Claude] && !used[pair.Shared] {
+			in.Apart++
+		}
 	}
 	in.alike = slices.DeleteFunc(in.alike, func(two AlikeRules) bool { return used[two.Other] || in.areSame(two) })
 	slices.SortStableFunc(in.Pairs, func(a, b RuleSides) int { //nolint:gocritic // hugeParam: slices.SortStableFunc takes it by value.

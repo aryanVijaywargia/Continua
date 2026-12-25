@@ -132,7 +132,7 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 		count[placeOf(pair)]++
 	}
 	most := map[agentsetup.PairKind]int{agentsetup.PairAgainst: mostAgainst, agentsetup.PairSame: mostSame, eachMore: mostAgainst}
-	hasPair := false
+	hasPair, left := false, map[[2]string]bool{}
 	for _, kind := range []agentsetup.PairKind{agentsetup.PairAgainst, agentsetup.PairSame} { // First what matters more.
 		for _, pair := range written {
 			mine, other := ids[pair.Claude], ids[pair.Shared]
@@ -149,6 +149,8 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 			case i < 0 && count[place] < most[place]:
 				count[place]++
 				found.Pairs = append(found.Pairs, one)
+			case i < 0:
+				left[[2]string{mine, other}] = true
 			case i >= 0 && found.Pairs[i].Kind == agentsetup.PairSame && (kind == agentsetup.PairAgainst || one.More == agentsetup.PickBoth || one.More != "" && found.Pairs[i].More == ""):
 				found.Pairs[i] = one // It saw more this time.
 			}
@@ -157,6 +159,7 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 	if len(written) > 0 && !hasPair {
 		return nil, errNoPairs
 	}
+	found.Left = len(left)
 	return found, nil
 }
 

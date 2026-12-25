@@ -29,6 +29,8 @@ type ComparedRules struct {
 	// Of stands for the rules that it compared.
 	Of    string      `json:"of"`
 	Pairs []FoundPair `json:"pairs"`
+	// Left is how many more it found, for which a list that a person looks through has no place.
+	Left int `json:"left,omitempty"`
 }
 
 // FoundPair is an agentsetup.RulePair in the store.
@@ -94,6 +96,14 @@ func (s *SharedSetup) ToCompare() *RulesTarget {
 		target.Known = append(target.Known, FoundPair(pair))
 	}
 	return target
+}
+
+// LeftOut is how many pairs of the last answer have no place in the list.
+func (s *SharedSetup) LeftOut() int {
+	if s.compared == nil {
+		return 0
+	}
+	return s.compared.Left
 }
 
 // Compared reports whether an agent compared the rules, and whether they are other ones since then. Without rules to
