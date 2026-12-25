@@ -1,6 +1,7 @@
 package agentsetup
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,6 +163,85 @@ func TestReadSkills_SaysNothingWhenItIsNotSure(t *testing.T) {
 		}
 	}
 	assert.Equal(t, len(tests), found)
+}
+
+// What Git says about the history is kept, but only until the project has another commit.
+func TestReadSkills_NewCommit(t *testing.T) {
+	root := t.TempDir()
+	shop := filepath.Join(root, "shop")
+	in := func(folder string, args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", folder, "-c", "user.name=a", "-c", "user.email=a@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	git := func(args ...string) { t.Helper(); in(shop, args...) }
+	gone := func() (names []string) {
+		for _, item := range ReadSkills(placesIn(root), []string{shop}).Items {
+			for _, gone := range item.Skill.Gone {
+				names = append(names, gone.What)
+			}
+		}
+		return names
+	}
+	writeTree(t, root, map[string]string{
+		"shop/.claude/skills/ship/SKILL.md": "---\ndescription: x\n---\nRun `make parcel`, then `tools/ship/check.sh`.\n",
+		"shop/Makefile":                     "build:\n\techo\n",
+	})
+	git("init", "-q")
+	assert.Empty(t, gone(), "no commit yet")
+	git("add", ".")
+	git("commit", "-q", "-m", "x")
+	assert.Empty(t, gone(), "no commit had them")
+
+	writeTree(t, root, map[string]string{"shop/Makefile": "parcel:\n\techo\n", "shop/tools/ship/check.sh": "x"})
+	git("add", ".")
+	git("commit", "-q", "-m", "x")
+	writeTree(t, root, map[string]string{"shop/Makefile": "build:\n\techo\n"})
+	require.NoError(t, os.Remove(filepath.Join(shop, "tools", "ship", "check.sh")))
+	for range 2 {
+		assert.ElementsMatch(t, []string{"make parcel", "tools/ship/check.sh"}, gone())
+	}
+
+	// A copy without the older commits can get them later, and the last commit stays the same.
+	first := shop
+	shop = filepath.Join(root, "copy")
+	in(first, "add", ".")
+	in(first, "commit", "-q", "-m", "x")
+	in(root, "clone", "-q", "--depth", "1", "file://"+filepath.ToSlash(first), "copy")
+	assert.Empty(t, gone())
+	in(shop, "fetch", "-q", "--unshallow")
+	assert.ElementsMatch(t, []string{"make parcel", "tools/ship/check.sh"}, gone())
+}
+
+// Nobody knows whether Git ignores a file when it had no time to say it.
+func TestReader_NoTimeForGit(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.name=a", "-c", "user.email=a@example.com"}, args...)...).CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	writeTree(t, root, map[string]string{"out/gen/run.sh": "x"})
+	git("init", "-q")
+	git("add", ".")
+	git("commit", "-q", "-m", "x")
+	require.NoError(t, os.RemoveAll(filepath.Join(root, "out")))
+	ctx, cancel := context.WithCancel(context.Background())
+	r, asked := reader{ctx: ctx}, 0
+	tree := r.filesOf(root)
+	assert.Equal(t, "out/gen/run.sh", r.goneIn(tree, "out/gen/run.sh", "", &asked))
+	cancel()
+	assert.Empty(t, r.goneIn(tree, "out/gen/run.sh", "", &asked))
+}
+
+func TestAtOnce_Panic(t *testing.T) {
+	assert.Panics(t, func() {
+		atOnce(3, func(i int) {
+			if i == 1 {
+				panic("broken")
+			}
+		})
+	})
 }
 
 // A text without any end of a sentence, such as a table of numbers, takes no longer than others: eight times the

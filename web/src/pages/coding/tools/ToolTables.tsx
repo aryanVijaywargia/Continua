@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { CodingFailingCommand, CodingTool } from '../../../api/coding';
 import { formatDuration } from '../../../utils/format';
-import { Bar, LoadError, Segmented, Waiting } from '../kit';
-import { Agents, NAME_LINK, Nothing, State, UsedIn } from '../listCells';
+import { Bar, CutName, LoadError, Segmented, Waiting } from '../kit';
+import { Agents, BAR, NAME_LINK, Nothing, State, UsedIn } from '../listCells';
 import { ListTable, type Column, type Filter } from '../ListTable';
 import { useCodingTools } from '../queries';
 import { FAILING_SERVERS, SERVERS_OFF } from '../suggestions/toDo';
@@ -15,6 +15,7 @@ import {
   agentsText,
   ageText,
   AGENT_NAMES,
+  countText,
   hasNoName,
   NOT_KNOWN,
   proofPath,
@@ -27,7 +28,6 @@ import { failsText, idOf, markOf, ORIGIN_NAMES, type Server } from './serverWord
 
 type Kind = 'servers' | 'own' | 'commands';
 
-const count = (value: number) => value.toLocaleString('en-US');
 /** More than this part of the calls is a lot. */
 const MANY_FAILED = 0.1;
 
@@ -44,7 +44,7 @@ export function ToolTables({
   const wanted = params.get('kind');
   const kind: Kind = wanted === 'own' || wanted === 'commands' ? wanted : 'servers';
   const label = (name: string, number: number | undefined) =>
-    number === undefined ? name : `${name} ${count(number)}`;
+    number === undefined ? name : `${name} ${countText(number)}`;
   const choice = (
     <Segmented<Kind>
       label="Kind of tool"
@@ -142,31 +142,36 @@ function ServerTable({
     {
       id: 'name',
       title: 'Server',
-      width: '21%',
+      share: 21,
       by: ({ row }) => serverName(row.name).toLowerCase(),
       cell: (server) => (
         <Link
           id={idOf(server.row.name)}
           to={pathOf(server)}
+          aria-label={serverName(server.row.name)}
           title={serverName(server.row.name)}
           className={NAME_LINK}
         >
-          {serverName(server.row.name)}
+          <CutName>{serverName(server.row.name)}</CutName>
         </Link>
       ),
     },
     {
       id: 'source',
       title: 'From',
-      width: '11%',
+      share: 11,
       isExtra: true,
       by: sourceOf,
-      cell: (server) => <span className="text-fg-2">{sourceOf(server) ?? <Nothing />}</span>,
+      cell: (server) => (
+        <span title={sourceOf(server)} className="text-fg-2">
+          {sourceOf(server) ?? <Nothing />}
+        </span>
+      ),
     },
     {
       id: 'agents',
       title: 'Used by',
-      width: '12%',
+      share: 12,
       isExtra: true,
       by: ({ row }) => agentsText(row.used_by.map(({ agent }) => agent)) || undefined,
       cell: ({ row }) => <Agents agents={row.used_by.map(({ agent }) => agent)} />,
@@ -174,7 +179,6 @@ function ServerTable({
     {
       id: 'used',
       title: 'Used in',
-      width: '16%',
       isNumber: true,
       by: ({ row }) => row.used_sessions,
       cell: (server) => <UsedIn had={hadOf(server)} used={server.row.used_sessions} />,
@@ -182,7 +186,6 @@ function ServerTable({
     {
       id: 'failed',
       title: 'Failed calls',
-      width: '11%',
       isNumber: true,
       isExtra: true,
       by: ({ row }) => (row.uses > 0 ? row.failed : undefined),
@@ -191,7 +194,6 @@ function ServerTable({
     {
       id: 'last',
       title: 'Last use',
-      width: '9%',
       isNumber: true,
       isExtra: true,
       by: ({ row }) => row.last_used_at,
@@ -205,7 +207,7 @@ function ServerTable({
     {
       id: 'state',
       title: 'State',
-      width: '20%',
+      share: 20,
       by: (server) => `${rankOf(server)} ${stateOf(server)}`,
       cell: (server) => {
         const mark = markOf(server);
@@ -258,11 +260,13 @@ function stateOf(server: Server): string {
 function Failed({ all, failed }: { all: number; failed: number }) {
   if (all === 0) return <Nothing />;
   return (
-    <span title={`${count(failed)} of ${count(all)} calls failed, ${shareText(failed, all)}`}>
+    <span
+      title={`${countText(failed)} of ${countText(all)} calls failed, ${shareText(failed, all)}`}
+    >
       <span className={failed / all > MANY_FAILED ? 'font-medium text-err' : ''}>
-        {count(failed)}
+        {countText(failed)}
       </span>{' '}
-      <span className="text-fg-3">of {count(all)}</span>
+      <span className="text-fg-3">of {countText(all)}</span>
     </span>
   );
 }
@@ -282,18 +286,18 @@ export function BuiltInTools({
     {
       id: 'name',
       title: 'Tool',
-      width: '24%',
+      share: 24,
       by: ({ name }) => name.toLowerCase(),
       cell: ({ name }) => (
         <span title={name} className="font-mono text-[12px]">
-          {name}
+          <CutName>{name}</CutName>
         </span>
       ),
     },
     {
       id: 'agents',
       title: 'Agents',
-      width: '18%',
+      share: 18,
       isExtra: true,
       by: ({ agents }) => agentsText(agents),
       cell: ({ agents }) => <Agents agents={agents} />,
@@ -301,7 +305,6 @@ export function BuiltInTools({
     {
       id: 'calls',
       title: 'Calls',
-      width: '26%',
       isNumber: true,
       by: ({ calls }) => calls,
       cell: ({ calls }) => <Amount most={most} value={calls} />,
@@ -309,7 +312,6 @@ export function BuiltInTools({
     {
       id: 'failed',
       title: 'Failed',
-      width: '18%',
       isNumber: true,
       by: (tool) => (known(tool) > 0 ? tool.failed : undefined),
       cell: (tool) =>
@@ -322,7 +324,6 @@ export function BuiltInTools({
     {
       id: 'takes',
       title: 'Usually takes',
-      width: '14%',
       isNumber: true,
       isExtra: true,
       by: ({ median_duration_ms }) => median_duration_ms,
@@ -363,34 +364,32 @@ function Commands({
     {
       id: 'name',
       title: 'Command that failed',
-      width: '30%',
+      share: 30,
       by: ({ name }) => name.toLowerCase(),
       cell: ({ name, proof }) => (
-        <Link to={proofPath(proof)} title={name} className={NAME_LINK}>
-          {name}
+        <Link to={proofPath(proof)} aria-label={name} title={name} className={NAME_LINK}>
+          <CutName>{name}</CutName>
         </Link>
       ),
     },
     {
       id: 'runs',
       title: 'Runs',
-      width: '12%',
       isNumber: true,
       by: ({ runs }) => runs,
-      cell: ({ runs }) => count(runs),
+      cell: ({ runs }) => countText(runs),
     },
     {
       id: 'failed',
       title: 'Failed',
-      width: '40%',
       isNumber: true,
       by: ({ failed }) => failed,
       cell: ({ failed, runs }) => (
-        <span className="grid grid-cols-[minmax(0,1fr)_84px] items-center gap-2 max-md:block">
-          <span className="max-md:hidden">
+        <span className="flex items-center justify-between gap-2 max-md:block">
+          <span className={BAR}>
             <Bar color="var(--alarm)" share={failed / runs} />
           </span>
-          <span className="text-right">
+          <span>
             <FailedShare all={runs} failed={failed} />
           </span>
         </span>
@@ -399,7 +398,6 @@ function Commands({
     {
       id: 'last',
       title: 'Last failed',
-      width: '18%',
       isNumber: true,
       isExtra: true,
       by: ({ last_failed_at }) => last_failed_at,
@@ -425,15 +423,19 @@ function Commands({
 }
 
 const Amount = ({ most, value }: { most: number; value: number }) => (
-  <span className="grid grid-cols-[minmax(0,1fr)_52px] items-center gap-2 max-md:block">
-    <Bar share={value / most} />
-    <span className="text-right">{count(value)}</span>
+  <span className="flex items-center justify-between gap-2 max-md:block">
+    <span className={BAR}>
+      <Bar share={value / most} />
+    </span>
+    <span>{countText(value)}</span>
   </span>
 );
 
 const FailedShare = ({ all, failed }: { all: number; failed: number }) => (
   <>
-    <span className={failed / all > MANY_FAILED ? 'text-err' : 'text-fg-2'}>{count(failed)}</span>
+    <span className={failed / all > MANY_FAILED ? 'text-err' : 'text-fg-2'}>
+      {countText(failed)}
+    </span>
     <span className="ml-2 inline-block w-9 text-fg-3">{shareText(failed, all)}</span>
   </>
 );

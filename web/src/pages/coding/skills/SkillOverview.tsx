@@ -1,16 +1,28 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { CodingSkillAdvice } from '../../../api/coding';
+import type { CodingSkillAdvice, CodingSkillUseList } from '../../../api/coding';
 import { tokensText } from '../home/amounts';
-import { Dot, LoadError, Waiting } from '../kit';
-import { CountBar, Key, More, None, Panel, ROW_NAME, ROW_NOTE, Tile, Tiles } from '../overview';
+import { CutName, Dot, LoadError, Waiting } from '../kit';
+import {
+  CountBar,
+  Key,
+  More,
+  None,
+  Panel,
+  ROW,
+  ROW_NAME,
+  ROW_NOTE,
+  ROWS,
+  Tile,
+  Tiles,
+} from '../overview';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useCodingSkillUses } from '../queries';
 import { entryOf, SKILL_TESTS, type ToDo } from '../suggestions/toDo';
 import { useCodingView } from '../view';
 import {
   AGENT_NAMES,
+  countText,
   IN_PERIOD,
   plural,
   shareText,
@@ -30,6 +42,7 @@ import {
   type UsedSkill,
 } from './skillNumbers';
 import { useSkillTests } from './testWords';
+import type { OverviewNumbers } from './useOverviewNumbers';
 
 /** So many rows are in the two large panels, and in the small ones. */
 const MANY = 9;
@@ -44,16 +57,16 @@ const UNUSED = 'var(--series-rest)';
 export function SkillOverview({
   canGo,
   entries,
+  numbers: { allUses, uses },
   repairs,
   skills,
   toTest,
 }: Record<'canGo' | 'repairs' | 'skills' | 'toTest', readonly CodingSkillAdvice[]> & {
   entries: readonly ToDo[];
+  numbers: OverviewNumbers;
 }) {
-  const { period, projects, query } = useCodingView();
-  // About the chosen projects alone, nobody can say that no other one uses a skill.
-  const hasMoves = projects.length === 0;
-  const { data, error, isError, refetch } = useCodingSkillUses(query);
+  const { period, projects } = useCodingView();
+  const { data, error, isError, refetch } = uses;
   if (!data) {
     return isError ? (
       <LoadError
@@ -112,11 +125,11 @@ export function SkillOverview({
         <Unused inPeriod={inPeriod} skills={used} />
       </div>
       <div
-        className={`grid gap-2.5 min-[860px]:grid-cols-2 ${hasMoves ? 'min-[1260px]:grid-cols-3' : ''}`}
+        className={`grid gap-2.5 min-[860px]:grid-cols-2 ${allUses ? 'min-[1260px]:grid-cols-3' : ''}`}
       >
         <Faults entries={entries} skills={used} />
         <Tests skills={skills} toTest={toTest} />
-        {hasMoves ? <Moves skills={skills} /> : null}
+        {allUses ? <Moves skills={skills} uses={allUses.data} /> : null}
       </div>
     </>
   );
@@ -130,15 +143,12 @@ interface Props {
 
 const Name = ({ children, name }: { children?: ReactNode; name: string }) => (
   <span className="flex min-w-0 items-center gap-1.5">
-    <Link to={skillPath(name)} title={name} className={ROW_NAME}>
-      {name}
+    <Link to={skillPath(name)} aria-label={name} title={name} className={ROW_NAME}>
+      <CutName>{name}</CutName>
     </Link>
     {children}
   </span>
 );
-
-const LIST = 'm-0 list-none p-0';
-const ROW = 'grid items-center gap-x-3';
 
 function Used({ inPeriod, skills }: Props) {
   const rows = usedRows(skills);
@@ -168,12 +178,9 @@ function Used({ inPeriod, skills }: Props) {
       }
     >
       {rows.length === 0 ? <None>No session opened a skill{inPeriod}.</None> : null}
-      <ul className={LIST}>
+      <ul className={`${ROWS} grid-cols-[fit-content(60%)_minmax(44px,1fr)_auto]`}>
         {rows.slice(0, MANY).map(({ byAgent, byUser, had, name, onlyByUser, opened, unknown }) => (
-          <li
-            key={name}
-            className={`${ROW} grid-cols-[minmax(0,160px)_minmax(0,1fr)_56px] max-md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_56px]`}
-          >
+          <li key={name} className={ROW}>
             <Name name={name} />
             <CountBar
               most={most}
@@ -187,7 +194,7 @@ function Used({ inPeriod, skills }: Props) {
               }`}
             />
             <span className={ROW_NOTE}>
-              {opened} <span className="text-fg-3">of {had}</span>
+              {countText(opened)} <span className="text-fg-3">of {countText(had)}</span>
             </span>
           </li>
         ))}
@@ -227,12 +234,9 @@ function Unused({ inPeriod, skills }: Props) {
             : `Each of your skills was used${inPeriod}.`}
         </None>
       ) : null}
-      <ul className={LIST}>
+      <ul className={`${ROWS} grid-cols-[fit-content(60%)_minmax(44px,1fr)_auto]`}>
         {shown.map(({ canGo, had, name, tokens }) => (
-          <li
-            key={name}
-            className={`${ROW} grid-cols-[minmax(0,160px)_minmax(0,1fr)_108px] max-md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_108px]`}
-          >
+          <li key={name} className={ROW}>
             <Name name={name} />
             {tokens === undefined ? (
               <span className="h-[10px] rounded-[2px] border border-dashed border-line-strong" />
@@ -252,7 +256,7 @@ function Unused({ inPeriod, skills }: Props) {
                 <span className="text-fg-3">Not known</span>
               ) : (
                 <>
-                  {tokens}{' '}
+                  {countText(tokens)}{' '}
                   <span className="text-fg-3">
                     {had > 0 ? `in ${plural(had, 'session')}` : 'in no session'}
                   </span>
@@ -279,9 +283,9 @@ function Faults({ entries, skills }: { entries: readonly ToDo[]; skills: readonl
       }
     >
       {rows.length === 0 ? <None>Continua found no fault so far.</None> : null}
-      <ul className={LIST}>
+      <ul className={`${ROWS} grid-cols-[minmax(0,1fr)_auto]`}>
         {rows.slice(0, FEW).map(({ fault, name }) => (
-          <li key={name} className={`${ROW} grid-cols-[minmax(0,1fr)_auto]`}>
+          <li key={name} className={ROW}>
             <span className="flex min-w-0 items-center gap-2">
               <Dot />
               <Name name={name} />
@@ -306,7 +310,7 @@ function TestLine({ row: { name, with: after, without, word } }: { row: TestRow 
   const color = after > without ? AGENT : after < without ? 'var(--alarm)' : 'var(--fg-3)';
   const says = `${percent(without)} of the tasks right without it, ${percent(after)} with it`;
   return (
-    <li className={`${ROW} grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_46px]`}>
+    <li className={ROW}>
       <Name name={name} />
       <span role="img" aria-label={says} title={says} className="relative mx-1.5 h-[12px]">
         <span className="absolute inset-x-[-5px] top-[5.5px] border-t border-line" />
@@ -364,12 +368,14 @@ function Tests({ skills, toTest }: Record<'skills' | 'toTest', readonly CodingSk
       }
     >
       {failed ? <None>Could not load the tests.</None> : null}
-      <ul className={LIST}>
+      <ul
+        className={`${ROWS} ${rows.length > 0 ? 'grid-cols-[fit-content(60%)_minmax(60px,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]'}`}
+      >
         {rows.map((row) => (
           <TestLine key={row.name} row={row} />
         ))}
         {next.map(({ name }) => (
-          <li key={name} className={`${ROW} grid-cols-[minmax(0,1fr)_auto]`}>
+          <li key={name} className={ROW}>
             <Name name={name} />
             <Link
               to={toDoPath('skills', SKILL_TESTS)}
@@ -384,13 +390,15 @@ function Tests({ skills, toTest }: Record<'skills' | 'toTest', readonly CodingSk
   );
 }
 
-const ALL = {};
-
-/** A week or one agent is too little to say that no other project needs a skill. */
-function Moves({ skills }: { skills: readonly CodingSkillAdvice[] }) {
-  const { data } = useCodingSkillUses(ALL);
+function Moves({
+  skills,
+  uses,
+}: {
+  skills: readonly CodingSkillAdvice[];
+  uses: CodingSkillUseList | undefined;
+}) {
   const lookOf = useProjectLook();
-  const rows = data ? moveRows(withUses(skills, data.skills)) : undefined;
+  const rows = uses ? moveRows(withUses(skills, uses.skills)) : undefined;
   return (
     <Panel
       title="Which belong in one project?"
@@ -402,9 +410,9 @@ function Moves({ skills }: { skills: readonly CodingSkillAdvice[] }) {
       {rows?.length === 0 ? (
         <None>None of your own skills, as far as the sessions show.</None>
       ) : null}
-      <ul className={LIST}>
+      <ul className={`${ROWS} grid-cols-[fit-content(60%)_minmax(0,1fr)]`}>
         {rows?.slice(0, FEW).map(({ name, opened, repository }) => (
-          <li key={name} className={`${ROW} grid-cols-[minmax(0,1fr)_minmax(0,1fr)]`}>
+          <li key={name} className={ROW}>
             <Name name={name} />
             <span
               title={`Opened in ${plural(opened, 'session')} of ${fullName(repository)}`}

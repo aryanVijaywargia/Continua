@@ -262,6 +262,17 @@ func TestRead_UnclearPlace(t *testing.T) {
 	assert.Nil(t, rules[1].Off)
 }
 
+// The folder .claude can be a project of its own, when an agent worked in it.
+func TestRead_ProjectInAProject(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"shop/.claude/CLAUDE.md": "- Run the tests before each commit, always.\n- Write short names.\n- Run the tests before each commit, always.\n",
+	})
+	shop := filepath.Join(root, "shop")
+	assert.Len(t, Read(placesIn(root), []string{shop}).Rules, 1)
+	assert.Len(t, Read(placesIn(root), []string{shop, filepath.Join(shop, ".claude")}).Rules, 1)
+}
+
 func TestRead_NotGone(t *testing.T) {
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
