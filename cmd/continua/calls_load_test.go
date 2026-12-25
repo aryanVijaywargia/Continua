@@ -100,7 +100,7 @@ func TestLongRunLoad(t *testing.T) {
 	l := newCallLoad(t, url)
 
 	const parts, callsPerPart = 5, 1000
-	var medians []float64
+	medians := make([]float64, 0, parts)
 	for part := range parts {
 		latencies := make([]float64, callsPerPart)
 		for i := range latencies {
