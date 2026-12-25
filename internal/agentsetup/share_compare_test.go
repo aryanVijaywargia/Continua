@@ -153,3 +153,63 @@ func TestShare_AlikeBesideFound(t *testing.T) {
 	_, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickClaude}})
 	assert.Empty(t, plan.Alike, "it is in the same choice")
 }
+
+// Two rules that each say something more both stay. The user picks only when Continua would ask anyway.
+func TestShare_EachSaysMore(t *testing.T) {
+	files := map[string]string{
+		"CLAUDE.md": "- Run the tests and the linter before a commit.\n- Ask first.\n- Be brief.\n",
+		"AGENTS.md": "- Run the tests and the build before a commit.\n- Say what you plan to do.\n- Few words.\n- Short answers.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	id := func(text string) string { return ruleWith(t, in, text).ID }
+	in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{
+		{Claude: id("linter"), Shared: id("build"), Kind: PairSame, More: PickBoth, Why: "A."},
+		{Claude: id("Ask"), Shared: id("plan to"), Kind: PairSame, More: PickBoth, Why: "B."},
+		{Claude: id("Be brief"), Shared: id("Few"), Kind: PairSame},
+		{Claude: id("Be brief"), Shared: id("Short"), Kind: PairSame},
+	}})
+	require.Len(t, in.Pairs, 2)
+	assert.Equal(t, []any{PickBoth, []string{"A."}}, []any{in.Pairs[0].More, in.Pairs[0].Why})
+	first, second := in.Pairs[0].ID(), in.Pairs[1].ID()
+	out, plan := after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: PickClaude}})
+	for _, text := range []string{"linter", "build", "Ask first", "plan to do", "Be brief", "Short answers"} {
+		assert.Contains(t, out["AGENTS.md"], text)
+	}
+	assert.NotContains(t, out["AGENTS.md"], "Few words")
+	assert.Equal(t, []string{id("Short")}, plan.Repeated)
+	for _, pick := range []Pick{PickShared, PickBoth, ""} {
+		_, plan = after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: pick}})
+		assert.Empty(t, plan.Repeated, pick)
+	}
+	in.Found[3].More = PickShared
+	_, plan = after(t, in, &Choices{Picks: map[string]Pick{first: PickBoth, second: PickClaude}})
+	assert.Empty(t, plan.Repeated, "it says more, so nobody should take it out")
+}
+
+// What says the same only in a part does not have to contradict what the other one contradicts.
+func TestShare_EachSaysMoreIsNotAgainst(t *testing.T) {
+	files := map[string]string{
+		"CLAUDE.md": "- Indent with tabs, and lint before you commit.\n",
+		"AGENTS.md": "- Two spaces for each level.\n- Check the style first, then run all tests.\n",
+	}
+	in, _ := shareIn(t, files, nil)
+	mine, spaces, style := ruleWith(t, in, "tabs").ID, ruleWith(t, in, "spaces").ID, ruleWith(t, in, "style").ID
+	for more, count := range map[Pick]int{PickBoth: 0, "": 1} {
+		in, _ = shareIn(t, files, &ShareWith{Found: []RulePair{
+			{Claude: mine, Shared: spaces, Kind: PairAgainst}, {Claude: mine, Shared: style, Kind: PairSame, More: more},
+		}})
+		_, plan := after(t, in, &Choices{Picks: map[string]Pick{in.Pairs[0].ID(): PickShared}})
+		assert.Len(t, plan.Against, count, more)
+	}
+}
+
+// The token stands for the files in their folder, so another project with the same rules has another one.
+func TestShare_TokenOfFolder(t *testing.T) {
+	files := map[string]string{"CLAUDE.md": "- a\n", ".claude/skills/x/SKILL.md": skillText("x", "")}
+	one, first := shareIn(t, files, nil)
+	two, second := shareIn(t, files, nil)
+	_, planned := after(t, one, nil)
+	_, other := after(t, two, nil)
+	assert.NotEqual(t, planned.Token, other.Token)
+	assert.NotEqual(t, ReadProjectSkills(&Places{}, first, twoAgents).Token, ReadProjectSkills(&Places{}, second, twoAgents).Token)
+}

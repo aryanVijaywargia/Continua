@@ -1,13 +1,25 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingFailingCommand, CodingTool } from '../../../api/coding';
-import { Dot, LoadError, TEXT_LINK, Waiting } from '../kit';
-import { CountBar, More, None, Panel, ROW_NAME, ROW_NOTE, Tile, Tiles } from '../overview';
+import { CutName, Dot, LoadError, TEXT_LINK, Waiting } from '../kit';
+import {
+  CountBar,
+  More,
+  None,
+  Panel,
+  ROW,
+  ROW_NAME,
+  ROW_NOTE,
+  ROWS,
+  Tile,
+  Tiles,
+} from '../overview';
 import { useCodingExtensions, useCodingTools } from '../queries';
 import { FAILING_SERVERS, SERVERS_OFF, type ToDo } from '../suggestions/toDo';
 import { useCodingView } from '../view';
 import {
   ageText,
+  countText,
   IN_PERIOD,
   plural,
   proofPath,
@@ -33,8 +45,6 @@ const SERVERS = 14;
 const FEW = 5;
 /** One failure can be chance. */
 const AGAIN = 2;
-
-const count = (value: number) => value.toLocaleString('en-US');
 
 /** Four numbers and three questions about the tools. All of it fits a window of 1440 x 800. */
 export function ToolsOverview({
@@ -106,12 +116,12 @@ export function ToolsOverview({
           count={toolsQuery.data && calls > 0 ? shareText(failed, calls) : '–'}
           name={
             calls > 0
-              ? `of ${count(calls)} calls to built-in tools failed`
+              ? `of ${countText(calls)} calls to built-in tools failed`
               : 'no calls to built-in tools'
           }
         />
       </Tiles>
-      <div className="grid items-start gap-2.5 min-[1100px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="grid items-start gap-2.5 min-[1100px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] min-[1400px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <Servers inPeriod={inPeriod} picked={picked} rows={rows} />
         {children ? (
           <div className="min-w-0">
@@ -159,8 +169,9 @@ export function ToolsOverview({
 }
 
 const MARKS = { repair: 'var(--alarm)', decide: 'var(--series-2)', plain: 'var(--bar)' } as const;
-const SERVER_ROW =
-  'grid items-center gap-x-3 grid-cols-[minmax(0,1fr)_36px_46px_50px] min-[860px]:grid-cols-[minmax(0,1fr)_88px_48px_62px_56px] min-[1700px]:grid-cols-[minmax(0,1fr)_170px_48px_62px_56px]';
+/** The name, the bar, both numbers and what to do. A phone has no room for the last one. */
+const SERVER_ROWS =
+  'grid gap-x-2.5 grid-cols-[minmax(0,1fr)_30px_auto_auto] min-[860px]:grid-cols-[fit-content(70%)_minmax(36px,1fr)_auto_auto_auto] min-[1400px]:gap-x-3';
 const HEAD = 'text-[11px] font-normal text-fg-3';
 
 function Servers({
@@ -189,102 +200,104 @@ function Servers({
     >
       {rows.length === 0 ? <None>Your agents have no MCP servers here.</None> : null}
       <div
-        aria-hidden="true"
         hidden={rows.length === 0}
-        className={`${SERVER_ROW} ${HEAD} mb-1 mt-0.5`}
+        className={`-mx-2 px-2 ${rows.length > 0 ? SERVER_ROWS : ''}`}
       >
-        <span />
-        <span className="col-span-2 text-right">Used in</span>
-        <span className="text-right">Failed calls</span>
-        {rows.some(({ server }) => ['repair', 'decide'].includes(markOf(server))) ? (
-          <span className="text-right max-[859px]:hidden">All time</span>
-        ) : null}
-      </div>
-      <ul className="m-0 list-none p-0">
-        {rows.slice(0, SERVERS).map(({ calls, failed, had, server, used }) => {
-          const { name, origin } = server.row;
-          const mark = markOf(server);
-          const says =
-            had === 0
-              ? `No session had it${inPeriod}`
-              : `Used in ${used} of ${plural(had, 'session')}${inPeriod}`;
-          return (
-            <li
-              key={name}
-              aria-current={name === picked || undefined}
-              className={`${SERVER_ROW} -mx-2 min-h-[24px] rounded-[6px] px-2 aria-[current]:bg-sel`}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Dot color={MARKS[mark === 'repair' || mark === 'decide' ? mark : 'plain']} />
-                <Link
-                  id={idOf(name)}
-                  to={serverPath(name)}
-                  title={serverName(name)}
-                  className={ROW_NAME}
-                >
-                  {serverName(name)}
-                </Link>
-                <span className="shrink-0 text-[11px] text-fg-3 max-md:hidden">
-                  {/* Some names say it already, such as "Mail (claude.ai)". */}
-                  {origin && serverName(name) === name ? ORIGIN_WORDS[origin] : ''}
+        <div aria-hidden="true" className={`${ROW} ${HEAD} mb-1 mt-0.5`}>
+          <span />
+          <span className="col-span-2 text-right">Used in</span>
+          <span className="text-right">Failed calls</span>
+          {rows.some(({ server }) => ['repair', 'decide'].includes(markOf(server))) ? (
+            <span className="text-right max-[859px]:hidden">All time</span>
+          ) : null}
+        </div>
+        <ul className="col-span-full m-0 grid list-none grid-cols-subgrid p-0">
+          {rows.slice(0, SERVERS).map(({ calls, failed, had, server, used }) => {
+            const { name, origin } = server.row;
+            const mark = markOf(server);
+            const says =
+              had === 0
+                ? `No session had it${inPeriod}`
+                : `Used in ${used} of ${plural(had, 'session')}${inPeriod}`;
+            return (
+              <li
+                key={name}
+                aria-current={name === picked || undefined}
+                className={`${ROW} -mx-2 min-h-[24px] rounded-[6px] px-2 aria-[current]:bg-sel`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Dot color={MARKS[mark === 'repair' || mark === 'decide' ? mark : 'plain']} />
+                  <Link
+                    id={idOf(name)}
+                    to={serverPath(name)}
+                    aria-label={serverName(name)}
+                    title={serverName(name)}
+                    className={ROW_NAME}
+                  >
+                    <CutName>{serverName(name)}</CutName>
+                  </Link>
+                  <span className="shrink-0 text-[11px] text-fg-3 max-md:hidden min-[1100px]:max-[1399px]:hidden">
+                    {/* Some names say it already, such as "Mail (claude.ai)". */}
+                    {origin && serverName(name) === name ? ORIGIN_WORDS[origin] : ''}
+                  </span>
                 </span>
-              </span>
-              {had === 0 ? (
-                <span className="h-[10px] rounded-[2px] border border-dashed border-line-strong" />
-              ) : (
-                <CountBar
-                  hasTrack
-                  most={had}
-                  parts={[{ color: 'var(--series-1)', value: used }]}
-                  says={says}
-                />
-              )}
-              <span className={ROW_NOTE} title={says}>
                 {had === 0 ? (
-                  <span className="text-fg-3">–</span>
+                  <span className="h-[10px] rounded-[2px] border border-dashed border-line-strong" />
                 ) : (
-                  <>
-                    {used} <span className="text-fg-3">of {had}</span>
-                  </>
+                  <CountBar
+                    hasTrack
+                    most={had}
+                    parts={[{ color: 'var(--series-1)', value: used }]}
+                    says={says}
+                  />
                 )}
-              </span>
-              <span className={ROW_NOTE}>
-                {calls === 0 ? (
-                  <span className="text-fg-3">–</span>
-                ) : (
-                  <>
-                    <span className={failed >= AGAIN ? 'font-medium text-err' : ''}>
-                      {count(failed)}
-                    </span>{' '}
-                    <span className="text-fg-3">of {count(calls)}</span>
-                  </>
-                )}
-              </span>
-              <span className="text-right text-[11.5px] max-[859px]:hidden">
-                {mark === 'repair' ? (
-                  <Link
-                    to={toDoPath('tools', FAILING_SERVERS)}
-                    title={failsText(server)}
-                    className={ACTION}
-                  >
-                    {isOwn(server) ? 'Repair' : 'Look'}
-                    <span className="sr-only">: {serverName(name)}</span>
-                  </Link>
-                ) : mark === 'decide' ? (
-                  <Link
-                    to={toDoPath('tools', SERVERS_OFF)}
-                    title={idleText(server)}
-                    className={ACTION}
-                  >
-                    Not used
-                    <span className="sr-only">: {serverName(name)}</span>
-                  </Link>
-                ) : null}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+                <span className={ROW_NOTE} title={says}>
+                  {had === 0 ? (
+                    <span className="text-fg-3">–</span>
+                  ) : (
+                    <>
+                      {countText(used)} <span className="text-fg-3">of {countText(had)}</span>
+                    </>
+                  )}
+                </span>
+                <span className={ROW_NOTE}>
+                  {calls === 0 ? (
+                    <span className="text-fg-3">–</span>
+                  ) : (
+                    <>
+                      <span className={failed >= AGAIN ? 'font-medium text-err' : ''}>
+                        {countText(failed)}
+                      </span>{' '}
+                      <span className="text-fg-3">of {countText(calls)}</span>
+                    </>
+                  )}
+                </span>
+                <span className="text-right text-[11.5px] max-[859px]:hidden">
+                  {mark === 'repair' ? (
+                    <Link
+                      to={toDoPath('tools', FAILING_SERVERS)}
+                      title={failsText(server)}
+                      className={ACTION}
+                    >
+                      {isOwn(server) ? 'Repair' : 'Look'}
+                      <span className="sr-only">: {serverName(name)}</span>
+                    </Link>
+                  ) : mark === 'decide' ? (
+                    <Link
+                      to={toDoPath('tools', SERVERS_OFF)}
+                      title={idleText(server)}
+                      className={ACTION}
+                    >
+                      Not used
+                      <span className="sr-only">: {serverName(name)}</span>
+                    </Link>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </Panel>
   );
 }
@@ -344,26 +357,23 @@ function Failing({
       more={again.length > FEW ? <More to={rest}>{again.length - FEW} more</More> : null}
     >
       {again.length === 0 ? <None>{empty}</None> : null}
-      <ul className="m-0 list-none p-0">
+      <ul className={`${ROWS} grid-cols-[minmax(0,1fr)_auto_auto]`}>
         {again.slice(0, FEW).map(({ all, failed, lastAt, name, to }) => (
-          <li
-            key={name}
-            className="grid grid-cols-[minmax(0,1fr)_auto_64px] items-baseline gap-x-3 pb-1"
-          >
+          <li key={name} className="col-span-full grid grid-cols-subgrid items-baseline pb-1">
             {to ? (
-              <Link to={to} title={name} className={ROW_NAME}>
-                {name}
+              <Link to={to} aria-label={name} title={name} className={ROW_NAME}>
+                <CutName>{name}</CutName>
               </Link>
             ) : (
-              <span title={name} className="truncate font-mono text-[11.5px] leading-[19px]">
-                {name}
+              <span title={name} className="min-w-0 font-mono text-[11.5px] leading-[19px]">
+                <CutName>{name}</CutName>
               </span>
             )}
             <span className="whitespace-nowrap text-[11px] text-fg-3">
               {lastAt ? `last ${ageText(lastAt, new Date())}` : ''}
             </span>
             <span className={ROW_NOTE}>
-              {count(failed)} <span className="text-fg-3">of {count(all)}</span>
+              {countText(failed)} <span className="text-fg-3">of {countText(all)}</span>
             </span>
             <span className="col-span-3">
               <CountBar
@@ -371,7 +381,7 @@ function Failing({
                 isThin
                 most={all}
                 parts={[{ color: 'var(--alarm)', value: failed }]}
-                says={`Failed ${failed} of ${count(all)} times, ${shareText(failed, all)}`}
+                says={`Failed ${failed} of ${countText(all)} times, ${shareText(failed, all)}`}
               />
             </span>
           </li>

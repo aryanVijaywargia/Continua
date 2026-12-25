@@ -24,6 +24,9 @@ const (
 	// in the file twice. Of contradictions, only a list that is no work of an agent has more than mostAgainst.
 	mostSame    = 40
 	mostAgainst = 200
+	// eachMore stands for the pairs of PairSame in which each rule says something more. Nobody has to look through them, so
+	// they take no place from the others.
+	eachMore agentsetup.PairKind = "each_more"
 	// longestWhy is in letters.
 	longestWhy = 200
 )
@@ -33,7 +36,7 @@ const compareInstructions = `A software project has two files with rules for cod
 Compare each rule of the first file with the rules of the second one. Look for pairs of two kinds:
 
 - "against": no agent can follow both rules, because they ask for different things in the same case. Two different numbers, names, tools or orders for the same thing are such a case.
-- "same": both rules ask for the same thing in other words, so one of them is enough. Compare them part by part. When one of them also asks for something that the other one leaves out, however small it is, add "more": "claude" or "more": "shared" for the file whose rule says more, and name that part in "why". When each of them has a part that the other one leaves out, they are no pair.
+- "same": both rules ask for the same thing in other words, so one of them is enough. Compare them part by part, in both directions, and always say in "more" which one asks for something that the other one leaves out, however small it is: "claude" for the rule of the first file, "shared" for that of the second one, "both" when each of them has such a part, and "none" when there is no such part. Name the part in "why".
 
 Two rules about the same topic are no pair when an agent can follow both. The section above a rule says when it counts, so rules for different cases are no pair either. Take only pairs that you are sure about.
 
@@ -119,10 +122,16 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 	at, count := func(mine, other string) int {
 		return slices.IndexFunc(found.Pairs, func(one answers.FoundPair) bool { return one.Claude == mine && one.Shared == other })
 	}, map[agentsetup.PairKind]int{}
-	for _, pair := range j.Known {
-		count[pair.Kind]++
+	placeOf := func(pair answers.FoundPair) agentsetup.PairKind {
+		if pair.More == agentsetup.PickBoth {
+			return eachMore
+		}
+		return pair.Kind
 	}
-	most := map[agentsetup.PairKind]int{agentsetup.PairAgainst: mostAgainst, agentsetup.PairSame: mostSame}
+	for _, pair := range j.Known {
+		count[placeOf(pair)]++
+	}
+	most := map[agentsetup.PairKind]int{agentsetup.PairAgainst: mostAgainst, agentsetup.PairSame: mostSame, eachMore: mostAgainst}
 	hasPair := false
 	for _, kind := range []agentsetup.PairKind{agentsetup.PairAgainst, agentsetup.PairSame} { // First what matters more.
 		for _, pair := range written {
@@ -132,15 +141,15 @@ func (j *compareJob) pairsIn(data []byte) (*answers.ComparedRules, error) {
 			}
 			hasPair = true
 			one := answers.FoundPair{Claude: mine, Shared: other, Kind: kind, Why: whyOf(pair.Why)}
-			if kind == agentsetup.PairSame && (pair.More == agentsetup.PickClaude || pair.More == agentsetup.PickShared) {
+			if kind == agentsetup.PairSame && slices.Contains([]agentsetup.Pick{agentsetup.PickClaude, agentsetup.PickShared, agentsetup.PickBoth}, pair.More) {
 				one.More = pair.More
 			}
-			i := at(mine, other)
+			i, place := at(mine, other), placeOf(one)
 			switch {
-			case i < 0 && count[kind] < most[kind]:
-				count[kind]++
+			case i < 0 && count[place] < most[place]:
+				count[place]++
 				found.Pairs = append(found.Pairs, one)
-			case i >= 0 && found.Pairs[i].Kind == agentsetup.PairSame && (kind == agentsetup.PairAgainst || one.More != "" && found.Pairs[i].More == ""):
+			case i >= 0 && found.Pairs[i].Kind == agentsetup.PairSame && (kind == agentsetup.PairAgainst || one.More == agentsetup.PickBoth || one.More != "" && found.Pairs[i].More == ""):
 				found.Pairs[i] = one // It saw more this time.
 			}
 		}

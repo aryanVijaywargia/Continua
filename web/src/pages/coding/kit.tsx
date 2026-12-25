@@ -346,6 +346,34 @@ export const TD =
   'h-9 border-b border-line py-1 pl-0 pr-3.5 align-middle last:pr-0 [tr:last-child>&]:border-b-0';
 export const NUMBER = 'text-right tabular-nums whitespace-nowrap';
 
+/** So many letters at the end of a name stay in view, because many names begin with the same words. */
+const END = 7;
+const PLAIN = /^[\x20-\x7e]+$/;
+
+/**
+ * A name in the font with letters of one width, cut in its middle when there is no room. Its element needs a
+ * title, and a link also a label, because a screen reader can take the two parts for two words. In other
+ * scripts a part of a name can look different or go the other way, so there only the end is cut.
+ */
+export function CutName({ children }: { children: string }) {
+  if (children.length <= 2 * END || !PLAIN.test(children)) {
+    return (
+      <span dir="auto" className="block truncate">
+        {children}
+      </span>
+    );
+  }
+  return (
+    <span className="block whitespace-pre">
+      {/* One pixel more, or a name that just fits would be cut. */}
+      <span className="inline-block max-w-[calc(100%-7ch+1px)] overflow-hidden text-ellipsis align-bottom">
+        {children.slice(0, -END)}
+      </span>
+      {children.slice(-END)}
+    </span>
+  );
+}
+
 /** A thin bar for a part of the largest value in a table. */
 export function Bar({ color = 'var(--series-1)', share }: { color?: string; share: number }) {
   return (

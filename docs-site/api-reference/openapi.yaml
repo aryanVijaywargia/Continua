@@ -14939,7 +14939,10 @@ components:
           enum:
             - claude
             - shared
-          description: The side that also asks for something that the other one leaves out, when the agent says so
+            - both
+          description: |
+            The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each
+            of them does.
         why:
           type: string
           description: The words of the agent about it
@@ -15068,6 +15071,7 @@ components:
         - open
         - against
         - alike
+        - repeated
         - all
         - only_claude
         - only_others
@@ -15098,6 +15102,11 @@ components:
             may not fit what the user picked.
           items:
             $ref: '#/components/schemas/CodingRulesAlike'
+        repeated:
+          type: array
+          description: The ids of rules that stay beside one that the person picked, and say the same
+          items:
+            type: string
         all:
           type: integer
         only_claude:

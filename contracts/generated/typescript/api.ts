@@ -7760,10 +7760,12 @@ export interface components {
              */
             found?: "against" | "same";
             /**
-             * @description The side that also asks for something that the other one leaves out, when the agent says so
+             * @description The side that also asks for something that the other one leaves out, when the agent says so. With `both`, each
+             *     of them does.
+             *
              * @enum {string}
              */
-            more?: "claude" | "shared";
+            more?: "claude" | "shared" | "both";
             /** @description The words of the agent about it */
             why?: string;
         };
@@ -7836,6 +7838,8 @@ export interface components {
              *     may not fit what the user picked.
              *      */
             alike: components["schemas"]["CodingRulesAlike"][];
+            /** @description The ids of rules that stay beside one that the person picked, and say the same */
+            repeated: string[];
             all: number;
             only_claude: number;
             only_others: number;

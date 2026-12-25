@@ -1,10 +1,11 @@
 import { Link } from 'react-router-dom';
 import type { CodingSkillAdvice } from '../../../api/coding';
+import { CutName } from '../kit';
 import { Agents, NAME_LINK, Nothing, State, UsedIn } from '../listCells';
 import { ListTable, type Column, type Filter } from '../ListTable';
 import { entryOf, type ToDo } from '../suggestions/toDo';
 import { useKeepList } from '../useKeepList';
-import { agentsText, ageText, skillPath, toDoPath } from '../words';
+import { agentsText, ageText, countText, skillPath, toDoPath } from '../words';
 import { isCommand, sessionsOf, stateOf } from './skillWords';
 import { useSkillTests } from './testWords';
 
@@ -46,21 +47,23 @@ export function SkillTable({
     {
       id: 'name',
       title: 'Skill',
-      width: '24%',
+      share: 24,
       by: ({ name }) => name,
       cell: (skill) => (
-        <>
-          <Link to={pathOf(skill)} title={skill.name} className={NAME_LINK}>
-            {skill.name}
+        <span className="flex items-baseline gap-2">
+          <Link to={pathOf(skill)} aria-label={skill.name} title={skill.name} className={NAME_LINK}>
+            <CutName>{skill.name}</CutName>
           </Link>
-          {isCommand(skill) ? <span className="ml-2 text-[11px] text-fg-3">command</span> : null}
-        </>
+          {isCommand(skill) ? (
+            <span className="shrink-0 text-[11px] text-fg-3">command</span>
+          ) : null}
+        </span>
       ),
     },
     {
       id: 'source',
       title: 'From',
-      width: '12%',
+      share: 12,
       isExtra: true,
       by: sourceOf,
       cell: (skill) => (
@@ -72,7 +75,7 @@ export function SkillTable({
     {
       id: 'agents',
       title: 'Agents',
-      width: '12%',
+      share: 12,
       isExtra: true,
       by: ({ seen }) => agentsText(seen.map(({ agent }) => agent)) || undefined,
       cell: ({ seen }) => <Agents agents={seen.map(({ agent }) => agent)} />,
@@ -80,7 +83,6 @@ export function SkillTable({
     {
       id: 'used',
       title: 'Used in',
-      width: '16%',
       isNumber: true,
       by: (skill) => sessionsOf(skill).opened,
       cell: (skill) => {
@@ -91,7 +93,6 @@ export function SkillTable({
     {
       id: 'last',
       title: 'Last use',
-      width: '9%',
       isNumber: true,
       isExtra: true,
       by: lastOf,
@@ -103,7 +104,6 @@ export function SkillTable({
     {
       id: 'cost',
       title: 'Tokens',
-      width: '8%',
       isNumber: true,
       isExtra: true,
       by: ({ start_tokens }) => start_tokens,
@@ -111,13 +111,15 @@ export function SkillTable({
         start_tokens === undefined ? (
           <Nothing />
         ) : (
-          <span title="About so many tokens at the start of each session">{start_tokens}</span>
+          <span title="About so many tokens at the start of each session">
+            {countText(start_tokens)}
+          </span>
         ),
     },
     {
       id: 'state',
       title: 'State',
-      width: '19%',
+      share: 19,
       // What asks for something is first.
       by: (skill) => {
         const mark = entryOf(entries, 'skills', skill.name)?.mark;

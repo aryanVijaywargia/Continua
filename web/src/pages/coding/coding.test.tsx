@@ -3206,11 +3206,46 @@ describe('the other pages', () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['the list of the skills', 'listSkills'],
+    ['the uses', 'listSkillUses'],
+  ] as const)(
+    'asks for its numbers at once, and only once, when %s comes last',
+    async (_, last) => {
+      keepView({ advanced: false, period: '7d' });
+      const api = createSampleApi();
+      let answer = () => {};
+      const isTime = new Promise<void>((resolve) => (answer = resolve));
+      const list = api.listSkills.bind(api);
+      const use = api.listSkillUses.bind(api);
+      const signals: Array<AbortSignal | undefined> = [];
+      const skills = vi.spyOn(api, 'listSkills').mockImplementation(async (query) => {
+        if (last === 'listSkills') await isTime;
+        return list(query);
+      });
+      const uses = vi.spyOn(api, 'listSkillUses').mockImplementation(async (query, signal) => {
+        signals.push(signal);
+        if (last === 'listSkillUses') await isTime;
+        return use(query);
+      });
+      open(PATHS.skills, api);
+      await waitFor(() => expect(uses).toHaveBeenCalledTimes(2));
+      // What answers first is on the page, and nothing that is on its way ends for that.
+      if (last === 'listSkillUses') await screen.findByRole('link', { name: /^All skills \d+/ });
+      answer();
+      expect(await screen.findByRole('region', { name: 'Do they help?' })).toBeInTheDocument();
+      expect(skills).toHaveBeenCalledTimes(1);
+      expect(uses).toHaveBeenCalledTimes(2);
+      expect(signals.some((signal) => signal?.aborted)).toBe(false);
+    }
+  );
+
   it('says so when the uses do not load', async () => {
     const api = createSampleApi();
-    vi.spyOn(api, 'listSkillUses').mockRejectedValueOnce(new Error('Broken'));
+    const uses = vi.spyOn(api, 'listSkillUses').mockRejectedValue(new Error('Broken'));
     const { user } = open(PATHS.skills, api);
     expect(await screen.findByText('Could not look at how your skills are used.')).toBeVisible();
+    uses.mockRestore();
     await user.click(screen.getByRole('button', { name: /again/i }));
     expect(await screen.findByRole('region', { name: 'What is broken?' })).toBeInTheDocument();
   });

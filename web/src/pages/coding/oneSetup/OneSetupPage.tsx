@@ -30,8 +30,8 @@ import { SetupButton } from '../work/SetupButton';
 import { FilesAfter } from './FilesAfter';
 import { RuleText, TWO } from './parts';
 import { Rules } from './Rules';
-import { Skills } from './Skills';
-import { agentWords } from './useOpenSetups';
+import { Skills, UndoLinks } from './Skills';
+import { agentWords, folderOf } from './useOpenSetups';
 
 export function OneSetupPage() {
   const { project = '' } = useParams();
@@ -95,6 +95,9 @@ function Setup({ setup }: { setup: CodingSharedSetup }) {
           <h1 className="m-0 text-[21px] font-semibold leading-[1.3] tracking-[-0.015em] text-fg [overflow-wrap:anywhere] [text-wrap:balance]">
             {part === 'skills' ? skillsTitle(setup) : titleOf(setup)}
           </h1>
+          <p className="m-0 mt-1 text-fg-2 [overflow-wrap:anywhere]">
+            Folder: <Code>{folderOf(setup)}</Code>
+          </p>
           <p className="m-0 mt-1 max-w-[76ch] text-fg-2 [text-wrap:pretty]">
             {usedText(setup)} {part === 'skills' ? skillsWhy(setup) : whyOf(setup)}
           </p>
@@ -112,6 +115,18 @@ function Setup({ setup }: { setup: CodingSharedSetup }) {
               { value: 'skills', label: open_skills > 0 ? `Skills (${open_skills})` : 'Skills' },
             ]}
           />
+        </div>
+      ) : null}
+      {/* The way back of the other part, for somebody who comes back and lands here. */}
+      {part === 'rules' ? (
+        <UndoLinks setup={setup} className="px-1" />
+      ) : setup.saved && hasNothingToDo(setup) ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
+          <span className="min-w-0 flex-[1_1_240px] text-xs leading-[1.5] text-fg-3">
+            Continua put the rules into one file in <Code>{folderOf(setup)}</Code>{' '}
+            <DateTime relative value={setup.saved.at} />. It did not commit the change.
+          </span>
+          <UndoRules change={setup.saved.change} setup={setup} />
         </div>
       ) : null}
       {(part === 'skills' ? skills?.kept : setup.kept) ? (
@@ -351,7 +366,7 @@ function Resting({ setup }: { setup: CodingSharedSetup }) {
             </>
           )}
         </p>
-        <Undo saved={saved} />
+        <Undo setup={setup} />
       </Card>
     );
   }
@@ -360,7 +375,7 @@ function Resting({ setup }: { setup: CodingSharedSetup }) {
       <Card label="Why not">
         <SectionTitle>Why Continua leaves these files alone</SectionTitle>
         <p className="m-0 mt-1 max-w-[76ch] leading-[1.5] text-fg-2">{TROUBLES[trouble]}</p>
-        <Undo saved={saved} />
+        <Undo setup={setup} />
       </Card>
     );
   }
@@ -406,20 +421,27 @@ function Resting({ setup }: { setup: CodingSharedSetup }) {
           </ul>
         </details>
       ) : null}
-      <Undo saved={saved} />
+      <Undo setup={setup} />
     </Card>
   );
 }
 
-const Undo = ({ saved }: Pick<CodingSharedSetup, 'saved'>) =>
-  saved ? (
-    <div className="mt-4 flex flex-wrap gap-2">
-      <SetupButton
-        action="bring_back"
-        ids={[saved.change]}
-        label="Undo"
-        done="Undone. The files are as they were before."
-      />
+const UndoRules = ({ change, setup }: { change: string; setup: CodingSharedSetup }) => (
+  <SetupButton
+    action="bring_back"
+    ids={[change]}
+    label="Undo"
+    done={`Undone in ${folderOf(setup)}. The files are as they were before.`}
+  />
+);
+
+const Undo = ({ setup }: { setup: CodingSharedSetup }) =>
+  setup.saved ? (
+    <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+      <UndoRules change={setup.saved.change} setup={setup} />
+      <span className="text-xs text-fg-3 [overflow-wrap:anywhere]">
+        It changes the files in <Code>{folderOf(setup)}</Code>.
+      </span>
     </div>
   ) : null;
 

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
 	"github.com/continua-ai/continua/internal/coding"
@@ -125,12 +127,11 @@ func Skills(ctx context.Context, db *coding.DB, scope *SetupScope, filter *codin
 
 // skillsWithFiles is Skills that also returns the files of each skill.
 func skillsWithFiles(ctx context.Context, db *coding.DB, scope *SetupScope, filter *coding.Filter, now time.Time) (*SkillList, map[skillOf][]*agentsetup.Item, error) {
+	var seen []coding.SkillSeen
+	var reads errgroup.Group
+	reads.Go(func() (err error) { seen, err = db.SkillsSeen(ctx, filter); return err })
 	setup, err := cleanUp(ctx, db, scope, agentsetup.ReadSkills)
-	if err != nil {
-		return nil, nil, err
-	}
-	seen, err := db.SkillsSeen(ctx, filter)
-	if err != nil {
+	if err := cmp.Or(err, reads.Wait()); err != nil {
 		return nil, nil, err
 	}
 	a := adviser{now: now, filter: filter, projects: setup.projects, byName: map[string]*SkillAdvice{}, loadsUnseen: setup.setup.LoadsUnseen}
