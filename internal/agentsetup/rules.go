@@ -369,11 +369,15 @@ func (p *point) rule(agent agentlog.Agent) *Rule {
 	return &Rule{Agent: agent, Project: p.project, File: p.file, Line: p.line, Lines: p.last - p.line + 1, Text: p.text, Off: &off, last: p.last}
 }
 
+func (r *reader) hasRule(rule *Rule) bool {
+	return slices.ContainsFunc(r.Rules, func(other Rule) bool {
+		return other.File == rule.File && other.Line <= rule.Line && rule.last <= other.last
+	})
+}
+
 // add leaves out a rule that is in one of the others already, such as one below it.
 func (r *reader) add(rule *Rule) {
-	if slices.ContainsFunc(r.Rules, func(other Rule) bool {
-		return other.File == rule.File && other.Line <= rule.Line && rule.last <= other.last
-	}) {
+	if r.hasRule(rule) {
 		return
 	}
 	if rule.Off.Try() != nil {
@@ -452,7 +456,7 @@ func (r *reader) goneIn(tree *files, text, folder string, asked *int) string {
 		*asked++
 		path := strings.TrimSuffix(strings.TrimPrefix(text, "./"), "/")
 		// A build makes an ignored one again.
-		missing = r.wasInGit(tree, path) && r.git(tree.project, "check-ignore", "--no-index", "--", path) == ""
+		missing = r.wasInGit(tree, path) && r.isNotIgnored(tree, path)
 	}
 	if !missing {
 		return ""
@@ -469,7 +473,7 @@ type files struct {
 	deleted                  map[string]bool
 	targetNames, scriptNames map[string]bool
 	// head is what headOf returned, and nil before.
-	head *string
+	head *head
 }
 
 func (r *reader) filesOf(project string) *files {
@@ -599,7 +603,7 @@ func (f *files) scripts() map[string]bool {
 
 // wasInGit is true for a path that a commit of the branch had.
 func (r *reader) wasInGit(tree *files, path string) bool {
-	return r.inHistory(tree, "--literal-pathspecs", "log", "-1", "--format=%H", "--", path)
+	return r.inHistory(tree, []string{"--literal-pathspecs", "log"}, path)
 }
 
 // wasDefined is true when a commit of the branch changed a line like this in one of these files.
@@ -608,21 +612,22 @@ func (r *reader) wasDefined(tree *files, line string, asked *int, names ...strin
 		return false
 	}
 	*asked++
-	args := []string{"log", "-1", "--format=%H", "--no-textconv", "--no-ext-diff", "-G" + line, "--"}
-	for _, name := range names {
-		args = append(args, ":(icase,glob)"+name)
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = ":(icase,glob)" + name
 	}
-	return r.inHistory(tree, args...)
+	return r.inHistory(tree, []string{"log", "--no-textconv", "--no-ext-diff", "-G" + line}, paths...)
 }
 
-// inHistory is true when Git finds a commit. It can have to look at each commit of the branch for that, and
-// each page asks the same again, so the answers are kept.
-func (r *reader) inHistory(tree *files, args ...string) bool {
+// inHistory is true when Git finds a commit with this command. It can have to look at each commit of the branch
+// for that, and each page asks the same again, so the answers are kept.
+func (r *reader) inHistory(tree *files, command []string, paths ...string) bool {
 	head := r.headOf(tree)
-	if head == "" {
+	if head.commit == "" {
 		return false
 	}
-	question := strings.Join(slices.Concat([]string{tree.project, head}, args), "\x00")
+	args := slices.Concat(command, []string{"-1", "--format=%H", head.commit, "--"}, paths)
+	question := strings.Join(slices.Concat([]string{tree.project}, args), "\x00")
 	if found, ok := history.get(question); ok {
 		return found
 	}
@@ -631,18 +636,35 @@ func (r *reader) inHistory(tree *files, args ...string) bool {
 		return false // Such as when the time is over. The next page asks again.
 	}
 	found := strings.TrimSpace(out) != ""
-	history.put(question, found)
+	if !head.isShallow {
+		history.put(question, found)
+	}
 	return found
 }
 
-// headOf returns the last commit of the branch and whether some of the history is missing. With the same ones,
-// Git has the same history. It is "" without a commit.
-func (r *reader) headOf(tree *files) string {
+// head is the last commit of a branch.
+type head struct {
+	// commit is "" without one.
+	commit string
+	// isShallow is true when a part of the history is missing. It can come later, with the same commit.
+	isShallow bool
+}
+
+func (r *reader) headOf(tree *files) head {
 	if tree.head == nil {
-		head := r.git(tree.project, "rev-parse", "HEAD", "--is-shallow-repository")
-		tree.head = &head
+		tree.head = &head{}
+		if out := strings.Fields(r.git(tree.project, "rev-parse", "HEAD", "--is-shallow-repository")); len(out) == 2 {
+			tree.head = &head{commit: out[0], isShallow: out[1] != "false"}
+		}
 	}
 	return *tree.head
+}
+
+// isNotIgnored is false when Git ignores the path, and also when Git does not say it.
+func (r *reader) isNotIgnored(tree *files, path string) bool {
+	_, err := gitOutput(r.ctx, tree.project, "check-ignore", "--no-index", "--", path)
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
 // historyAnswers keeps what Git said about the history of the projects.

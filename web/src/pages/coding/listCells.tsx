@@ -7,7 +7,7 @@ import { MarkDot, type Mark } from './simple';
 import { agentsText, countText, plural } from './words';
 
 export const NAME_LINK =
-  'inline-block max-w-full align-bottom font-mono text-[12px] hover:underline';
+  'inline-block min-w-0 max-w-full align-bottom font-mono text-[12px] hover:underline';
 export const Nothing = () => <span className="text-fg-3">–</span>;
 
 export const Agents = ({ agents }: { agents: readonly CodingAgentId[] }) =>

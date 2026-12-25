@@ -54,7 +54,9 @@ export function SkillTable({
           <Link to={pathOf(skill)} aria-label={skill.name} title={skill.name} className={NAME_LINK}>
             <CutName>{skill.name}</CutName>
           </Link>
-          {isCommand(skill) ? <span className="text-[11px] text-fg-3">command</span> : null}
+          {isCommand(skill) ? (
+            <span className="shrink-0 text-[11px] text-fg-3">command</span>
+          ) : null}
         </span>
       ),
     },

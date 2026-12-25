@@ -19,10 +19,11 @@ import { useShow, useWasToDo } from '../useShow';
 import { useAllTime, useCodingView } from '../view';
 import { skillPath, skillsPath, toDoPath, type PageShow } from '../words';
 import { SkillCharts } from './SkillCharts';
-import { AskAhead, SkillOverview } from './SkillOverview';
+import { SkillOverview } from './SkillOverview';
 import { SkillPage } from './SkillPage';
 import { SkillTable } from './SkillTable';
 import { skillsOf, tasksOf } from './skillWords';
+import { useOverviewNumbers } from './useOverviewNumbers';
 
 const TWO_COLUMNS = '(min-width: 1800px)';
 
@@ -53,13 +54,13 @@ function AllSkills({ picked, show: wanted }: { picked?: string; show?: PageShow 
   const { advanced } = useCodingView();
   const list = useCodingSkills(useAllTime());
   const { entries } = useToDo();
+  const numbers = useOverviewNumbers(!wanted);
   const { data } = list;
   if (!data) {
     return (
       <div className={`${PAGE} ${STACK}`}>
         <PageTitle>Skills</PageTitle>
         <ForWhat />
-        {wanted ? null : <AskAhead />}
         {list.isError ? (
           <LoadError
             title="Could not look at your skills."
@@ -160,6 +161,7 @@ function AllSkills({ picked, show: wanted }: { picked?: string; show?: PageShow 
           <SkillOverview
             canGo={skillsOf(canGo)}
             entries={entries}
+            numbers={numbers}
             repairs={skillsOf(repairs)}
             skills={skills}
             toTest={toTest}

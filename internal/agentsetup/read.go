@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -146,20 +147,36 @@ func Read(places *Places, projects []string, others ...string) *Setup {
 			found[i].projectRules(projects[i])
 		})
 		for i := range found {
-			r.Rules = append(r.Rules, found[i].Rules...)
+			for j := range found[i].Rules {
+				// The folder .claude of a project can be a project too, with the same file.
+				if rule := &found[i].Rules[j]; !r.hasRule(rule) {
+					r.Rules = append(r.Rules, *rule)
+				}
+			}
 		}
 	})
 }
 
 // atOnce does this for each number below n, several at the same time: most of the time goes by while Git
-// looks at one project.
+// looks at one project. When one of them panics, so does atOnce: the server catches only what happens in the
+// goroutine of the request.
 func atOnce(n int, do func(i int)) {
 	var all errgroup.Group
 	all.SetLimit(max(4, runtime.GOMAXPROCS(0)))
 	for i := range n {
-		all.Go(func() error { do(i); return nil })
+		all.Go(func() (err error) {
+			defer func() {
+				if cause := recover(); cause != nil {
+					err = fmt.Errorf("%v\n%s", cause, debug.Stack())
+				}
+			}()
+			do(i)
+			return nil
+		})
 	}
-	_ = all.Wait() // None of them returns an error.
+	if err := all.Wait(); err != nil {
+		panic(err)
+	}
 }
 
 // ReadSkills is Read without the rules, and with what is wrong in the text of each skill.

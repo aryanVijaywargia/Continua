@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import type { CodingSkillAdvice } from '../../../api/coding';
+import type { CodingSkillAdvice, CodingSkillUseList } from '../../../api/coding';
 import { tokensText } from '../home/amounts';
 import { CutName, Dot, LoadError, Waiting } from '../kit';
 import {
@@ -18,7 +18,6 @@ import {
 } from '../overview';
 import { ProjectIcon } from '../ProjectIcon';
 import { fullName, useProjectLook } from '../projectLook';
-import { useAllSkillUses, useCodingSkillTests, useCodingSkillUses } from '../queries';
 import { entryOf, SKILL_TESTS, type ToDo } from '../suggestions/toDo';
 import { useCodingView } from '../view';
 import {
@@ -43,6 +42,7 @@ import {
   type UsedSkill,
 } from './skillNumbers';
 import { useSkillTests } from './testWords';
+import type { OverviewNumbers } from './useOverviewNumbers';
 
 /** So many rows are in the two large panels, and in the small ones. */
 const MANY = 9;
@@ -53,33 +53,20 @@ const USER = 'var(--series-4)';
 const CAN_GO = 'var(--series-2)';
 const UNUSED = 'var(--series-rest)';
 
-/** Asks for the numbers of the overview while the list of the skills is still on its way. */
-export function AskAhead() {
-  const { projects, query } = useCodingView();
-  useCodingSkillUses(query);
-  useCodingSkillTests();
-  return projects.length === 0 ? <AskForAll /> : null;
-}
-
-function AskForAll() {
-  useAllSkillUses();
-  return null;
-}
-
 /** Four numbers and five questions about the skills. All of it fits a window of 1440 x 800. */
 export function SkillOverview({
   canGo,
   entries,
+  numbers: { allUses, uses },
   repairs,
   skills,
   toTest,
 }: Record<'canGo' | 'repairs' | 'skills' | 'toTest', readonly CodingSkillAdvice[]> & {
   entries: readonly ToDo[];
+  numbers: OverviewNumbers;
 }) {
-  const { period, projects, query } = useCodingView();
-  // About the chosen projects alone, nobody can say that no other one uses a skill.
-  const hasMoves = projects.length === 0;
-  const { data, error, isError, refetch } = useCodingSkillUses(query);
+  const { period, projects } = useCodingView();
+  const { data, error, isError, refetch } = uses;
   if (!data) {
     return isError ? (
       <LoadError
@@ -138,11 +125,11 @@ export function SkillOverview({
         <Unused inPeriod={inPeriod} skills={used} />
       </div>
       <div
-        className={`grid gap-2.5 min-[860px]:grid-cols-2 ${hasMoves ? 'min-[1260px]:grid-cols-3' : ''}`}
+        className={`grid gap-2.5 min-[860px]:grid-cols-2 ${allUses ? 'min-[1260px]:grid-cols-3' : ''}`}
       >
         <Faults entries={entries} skills={used} />
         <Tests skills={skills} toTest={toTest} />
-        {hasMoves ? <Moves skills={skills} /> : null}
+        {allUses ? <Moves skills={skills} uses={allUses.data} /> : null}
       </div>
     </>
   );
@@ -403,11 +390,15 @@ function Tests({ skills, toTest }: Record<'skills' | 'toTest', readonly CodingSk
   );
 }
 
-/** A week or one agent is too little to say that no other project needs a skill. */
-function Moves({ skills }: { skills: readonly CodingSkillAdvice[] }) {
-  const { data } = useAllSkillUses();
+function Moves({
+  skills,
+  uses,
+}: {
+  skills: readonly CodingSkillAdvice[];
+  uses: CodingSkillUseList | undefined;
+}) {
   const lookOf = useProjectLook();
-  const rows = data ? moveRows(withUses(skills, data.skills)) : undefined;
+  const rows = uses ? moveRows(withUses(skills, uses.skills)) : undefined;
   return (
     <Panel
       title="Which belong in one project?"

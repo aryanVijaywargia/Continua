@@ -134,7 +134,11 @@ export function ListTable<Row>({
         ) : null}
       </div>
       <div className="rounded-[10px] border border-line bg-panel px-1.5 pb-1.5">
-        <table aria-label={label} className="w-full border-separate border-spacing-0 text-xs">
+        <table
+          aria-label={label}
+          hidden={found.length === 0}
+          className="w-full border-separate border-spacing-0 text-xs"
+        >
           <thead>
             <tr>
               {seen.map((column) => {

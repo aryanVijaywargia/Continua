@@ -236,7 +236,7 @@ function Servers({
                   >
                     <CutName>{serverName(name)}</CutName>
                   </Link>
-                  <span className="shrink-0 text-[11px] text-fg-3 max-[1399px]:hidden">
+                  <span className="shrink-0 text-[11px] text-fg-3 max-md:hidden min-[1100px]:max-[1399px]:hidden">
                     {/* Some names say it already, such as "Mail (claude.ai)". */}
                     {origin && serverName(name) === name ? ORIGIN_WORDS[origin] : ''}
                   </span>
