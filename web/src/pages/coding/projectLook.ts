@@ -75,10 +75,6 @@ export function fullName({
   return last_used_at ? `${name}, last used ${whenInSentence(last_used_at)}` : name;
 }
 
-/** Where a project is, for a change of its files. Two copies of it can be so alike that only the path tells which one. */
-export const folderPath = (repository: Repository): string =>
-  repository.path ?? fullName(repository);
-
 /** Every project that has a session, of any time, in an order that stays (`useLatestSessions`). */
 export function useProjects() {
   const { data, isError, isFetching, refetch } = useLatestSessions();

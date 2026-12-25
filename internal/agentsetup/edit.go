@@ -556,6 +556,27 @@ func (e *Edit) read() (data []byte, isNew bool, target string, err error) {
 	return data, false, target, err
 }
 
+// Target is the file that the change is in. When File is a link, it is the one that the link leads to.
+func (e *Edit) Target() string {
+	target, err := filepath.EvalSymlinks(e.File)
+	if err != nil {
+		return e.File // It is not there yet.
+	}
+	home, _ := os.UserHomeDir() //nolint:errcheck // Without one there is only the real path.
+	for _, folder := range []string{e.Project, home} {
+		if folder == "" {
+			continue
+		}
+		// The person knows the folder by its own name, also when that is a link.
+		if named, err := filepath.EvalSymlinks(folder); err == nil {
+			if path, err := filepath.Rel(named, target); err == nil && filepath.IsLocal(path) {
+				return filepath.Join(folder, path)
+			}
+		}
+	}
+	return target
+}
+
 // existing returns the nearest folder that is there, and its real path.
 func existing(folder string) (nearest, target string, err error) {
 	for {

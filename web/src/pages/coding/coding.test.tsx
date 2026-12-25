@@ -2657,7 +2657,11 @@ describe('the suggestions', () => {
     expect(screen.getByText(/^Read it before you save it/)).toBeInTheDocument();
     expect(await screen.findByText(/^# Start the local setup$/)).toBeInTheDocument();
     await user.click(save);
-    expect(await screen.findByText('Saved. New sessions can use the skill.')).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        'Saved. New sessions can use the skill. Continua changed ~/code/harbor-api/.agents/skills/start-local-setup/SKILL.md.'
+      )
+    ).toBeInTheDocument();
     const state = async () => (await api.getFinding(finding_id!)).finding.decision.state;
     expect(await state()).toBe('applied');
     await user.click(screen.getByRole('button', { name: 'Undo' }));
@@ -2779,7 +2783,10 @@ describe('a finding', () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decide');
     const { user } = open(`/agents/suggestions/${(await findingOf(api, 'quill-parser')).id}`, api);
-    await user.click(await screen.findByRole('button', { name: 'Not useful' }));
+    const writes = () => screen.queryByText(/^Continua writes into this file/);
+    const notUseful = await screen.findByRole('button', { name: 'Not useful' });
+    expect(writes()).toHaveTextContent(/CLAUDE\.md$/);
+    await user.click(notUseful);
     await user.type(screen.getByLabelText('Why is this not useful?'), '   ');
     await user.click(screen.getByRole('button', { name: 'Save the reason' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Write a reason first.');
@@ -2790,6 +2797,7 @@ describe('a finding', () => {
     expect(
       await screen.findByText(/Not useful for you: I read the output myself/)
     ).toBeInTheDocument();
+    expect(writes()).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Take this back' }));
     expect(await screen.findByRole('button', { name: 'I applied this' })).toBeInTheDocument();
   });
@@ -3995,7 +4003,7 @@ describe('the other pages', () => {
       ids: [claim.id, 'other'],
     });
     expect(
-      await screen.findByText(/^tracker is switched off in .* and all projects of Codex\./)
+      await screen.findByText(/^tracker is switched off\. New sessions start without it\./)
     ).toBeVisible();
 
     await act(() => router.navigate(toDoPath('tools', FAILING_SERVERS)));
@@ -4003,7 +4011,7 @@ describe('the other pages', () => {
     expect(within(todo).getByRole('link', { name: 'tracker' })).toBeInTheDocument();
     expect(within(todo).getByRole('button', { name: /^Copy repair prompt/ })).toBeVisible();
     expect(within(todo).getByRole('button', { name: /^Switch it off ?: tracker/ })).toBeVisible();
-    expect(todo).toHaveTextContent('all projects of Codex.');
+    expect(todo).toHaveTextContent('Continua switches it off in a file. And in another one.');
   });
 
   it('says for which projects it switches a server off', async () => {
@@ -4012,7 +4020,15 @@ describe('the other pages', () => {
     const row = box.closest('li')!;
     expect(row).toHaveTextContent('Your whole setup · Claude Code');
     await user.click(within(row).getByText('Details'));
-    expect(row).toHaveTextContent('Continua');
+    expect(row).toHaveTextContent('Continua switches it off in ~/.claude/settings.json.');
+    // Beside the button too, where nobody has to open something, and only for what is ticked.
+    const file = 'Continua writes into this file: ~/.claude/settings.json';
+    const says = screen.getByText(/^Nothing is deleted/).closest('div')!;
+    expect(says).toHaveTextContent(file);
+    for (const ticked of screen.getAllByRole('checkbox', { checked: true })) {
+      await user.click(ticked);
+    }
+    expect(says).not.toHaveTextContent('Continua writes');
   });
 
   it('switches off a server that nobody used, and brings it back', async () => {
@@ -4020,7 +4036,9 @@ describe('the other pages', () => {
     const server = await screen.findByRole('region', { name: 'The server calendar' });
     await user.click(await within(server).findByRole('button', { name: 'Switch it off' }));
     expect(
-      await screen.findByText(/^calendar is switched off in all projects of Claude Code\./)
+      await screen.findByText(
+        /^calendar is switched off\. .+ Continua changed ~\/\.claude\/settings\.json\.$/
+      )
     ).toBeVisible();
     await waitFor(() =>
       expect(within(server).queryByRole('button', { name: 'Switch it off' })).toBeNull()
@@ -4246,7 +4264,9 @@ describe('the buttons that do it here', () => {
     const [id, { action, skills }] = changeRepair.mock.calls[0];
     expect(action).toBe('save');
     expect(skills!.length).toBeLessThan((await api.getRepair(id)).skills.length);
-    const notice = (await screen.findByText('Saved. New sessions use it.')).parentElement!;
+    const notice = (
+      await screen.findByText(/^Saved\. New sessions use it\. Continua changed \d+ files\.$/)
+    ).parentElement!;
     await user.click(within(notice).getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Undone. It is as it was before.')).toBeVisible();
     expect(changeRepair).toHaveBeenLastCalledWith(id, { action: 'undo' });
@@ -4340,7 +4360,11 @@ describe('the buttons that do it here', () => {
     expect(await screen.findByText('Done in part. It came with a plugin.')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Close' }));
     await user.click(screen.getByRole('button', { name: 'Switch it off' }));
-    expect(await screen.findByText('review-diff is switched off.')).toBeVisible();
+    expect(
+      await screen.findByText(
+        'review-diff is switched off. Continua changed ~/.claude/settings.json.'
+      )
+    ).toBeVisible();
     expect(change).toHaveBeenLastCalledWith({ action: 'switch_off_skills', ids: ['review-diff'] });
     await user.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Undone. It is as it was before.')).toBeVisible();

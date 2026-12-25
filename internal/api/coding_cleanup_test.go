@@ -43,7 +43,9 @@ func TestCodingCleanUp(t *testing.T) {
 	ids := `"ids":["` + item.Id + `"]}`
 	done := put(`{"action":"switch_off",` + ids)
 	require.NotNil(t, done.Change)
-	assert.Equal(t, CodingSetupResult{Id: item.Id, Name: &item.Name, Done: true, Change: done.Change}, done)
+	require.NotNil(t, item.File, "before the change")
+	assert.Equal(t, "~/.claude/settings.json", *item.File)
+	assert.Equal(t, CodingSetupResult{Id: item.Id, Name: &item.Name, Done: true, Change: done.Change, File: item.File}, done)
 	assert.FileExists(t, settings)
 	found = getCoding[CodingCleanUp](t, router, target)
 	assert.Empty(t, found.Items)

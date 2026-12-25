@@ -29,7 +29,7 @@ func switchOffSkills(ctx context.Context, db *coding.DB, scope *SetupScope, name
 		problem := "It is not there any more. Look again."
 		done := func(item *SetupItem) {
 			change, err := item.do(ctx, db, SwitchOff)
-			results = append(results, SetupResult{ID: name, Name: item.Name, Problem: whyNot(err), Change: change})
+			results = append(results, item.result(name, SwitchOff, change, err))
 		}
 		for i := range suggested {
 			if item := &suggested[i]; item.Kind == KindPlugin && agentsetup.IsOfPlugin(item.Name, agentlog.Skill, name) {
@@ -151,10 +151,14 @@ func (scope *SetupScope) FileFor(claim *Claim) string {
 		return ""
 	}
 	project, file := instructionsFor(claim, scope)
-	if file == "" || agentsetup.Advice(project, file, claim.Change).Try() != nil { // Such as for a link, or a line that is there.
+	if file == "" {
 		return ""
 	}
-	return file
+	edit := agentsetup.Advice(project, file, claim.Change)
+	if edit.Try() != nil { // Such as for a link to another place, or a line that is there.
+		return ""
+	}
+	return edit.Target()
 }
 
 // FileForFinding is FileFor for the change of a finding.

@@ -978,6 +978,9 @@ class SampleApi implements CodingApi {
       ...list,
       skills: there
         .map(withPlaces)
+        .map((skill) =>
+          skill.files.length > 0 ? { ...skill, off_files: ['~/.claude/settings.json'] } : skill
+        )
         .flatMap((skill) => {
           const own = made.get(skill.name);
           if (!own) return [skill];

@@ -7,7 +7,7 @@ import type {
   CodingSetupItem,
   CodingSetupRequest,
 } from '../../../api/coding';
-import { folderPath, fullName } from '../projectLook';
+import { fullName } from '../projectLook';
 import type { Mark } from '../simple';
 import { AGENT_NAMES, hasNoName, plainSentence, plural } from '../words';
 
@@ -18,8 +18,8 @@ export interface Server {
   claims: readonly CodingClaim[];
   /** The agents that load it and never used it. The person can switch it off for them. */
   idleFor: readonly CodingAgentId[];
-  /** What switches it off, when Continua can do that: the request, what it changes, and for which projects. */
-  off?: { change: string; request: CodingSetupRequest; where: string };
+  /** What switches it off, when Continua can do that: the request, and what it changes in which file. */
+  off?: { change: string; request: CodingSetupRequest };
 }
 
 /** The id of its link in the table. */
@@ -69,24 +69,15 @@ const isAbout = ({ kind, name }: CodingSetupItem, server: string) =>
     ? server.startsWith(`plugin_${name.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_')}_`)
     : kind === 'mcp_server' && name === server;
 
-const allOf = (agent: CodingAgentId) => `all projects of ${AGENT_NAMES[agent]}`;
-
 /** What the sessions of each project and agent show about one server is a claim of its own. */
 function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[]): Server['off'] {
   if (claims.length > 0) {
-    const known = claims.flatMap(({ agent, id, repository, switch_off }) => {
-      if (!switch_off) return [];
-      const { all_projects, change } = switch_off;
-      return {
-        id,
-        change,
-        where: all_projects ? allOf(agent) : repository ? folderPath(repository) : 'its project',
-      };
-    });
+    const known = claims.flatMap(({ id, switch_off }) =>
+      switch_off ? { id, change: switch_off.change } : []
+    );
     if (known.length === 0) return undefined;
     return {
       change: [...new Set(known.map(({ change }) => change))].join(' '),
-      where: [...new Set(known.map(({ where }) => where))].join(' and '),
       request: { action: 'switch_off_servers', ids: known.map(({ id }) => id) },
     };
   }
@@ -95,7 +86,6 @@ function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[])
   if (idle.length !== 1 || item.kind !== 'mcp_server' || !item.change) return undefined;
   return {
     change: item.change,
-    where: item.repository ? folderPath(item.repository) : allOf(item.agent),
     request: { action: 'switch_off', ids: [item.id] },
   };
 }

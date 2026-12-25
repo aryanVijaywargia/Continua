@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Code, Label } from '../kit';
+import { Label } from '../kit';
+import { WritesInto } from '../work/WritesInto';
 
 /** For what is scrolled to, below the bar. */
 export const BELOW_BAR = 'scroll-mt-[calc(var(--top)+12px)]';
@@ -50,7 +51,9 @@ export function Change({ file, path, text }: { file: string; path?: string; text
       <div className="border-b border-line bg-soft px-3 py-1.5 text-fg-2">
         {path ? (
           <>
-            <span className="font-sans">Continua writes into this file:</span> <Code>{path}</Code>
+            <span className="font-sans">
+              <WritesInto files={[path]} />
+            </span>
           </>
         ) : (
           file

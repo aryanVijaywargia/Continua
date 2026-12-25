@@ -33,6 +33,13 @@ export const AGENT_NAMES: Record<CodingAgentId, string> = {
   cursor: 'Cursor',
 };
 
+/** Which files a change was in, for the notice after it. */
+export function changedText(results: ReadonlyArray<{ file?: string }>): string {
+  const files = [...new Set(results.flatMap(({ file }) => file ?? []))];
+  if (files.length === 0) return '';
+  return ` Continua changed ${files.length > 2 ? `${files.length} files` : LIST.format(files)}.`;
+}
+
 /** Joins names, as in "Claude Code, Codex, and Pi". */
 export const LIST = new Intl.ListFormat('en');
 

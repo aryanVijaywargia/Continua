@@ -31,6 +31,10 @@ const skill = (name: string, more: Partial<Planned> = {}): Planned => ({
   ...more,
 });
 
+/** The file that a change is about, from its text. */
+const fileOf = (text = '') => text.match(/(?:in|out of) `([^`]+)`/)?.[1];
+const USER_SETTINGS = '~/.claude/settings.json';
+
 const PLANNED: readonly Planned[] = [
   {
     id: 'setup-whiteboard',
@@ -109,14 +113,14 @@ export class SampleSetup {
     const items: CodingSetupItem[] = [];
     const done: CodingSetupItem[] = [];
     for (const planned of PLANNED) {
-      const item: CodingSetupItem = { ...planned };
+      const file = fileOf(planned.change);
+      const item: CodingSetupItem = { ...planned, ...(file ? { file } : {}) };
       delete (item as Planned).claim;
       if (!sees(item)) continue;
       const state = this.states.get(item.id);
       if (!state) items.push(item);
       else {
         const { agent, kind, name, repository, says } = item;
-        const file = item.change?.match(/(?:in|out of) (`[^`]+`)/)?.[1];
         done.push({
           id: BACK + item.id,
           kind,
@@ -127,8 +131,8 @@ export class SampleSetup {
             state.state === 'kept'
               ? says
               : kind === 'rule'
-                ? `Continua took it out of ${file}.`
-                : `Continua switched it off in ${file}.`,
+                ? `Continua took it out of \`${file}\`.`
+                : `Continua switched it off in \`${file}\`.`,
           ...state,
         });
       }
@@ -162,13 +166,13 @@ export class SampleSetup {
       const name = id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : id;
       if (action === 'switch_off_skills') {
         this.named.set(id, { at: new Date().toISOString() });
-        return { id, name, done: true, change: BY_NAME + id };
+        return { id, name, done: true, change: BY_NAME + id, file: USER_SETTINGS };
       }
       if (action === 'switch_off_servers') {
         const server = id.slice(FAILING_SERVER.length);
         this.named.set(server, { at: new Date().toISOString(), claim: id });
         claims.push(id);
-        return { id, name: server, done: true, change: BY_NAME + server };
+        return { id, name: server, done: true, change: BY_NAME + server, file: USER_SETTINGS };
       }
       if (id.startsWith(BY_NAME)) {
         const claim = this.named.get(name)?.claim;
@@ -194,7 +198,13 @@ export class SampleSetup {
         state: action === 'keep' ? 'kept' : 'off',
         at: new Date().toISOString(),
       });
-      return { id, name: item.name, done: true, change: BACK + id };
+      return {
+        id,
+        name: item.name,
+        done: true,
+        change: BACK + id,
+        ...(action === 'switch_off' ? { file: fileOf(item.change) } : {}),
+      };
     });
     return { results, claims };
   }

@@ -3,7 +3,7 @@ import { LoadError, Waiting } from '../kit';
 import { useCodingExtensions } from '../queries';
 import { CopyForAgent } from '../simple';
 import { Failures } from '../tools/Failures';
-import { OffFor, ServerOff } from '../tools/ServerOff';
+import { OffSays, ServerOff } from '../tools/ServerOff';
 import { isOwn, repairPrompt, serversOf } from '../tools/serverWords';
 import { useAllTime } from '../view';
 import { serverName } from '../words';
@@ -30,7 +30,7 @@ export function ServersBody({ claims }: { claims: readonly CodingClaim[] }) {
           <ServerLink name={server.row.name} />
           <div className="mt-1 max-w-[76ch] text-fg-2 [overflow-wrap:anywhere]">
             <Failures server={server} />
-            <OffFor off={server.off} />
+            <OffSays off={server.off} />
           </div>
           <p className="m-0 mt-2 max-w-[76ch] text-fg-2">
             Copy the prompt and paste it to your agent, which then looks for the reason.

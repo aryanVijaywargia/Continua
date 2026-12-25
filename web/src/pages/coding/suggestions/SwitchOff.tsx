@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { CodingSetupItem } from '../../../api/coding';
 import { Action, Label, QUIET_ACTION, Sentence, TEXT_LINK } from '../kit';
 import { Fold } from '../simple';
-import { AGENT_NAMES, plural } from '../words';
+import { AGENT_NAMES, plainSentence, plural } from '../words';
+import { WritesInto } from '../work/WritesInto';
 import { setupName, setupPlace, type SetupChange } from './useSetupChange';
 
 type Reason = NonNullable<CodingSetupItem['reason']>;
@@ -78,7 +79,10 @@ export function SwitchOffList({
             </Action>
             <span className="min-w-0 max-w-[76ch] flex-[1_1_240px] text-xs text-fg-3">
               Nothing is deleted. You can bring each one back under “Done”. Sessions that are open
-              now keep what they have.
+              now keep what they have.{' '}
+              <WritesInto
+                files={canGo.flatMap(({ item }) => (isTicked(item) && item.file ? item.file : []))}
+              />
             </span>
           </div>
         </>
@@ -101,7 +105,7 @@ export function SwitchOffList({
                   </span>
                 </div>
                 <Keep
-                  what={`${plural(group.length, 'thing')}: ${way}`}
+                  what={`${plural(group.length, 'thing')}: ${plainSentence(way)}`}
                   onClick={() =>
                     save(
                       'keep',

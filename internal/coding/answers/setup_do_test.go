@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -102,6 +104,13 @@ func TestFileForFinding(t *testing.T) {
 	s.write(t, "shared/CLAUDE.md", "# Shared\n")
 	require.NoError(t, os.Symlink(filepath.Join(s.root, "shared/CLAUDE.md"), rules))
 	assert.Empty(t, scope.FileForFinding(finding), "it is a link to another place")
+	require.NoError(t, os.Remove(rules))
+	s.write(t, "harbor/AGENTS.md", "# Rules\n")
+	require.NoError(t, os.Symlink("AGENTS.md", rules))
+	assert.Equal(t, filepath.Join(s.project, "AGENTS.md"), scope.FileForFinding(finding), "the line goes where the link leads")
+	s.write(t, "dotfiles/claude.md", "# Mine\n")
+	require.NoError(t, os.Symlink(filepath.Join(s.root, "dotfiles/claude.md"), filepath.Join(s.root, ".claude/CLAUDE.md")))
+	assert.Equal(t, filepath.Join(s.root, "dotfiles/claude.md"), scope.FileFor(&Claim{Agent: "claude_code", Setup: true, Change: finding.Change, Where: "CLAUDE.md"}))
 }
 
 func TestInstructionsFor(t *testing.T) {
@@ -134,6 +143,17 @@ func TestSwitchOffSkills(t *testing.T) {
 	s.write(t, "harbor/.claude/commands/ship.md", "Ship it.\n")
 	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, facts.Folder)}
 	settings := s.read(t, ".claude/settings.json")
+	inProject, inUser := filepath.Join(s.project, ".claude", "settings.local.json"), filepath.Join(s.root, ".claude", "settings.json")
+	offFiles := func(name string) []string {
+		list, err := Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+		require.NoError(t, err)
+		at := slices.IndexFunc(list.Skills, func(skill SkillAdvice) bool { return skill.Name == name }) //nolint:gocritic // hugeParam: slices.IndexFunc takes it by value.
+		require.GreaterOrEqual(t, at, 0, name)
+		return list.Skills[at].OffFiles
+	}
+	assert.Equal(t, []string{inProject}, offFiles("tide-tables"))
+	assert.ElementsMatch(t, []string{inProject, inUser}, offFiles("pdf-forms"))
+	assert.Empty(t, offFiles("odd-name"), "only its user can switch it off")
 
 	// tide-tables is in use, and pdf-forms is there two times.
 	results := do(t, db, scope, SwitchOffSkills, "tide-tables", "pdf-forms", "odd-name", "ship", "none")
@@ -148,6 +168,9 @@ func TestSwitchOffSkills(t *testing.T) {
 	}
 	assert.Equal(t, []string{"tide-tables", "pdf-forms", "pdf-forms", "odd-name", "ship", "none"}, names)
 	require.Len(t, changes, 3)
+	assert.Equal(t, inProject, results[0].File)
+	assert.ElementsMatch(t, []string{inProject, inUser}, []string{results[1].File, results[2].File})
+	assert.Empty(t, results[3].File)
 	assert.Contains(t, results[3].Problem, "/skills")
 	assert.Contains(t, results[4].Problem, "command file")
 	assert.Contains(t, results[5].Problem, "not there any more")

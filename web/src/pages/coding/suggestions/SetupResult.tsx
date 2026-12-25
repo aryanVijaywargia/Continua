@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { CodingSetupResult } from '../../../api/coding';
-import { PATHS } from '../words';
+import { changedText, PATHS } from '../words';
 import type { SetupAction, SetupChange } from './useSetupChange';
 
 const RESULTS: Record<SetupAction, (count: number) => ReactNode> = {
@@ -66,7 +66,10 @@ function Result({
       className="sticky bottom-4 z-20 w-fit max-w-full rounded-[8px] border border-line-strong bg-tip px-3.5 py-2 text-tip-on shadow-lg focus-visible:!outline-none"
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-medium">
-        <span>{worked.length > 0 ? RESULTS[action](worked.length) : 'Nothing is changed.'}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {worked.length > 0 ? RESULTS[action](worked.length) : 'Nothing is changed.'}
+          {changedText(worked)}
+        </span>
         {changes.length > 0 ? (
           <button
             type="button"

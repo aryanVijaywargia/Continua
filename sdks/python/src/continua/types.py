@@ -4254,6 +4254,10 @@ class CodingSetupResult(BaseModel):
     change: str | None = Field(
         None, description="The id to bring it back, after `switch_off` and `keep`"
     )
+    file: str | None = Field(
+        None,
+        description="The path of the file that changed, after something was switched off",
+    )
 
 
 class CodingSpentOn(BaseModel):
@@ -5695,6 +5699,10 @@ class CodingSetupItem(BaseModel):
         ..., description="Why it can go, or what was done, in plain sentences"
     )
     change: str | None = Field(None, description="What Continua changes after a yes")
+    file: str | None = Field(
+        None,
+        description="The path of the file that `change` is about, with `~` for the home folder",
+    )
     by_hand: str | None = Field(
         None, description="What the user can do when Continua does not change it"
     )
@@ -6388,6 +6396,10 @@ class CodingSkillAdvice(BaseModel):
     )
     clean_up: bool = Field(
         ..., description="True when `PUT /api/coding/clean-up` can switch it off"
+    )
+    off_files: list[str] | None = Field(
+        None,
+        description="The paths of the files that `switch_off_skills` changes for it, with `~` for the home folder. Absent when\nContinua can't switch it off.\n",
     )
     tests: list[str] = Field(
         ..., description="The names of its tests in `GET /api/coding/skill-tests`"

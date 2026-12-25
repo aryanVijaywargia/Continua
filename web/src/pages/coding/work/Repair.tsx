@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { CodingRepair } from '../../../api/coding';
 import { Action, QUIET_ACTION } from '../kit';
 import { useChangeRepair, useCodingRepair, useRepairFiles, useStartRepair } from '../queries';
-import { AGENT_NAMES, plural } from '../words';
+import { AGENT_NAMES, changedText, plural } from '../words';
 import { ConnectLink } from './ConnectHelper';
 import { FileChanges } from './FileChanges';
 import { priceOf, useHelper } from './helper';
@@ -294,11 +294,15 @@ function Ready({ repair }: { repair: CodingRepair }) {
                 ...(chosen.length < skills.length ? { skills: chosen } : {}),
               },
               {
-                onSuccess: () =>
+                onSuccess: ({ files: after }) =>
                   notify({
-                    text: isNew
-                      ? 'Saved. New sessions can use the skill.'
-                      : 'Saved. New sessions use it.',
+                    text:
+                      (isNew
+                        ? 'Saved. New sessions can use the skill.'
+                        : 'Saved. New sessions use it.') +
+                      changedText(
+                        after.filter(({ saved }) => saved).map(({ path }) => ({ file: path }))
+                      ),
                     repair: id,
                   }),
               }

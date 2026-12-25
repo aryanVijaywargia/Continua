@@ -7047,6 +7047,10 @@ export interface components {
             seen: components["schemas"]["CodingSkillSeen"][];
             /** @description True when `PUT /api/coding/clean-up` can switch it off */
             clean_up: boolean;
+            /** @description The paths of the files that `switch_off_skills` changes for it, with `~` for the home folder. Absent when
+             *     Continua can't switch it off.
+             *      */
+            off_files?: string[];
             /** @description The names of its tests in `GET /api/coding/skill-tests` */
             tests: string[];
             /** @description False when Continua can't test it yet, such as a skill of a plugin or of Codex */
@@ -7362,6 +7366,8 @@ export interface components {
             says: string;
             /** @description What Continua changes after a yes */
             change?: string;
+            /** @description The path of the file that `change` is about, with `~` for the home folder */
+            file?: string;
             /** @description What the user can do when Continua does not change it */
             by_hand?: string;
             /** @enum {string} */
@@ -7903,6 +7909,8 @@ export interface components {
             problem?: string;
             /** @description The id to bring it back, after `switch_off` and `keep` */
             change?: string;
+            /** @description The path of the file that changed, after something was switched off */
+            file?: string;
         };
         /** @description A part of what was spent. For `long_conversations` it is all of the answers of main agents
          *     that read more than 200,000 tokens each, and these tokens are also in `by_purpose`.

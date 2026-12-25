@@ -49,6 +49,7 @@ import { priceOf, useHelper } from '../work/helper';
 import { RepairButton, RepairPanel, SkillNotInGit } from '../work/Repair';
 import { repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
+import { WritesInto } from '../work/WritesInto';
 import { slotsOf, usesIn } from './uses';
 import { useEver } from './useEver';
 import { useKeepList } from '../useKeepList';
@@ -230,16 +231,24 @@ function RepairIt({ kind, name, text }: { kind: string; name: string; text: stri
 }
 
 const SwitchOff = ({
+  files = [],
   main = false,
   name,
   text,
 }: {
+  /** Those that change. */
+  files?: readonly string[];
   main?: boolean;
   name: string;
   text: string;
 }) => (
   <Do
-    note="New sessions start without it, in all your projects. Its files stay, and you can bring it back."
+    note={
+      <>
+        New sessions start without it, in all your projects. Its files stay, and you can bring it
+        back. <WritesInto files={files} />
+      </>
+    }
     text={text}
   >
     <SetupButton
@@ -297,7 +306,7 @@ function Verdict({
             <p className="m-0 max-w-[70ch] leading-[1.5]">
               Or do without it. {WHYS[answer!.from.verdict.word]}
             </p>
-            <SwitchOff name={name} text={requestFor(removal, [advice])} />
+            <SwitchOff files={advice.off_files} name={name} text={requestFor(removal, [advice])} />
           </div>
         ) : null}
         {waitsFor ? (
@@ -458,7 +467,12 @@ function Tested({
         <ResultPicture verdict={verdict} />
       </div>
       {removal && advice ? (
-        <SwitchOff main name={advice.name} text={requestFor(removal, [advice])} />
+        <SwitchOff
+          main
+          files={advice.off_files}
+          name={advice.name}
+          text={requestFor(removal, [advice])}
+        />
       ) : null}
     </Says>
   );

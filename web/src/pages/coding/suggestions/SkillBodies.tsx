@@ -13,6 +13,7 @@ import { priceOf, useHelper } from '../work/helper';
 import { RepairButton, RepairPanel, RepairPreview } from '../work/Repair';
 import { MOST_AT_ONCE, repairKindOf, useRepairOf } from '../work/repairs';
 import { SetupButton } from '../work/SetupButton';
+import { WritesInto } from '../work/WritesInto';
 import { Part } from './parts';
 import { isOfPlugin, SERVERS_OFF } from './toDo';
 
@@ -51,7 +52,11 @@ export function SkillsBody({ task: { kind, part, request, skills, title } }: { t
     <>
       <Part title="What to do">
         {part === 'can_go' ? (
-          'Your agent may work as well or better without this. Switched off, a skill is off in all your projects. Its files stay, and you can bring it back.'
+          <>
+            Your agent may work as well or better without this. Switched off, a skill is off in all
+            your projects. Its files stay, and you can bring it back.{' '}
+            <WritesInto files={skills.flatMap(({ off_files = [] }) => off_files)} />
+          </>
         ) : helper && canStart ? (
           `${helperName} repairs ${isOne ? 'it' : 'them'} and shows you each change before it is saved. ${priceOf(helper)}`
         ) : (
