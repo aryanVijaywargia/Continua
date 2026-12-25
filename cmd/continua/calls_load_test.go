@@ -87,6 +87,33 @@ func TestCallLoad(t *testing.T) {
 	assert.Empty(t, sqliteBusy.FindAllString(server.stderr.String(), -1))
 }
 
+// TestLongRunLoad measures that a write in a long run is not slower than one in a new run.
+// It runs only with CONTINUA_LOAD_TEST=1, as TestCallLoad does:
+//
+//	CONTINUA_LOAD_TEST=1 go test ./cmd/continua -run TestLongRunLoad -v
+func TestLongRunLoad(t *testing.T) {
+	if os.Getenv("CONTINUA_LOAD_TEST") != "1" {
+		t.Skip("set CONTINUA_LOAD_TEST=1")
+	}
+	setSQLiteServeTestEnv(t)
+	_, url := startServerProcess(t)
+	l := newCallLoad(t, url)
+
+	const parts, callsPerPart = 5, 1000
+	var medians []float64
+	for part := range parts {
+		latencies := make([]float64, callsPerPart)
+		for i := range latencies {
+			latencies[i] = l.call(0)
+		}
+		medians = append(medians, percentile(latencies, 50))
+		t.Logf("steps %d to %d of the run: p50 %.2f p99 %.2f ms",
+			part*callsPerPart, (part+1)*callsPerPart, medians[part], percentile(latencies, 99))
+	}
+	assert.Zero(t, l.errors.Load(), "requests that failed")
+	assert.LessOrEqual(t, medians[parts-1], 1.5*medians[0], "a call in a long run")
+}
+
 // callLoad is the agents of TestCallLoad, each with a run and an attached executor.
 type callLoad struct {
 	t      *testing.T

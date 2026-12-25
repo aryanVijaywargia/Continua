@@ -1300,7 +1300,7 @@ func (q *Queries) ListOtherRunsOfCall(ctx context.Context, arg ListOtherRunsOfCa
 
 const listReadSteps = `-- name: ListReadSteps :many
 SELECT engine_steps.run_id, engine_steps.seq, engine_steps.step_key, engine_steps.pass_id, engine_steps.occurrence, engine_steps.kind, engine_steps.server, engine_steps.tool, engine_steps.step_name, engine_steps.args_hash, engine_steps.effect, engine_steps.status, engine_steps.input_ref, engine_steps.effective_input_ref, engine_steps.output_ref, engine_steps.is_error, engine_steps.error, engine_steps.attempt, engine_steps.client_call_id, engine_steps.jsonrpc_id, engine_steps.executor_id, engine_steps.source_run_id, engine_steps.source_seq, engine_steps.resumed, engine_steps.diverged, engine_steps.gate_id, engine_steps.compensates_seq, engine_steps.completion_order, engine_steps.undo_state, engine_steps.undo_spec, engine_steps.policy_version, engine_steps.policy_rule, engine_steps.span_id, engine_steps.started_at, engine_steps.ended_at, engine_steps.ran_executor_id, engine_steps.ran_at, engine_steps.ran_before_executor_id, engine_steps.ran_before_at, engine_unread_answers.executor_id, engine_unread_answers.read_at FROM engine_unread_answers
-JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id = ?1 AND engine_steps.pass_id = ?2
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id
   AND engine_unread_answers.read_at > ?3
@@ -1320,6 +1320,8 @@ type ListReadStepsRow struct {
 }
 
 // The steps whose result a call of the pass got, and whose agent has it since a time after this one.
+// The CROSS JOIN makes SQLite start with the few rows on their way (ListUnreadStepsOfOtherRuns), and
+// not with every step of the run: each write asks this, so a long run would get slower with each call.
 func (q *Queries) ListReadSteps(ctx context.Context, arg ListReadStepsParams) ([]ListReadStepsRow, error) {
 	rows, err := q.query(ctx, q.listReadStepsStmt, listReadSteps, arg.RunID, arg.PassID, arg.ReadAfter)
 	if err != nil {
@@ -1991,7 +1993,7 @@ func (q *Queries) ListStepsOwed(ctx context.Context, arg ListStepsOwedParams) ([
 
 const listUnreadSteps = `-- name: ListUnreadSteps :many
 SELECT engine_steps.run_id, engine_steps.seq, engine_steps.step_key, engine_steps.pass_id, engine_steps.occurrence, engine_steps.kind, engine_steps.server, engine_steps.tool, engine_steps.step_name, engine_steps.args_hash, engine_steps.effect, engine_steps.status, engine_steps.input_ref, engine_steps.effective_input_ref, engine_steps.output_ref, engine_steps.is_error, engine_steps.error, engine_steps.attempt, engine_steps.client_call_id, engine_steps.jsonrpc_id, engine_steps.executor_id, engine_steps.source_run_id, engine_steps.source_seq, engine_steps.resumed, engine_steps.diverged, engine_steps.gate_id, engine_steps.compensates_seq, engine_steps.completion_order, engine_steps.undo_state, engine_steps.undo_spec, engine_steps.policy_version, engine_steps.policy_rule, engine_steps.span_id, engine_steps.started_at, engine_steps.ended_at, engine_steps.ran_executor_id, engine_steps.ran_at, engine_steps.ran_before_executor_id, engine_steps.ran_before_at, engine_unread_answers.executor_id FROM engine_unread_answers
-JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id = ?1 AND engine_steps.pass_id = ?2
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id AND engine_unread_answers.read_at IS NULL
 ORDER BY engine_steps.seq
@@ -2007,7 +2009,8 @@ type ListUnreadStepsRow struct {
 	ExecutorID *string
 }
 
-// The steps whose result a call of the pass got, when its agent may not have it yet.
+// The steps whose result a call of the pass got, when its agent may not have it yet. The CROSS JOIN is
+// there for the reason of ListReadSteps.
 func (q *Queries) ListUnreadSteps(ctx context.Context, arg ListUnreadStepsParams) ([]ListUnreadStepsRow, error) {
 	rows, err := q.query(ctx, q.listUnreadStepsStmt, listUnreadSteps, arg.RunID, arg.PassID)
 	if err != nil {
