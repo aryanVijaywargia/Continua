@@ -14,14 +14,22 @@ import (
 	"time"
 )
 
-// noModule are the words of Go about a module that is not on this computer, when it may load none.
-var noModule = []*regexp.Regexp{
-	regexp.MustCompile(`(\S+)@(v\S+): module lookup disabled by GOPROXY=off`),
+// mayNotLoad are the words of Go about a module that is not there, when it may load none, and namesModule has its name in one
+// of the lines.
+const mayNotLoad = "module lookup disabled by GOPROXY=off"
+
+var namesModule = []*regexp.Regexp{
+	regexp.MustCompile(`(\S+)@(v\S+): ` + mayNotLoad),
 	regexp.MustCompile(`(?m)^go: downloading (\S+) (v\S+)$`),
 }
 
-// MissingModule is a Go module, with its version, that the checks of these files need at a commit and that is not on this
-// computer, or "". It takes a second or two, much less than a copy with its packages. As completeSum it compiles nothing,
+// neededModule makes `go list` name the module and the folder of each package, after what is wrong with it.
+const neededModule = "{{with .Error}}{{.Err}}\n{{end}}{{$dir := .Dir}}{{with .Module}}{{with .Replace}}needs {{.Path}} {{.Version}} {{$dir}}{{else}}needs {{.Path}} {{.Version}} {{$dir}}{{end}}{{end}}"
+
+var needs = regexp.MustCompile(`(?m)^needs (\S+) (v\S+) (.+)$`)
+
+// MissingModule is a Go module, with its version, that the checks of these files need at a commit and that a copy would not
+// get, because it is not whole on this computer, or "". It takes a second or two, much less than a copy with its packages. As completeSum it compiles nothing,
 // and it loads nothing. What it can't find out is no reason against the commit, because the try of the check says it too.
 func MissingModule(ctx context.Context, project, commitID string, files []string, place string) (name string, err error) {
 	if !slices.ContainsFunc(files, func(name string) bool { return strings.HasSuffix(name, ".go") }) {
@@ -62,14 +70,18 @@ func MissingModule(ctx context.Context, project, commitID string, files []string
 			variables = append(variables, "GOWORK=off")
 		}
 		for _, cgo := range []string{"1", "0"} { // Without a C compiler Go takes other files, which can need less.
-			cmd := exec.CommandContext(short, filepath.Join(root, "bin", "go"), append([]string{"list", "-e", "-deps", "-test", "-f", "{{with .Error}}{{.Err}}{{end}}", "--"}, packages[at]...)...) //nolint:gosec // G204: the Go of the project.
+			cmd := exec.CommandContext(short, filepath.Join(root, "bin", "go"), append([]string{"list", "-e", "-deps", "-test", "-f", neededModule, "--"}, packages[at]...)...) //nolint:gosec // G204: the Go of the project.
 			cmd.Dir, cmd.WaitDelay = filepath.Join(copied, filepath.FromSlash(at)), time.Second
 			cmd.Env = append(slices.Clone(variables), "CGO_ENABLED="+cgo)
 			out, _ := cmd.CombinedOutput() // Its words say more than its exit code.
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			if name = lacks(out); name == "" {
+			isLacking := false
+			if name, isLacking = LacksModule(string(out)); !isLacking {
+				name = notWhole(copied, modules, out, slices.Concat(has["go.sum"], sumsOf(has["go.work"])))
+			}
+			if name == "" {
 				break
 			}
 		}
@@ -80,11 +92,47 @@ func MissingModule(ctx context.Context, project, commitID string, files []string
 	return "", nil
 }
 
-// lacks is the module that Go could not get, by its words.
-func lacks(said []byte) string {
-	for _, words := range noModule {
-		if found := words.FindSubmatch(said); found != nil {
-			return string(found[1]) + " " + string(found[2])
+// LacksModule reports whether a command of Go did not work because a module is not there. The name, with its version, is ""
+// when Go does not say it.
+func LacksModule(output string) (name string, isLacking bool) {
+	if !strings.Contains(output, mayNotLoad) {
+		return "", false
+	}
+	for _, words := range namesModule {
+		if found := words.FindStringSubmatch(output); found != nil {
+			return found[1] + " " + found[2], true
+		}
+	}
+	return "", true
+}
+
+func sumsOf(works []string) []string {
+	sums := make([]string, len(works))
+	for i, work := range works {
+		sums[i] = work + ".sum" // Go added the lines that were missing.
+	}
+	return sums
+}
+
+// notWhole is a module that a package comes from and that supplyModule would not give to the runs.
+func notWhole(copied, modules string, listed []byte, sums []string) string {
+	hashes := map[string][]string{}
+	for _, name := range sums {
+		text, _ := os.ReadFile(name) //nolint:gosec // G304: in the copy. Not each go.work has one.
+		for _, line := range sumLine.FindAllStringSubmatch(string(text), -1) {
+			if line[3] == "" {
+				hashes[line[1]+" "+line[2]] = append(hashes[line[1]+" "+line[2]], line[4])
+			}
+		}
+	}
+	for _, need := range needs.FindAllStringSubmatch(string(listed), -1) {
+		if !isIn(modules, need[3]) || isIn(copied, need[3]) { // It is in the project, such as in its folder vendor.
+			continue
+		}
+		name := need[1] + " " + need[2]
+		has, err := os.ReadFile(filepath.Join(modules, "cache", "download", filepath.FromSlash(escaped(need[1])), "@v", escaped(need[2])+".ziphash")) //nolint:gosec // G304: in the module cache.
+		if err != nil || !slices.Contains(hashes[name], strings.TrimSpace(string(has))) {
+			return name
 		}
 	}
 	return ""

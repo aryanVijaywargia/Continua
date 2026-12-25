@@ -383,6 +383,37 @@ func TestSupply_sums(t *testing.T) {
 	assert.Equal(t, old, string(s.Sums["go.work.sum"]))
 }
 
+// TestSupply_sumsOfGit has a commit with a go.work.sum that lacks the lines which Go adds at each build.
+func TestSupply_sumsOfGit(t *testing.T) {
+	home, project := suppliedHome(t)
+	const old = "corp.example/old v1.0.0 h1:old=\n"
+	whole, err := os.ReadFile(filepath.Join(project, "go.work.sum"))
+	require.NoError(t, err)
+	put(t, project, "go.work.sum", old)
+	gitIn(t, project, "add", "--force", "go.work.sum")
+	folder, to := filepath.Join(home, "runs/1/copy"), filepath.Join(home, "runs/supplies")
+	_, err = Copy(t.Context(), project, folder, "")
+	require.NoError(t, err)
+	s, err := Supply(t.Context(), project, folder, home, to, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, old+string(whole), string(s.Sums["go.work.sum"]))
+	assert.DirExists(t, filepath.Join(to, "go/github.com/pmezard/go-difflib@v1.0.1-0.20181226105442-5d4384ee4fb2"))
+	require.NoError(t, s.Fill(t.Context(), folder))
+	text, err := os.ReadFile(filepath.Join(folder, "go.work.sum"))
+	require.NoError(t, err)
+	assert.Equal(t, old+string(whole), string(text))
+	assert.Empty(t, gitIn(t, folder, "status", "--porcelain"), "the agent sees no change that it did not make")
+	assert.Equal(t, "1", strings.TrimSpace(gitIn(t, folder, "rev-list", "--count", "HEAD")))
+	text, err = os.ReadFile(filepath.Join(project, "go.work.sum"))
+	require.NoError(t, err)
+	assert.Equal(t, old, string(text), "the file of the person changed")
+
+	// A whole one stays as it is.
+	s, err = Supply(t.Context(), project, folder, home, filepath.Join(home, "runs/more"), "", "")
+	require.NoError(t, err)
+	assert.Empty(t, s.Sums)
+}
+
 // TestSupply_python has folders of Python packages in which Fill could write over the files of the person, and one with
 // a copy of the program.
 func TestSupply_python(t *testing.T) {

@@ -331,6 +331,8 @@ type Test struct {
 	*Offer
 	*Place
 	Model string
+	// Works says before anything is copied if Claude Code works behind the lock. It can be nil.
+	Works func(ctx context.Context, job *skilltest.Job) error
 	// Claude is the program of Claude Code.
 	Claude string
 	// Folder is that of this test in the data of Continua.

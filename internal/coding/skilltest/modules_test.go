@@ -109,3 +109,37 @@ func TestMissingModule_LeavesNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left)
 }
+
+func TestLacksModule(t *testing.T) {
+	t.Parallel()
+	for output, want := range map[string]string{
+		"a.go:8:2: example.com/None/v5@v5.3.1: module lookup disabled by GOPROXY=off\nFAIL":                "example.com/None/v5 v5.3.1",
+		"go: example.com/a@v1.0.0 requires\n\texample.com/b@v1.2.3: module lookup disabled by GOPROXY=off": "example.com/b v1.2.3",
+		"go: downloading example.com/c v1.0.0\nc.go:3:8: module lookup disabled by GOPROXY=off":            "example.com/c v1.0.0",
+		"c.go:3:8: module lookup disabled by GOPROXY=off":                                                  "",
+	} {
+		name, isLacking := LacksModule(output)
+		assert.True(t, isLacking)
+		assert.Equal(t, want, name)
+	}
+	_, isLacking := LacksModule("go: downloading example.com/c v1.0.0\nok")
+	assert.False(t, isLacking)
+}
+
+// TestNotWhole has modules that Go found, and that the runs would not get.
+func TestNotWhole(t *testing.T) {
+	t.Parallel()
+	modules, copied := t.TempDir(), t.TempDir()
+	put(t, modules, "cache/download/example.com/!none/@v/v1.2.3.ziphash", "h1:one=")
+	put(t, copied, "go.sum", "example.com/None v1.2.3 h1:one=\nexample.com/None v1.2.3/go.mod h1:mod=\nexample.com/other v1.0.0 h1:two=\n")
+	sums := []string{filepath.Join(copied, "go.sum"), filepath.Join(copied, "go.work.sum")}
+	for listed, want := range map[string]string{
+		"needs example.com/None v1.2.3 " + modules + "/example.com/!none@v1.2.3/a": "",
+		"needs example.com/None v1.2.4 " + modules + "/example.com/!none@v1.2.4":   "example.com/None v1.2.4",
+		"needs example.com/other v1.0.0 " + modules + "/example.com/other@v1.0.0":  "example.com/other v1.0.0",
+		"needs example.com/other v1.0.0 " + copied + "/vendor/example.com/other":   "",
+		"needs example.com/ships  " + copied:                                       "",
+	} {
+		assert.Equal(t, want, notWhole(copied, modules, []byte("x\n"+listed+"\n"), sums), listed)
+	}
+}

@@ -2,6 +2,7 @@ package changetest
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,6 +58,9 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 	}
 	t.Requests, t.leftOut = nil, nil
 	if t.Try != nil {
+		if err := t.works(ctx); err != nil {
+			return err
+		}
 		t.Say("Continua tries the check of each task in a closed copy, before anything is changed. This asks no model, and can take some minutes.")
 	}
 	lacking := 0
@@ -209,7 +213,40 @@ func (t *Test) mustWork(ctx context.Context, some []Request, whys []*failure, kn
 		}
 		break
 	}
-	return fmt.Errorf("Claude Code does not work in a closed copy of your project, so no run could: %s. No run was started", strings.TrimPrefix(t.noStart.Error(), skilltest.ErrNotTried.Error()+": ")) //nolint:staticcheck // ST1005: a name.
+	return noRun("a closed copy of your project", t.noStart)
+}
+
+// works starts Claude Code in an empty project. When it does not work even there, nobody has to wait for the copies.
+func (t *Test) works(ctx context.Context) error {
+	if t.Works == nil {
+		return nil
+	}
+	t.Say("Continua starts Claude Code once behind the lock of the runs, to see if it works. This asks no model.")
+	folder := filepath.Join(t.Runs, hash(t.started, rand.Text()))
+	run := filepath.Join(folder, "copy")
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		return fmt.Errorf("make an empty project: %w", err)
+	}
+	defer func() { _ = skilltest.TakeAway(folder) }()
+	if err := skilltest.Commit(ctx, run); err != nil {
+		return err
+	}
+	const longest = 2 * time.Minute
+	err := t.Works(ctx, &skilltest.Job{
+		Claude: t.Claude, Out: filepath.Join(folder, "out"), Limit: longest,
+		Lock:   &skilltest.Lock{Run: run, Home: t.Home, Person: t.Person, Closed: []string{t.Change.Project, t.Data}},
+		Expect: skilltest.Expect{Lines: []string{t.line()}},
+	})
+	if errors.Is(err, skilltest.ErrNoStart) {
+		return noRun("a closed folder", err)
+	}
+	return err
+}
+
+// noRun is the end of the test because of a Claude Code that does not work.
+func noRun(where string, err error) error {
+	why := strings.TrimPrefix(strings.TrimPrefix(err.Error(), skilltest.ErrNotTried.Error()+": "), skilltest.ErrNoStart.Error()+": ")
+	return fmt.Errorf("Claude Code does not work in %s, so no run could: %s. No run was started. `claude doctor` looks for what is wrong with Claude Code, and `claude update` gets its newest version. Then start this test again", where, why) //nolint:staticcheck // ST1005: a name.
 }
 
 func (t *Test) copyAll(ctx context.Context, some []Request) error {
@@ -282,6 +319,13 @@ func (t *Test) try(ctx context.Context, request *Request) (*failure, error) {
 		is := shell.Parse(call.Line).Check(shell.Result{Output: output, Marked: call.Failed, ExitCode: code})
 		if !call.Failed && (is == nil || is.Verdict != shell.Failed) {
 			continue
+		}
+		if name, isLacking := skilltest.LacksModule(output); isLacking {
+			text := "its check needs a Go module that the closed copy does not have"
+			if name != "" {
+				text += ": " + name
+			}
+			return &failure{text: text, why: Lacks}, nil
 		}
 		if request.check != "" && !byLock.MatchString(output) {
 			// It passed after the work of the request, and can need a test or a folder that this work made.
@@ -393,7 +437,7 @@ func leftOutText(left []LeftOut) string {
 		{Fails, "does not pass in a closed copy of the project, even before a change."},
 		{Slow, fmt.Sprintf("takes longer than %d minutes.", int(longestCheck.Minutes()))},
 		{Leaks, "shows a key or a token of yours."},
-		{Lacks, "needs a Go module that is not on this computer."},
+		{Lacks, "needs a Go module that the closed copy does not have."},
 	} {
 		if n := count[one.why]; n > 0 {
 			texts = append(texts, tasks(n, one.text))

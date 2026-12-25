@@ -128,7 +128,7 @@ func changeTest(ctx context.Context, cmd *cobra.Command, id string, skip []strin
 	if t.Claude, err = exec.LookPath("claude"); err != nil {
 		return nil, nil, errors.New("there is no claude on the PATH, and the runs need it")
 	}
-	t.Do, t.Try = skillsuite.Claude, skilltest.Try
+	t.Do, t.Try, t.Works = skillsuite.Claude, skilltest.Try, skilltest.Works
 	t.Say = func(line string) { fmt.Fprintln(cmd.ErrOrStderr(), line) }
 	return t, nil, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -56,13 +57,39 @@ func Try(ctx context.Context, job *Job, lines []string) (*Attempt, error) {
 	case a.End == EndTime && a.Turns == 0:
 		return nil, fmt.Errorf("%w: %w: it did not start in time", ErrNotTried, ErrNoStart)
 	case a.End != EndTime && a.Broken != "" && a.Broken != SawSecret, a.End != EndTime && len(a.Calls) < len(lines):
-		why := strings.TrimSpace(string(a.Broken) + " " + a.Why)
 		if len(a.Calls) == 0 || a.Broken == NotLocked || a.Broken == Refused { // Refused is for all of them.
-			return nil, fmt.Errorf("%w: %w: it did not run them (%s)", ErrNotTried, ErrNoStart, why)
+			return nil, fmt.Errorf("%w: %w: %s", ErrNotTried, ErrNoStart, whyNoStart(a))
 		}
-		return nil, fmt.Errorf("%w: Claude Code did not run all of them (%s)", ErrNotTried, why)
+		return nil, fmt.Errorf("%w: Claude Code did not run all of them (%s)", ErrNotTried, strings.TrimSpace(string(a.Broken)+" "+a.Why))
 	}
 	return a, nil
+}
+
+// Works is ErrNoStart when Claude Code can't run even the smallest command behind the lock of the job. It asks no model.
+func Works(ctx context.Context, job *Job) error {
+	_, err := Try(ctx, job, []string{"echo ready"})
+	if errors.Is(err, ErrNotTried) && !errors.Is(err, ErrNoStart) {
+		return nil // Such as settings of the person that name a server. The try of a check says it.
+	}
+	return err
+}
+
+// whyNoStart says it for the person.
+func whyNoStart(a *Attempt) string {
+	switch {
+	case a.Broken == NotLocked && slices.ContainsFunc(a.Calls, func(c *Call) bool { return strings.Contains(c.Output, noSandbox) }):
+		if runtime.GOOS == "linux" {
+			return "its sandbox did not start. On Linux it needs bubblewrap and socat"
+		}
+		return "its sandbox did not start"
+	case a.Broken == NotLocked:
+		return "it did not start with the tools and the rules that Continua gave it, which another version of it can do"
+	case a.Broken == Refused:
+		return "it refused each command"
+	case a.Why != "":
+		return "it ended before it ran a command: " + strings.TrimSuffix(a.Why, ".")
+	}
+	return "it ended before it ran a command, and did not say why"
 }
 
 // choosesServer reports whether Claude Code asks another server for the model because of a variable.

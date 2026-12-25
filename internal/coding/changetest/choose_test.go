@@ -454,7 +454,7 @@ func TestPrepare_NoStart(t *testing.T) {
 		return nil, fmt.Errorf("%w: %w: it did not run them (failed no sandbox here)", skilltest.ErrNotTried, skilltest.ErrNoStart)
 	}
 	_, err := test.Prepare(t.Context(), false)
-	require.EqualError(t, err, "Claude Code does not work in a closed copy of your project, so no run could: Claude Code did not work: it did not run them (failed no sandbox here). No run was started")
+	require.ErrorContains(t, err, "Claude Code does not work in a closed copy of your project, so no run could: it did not run them (failed no sandbox here). No run was started. `claude doctor` ")
 	assert.Equal(t, 4, tries)
 	require.NoError(t, test.Close())
 	assert.NoDirExists(t, test.started)
@@ -471,6 +471,37 @@ func TestPrepare_NoStart(t *testing.T) {
 	require.NoError(t, err, "it works for the others")
 	assert.Len(t, test.Requests, 4)
 	require.NoError(t, test.Close())
+}
+
+// TestPrepare_Works starts Claude Code before anything is copied. When it does not work there, that is the end.
+func TestPrepare_Works(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 5, nil)
+	for _, works := range []bool{true, false} {
+		var said []string
+		is := &checks{}
+		test := newTest(t, w, careful)
+		test.Try, test.Say = is.try, func(line string) { said = append(said, line) }
+		test.Works = func(_ context.Context, job *skilltest.Job) error {
+			assert.DirExists(t, job.Lock.Run)
+			copies, err := filepath.Glob(filepath.Join(test.started, "project-*"))
+			require.NoError(t, err)
+			assert.Empty(t, copies)
+			if works {
+				return nil
+			}
+			return fmt.Errorf("%w: %w: its sandbox did not start", skilltest.ErrNotTried, skilltest.ErrNoStart)
+		}
+		_, err := test.Prepare(t.Context(), !works)
+		if works {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "Claude Code does not work in a closed folder, so no run could: its sandbox did not start. No run was started. `claude doctor` ")
+			assert.NotContains(t, strings.Join(said, "\n"), "Copying")
+		}
+		require.NoError(t, test.Close())
+		assert.NoDirExists(t, test.Runs)
+	}
 }
 
 // TestPrepare_LacksModule has a commit whose tests need a module that is not here. Nothing is copied for it.
@@ -491,7 +522,7 @@ func TestPrepare_LacksModule(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, test.Requests, 3)
 	assert.Contains(t, strings.Join(said, "\n"), ": left out: its check needs the Go module example.com/none v1.2.3, which is not on this computer.")
-	assert.Equal(t, "1 task was left out: its check needs a Go module that is not on this computer.", test.LeftOutText())
+	assert.Equal(t, "1 task was left out: its check needs a Go module that the closed copy does not have.", test.LeftOutText())
 	require.NoError(t, test.Close())
 }
 

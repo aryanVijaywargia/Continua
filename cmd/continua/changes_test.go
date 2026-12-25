@@ -71,13 +71,13 @@ func TestChanges(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(w.Data, changetest.FolderName, w.Change.ID(), "1"), "no copy of the project stays")
 
 	out, err = run(w.Change.ID(), "--yes")
-	require.ErrorContains(t, err, "Claude Code does not work in a closed copy of your project, so no run could")
+	require.ErrorContains(t, err, "Claude Code does not work in a closed folder, so no run could: it ended before it ran a command, and did not say why. No run was started")
+	assert.NotContains(t, out, "Copying")
 	assert.NotContains(t, out, "These earlier tasks", "nobody is asked about runs that can't work")
 	assert.NoFileExists(t, filepath.Join(home, "started"))
 	tried, err := os.ReadFile(filepath.Join(home, "tried"))
 	require.NoError(t, err)
-	assert.Regexp(t, `^(http://127\.0\.0\.1:\d+\n){4}$`, string(tried), "only the script was asked")
-	assert.Contains(t, out, "could not be tried: Claude Code did not work: it did not run them (failed).")
+	assert.Regexp(t, `^http://127\.0\.0\.1:\d+\n$`, string(tried), "only the script was asked, and once")
 
 	// What a test came to can still be read when its requests are gone.
 	db, err := coding.Open(t.Context(), filepath.Join(w.Data, "coding.db"))
