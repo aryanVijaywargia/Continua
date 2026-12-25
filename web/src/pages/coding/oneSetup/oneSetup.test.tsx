@@ -117,7 +117,7 @@ describe('one setup for all agents', () => {
     const dialog = screen.getByRole('dialog', { name: 'Save this change in quill-parser?' });
     expect(dialog).toHaveTextContent('Continua writes into this folder: ~/projects/quill-parser');
     expect(dialog).toHaveTextContent('~/projects/quill-parser/CLAUDE.md');
-    expect(dialog).toHaveTextContent('Other rules can still speak of the ones that go');
+    expect(dialog).toHaveTextContent('Other rules may still say the opposite');
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByRole('heading', {
@@ -215,7 +215,7 @@ describe('one setup for all agents', () => {
     ).toBeInTheDocument();
   });
 
-  it('says before a save that other rules can still speak of one that goes', async () => {
+  it('says before a save that other rules may still say the opposite', async () => {
     const { pairs = [], rules = [] } = await sample().getSharedSetup(quill.id);
     const api = await withSetup({ pairs: pairs.map((pair) => ({ ...pair, found: 'against' })) });
     const plan = await api.planSharedSetup(quill.id, {});
@@ -232,7 +232,7 @@ describe('one setup for all agents', () => {
       )
     ).toBeVisible();
     await user.click(await screen.findByRole('button', { name: 'Use one file' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Other rules can still speak of the ones');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Other rules may still say the opposite');
   });
 
   it('advises to keep both when each rule says something more', async () => {
@@ -494,6 +494,33 @@ describe('one setup for all agents', () => {
     await user.click(button);
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Look at them again.');
+  });
+
+  it('offers Undo to somebody who comes back and lands on the other part', async () => {
+    const { setup, plan } = {
+      setup: await sample().getSharedSetup(quill.id),
+      plan: await sample().planSharedSetup(quill.id, {}),
+    };
+    const api = await withSetup({
+      state: 'shared',
+      has_open_rules: false,
+      saved: { change: 'rules-1', at: new Date().toISOString() },
+      skills: { ...setup.skills!, saved: { change: 'links-1', at: new Date().toISOString() } },
+    });
+    api.planSharedSetup = async () => plan;
+    const bring = vi
+      .spyOn(api, 'changeSetup')
+      .mockImplementation(async ({ ids }) => ({ results: ids.map((id) => ({ id, done: true })) }));
+    const { user } = open(oneSetupPath(quill.id), api);
+    const line = (await screen.findByText(/Continua put the rules into one file in/))
+      .parentElement!;
+    expect(screen.getByRole('button', { name: 'Skills (4)', pressed: true })).toBeVisible();
+    await user.click(within(line).getByRole('button', { name: 'Undo' }));
+    expect(bring).toHaveBeenLastCalledWith({ action: 'bring_back', ids: ['rules-1'] });
+    await user.click(screen.getByRole('button', { name: 'Rules' }));
+    const links = screen.getByText(/Continua put links to skills into/).parentElement!;
+    await user.click(within(links).getByRole('button', { name: 'Undo' }));
+    expect(bring).toHaveBeenLastCalledWith({ action: 'bring_back', ids: ['links-1'] });
   });
 
   it('gives skills to all agents after a last look, and takes it back', async () => {

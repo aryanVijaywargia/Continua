@@ -30,7 +30,7 @@ import { SetupButton } from '../work/SetupButton';
 import { FilesAfter } from './FilesAfter';
 import { RuleText, TWO } from './parts';
 import { Rules } from './Rules';
-import { Skills } from './Skills';
+import { Skills, UndoLinks } from './Skills';
 import { agentWords, folderOf } from './useOpenSetups';
 
 export function OneSetupPage() {
@@ -115,6 +115,18 @@ function Setup({ setup }: { setup: CodingSharedSetup }) {
               { value: 'skills', label: open_skills > 0 ? `Skills (${open_skills})` : 'Skills' },
             ]}
           />
+        </div>
+      ) : null}
+      {/* The way back of the other part, for somebody who comes back and lands here. */}
+      {part === 'rules' ? (
+        <UndoLinks setup={setup} className="px-1" />
+      ) : setup.saved && hasNothingToDo(setup) ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
+          <span className="min-w-0 flex-[1_1_240px] text-xs leading-[1.5] text-fg-3">
+            Continua put the rules into one file in <Code>{folderOf(setup)}</Code>{' '}
+            <DateTime relative value={setup.saved.at} />. It did not commit the change.
+          </span>
+          <UndoRules change={setup.saved.change} setup={setup} />
         </div>
       ) : null}
       {(part === 'skills' ? skills?.kept : setup.kept) ? (
@@ -414,15 +426,19 @@ function Resting({ setup }: { setup: CodingSharedSetup }) {
   );
 }
 
+const UndoRules = ({ change, setup }: { change: string; setup: CodingSharedSetup }) => (
+  <SetupButton
+    action="bring_back"
+    ids={[change]}
+    label="Undo"
+    done={`Undone in ${folderOf(setup)}. The files are as they were before.`}
+  />
+);
+
 const Undo = ({ setup }: { setup: CodingSharedSetup }) =>
   setup.saved ? (
     <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <SetupButton
-        action="bring_back"
-        ids={[setup.saved.change]}
-        label="Undo"
-        done={`Undone in ${folderOf(setup)}. The files are as they were before.`}
-      />
+      <UndoRules change={setup.saved.change} setup={setup} />
       <span className="text-xs text-fg-3 [overflow-wrap:anywhere]">
         It changes the files in <Code>{folderOf(setup)}</Code>.
       </span>

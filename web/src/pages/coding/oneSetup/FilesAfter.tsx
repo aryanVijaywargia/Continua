@@ -150,8 +150,8 @@ export function FilesAfter({
           </p>
           {hasDecided(choices, setup) ? (
             <p className="m-0 mt-2.5 max-w-[76ch]">
-              Other rules can still speak of the ones that go, for example with a step for them.
-              Continua does not look for that, so read the new AGENTS.md once.
+              Other rules may still say the opposite of what you picked, or speak of the ones that
+              go. Continua can’t be sure to find them, so read the new files once.
             </p>
           ) : null}
           <NotCompared

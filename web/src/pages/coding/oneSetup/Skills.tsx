@@ -145,20 +145,7 @@ export function Skills({
             </Fold>
           </div>
         ) : null}
-        {skills.saved ? (
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3">
-            <span className="min-w-0 flex-[1_1_240px] text-xs leading-[1.5] text-fg-3">
-              Continua put links to skills into <Code>{folderOf(setup)}</Code>{' '}
-              <DateTime relative value={skills.saved.at} />. It did not commit them.
-            </span>
-            <SetupButton
-              action="bring_back"
-              ids={[skills.saved.change]}
-              label="Undo"
-              done={`Undone in ${folderOf(setup)}. The folders are as they were before.`}
-            />
-          </div>
-        ) : null}
+        <UndoLinks setup={setup} className="mt-4 border-t border-line pt-3" />
       </Card>
       {single.length + two.length > 0 ? (
         <LinksAfter
@@ -473,4 +460,23 @@ function LinksAfter({
       ) : null}
     </>
   );
+}
+
+/** Says that Continua put links to skills into the project, with the way back. */
+export function UndoLinks({ className, setup }: { className: string; setup: CodingSharedSetup }) {
+  const saved = setup.skills?.saved;
+  return saved ? (
+    <div className={`${className} flex flex-wrap items-center gap-x-3 gap-y-2`}>
+      <span className="min-w-0 flex-[1_1_240px] text-xs leading-[1.5] text-fg-3">
+        Continua put links to skills into <Code>{folderOf(setup)}</Code>{' '}
+        <DateTime relative value={saved.at} />. It did not commit them.
+      </span>
+      <SetupButton
+        action="bring_back"
+        ids={[saved.change]}
+        label="Undo"
+        done={`Undone in ${folderOf(setup)}. The folders are as they were before.`}
+      />
+    </div>
+  ) : null;
 }
