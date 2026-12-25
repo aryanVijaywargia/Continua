@@ -3,6 +3,7 @@ package skillsuite
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -407,6 +408,51 @@ func TestPrepare_Known(t *testing.T) {
 	assert.NotEmpty(t, test.lines)
 	assert.NotContains(t, test.lines, example)
 	require.NoError(t, test.Close())
+}
+
+// TestPlay_Sums has a go.work.sum in Git that lacks lines. The runs get them, and that is no change of a run.
+func TestPlay_Sums(t *testing.T) {
+	t.Parallel()
+	home := newHome(t)
+	project := filepath.Join(home, "shop")
+	const old = "corp.example/old v1.0.0 h1:old=\n"
+	for name, text := range map[string]string{
+		"go.mod": "module shop\n\ngo 1.24\n", "shop.go": "package shop\n", "go.work": "go 1.24\n\nuse (\n\t.\n\t./docks\n)\n", "go.work.sum": old,
+		"docks/go.mod":   "module docks\n\ngo 1.24\n\nrequire github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2\n",
+		"docks/docks.go": "package docks\n\nimport _ \"github.com/pmezard/go-difflib/difflib\"\n",
+	} {
+		write(t, project, name, text)
+	}
+	test := readyIn(t, home, false, nil)
+	test.Do = func(ctx context.Context, job *skilltest.Job) (*skilltest.Attempt, error) {
+		text, err := os.ReadFile(filepath.Join(job.Lock.Run, "go.work.sum"))
+		if err == nil && !strings.Contains(string(text), old+"github.com/pmezard/go-difflib v1.0.1-") {
+			err = errors.New("the runs lack the lines: " + string(text))
+		}
+		if err != nil {
+			return nil, err
+		}
+		return writer(ctx, job)
+	}
+	_, err := test.Prepare(t.Context(), false)
+	require.NoError(t, err)
+	_, err = test.Play(t.Context())
+	require.NoError(t, err)
+	stays, err := filepath.Glob(filepath.Join(test.Folder, "runs", "*.json"))
+	require.NoError(t, err)
+	require.NotEmpty(t, stays)
+	for _, name := range stays {
+		text, err := os.ReadFile(name)
+		require.NoError(t, err)
+		one := &kept{}
+		require.NoError(t, json.Unmarshal(text, one))
+		assert.Len(t, one.Changed, 1)
+		assert.NotContains(t, one.Changed, "go.work.sum")
+	}
+	require.NoError(t, test.Close())
+	text, err := os.ReadFile(filepath.Join(project, "go.work.sum"))
+	require.NoError(t, err)
+	assert.Equal(t, old, string(text), "the file of the person changed")
 }
 
 func TestPrepare_Refuses(t *testing.T) {

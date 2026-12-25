@@ -261,7 +261,12 @@ func (s *Supplies) findSums(ctx context.Context, copied, modules, root string, h
 			from = copied
 		}
 		var text []byte
-		if info, err := os.Lstat(filepath.Join(from, name)); err == nil && info.Mode().IsRegular() {
+		info, err := os.Lstat(filepath.Join(from, name))
+		// Tests of the project read what is in testdata, and through a link another file would change.
+		if isOfGit && (err != nil || !info.Mode().IsRegular() || slices.Contains(strings.Split(filepath.ToSlash(name), "/"), "testdata")) {
+			continue
+		}
+		if err == nil && info.Mode().IsRegular() {
 			if text, err = os.ReadFile(filepath.Join(from, name)); err != nil { //nolint:gosec // G304: of the project.
 				return err
 			}
@@ -1370,34 +1375,59 @@ func (s *Supplies) at(folder string) string {
 	return filepath.Join(s.folder, "packages", filepath.FromSlash(folder))
 }
 
-// Fill puts the packages of the project into a copy of it. Git ignores them there, as in the project. A file that Git has is
-// part of the commit that the copy begins with, so that the agent sees no change that it did not make.
+// Complete puts the files of Sums that Git has into a copy of the project, as part of the commit that it begins with. So
+// nobody takes them for a change of the agent. Fill does it too: this is for a copy that a run is compared with.
+func (s *Supplies) Complete(ctx context.Context, folder string) error {
+	ofGit, err := s.sumsOfGit(ctx, folder)
+	if err != nil || len(ofGit) == 0 {
+		return err
+	}
+	for _, name := range ofGit {
+		if err := os.WriteFile(filepath.Join(folder, filepath.FromSlash(name)), s.Sums[name], 0o600); err != nil {
+			return err
+		}
+	}
+	for _, args := range [][]string{append([]string{"--literal-pathspecs", "add", "--"}, ofGit...), {"commit", "-q", "--amend", "--no-edit", "--allow-empty"}} {
+		if _, err := git(ctx, folder, args...); err != nil {
+			return fmt.Errorf("add the lines of go.work.sum to the copy: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Supplies) sumsOfGit(ctx context.Context, folder string) ([]string, error) {
+	if len(s.Sums) == 0 {
+		return nil, nil
+	}
+	names, err := git(ctx, folder, "ls-files", "-z")
+	if err != nil {
+		return nil, err
+	}
+	all := strings.Split(string(names), "\x00")
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(s.Sums)), func(name string) bool { return !slices.Contains(all, name) }), nil
+}
+
+// Fill puts the packages of the project into a copy of it. Git ignores them there, as in the project.
 func (s *Supplies) Fill(ctx context.Context, folder string) error {
 	if len(s.Packages)+len(s.Sums) == 0 {
 		return nil
 	}
-	names, err := git(ctx, folder, "ls-files", "-z")
+	ofGit, err := s.sumsOfGit(ctx, folder)
 	if err != nil {
 		return err
 	}
-	ofGit := strings.Split(string(names), "\x00")
-	rules, add := "", []string{"--literal-pathspecs", "add", "--"}
+	if err := s.Complete(ctx, folder); err != nil {
+		return err
+	}
+	rules := ""
 	for _, name := range slices.Sorted(maps.Keys(s.Sums)) {
+		if slices.Contains(ofGit, name) {
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(folder, filepath.FromSlash(name)), s.Sums[name], 0o600); err != nil {
 			return err
 		}
-		if slices.Contains(ofGit, name) {
-			add = append(add, name)
-			continue
-		}
 		rules += "/" + name + "\n"
-	}
-	if len(add) > 3 {
-		for _, args := range [][]string{add, {"commit", "-q", "--amend", "--no-edit", "--allow-empty"}} {
-			if _, err := git(ctx, folder, args...); err != nil {
-				return fmt.Errorf("add the lines of go.work.sum to the copy: %w", err)
-			}
-		}
 	}
 	for _, name := range s.Packages {
 		to := filepath.Join(folder, filepath.FromSlash(name))

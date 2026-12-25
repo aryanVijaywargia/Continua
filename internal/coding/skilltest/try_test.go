@@ -91,7 +91,7 @@ func TestTry_NoStart(t *testing.T) {
 	require.NoError(t, err)
 	person, err := ReadPerson(nil, home)
 	require.NoError(t, err)
-	for i, says := range []string{noSandbox, "This command requires approval", ""} {
+	for i, says := range []string{noSandbox, "This command requires approval", "", "gone"} {
 		fake := filepath.Join(home, "fake"+strconv.Itoa(i))
 		script := "#!/bin/sh\ncat <<'X'\n" +
 			`{"type":"system","subtype":"init","claude_code_version":"2.1.356","permissionMode":"dontAsk","tools":["Bash"],"mcp_servers":[]}` + "\n" +
@@ -101,6 +101,9 @@ func TestTry_NoStart(t *testing.T) {
 		if says == "" {
 			script = "#!/bin/sh\necho It lacks a library. >&2\nexit 1\n"
 		}
+		if says == "gone" {
+			script = "#!/nowhere/node\n"
+		}
 		put(t, home, filepath.Base(fake), script)
 		require.NoError(t, os.Chmod(fake, 0o700)) //nolint:gosec // G302: a program.
 		err = Works(t.Context(), &Job{
@@ -108,6 +111,6 @@ func TestTry_NoStart(t *testing.T) {
 			Out: filepath.Join(home, "runs/1/out"+strconv.Itoa(i)), Limit: 20 * time.Second, Expect: Expect{Lines: []string{"a line"}},
 		})
 		require.ErrorIs(t, err, ErrNoStart, says)
-		require.ErrorContains(t, err, []string{"its sandbox did not start", "it refused each command", "it ended before it ran a command: It lacks a library"}[i])
+		require.ErrorContains(t, err, []string{"its sandbox did not start", "it refused each command", "it ended before it ran a command: It lacks a library", "it did not start: "}[i])
 	}
 }

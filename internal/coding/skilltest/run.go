@@ -39,6 +39,9 @@ type Job struct {
 	script string
 }
 
+// errStart is for a program that the computer can't start at all.
+var errStart = errors.New("start Claude Code")
+
 // Start does one run and reads what it did. An error means that there was none: the caller must not go on with
 // the next one. A run that says nothing about the skill has the reason in Broken.
 func (j *Job) Start(ctx context.Context) (*Attempt, error) {
@@ -104,7 +107,7 @@ func (j *Job) Start(ctx context.Context) (*Attempt, error) {
 	}
 	var exit *exec.ExitError
 	if runErr != nil && running.Err() == nil && !errors.As(runErr, &exit) && !errors.Is(runErr, exec.ErrWaitDelay) {
-		return nil, fmt.Errorf("start Claude Code: %w", runErr)
+		return nil, fmt.Errorf("%w: %w", errStart, runErr)
 	}
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("the person stopped the test: %w", ctx.Err())

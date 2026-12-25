@@ -52,6 +52,8 @@ func Try(ctx context.Context, job *Job, lines []string) (*Attempt, error) {
 	j.Prompt, j.MaxTurns = "Try the checks.", len(lines)+1
 	a, err := j.Start(ctx)
 	switch {
+	case errors.Is(err, errStart):
+		return nil, fmt.Errorf("%w: %w: it did not start: %s", ErrNotTried, ErrNoStart, strings.TrimPrefix(err.Error(), errStart.Error()+": "))
 	case err != nil:
 		return nil, err
 	case a.End == EndTime && a.Turns == 0:

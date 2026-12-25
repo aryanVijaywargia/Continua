@@ -108,6 +108,9 @@ func (t *Test) Prepare(ctx context.Context, isAgain bool) (report *Report, err e
 	if t.supplies, err = skilltest.Supply(ctx, t.Suite.Project, t.project, t.Home, filepath.Join(t.Runs, hash(t.Folder, "supplies")), t.Suite.Skill, t.Skill.Text); err != nil {
 		return nil, err
 	}
+	if err := t.supplies.Complete(ctx, t.project); err != nil { // Or each run would seem to have changed these files.
+		return nil, err
+	}
 	if len(t.supplies.About) > 0 {
 		t.Say(fmt.Sprintf("To build and test the project the runs also get %s. The rest of your home folder stays closed for them. "+
 			"As in any session in this project, the agent can read its packages, also private ones, and what it reads goes to the model.", list(t.supplies.About)))
