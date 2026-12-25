@@ -442,8 +442,10 @@ DELETE FROM engine_unread_answers WHERE read_at <= sqlc.arg(read_until);
 
 -- name: ListReadSteps :many
 -- The steps whose result a call of the pass got, and whose agent has it since a time after this one.
+-- The CROSS JOIN makes SQLite start with the few rows on their way (ListUnreadStepsOfOtherRuns), and
+-- not with every step of the run: each write asks this, so a long run would get slower with each call.
 SELECT sqlc.embed(engine_steps), engine_unread_answers.executor_id, engine_unread_answers.read_at FROM engine_unread_answers
-JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id
   AND engine_unread_answers.read_at > sqlc.arg(read_after)
@@ -453,9 +455,10 @@ ORDER BY engine_steps.seq;
 DELETE FROM engine_unread_answers WHERE run_id = ? AND seq = ? AND client_call_id = ?;
 
 -- name: ListUnreadSteps :many
--- The steps whose result a call of the pass got, when its agent may not have it yet.
+-- The steps whose result a call of the pass got, when its agent may not have it yet. The CROSS JOIN is
+-- there for the reason of ListReadSteps.
 SELECT sqlc.embed(engine_steps), engine_unread_answers.executor_id FROM engine_unread_answers
-JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
+CROSS JOIN engine_steps ON engine_steps.run_id = engine_unread_answers.run_id AND engine_steps.seq = engine_unread_answers.seq
 WHERE engine_unread_answers.run_id = sqlc.arg(run_id) AND engine_steps.pass_id = sqlc.arg(pass_id)
   AND engine_steps.client_call_id = engine_unread_answers.client_call_id AND engine_unread_answers.read_at IS NULL
 ORDER BY engine_steps.seq;
