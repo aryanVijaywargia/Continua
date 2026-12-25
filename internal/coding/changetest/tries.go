@@ -95,10 +95,6 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 	all, came := sync.WaitGroup{}, make(chan news)
 	places := make(chan struct{}, max(t.AtOnce, 1))
 	for i := range some {
-		if _, isKnown := known.of(&some[i]); isKnown { // It passed: those that did not are not here.
-			t.Say(some[i].ID() + ": its check passed at the last start.")
-			continue
-		}
 		all.Go(func() {
 			places <- struct{}{}
 			defer func() { <-places }()
@@ -113,12 +109,16 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 		close(came)
 	}()
 	var errs []error
+	var noStart error
 	still, running := time.NewTicker(sayAgain), map[int]time.Time{}
 	defer still.Stop()
 	for {
 		select {
 		case one, isOpen := <-came:
 			if !isOpen {
+				if noStart != nil && !t.canRun.Load() {
+					errs = append(errs, fmt.Errorf("Claude Code does not work in a closed copy of your project, so no run could: %s. No run was started", strings.TrimPrefix(noStart.Error(), skilltest.ErrNotTried.Error()+": "))) //nolint:staticcheck // ST1005: a name.
+				}
 				return whys, untried, errors.Join(errs...)
 			}
 			still.Reset(sayAgain)
@@ -133,6 +133,9 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 			switch {
 			case errors.Is(one.err, skilltest.ErrNotTried): // It says nothing about the task.
 				untried[one.at] = true
+				if errors.Is(one.err, skilltest.ErrNoStart) {
+					noStart = one.err
+				}
 				t.Say(name + fmt.Sprintf("it could not be tried: %s.", strings.TrimPrefix(one.err.Error(), skilltest.ErrNotTried.Error()+": ")))
 			case one.err != nil:
 				errs = append(errs, one.err)

@@ -14,6 +14,9 @@ import (
 // ErrNotTried is for checks that could not be tried, so that nobody knows if a run can do them.
 var ErrNotTried = errors.New("the checks could not be tried")
 
+// ErrNoStart is ErrNotTried when Claude Code ran none of the checks. When it does that for each task, it can't do the runs either.
+var ErrNoStart = errors.New("Claude Code did not work") //nolint:staticcheck // ST1005: a name.
+
 // Try runs commands as an agent in this run would, behind the same lock, and asks no model: Claude Code gets its orders
 // from a script on this machine. It does not know the sign-in of the person, so it could not ask one either.
 // The calls of the attempt are the commands. When its End is EndTime they took too long, and the last one says nothing.
@@ -51,9 +54,13 @@ func Try(ctx context.Context, job *Job, lines []string) (*Attempt, error) {
 	case err != nil:
 		return nil, err
 	case a.End == EndTime && a.Turns == 0:
-		return nil, fmt.Errorf("%w: Claude Code did not start in time", ErrNotTried)
+		return nil, fmt.Errorf("%w: %w: it did not start in time", ErrNotTried, ErrNoStart)
 	case a.End != EndTime && a.Broken != "" && a.Broken != SawSecret, a.End != EndTime && len(a.Calls) < len(lines):
-		return nil, fmt.Errorf("%w: Claude Code did not run them (%s)", ErrNotTried, strings.TrimSpace(string(a.Broken)+" "+a.Why))
+		why := strings.TrimSpace(string(a.Broken) + " " + a.Why)
+		if len(a.Calls) == 0 {
+			return nil, fmt.Errorf("%w: %w: it did not run them (%s)", ErrNotTried, ErrNoStart, why)
+		}
+		return nil, fmt.Errorf("%w: Claude Code did not run all of them (%s)", ErrNotTried, why)
 	}
 	return a, nil
 }

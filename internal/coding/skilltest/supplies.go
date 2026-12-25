@@ -15,7 +15,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"net/url"
 	"os"
 	"os/exec"
 	slashed "path"
@@ -299,12 +298,7 @@ func (s *Supplies) completeSum(ctx context.Context, copied, name, modules, root 
 	run := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, filepath.Join(root, "bin", "go"), args...) //nolint:gosec // G204: the Go of the project.
 		cmd.Dir, cmd.WaitDelay = filepath.Dir(sum), time.Second
-		server := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(modules, "cache", "download"))}
-		cmd.Env = []string{
-			"PATH=" + nothing, "HOME=" + place, "TMPDIR=" + nothing, "GOENV=off", "GOTOOLCHAIN=local", "GOFLAGS=-buildvcs=false", "GOVCS=*:off",
-			"GOPROXY=" + server.String(), "GOPRIVATE=", "GONOPROXY=none", "GOSUMDB=off", "GOMODCACHE=" + modules, "GOCACHE=" + filepath.Join(place, "cache"),
-			"CGO_ENABLED=1", // Without it Go leaves out the files with C, and what they import. It does not compile them here.
-		}
+		cmd.Env = goVariables(place, nothing, modules, packedModules(modules))
 		out, err := cmd.Output()
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {

@@ -1,0 +1,127 @@
+package skilltest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// noModule are the words of Go about a module that is not on this computer, when it may load none.
+var noModule = []*regexp.Regexp{
+	regexp.MustCompile(`(\S+)@(v\S+): module lookup disabled by GOPROXY=off`),
+	regexp.MustCompile(`(?m)^go: downloading (\S+) (v\S+)$`),
+}
+
+// MissingModule is a Go module, with its version, that the checks of these files need at a commit and that is not on this
+// computer, or "". It takes a second or two, much less than a copy with its packages. As completeSum it compiles nothing,
+// and it loads nothing. What it can't find out is no reason against the commit, because the try of the check says it too.
+func MissingModule(ctx context.Context, project, commitID string, files []string, place string) (name string, err error) {
+	if !slices.ContainsFunc(files, func(name string) bool { return strings.HasSuffix(name, ".go") }) {
+		return "", nil
+	}
+	const longest = time.Minute
+	short, stop := context.WithTimeout(ctx, longest)
+	defer stop()
+	defer func() { err = errors.Join(err, takeAway(place)) }()
+	copied, nothing := filepath.Join(place, "copy"), filepath.Join(place, "nothing")
+	if err := errors.Join(os.MkdirAll(copied, 0o700), os.MkdirAll(nothing, 0o700)); err != nil {
+		return "", fmt.Errorf("make a folder to look for modules: %w", err)
+	}
+	has, err := goFilesOf(short, project, commitID, copied)
+	if err != nil {
+		return "", ctx.Err() //nolint:nilerr // Git can have only a part of its old files, and the copy says so.
+	}
+	modules, root, err := (&Supplies{project: project}).findGo(short, copied, slices.Concat(has["go.work"], has["go.mod"]))
+	if err != nil || root == "" {
+		return "", ctx.Err() //nolint:nilerr // As above.
+	}
+	for _, work := range has["go.work"] {
+		at, err := filepath.Rel(copied, work+".sum")
+		if err != nil || slices.Contains(has["go.work.sum"], work+".sum") {
+			continue
+		}
+		if text, err := os.ReadFile(filepath.Join(project, at)); err == nil { //nolint:gosec // G304: of the project.
+			if err := os.WriteFile(work+".sum", text, 0o600); err != nil {
+				return "", fmt.Errorf("copy %s: %w", at, err)
+			}
+		}
+	}
+	roots, packages := goPackages(copied, files)
+	for _, at := range roots {
+		cmd := exec.CommandContext(short, filepath.Join(root, "bin", "go"), append([]string{"list", "-e", "-deps", "-test", "-f", "{{with .Error}}{{.Err}}{{end}}", "--"}, packages[at]...)...) //nolint:gosec // G204: the Go of the project.
+		cmd.Dir, cmd.WaitDelay = filepath.Join(copied, filepath.FromSlash(at)), time.Second
+		cmd.Env = goVariables(place, nothing, modules, "off")
+		_, isUnder := above(at, func(place string) bool { return isFile(copied, place, "go.work") })
+		if !isUnder || !inWorkspace(copied, at) { // One above the copy is not the project's.
+			cmd.Env = append(cmd.Env, "GOWORK=off")
+		}
+		out, _ := cmd.CombinedOutput() // Its words say more than its exit code.
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		for _, words := range noModule {
+			if found := words.FindSubmatch(out); found != nil {
+				return string(found[1]) + " " + string(found[2]), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// goFilesOf writes the files of a commit that Go reads into a folder, without links, and returns those that say which modules
+// it needs, by their base names.
+func goFilesOf(ctx context.Context, project, commitID, folder string) (map[string][]string, error) {
+	index := folder + ".index"
+	defer func() { _ = os.Remove(index) }()
+	run := func(in string, args ...string) (string, error) {
+		cmd := gitCommand(ctx, project, append([]string{"-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"}, args...)...)
+		cmd.Env, cmd.Stdin = append(cmd.Env, "GIT_INDEX_FILE="+index), strings.NewReader(in)
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	if _, err := run("", "read-tree", commitID); err != nil {
+		return nil, err
+	}
+	listed, err := run("", "ls-files", "-s", "-z", "--", "*.go", "*go.mod", "*go.sum", "*go.work", "*go.work.sum", "*vendor/modules.txt")
+	if err != nil {
+		return nil, err
+	}
+	var names strings.Builder
+	has := map[string][]string{}
+	for line := range strings.SplitSeq(listed, "\x00") {
+		about, name, _ := strings.Cut(line, "\t")
+		if !strings.HasPrefix(about, "100") { // Not a file.
+			continue
+		}
+		names.WriteString(name + "\x00")
+		if base := filepath.Base(name); !strings.HasSuffix(base, ".go") {
+			has[base] = append(has[base], filepath.Join(folder, filepath.FromSlash(name)))
+		}
+	}
+	_, err = run(names.String(), "checkout-index", "-z", "--stdin", "--prefix="+folder+"/")
+	return has, err
+}
+
+// goVariables are all that a Go outside of the lock gets: it finds no other program, its settings are only these, and it
+// takes modules only from this computer. server is the folder where it finds them packed, or "off".
+func goVariables(home, nothing, modules, server string) []string {
+	return []string{
+		"PATH=" + nothing, "HOME=" + home, "TMPDIR=" + nothing, "GOENV=off", "GOTOOLCHAIN=local", "GOFLAGS=-buildvcs=false", "GOVCS=*:off",
+		"GOPROXY=" + server, "GOPRIVATE=", "GONOPROXY=none", "GOSUMDB=off", "GOMODCACHE=" + modules, "GOCACHE=" + filepath.Join(home, "cache"),
+		"CGO_ENABLED=1", // Without it Go leaves out the files with C, and what they import. It does not compile them here.
+	}
+}
+
+// packedModules is the folder of the packed modules as a server for Go.
+func packedModules(modules string) string {
+	server := url.URL{Scheme: "file", Path: filepath.ToSlash(filepath.Join(modules, "cache", "download"))}
+	return server.String()
+}

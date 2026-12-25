@@ -380,6 +380,9 @@ func runsIn(started string) (n int, err error) {
 
 // Play does the runs and writes the report. After a stop it goes on where it was.
 func (t *Test) Play(ctx context.Context) (*Report, error) {
+	if err := t.makeReady(ctx); err != nil {
+		return nil, err
+	}
 	before, err := skilltest.State(ctx, t.Change.Project)
 	if err != nil {
 		return nil, err
