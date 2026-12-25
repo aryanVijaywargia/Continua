@@ -3,6 +3,7 @@ package answers
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -41,8 +42,8 @@ func TestAddAdvice(t *testing.T) {
 	require.NotEmpty(t, withChange)
 	require.NotEmpty(t, noFile)
 	claim := &withChange[0]
-	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileFor(claim))
-	assert.Empty(t, scope.FileFor(&noFile[0]))
+	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileFor(ctx, claim).Path)
+	assert.Empty(t, scope.FileFor(ctx, &noFile[0]).Path)
 	state := func() coding.DecisionState {
 		again, err := FindClaim(ctx, db, scope, claim.ID)
 		require.NoError(t, err)
@@ -60,7 +61,7 @@ func TestAddAdvice(t *testing.T) {
 	assert.Equal(t, madeUpRules+"\n"+agentsetup.AdviceHeading+"\n\n- "+claim.Change+"\n", s.read(t, "harbor/CLAUDE.md"))
 	assert.Equal(t, coding.DecisionApplied, state())
 	assert.Contains(t, do(t, db, scope, AddAdvice, claim.ID)[0].Problem, "CLAUDE.md has this sentence already.")
-	assert.Empty(t, scope.FileFor(claim), "it is there")
+	assert.Empty(t, scope.FileFor(ctx, claim).Path, "it is there")
 
 	cleaning, err := CleanUp(ctx, db, scope)
 	require.NoError(t, err)
@@ -86,31 +87,58 @@ func TestAddAdvice(t *testing.T) {
 	// Continua writes only in a project that it may read.
 	none := *scope
 	none.Projects = []coding.Repository{}
-	assert.Empty(t, none.FileFor(claim))
+	assert.Empty(t, none.FileFor(ctx, claim).Path)
 	assert.NotEmpty(t, do(t, db, &none, AddAdvice, claim.ID)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))
 }
 
 func TestFileForFinding(t *testing.T) {
+	ctx := context.Background()
 	s := newMadeUpSetup(t)
 	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, s.project)}
 	finding := &coding.Finding{Agent: "claude_code", Repository: scope.Projects[0], Change: "Run `make check`."}
-	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileForFinding(finding))
+	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileForFinding(ctx, finding).Path)
 	finding.Review.Verdict = "wrong"
-	assert.Empty(t, scope.FileForFinding(finding))
+	assert.Empty(t, scope.FileForFinding(ctx, finding).Path)
 	finding.Review.Verdict = ""
 	rules := filepath.Join(s.project, "CLAUDE.md")
 	require.NoError(t, os.Remove(rules))
 	s.write(t, "shared/CLAUDE.md", "# Shared\n")
 	require.NoError(t, os.Symlink(filepath.Join(s.root, "shared/CLAUDE.md"), rules))
-	assert.Empty(t, scope.FileForFinding(finding), "it is a link to another place")
+	assert.Empty(t, scope.FileForFinding(ctx, finding).Path, "it is a link to another place")
 	require.NoError(t, os.Remove(rules))
 	s.write(t, "harbor/AGENTS.md", "# Rules\n")
 	require.NoError(t, os.Symlink("AGENTS.md", rules))
-	assert.Equal(t, filepath.Join(s.project, "AGENTS.md"), scope.FileForFinding(finding), "the line goes where the link leads")
+	assert.Equal(t, filepath.Join(s.project, "AGENTS.md"), scope.FileForFinding(ctx, finding).Path, "the line goes where the link leads")
 	s.write(t, "dotfiles/claude.md", "# Mine\n")
 	require.NoError(t, os.Symlink(filepath.Join(s.root, "dotfiles/claude.md"), filepath.Join(s.root, ".claude/CLAUDE.md")))
-	assert.Equal(t, filepath.Join(s.root, "dotfiles/claude.md"), scope.FileFor(&Claim{Agent: "claude_code", Setup: true, Change: finding.Change, Where: "CLAUDE.md"}))
+	assert.Equal(t, filepath.Join(s.root, "dotfiles/claude.md"), scope.FileFor(ctx, &Claim{Agent: "claude_code", Setup: true, Change: finding.Change, Where: "CLAUDE.md"}).Path)
+}
+
+func TestLineFile(t *testing.T) {
+	ctx := context.Background()
+	s := newMadeUpSetup(t)
+	finding := &coding.Finding{Agent: "claude_code", Repository: harborIn(s.project, s.project)[0], Change: "Run `make check`."}
+	// Each page asks anew.
+	file := func() LineFile {
+		scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, s.project)}
+		return scope.FileForFinding(ctx, finding)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", s.project, "-c", "user.name=Dev", "-c", "user.email=dev@example.com"}, args...)...).CombinedOutput() //nolint:gosec // G204: a test.
+		require.NoError(t, err, string(out))
+	}
+	assert.Equal(t, LineFile{Path: filepath.Join(s.project, "CLAUDE.md")}, file(), "no repository")
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "Start")
+	require.NoError(t, os.Remove(filepath.Join(s.project, "CLAUDE.md")))
+	assert.Equal(t, LineFile{Path: filepath.Join(s.project, "CLAUDE.md"), IsNew: true}, file(), "the main branch, and no worktree")
+
+	git("checkout", "-q", "-b", "fix/tides")
+	assert.Equal(t, &coding.Checkout{Branch: "fix/tides"}, file().Checkout)
+	s.write(t, "harbor/.git/info/exclude", "CLAUDE.md\n")
+	assert.Nil(t, file().Checkout, "Git ignores the file, so no commit takes it anywhere")
 }
 
 func TestInstructionsFor(t *testing.T) {

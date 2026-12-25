@@ -87,6 +87,8 @@ type SetupScope struct {
 	Others bool
 	// Reading is true while Continua has not read all sessions. It calls nothing unused then.
 	Reading bool
+	// checkouts keeps what Git said about a file, because many claims can have the same one.
+	checkouts map[string]*coding.Checkout
 }
 
 // Cleaning is what CleanUp found.

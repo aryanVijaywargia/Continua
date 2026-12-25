@@ -80,7 +80,7 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
           {canAdd ? null : (
             <p className="m-0 text-fg-2">Put this line into {fullName(finding.repository)}:</p>
           )}
-          <Change file={change.put_in} path={canAdd ? change.file : undefined} text={change.text} />
+          <Change file={change.put_in} into={canAdd ? change : undefined} text={change.text} />
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
             {canAdd ? (
               <SetupButton

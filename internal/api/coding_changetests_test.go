@@ -84,6 +84,7 @@ func TestCodingChangeTest(t *testing.T) {
 	require.NotNil(t, claims[open].File)
 	path := *claims[open].Repository.Path + "/CLAUDE.md"
 	assert.Equal(t, path, *claims[open].File, "with the home folder as ~")
+	assert.Nil(t, claims[open].Checkout, "the project is in no repository")
 	added := change("add_advice", w.Change.Subject)
 	assert.Contains(t, getCoding[CodingCleanUp](t, router, cleanUp).Done[0].Says, "`"+path+"`")
 	assert.Nil(t, getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+*added.Change+"/test").Result, "its own test is another one")

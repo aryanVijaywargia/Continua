@@ -77,7 +77,7 @@ function FindingBody({
           ))}
         </Block>
       ) : null}
-      {change ? <Change file={change.put_in} path={change.file} text={change.text} /> : null}
+      {change ? <Change file={change.put_in} into={change} text={change.text} /> : null}
       {/* The page of the finding asks for the name of a skill that the person made. */}
       {kind === 'repeated' ? (
         <WriteSkill claim={claim} reasons={reasons}>
@@ -160,7 +160,7 @@ function ClaimBody({
       </Part>
       {where ? (
         <>
-          <Change file={where} path={file} text={change} />
+          <Change file={where} into={claim} text={change} />
           {repair ? <WrittenBy repair={repair} /> : null}
           <Decide
             reasons={reasons}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Label } from '../kit';
+import type { CodingCheckout, CodingClaim } from '../../../api/coding';
+import { Code, Label } from '../kit';
 import { WritesInto } from '../work/WritesInto';
 
 /** For what is scrolled to, below the bar. */
@@ -41,20 +42,44 @@ export const OneLine = ({ children, file }: { children?: ReactNode; file: string
   </>
 );
 
+/** Which copies of the project get a line, when that is not all of them. */
+function Reach({ branch, has_worktrees }: CodingCheckout) {
+  return (
+    <span className="block text-fg-3">
+      {branch ? (
+        <>
+          This folder is on the branch <Code>{branch}</Code>
+        </>
+      ) : (
+        'No branch is open in this folder'
+      )}
+      , so other {has_worktrees ? 'worktrees' : 'branches'} get the line only after you commit and
+      merge it.
+    </span>
+  );
+}
+
 /**
  * A line to add to a file. The path is there when Continua can write it: the name of the project is not enough for
  * somebody who has several copies of it.
  */
-export function Change({ file, path, text }: { file: string; path?: string; text: string }) {
+export function Change({
+  file,
+  into: { checkout, file: path, file_is_new } = {},
+  text,
+}: {
+  file: string;
+  into?: Pick<CodingClaim, 'checkout' | 'file' | 'file_is_new'>;
+  text: string;
+}) {
   return (
     <div className="mt-2.5 overflow-hidden rounded-[8px] border border-line font-mono text-xs leading-[1.7] [overflow-wrap:anywhere]">
       <div className="border-b border-line bg-soft px-3 py-1.5 text-fg-2">
         {path ? (
-          <>
-            <span className="font-sans">
-              <WritesInto files={[path]} />
-            </span>
-          </>
+          <span className="font-sans">
+            <WritesInto files={[path]} isNew={file_is_new} />
+            {checkout ? <Reach {...checkout} /> : null}
+          </span>
         ) : (
           file
         )}
