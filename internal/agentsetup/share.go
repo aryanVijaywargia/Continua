@@ -151,8 +151,11 @@ type Instructions struct {
 	Rules                  []SharedRule
 	Pairs                  []RuleSides
 	// Found are the pairs of the user's agent that count.
-	Found   []RulePair
-	Trouble Trouble
+	Found []RulePair
+	// Apart is how many pairs of Found are no choice, because each rule says something more and so both stay. LeftOut is how
+	// many others of PairSame are not in Pairs. Their rules stay too, unless a pick of another pair takes one out.
+	Apart, LeftOut int
+	Trouble        Trouble
 	// alike are two rules with nearly the same words that are no pair, because one of them contradicts another rule.
 	alike []AlikeRules
 
@@ -675,6 +678,9 @@ const (
 	// alike is how much two rules have to share to be about the same thing, and leastAlike how many words.
 	alike      = 0.6
 	leastAlike = 2
+	// mostSame is how many pairs of an agent with the same meaning a person can look through at one time. Without the
+	// others, a rule is in the file twice.
+	mostSame = 40
 )
 
 // smallWords say nothing about what a rule is about.
@@ -745,24 +751,26 @@ func (in *Instructions) findPairs(found []RulePair) {
 		}
 	}
 	inContradiction := maps.Clone(used)
+	isListed := map[AlikeRules]bool{}
 	add := func(pair RulePair) {
 		if used[pair.Claude] || used[pair.Shared] {
 			return
 		}
 		used[pair.Claude], used[pair.Shared] = true, true
+		isListed[AlikeRules{pair.Claude, pair.Shared}] = true
 		one := RuleSides{Claude: []string{pair.Claude}, Shared: []string{pair.Shared}, Kind: pair.Kind, More: pair.More}
 		if pair.Why != "" {
 			one.Why = []string{pair.Why}
 		}
 		in.Pairs = append(in.Pairs, one)
 	}
-	each := map[AlikeRules]RulePair{} // Both have to stay, so nobody has to pick.
+	said := map[AlikeRules]RulePair{} // What the agent said about two rules that are the same.
 	for _, pair := range in.Found {
-		switch {
-		case pair.Kind == PairAgainst:
-		case pair.More == PickBoth:
-			each[AlikeRules{pair.Claude, pair.Shared}] = pair
-		default:
+		if pair.Kind != PairSame {
+			continue
+		}
+		said[AlikeRules{pair.Claude, pair.Shared}] = pair
+		if pair.More != PickBoth && len(isListed) < mostSame { // When both have to stay, nobody has to pick.
 			add(pair)
 		}
 	}
@@ -775,10 +783,18 @@ func (in *Instructions) findPairs(found []RulePair) {
 			}
 			in.alike = append(in.alike, two)
 		}
-		if known, isKnown := each[AlikeRules{pair.Claude, pair.Shared}]; isKnown { // Their words are alike, so the user would ask.
+		if known, isKnown := said[AlikeRules{pair.Claude, pair.Shared}]; isKnown { // Their words are alike, so the user would ask.
 			pair = known
 		}
 		add(pair)
+	}
+	for two, pair := range said {
+		switch {
+		case pair.More != PickBoth && !isListed[two]:
+			in.LeftOut++
+		case pair.More == PickBoth && !used[pair.Claude] && !used[pair.Shared]:
+			in.Apart++
+		}
 	}
 	in.alike = slices.DeleteFunc(in.alike, func(two AlikeRules) bool { return used[two.Other] || in.areSame(two) })
 	slices.SortStableFunc(in.Pairs, func(a, b RuleSides) int { //nolint:gocritic // hugeParam: slices.SortStableFunc takes it by value.

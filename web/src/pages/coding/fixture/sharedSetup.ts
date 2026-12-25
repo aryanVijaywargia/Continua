@@ -369,6 +369,8 @@ export class SampleSharedSetups {
       compared: {
         can_start: state === 'two_files',
         is_done: this.hasCompared(id),
+        left_out: 0,
+        apart: 0,
         is_old: false,
       },
       nearby: {

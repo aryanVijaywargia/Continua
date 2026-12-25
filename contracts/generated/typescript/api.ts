@@ -7743,6 +7743,14 @@ export interface components {
             is_done: boolean;
             /** @description True when the rules are other ones since then */
             is_old: boolean;
+            /** @description How many more pairs with the same meaning the agent found that are not in the list, because one of the rules is
+             *     in another pair or the list is long enough
+             *      */
+            left_out: number;
+            /** @description How many pairs of the agent are no choice, because each rule says something that the other one leaves out. Both
+             *     rules stay.
+             *      */
+            apart: number;
         };
         CodingRulePair: {
             id: string;

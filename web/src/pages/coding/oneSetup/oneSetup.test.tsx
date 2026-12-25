@@ -235,6 +235,30 @@ describe('one setup for all agents', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Other rules may still say the opposite');
   });
 
+  it('keeps both rules with a button for all when each one says something more', async () => {
+    const { pairs = [] } = await sample().getSharedSetup(quill.id);
+    const { user } = open(
+      oneSetupPath(quill.id),
+      await withSetup({
+        pairs: pairs.map((pair, index) => ({
+          ...pair,
+          found: 'same',
+          more: index === 0 ? 'both' : 'claude',
+        })),
+        compared: { can_start: true, is_done: true, is_old: false, left_out: 7, apart: 3 },
+      })
+    );
+    expect(await screen.findByText(/^In 3 other pairs, each rule says/)).toHaveTextContent(
+      'so both rules stay. 7 more pairs of rules say the same, but are not in the list'
+    );
+    expect(screen.getByText(/1 pair of rules that say the same only in part/)).toBeVisible();
+    expect(screen.getByText(/^One of them keeps both rules/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Take those of AGENTS.md' }));
+    const [first, second] = screen.getAllByRole('group', { name: 'Which rule stays?' });
+    expect(within(first).getByRole('radio', { name: /Keep both/ })).toBeChecked();
+    expect(within(second).getAllByRole('radio')[1]).toBeChecked();
+  });
+
   it('advises to keep both when each rule says something more', async () => {
     const { pairs = [] } = await sample().getSharedSetup(quill.id);
     const { user } = open(
@@ -321,20 +345,20 @@ describe('one setup for all agents', () => {
   });
 
   it('says nothing of a comparison when there is nothing to compare', async () => {
-    const compared = { can_start: false, is_done: true, is_old: false };
+    const compared = { can_start: false, is_done: true, is_old: false, left_out: 0, apart: 0 };
     open(oneSetupPath(quill.id), await withSetup({ compared }));
     await screen.findByRole('button', { name: 'Use one file' });
     expect(screen.queryByText(/compared the rules/)).toBeNull();
   });
 
   it('says when the rules changed after the comparison', async () => {
-    const compared = { can_start: true, is_done: true, is_old: true };
+    const compared = { can_start: true, is_done: true, is_old: true, left_out: 0, apart: 0 };
     open(oneSetupPath(quill.id), await withSetup({ compared }));
     expect(await screen.findByText(/The rules changed after/)).toBeInTheDocument();
   });
 
   it('says before a save that nobody compared the rules, and offers to do it first', async () => {
-    const compared = { can_start: true, is_done: false, is_old: false };
+    const compared = { can_start: true, is_done: false, is_old: false, left_out: 0, apart: 0 };
     const api = createSampleApi({ twoSetups: true, helper: 'ready', repairMs: 60_000 });
     const setup = { ...(await api.getSharedSetup(harbor.id)), compared };
     api.getSharedSetup = async () => setup;

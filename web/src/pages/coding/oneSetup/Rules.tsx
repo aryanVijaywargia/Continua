@@ -236,12 +236,22 @@ function Pairs({
   onChoose: (choices: CodingSharedChoices) => void;
   setup: CodingSharedSetup;
 }) {
-  const pick = (ids: readonly string[], value: CodingRulePick) =>
+  const pick = (
+    some: readonly CodingRulePair[],
+    valueOf: (pair: CodingRulePair) => CodingRulePick
+  ) =>
     onChoose({
       ...choices,
-      picks: { ...choices.picks, ...Object.fromEntries(ids.map((id) => [id, value])) },
+      picks: {
+        ...choices.picks,
+        ...Object.fromEntries(some.map((pair) => [pair.id, valueOf(pair)])),
+      },
     });
-  const left = pairs.filter(({ id }) => !choices.picks?.[id]).map(({ id }) => id);
+  const left = pairs.filter(({ id }) => !choices.picks?.[id]);
+  // Either one would take something away that only the other one says.
+  const isPartly = ({ more }: CodingRulePair) => more === 'both';
+  const partly = left.filter(isPartly).length;
+  const pickLeft = (side: Side) => pick(left, (pair) => (isPartly(pair) ? 'both' : side));
   return (
     <Group
       all={pairs}
@@ -255,12 +265,18 @@ function Pairs({
         left.length > 1 ? (
           <p className="m-0 mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-3">
             For the {left.length} that are left:
-            <button type="button" className={LINK} onClick={() => pick(left, 'claude')}>
+            <button type="button" className={LINK} onClick={() => pickLeft('claude')}>
               Take those of CLAUDE.md
             </button>
-            <button type="button" className={LINK} onClick={() => pick(left, 'shared')}>
+            <button type="button" className={LINK} onClick={() => pickLeft('shared')}>
               Take those of AGENTS.md
             </button>
+            {partly > 0 ? (
+              <span className="basis-full">
+                {partly === 1 ? 'One of them keeps' : `${partly} of them keep`} both rules with
+                either button, because each rule says something more.
+              </span>
+            ) : null}
           </p>
         ) : null
       }
@@ -293,7 +309,7 @@ function Pairs({
                       key={value}
                       isPicked={picked === value}
                       name={pair.id}
-                      onPick={() => pick([pair.id], value)}
+                      onPick={() => pick([pair], () => value)}
                     >
                       {side.map(({ id, section, text }) => (
                         <span key={id} className="mb-1 block">
@@ -319,7 +335,7 @@ function Pairs({
                   className="md:col-span-2"
                   isPicked={picked === 'both'}
                   name={pair.id}
-                  onPick={() => pick([pair.id], 'both')}
+                  onPick={() => pick([pair], () => 'both')}
                 >
                   Keep {all.length > 2 ? 'all of them' : 'both'}.
                   {more?.side === 'both'
