@@ -74,13 +74,19 @@ func (s *Server) scopeOf(r *http.Request, db *coding.DB, wanted []string) (scope
 }
 
 func codingSkillAdvice(skill *answers.SkillAdvice) CodingSkillAdvice {
-	return CodingSkillAdvice{
+	mapped := CodingSkillAdvice{
 		Name: skill.Name, Group: CodingSkillAdviceGroup(skill.Group), CleanUp: skill.CleanUp, Files: append([]string{}, skill.Files...),
 		Tests: append([]string{}, skill.Tests...), CanTest: skill.CanTest,
 		Facts: mapAll(skill.Facts, codingSkillFact), Seen: mapAll(skill.Seen, codingSkillSeen),
 		Origin: codingSkillOrigin(skill.Origin), HiddenUse: present(skill.HiddenUse), StartTokens: present(skill.StartTokens),
 	}
+	if len(skill.OffFiles) > 0 {
+		files := mapAll(skill.OffFiles, func(file *string) string { return homePath(*file) })
+		mapped.OffFiles = &files
+	}
+	return mapped
 }
+
 func codingSkillOrigin(origin *answers.SkillOrigin) *CodingSkillOrigin {
 	switch {
 	case origin == nil:

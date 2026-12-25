@@ -1,3 +1,4 @@
+import { Sentence } from '../kit';
 import { SetupButton } from '../work/SetupButton';
 import { serverName } from '../words';
 import type { Server } from './serverWords';
@@ -18,7 +19,7 @@ export function ServerOff({
   return (
     <SetupButton
       {...off.request}
-      done={`${name} is switched off in ${off.where}. New sessions start without it.`}
+      done={`${name} is switched off. New sessions start without it.`}
       label="Switch it off"
       main={main}
       what={isNamed ? name : undefined}
@@ -26,8 +27,10 @@ export function ServerOff({
   );
 }
 
-/** For which projects the button is, before the click. */
-export const OffFor = ({ off }: Pick<Server, 'off'>) =>
+/** What the button changes, and in which file, before the click. */
+export const OffSays = ({ off }: Pick<Server, 'off'>) =>
   off ? (
-    <span className="mt-1 block text-xs text-fg-3">{`“Switch it off” is for ${off.where}.`}</span>
+    <span className="mt-1 block text-xs text-fg-3 [overflow-wrap:anywhere]">
+      <Sentence>{off.change}</Sentence>
+    </span>
   ) : null;

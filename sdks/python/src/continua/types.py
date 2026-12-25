@@ -3256,6 +3256,10 @@ class CodingChange(BaseModel):
     can_add: bool = Field(
         ..., description="Whether `add_advice` can write it there, as for a claim"
     )
+    file: str | None = Field(
+        None,
+        description="The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.",
+    )
 
 
 class State2(Enum):
@@ -4257,6 +4261,10 @@ class CodingSetupResult(BaseModel):
     problem: str | None = Field(None, description="Why it is not done")
     change: str | None = Field(
         None, description="The id to bring it back, after `switch_off` and `keep`"
+    )
+    file: str | None = Field(
+        None,
+        description="The path of the file that changed, after something was switched off",
     )
 
 
@@ -5699,6 +5707,10 @@ class CodingSetupItem(BaseModel):
         ..., description="Why it can go, or what was done, in plain sentences"
     )
     change: str | None = Field(None, description="What Continua changes after a yes")
+    file: str | None = Field(
+        None,
+        description="The path of the file that `change` is about, with `~` for the home folder",
+    )
     by_hand: str | None = Field(
         None, description="What the user can do when Continua does not change it"
     )
@@ -5933,6 +5945,10 @@ class CodingClaim(BaseModel):
     can_add: bool = Field(
         ...,
         description="Whether `add_advice` can write `change` into that file. It can't when Continua does not\nknow the folder of the project or may not read it, for chats without a project, when\n`change` is a task and no line, so that `where` is absent, when the file is a link to\nanother place, and when it has the line already.\n",
+    )
+    file: str | None = Field(
+        None,
+        description="The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than\n`where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.\n",
     )
     can_write: bool | None = Field(
         None,
@@ -6388,6 +6404,10 @@ class CodingSkillAdvice(BaseModel):
     )
     clean_up: bool = Field(
         ..., description="True when `PUT /api/coding/clean-up` can switch it off"
+    )
+    off_files: list[str] | None = Field(
+        None,
+        description="The paths of the files that `switch_off_skills` changes for it, with `~` for the home folder. Absent when\nContinua can't switch it off.\n",
     )
     tests: list[str] = Field(
         ..., description="The names of its tests in `GET /api/coding/skill-tests`"

@@ -11,13 +11,13 @@ import { REPOSITORIES } from './plans';
 type Planned = Omit<CodingSetupItem, 'id'> & { id: string; claim?: string };
 
 const inUserSettings =
-  'Continua switches it off in ~/.claude/settings.json. The files of the skill stay, and new sessions start without it.';
+  'Continua switches it off in `~/.claude/settings.json`. The files of the skill stay, and new sessions start without it.';
 const unusedSays = (what: string, sessions: number) =>
   `The ${what} was there in ${sessions} sessions in all your projects over 27 days, and no Claude Code session used it.`;
 const { quill, tidepool } = REPOSITORIES;
 
-const ruleOut =
-  'Continua takes the rule out of CLAUDE.md and keeps it to bring it back. The file belongs to the repository, so Git shows the change.';
+const ruleOut = (path: string) =>
+  `Continua takes the rule out of \`${path}/CLAUDE.md\` and keeps it to bring it back. The file belongs to the repository, so Git shows the change.`;
 
 const skill = (name: string, more: Partial<Planned> = {}): Planned => ({
   id: `setup-${name}`,
@@ -31,6 +31,10 @@ const skill = (name: string, more: Partial<Planned> = {}): Planned => ({
   ...more,
 });
 
+/** The file that a change is about, from its text. */
+const fileOf = (text = '') => text.match(/(?:in|out of) `([^`]+)`/)?.[1];
+const USER_SETTINGS = '~/.claude/settings.json';
+
 const PLANNED: readonly Planned[] = [
   {
     id: 'setup-whiteboard',
@@ -40,7 +44,7 @@ const PLANNED: readonly Planned[] = [
     name: 'whiteboard',
     says: 'The MCP server `whiteboard` cannot start: its program `~/tools/whiteboard/server` is not there any more.',
     change:
-      'Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too.',
+      'Continua switches it off in `~/.claude/settings.json`. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too.',
   },
   {
     id: 'setup-rule-tabs',
@@ -48,9 +52,9 @@ const PLANNED: readonly Planned[] = [
     reason: 'double',
     agent: 'claude_code',
     name: 'Run the linter before each commit and fix what it finds.',
-    repository: { id: quill.id, name: quill.name },
+    repository: { id: quill.id, name: quill.name, path: quill.path },
     says: 'The rule “Run the linter before each commit and fix what it finds.” is in line 41 of CLAUDE.md and also in line 7 of CLAUDE.md, so the agent reads it two times.',
-    change: ruleOut,
+    change: ruleOut(quill.path),
   },
   {
     ...skill('calendar'),
@@ -58,7 +62,7 @@ const PLANNED: readonly Planned[] = [
     kind: 'mcp_server',
     says: unusedSays('MCP server `calendar`', 31),
     change:
-      'Continua switches it off in ~/.claude/settings.json. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too.',
+      'Continua switches it off in `~/.claude/settings.json`. The server stays set up, and new sessions in all your projects start without it. A server with the same name in any other project is off then too.',
   },
   skill('pdf-forms'),
   skill('brand-colors'),
@@ -70,7 +74,7 @@ const PLANNED: readonly Planned[] = [
     name: 'design-kit',
     says: 'The plugin `design-kit` was there in 31 sessions over 27 days with 3 skills, and no session used anything of it.',
     change:
-      'Continua switches it off in ~/.claude/settings.json. The plugin stays installed, and new sessions start without it.',
+      'Continua switches it off in `~/.claude/settings.json`. The plugin stays installed, and new sessions start without it.',
   },
   {
     id: 'setup-claude_ai_Whiteboard',
@@ -88,9 +92,9 @@ const PLANNED: readonly Planned[] = [
     reason: 'old_rule',
     agent: 'claude_code',
     name: 'Fill the database with `npm run db:seed` before the tests.',
-    repository: { id: tidepool.id, name: tidepool.name },
+    repository: { id: tidepool.id, name: tidepool.name, path: tidepool.path },
     says: 'The rule “Fill the database with `npm run db:seed` before the tests.” in line 18 of CLAUDE.md names `npm run db:seed`, which this project does not have any more.',
-    change: `${ruleOut} If the rule still matters, ask your agent to correct it instead.`,
+    change: `${ruleOut(tidepool.path)} If the rule still matters, ask your agent to correct it instead.`,
   },
 ];
 
@@ -109,14 +113,14 @@ export class SampleSetup {
     const items: CodingSetupItem[] = [];
     const done: CodingSetupItem[] = [];
     for (const planned of PLANNED) {
-      const item: CodingSetupItem = { ...planned };
+      const file = fileOf(planned.change);
+      const item: CodingSetupItem = { ...planned, ...(file ? { file } : {}) };
       delete (item as Planned).claim;
       if (!sees(item)) continue;
       const state = this.states.get(item.id);
       if (!state) items.push(item);
       else {
         const { agent, kind, name, repository, says } = item;
-        const file = item.change?.match(/(?:in|out of) (\S+?)(?:\.\s| and)/)?.[1];
         done.push({
           id: BACK + item.id,
           kind,
@@ -127,8 +131,8 @@ export class SampleSetup {
             state.state === 'kept'
               ? says
               : kind === 'rule'
-                ? `Continua took it out of ${file}.`
-                : `Continua switched it off in ${file}.`,
+                ? `Continua took it out of \`${file}\`.`
+                : `Continua switched it off in \`${file}\`.`,
           ...state,
         });
       }
@@ -139,7 +143,7 @@ export class SampleSetup {
         kind: claim ? 'mcp_server' : 'skill',
         agent: 'claude_code',
         name,
-        says: 'Continua switched it off in ~/.claude/settings.json.',
+        says: 'Continua switched it off in `~/.claude/settings.json`.',
         state: 'off',
         at,
       };
@@ -162,13 +166,13 @@ export class SampleSetup {
       const name = id.startsWith(BY_NAME) ? id.slice(BY_NAME.length) : id;
       if (action === 'switch_off_skills') {
         this.named.set(id, { at: new Date().toISOString() });
-        return { id, name, done: true, change: BY_NAME + id };
+        return { id, name, done: true, change: BY_NAME + id, file: USER_SETTINGS };
       }
       if (action === 'switch_off_servers') {
         const server = id.slice(FAILING_SERVER.length);
         this.named.set(server, { at: new Date().toISOString(), claim: id });
         claims.push(id);
-        return { id, name: server, done: true, change: BY_NAME + server };
+        return { id, name: server, done: true, change: BY_NAME + server, file: USER_SETTINGS };
       }
       if (id.startsWith(BY_NAME)) {
         const claim = this.named.get(name)?.claim;
@@ -194,7 +198,13 @@ export class SampleSetup {
         state: action === 'keep' ? 'kept' : 'off',
         at: new Date().toISOString(),
       });
-      return { id, name: item.name, done: true, change: BACK + id };
+      return {
+        id,
+        name: item.name,
+        done: true,
+        change: BACK + id,
+        ...(action === 'switch_off' ? { file: fileOf(item.change) } : {}),
+      };
     });
     return { results, claims };
   }

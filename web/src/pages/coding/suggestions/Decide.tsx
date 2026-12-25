@@ -14,6 +14,7 @@ export function Decide({
   change,
   children,
   file,
+  path,
   reasons,
 }: {
   /** False for a skill to make, because its page asks for the name. */
@@ -22,6 +23,8 @@ export function Decide({
   change?: string;
   /** The file that the change belongs in, when Continua can write it there. */
   file?: string;
+  /** Where that file is, for the notice with the way back. */
+  path?: string;
   /** What else the person can do with it, before the decisions. */
   children?: ReactNode;
   reasons: readonly Reason[];
@@ -49,7 +52,7 @@ export function Decide({
             <SetupButton
               main
               action="add_advice"
-              done={`Added to ${file}.`}
+              done={`Added to ${path ?? file}.`}
               ids={ids}
               label={`Add it to ${file}`}
               shown={change}

@@ -2178,6 +2178,9 @@ type CodingChange struct {
 	// CanAdd Whether `add_advice` can write it there, as for a claim
 	CanAdd bool `json:"can_add"`
 
+	// File The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.
+	File *string `json:"file,omitempty"`
+
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
 	PutIn string `json:"put_in"`
 
@@ -2323,6 +2326,10 @@ type CodingClaim struct {
 
 	// Extension The skill or the MCP server that the claim is about. Absent when it is about none.
 	Extension *CodingClaimExtension `json:"extension,omitempty"`
+
+	// File The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than
+	// `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
+	File *string `json:"file,omitempty"`
 
 	// FindingId The finding to draft from. Absent when there is none.
 	FindingId   *string   `json:"finding_id,omitempty"`
@@ -3896,9 +3903,12 @@ type CodingSetupItem struct {
 	ByHand *string `json:"by_hand,omitempty"`
 
 	// Change What Continua changes after a yes
-	Change *string             `json:"change,omitempty"`
-	Id     string              `json:"id"`
-	Kind   CodingSetupItemKind `json:"kind"`
+	Change *string `json:"change,omitempty"`
+
+	// File The path of the file that `change` is about, with `~` for the home folder
+	File *string             `json:"file,omitempty"`
+	Id   string              `json:"id"`
+	Kind CodingSetupItemKind `json:"kind"`
 
 	// Name The name, or the text of a rule
 	Name string `json:"name"`
@@ -3960,8 +3970,11 @@ type CodingSetupResult struct {
 	// Change The id to bring it back, after `switch_off` and `keep`
 	Change *string `json:"change,omitempty"`
 	Done   bool    `json:"done"`
-	Id     string  `json:"id"`
-	Name   *string `json:"name,omitempty"`
+
+	// File The path of the file that changed, after something was switched off
+	File *string `json:"file,omitempty"`
+	Id   string  `json:"id"`
+	Name *string `json:"name,omitempty"`
 
 	// Problem Why it is not done
 	Problem *string `json:"problem,omitempty"`
@@ -4342,6 +4355,10 @@ type CodingSkillAdvice struct {
 	// use, so a skill without uses can be in use all the same.
 	HiddenUse *bool  `json:"hidden_use,omitempty"`
 	Name      string `json:"name"`
+
+	// OffFiles The paths of the files that `switch_off_skills` changes for it, with `~` for the home folder. Absent when
+	// Continua can't switch it off.
+	OffFiles *[]string `json:"off_files,omitempty"`
 
 	// Origin Where a skill comes from. The same name in several places is one skill: the user's own skills go
 	// before those of a project. Absent when neither a file nor a plugin with it is there any more.

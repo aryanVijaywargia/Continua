@@ -66,7 +66,7 @@ func (s *Server) ChangeCodingSetup(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		mapped := mapAll(results, func(result *answers.SetupResult) CodingSetupResult {
-			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change)}
+			return CodingSetupResult{Id: result.ID, Name: present(result.Name), Done: result.Problem == "", Problem: present(result.Problem), Change: present(result.Change), File: present(homePath(result.File))}
 		})
 		return CodingSetupResults{Results: mapped}, nil
 	})
@@ -86,6 +86,9 @@ func codingSetupItem(item *answers.SetupItem) CodingSetupItem {
 		Id: item.ID, Kind: CodingSetupItemKind(item.Kind), Reason: present(CodingSetupItemReason(item.Reason)), Agent: CodingAgentId(item.Agent),
 		Name: item.Name, Says: homePaths(item.Says), Change: present(item.Change), ByHand: present(item.ByHand),
 		State: present(CodingSetupItemState(item.State)), At: present(item.At),
+	}
+	if item.Change != "" {
+		mapped.File = present(homePath(item.File()))
 	}
 	if len(item.Answers) > 0 {
 		mapped.Answers = &item.Answers

@@ -89,6 +89,8 @@ type SkillAdvice struct {
 	StartTokens int
 	// CleanUp is true when the clean-up can switch it off.
 	CleanUp bool
+	// OffFiles are those that SwitchOffSkills changes, for all agents and projects that have it.
+	OffFiles []string
 	// Tests has the names of its tests. CanTest is false when Continua can't test it yet, such as a skill of a plugin.
 	Tests   []string
 	CanTest bool
@@ -171,6 +173,16 @@ func skillsWithFiles(ctx context.Context, db *coding.DB, scope *SetupScope, filt
 		if key := (skillOf{item.Agent, item.Name}); !known[key] && !item.IsOff && len(files[key]) > 0 {
 			known[key] = true
 			a.skill(&coding.SkillSeen{Agent: item.Agent, Name: item.Name}, files[key])
+		}
+	}
+	for i := range setup.setup.Items {
+		item := &setup.setup.Items[i]
+		advice := a.byName[item.Name]
+		if advice == nil || item.Kind != agentlog.Skill || item.IsOff || item.Off == nil || item.Off.Try() != nil {
+			continue
+		}
+		if file := item.Off.Target(); !slices.Contains(advice.OffFiles, file) {
+			advice.OffFiles = append(advice.OffFiles, file)
 		}
 	}
 	a.settle(&setup.Cleaning)

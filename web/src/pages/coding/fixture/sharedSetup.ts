@@ -90,7 +90,13 @@ const PROJECTS: readonly PlannedProject[] = [
       rule('errfile', 'claude', 'Code', 'Put new errors into `errors.go`.'),
       rule('deps', 'claude', 'Code', 'Ask before you add a new dependency.'),
       rule('width', 'claude', 'Code', 'A line has at most 100 characters.'),
-      rule('explore', 'claude', 'Code', 'Search with the Task tool of Claude Code.', 'names_claude'),
+      rule(
+        'explore',
+        'claude',
+        'Code',
+        'Search with the Task tool of Claude Code.',
+        'names_claude'
+      ),
       {
         ...rule(
           'start',
@@ -106,8 +112,18 @@ const PROJECTS: readonly PlannedProject[] = [
       rule('width-x', 'others', 'Code', 'A line has at most 120 characters.'),
       rule('rg', 'others', 'Code', 'Search with `rg` and not with `grep`.'),
       rule('direct', 'others', 'Git', 'Commit a small fix straight to the main branch.'),
-      rule('check', 'others', 'Tests', 'After you change a command, let `go vet` look at it and put the result into your summary.'),
-      rule('hotfix', 'others', 'Release', 'Push an urgent repair to `main` first and tell the team after it.'),
+      rule(
+        'check',
+        'others',
+        'Tests',
+        'After you change a command, let `go vet` look at it and put the result into your summary.'
+      ),
+      rule(
+        'hotfix',
+        'others',
+        'Release',
+        'Push an urgent repair to `main` first and tell the team after it.'
+      ),
       rule('net', 'others', 'Code', 'In Codex, leave the sandbox only to download.', 'names_other'),
     ],
     pairs: [
@@ -328,7 +344,10 @@ export class SampleSharedSetups {
     const isShared = saved !== undefined && !saved.kept;
     const state = isShared ? 'shared' : project.state;
     const rules = this.rulesOf(project).map(
-      ({ place, rule: { because, gets, id: ruleId, inDoubt, section, text } }): CodingSharedRule => ({
+      ({
+        place,
+        rule: { because, gets, id: ruleId, inDoubt, section, text },
+      }): CodingSharedRule => ({
         id: ruleId,
         section,
         text,
@@ -471,7 +490,7 @@ export class SampleSharedSetups {
         repository: { id, name, path },
         says: kept
           ? 'Not all agents of this project have these skills, as you wanted.'
-          : 'Continua gave them to all agents of the project with links.',
+          : `Continua gave them to all agents of the project in \`${path}\` with links.`,
         state: kept ? 'kept' : 'off',
         at,
       };
@@ -486,7 +505,7 @@ export class SampleSharedSetups {
         repository: { id, name, path },
         says: kept
           ? 'Each agent keeps its own rules in this project, as you wanted.'
-          : 'Continua wrote the rules for all agents of the project into AGENTS.md.',
+          : `Continua wrote the rules for all agents of the project into \`${path}/AGENTS.md\`.`,
         state: kept ? 'kept' : 'off',
         at,
       };

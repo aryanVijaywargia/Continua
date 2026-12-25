@@ -412,7 +412,7 @@ func (c *cleaner) plugin(plugin *agentsetup.Plugin, habits []*coding.Habit) {
 	}
 	if plugin.Off != nil && plugin.Off.Try() == nil {
 		item.ByHand = ""
-		item.Change = fmt.Sprintf("Continua switches it off in %s. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.", shownFile("", plugin.Off.File))
+		item.Change = fmt.Sprintf("Continua switches it off in %s. The plugin stays installed, and new sessions start without it, except in a project whose own settings switch it on.", fullPath(plugin.Off.Target()))
 		item.change = changeOf(&item, "", "", plugin.Off)
 	}
 	c.Items = append(c.Items, item)
@@ -471,9 +471,9 @@ func (c *cleaner) rule(rule *agentsetup.Rule) {
 		}
 	}
 	if rule.Off == nil {
-		item.ByHand = "Take it out of " + where(rule.File, rule.Line) + "."
+		item.ByHand = fmt.Sprintf("Take it out of line %d of %s.", rule.Line, fullPath(rule.File))
 	} else {
-		item.Change = "Continua takes the rule out of " + shownFile(rule.Project, rule.File) + " and keeps it to bring it back." + inGit(rule.Project, rule.File)
+		item.Change = "Continua takes the rule out of " + fullPath(rule.Off.Target()) + " and keeps it to bring it back." + inGit(rule.Project, rule.File)
 		if rule.Gone != "" {
 			item.Change += " If the rule still matters, ask your agent to correct it instead."
 		}
@@ -541,14 +541,14 @@ func (c *cleaner) settle(changes []coding.SetupChange, others bool) {
 }
 
 func wasOff(change *coding.SetupChange) string {
-	file := shownFile(change.Project, change.Edit.File)
+	file := fullPath(change.Edit.Target())
 	switch change.Kind {
 	case KindRule:
 		return fmt.Sprintf("Continua took it out of %s on %s.", file, day(change.At))
 	case KindAdvice:
 		return fmt.Sprintf("Continua added it to %s on %s.", file, day(change.At))
 	case coding.KindSharedSkills:
-		return fmt.Sprintf("Continua gave them to all agents of the project with links on %s.", day(change.At))
+		return fmt.Sprintf("Continua gave them to all agents of the project in %s with links on %s.", fullPath(change.Project), day(change.At))
 	case coding.KindSharedRules:
 		return fmt.Sprintf("Continua wrote the rules for all agents of the project into %s on %s.", file, day(change.At))
 	}
@@ -557,7 +557,7 @@ func wasOff(change *coding.SetupChange) string {
 
 // howOff says what Continua changes. What it switches off stays where it is.
 func howOff(item *agentsetup.Item, off *agentsetup.Edit) string {
-	file := shownFile(off.Project, off.File)
+	file := fullPath(off.Target())
 	what := "server stays set up"
 	if item.Kind == agentlog.Skill {
 		what = "files of the skill stay"
@@ -588,7 +588,7 @@ func inGit(project, file string) string {
 }
 
 func byHand(item *agentsetup.Item) string {
-	file := shownFile(item.Project, item.File)
+	file := fullPath(item.File)
 	switch {
 	case item.ByHand == agentsetup.InMCPMenu:
 		return "Type /mcp in Claude Code to switch it off, because Claude Code keeps this in its own file."
@@ -617,6 +617,10 @@ func shownFile(project, file string) string {
 	return file
 }
 
+// fullPath is the path of a file that a change is about. It says which one, because a person can have several copies of
+// a project.
+func fullPath(file string) string { return coding.Code(shownFile("", file)) }
+
 // SetupAction is what the user wants to do with items of their setup.
 type SetupAction string
 
@@ -634,7 +638,9 @@ const (
 
 // SetupResult is what became of one item. Problem is "" when it is done, and Change is then the id to
 // bring it back.
-type SetupResult struct{ ID, Name, Problem, Change string }
+//
+// File is the one that changed, after SwitchOff.
+type SetupResult struct{ ID, Name, Problem, Change, File string }
 
 // ChangeSetup does the same with all these items. One that does not work stops no other one.
 func ChangeSetup(ctx context.Context, db *coding.DB, scope *SetupScope, action SetupAction, ids []string) ([]SetupResult, error) {
@@ -703,7 +709,7 @@ func ChangeSetup(ctx context.Context, db *coding.DB, scope *SetupScope, action S
 		if err == nil && action == Keep {
 			kept[item.same] = change
 		}
-		results[i] = SetupResult{ID: once[i], Name: item.Name, Problem: whyNot(err), Change: change}
+		results[i] = item.result(once[i], action, change, err)
 	}
 	return results, nil
 }
@@ -750,6 +756,23 @@ func (i *SetupItem) do(ctx context.Context, db *coding.DB, action SetupAction) (
 	default:
 		return db.SwitchOff(ctx, &i.change)
 	}
+}
+
+// result says what became of the item.
+func (i *SetupItem) result(id string, action SetupAction, change string, err error) SetupResult {
+	result := SetupResult{ID: id, Name: i.Name, Problem: whyNot(err), Change: change}
+	if err == nil && action == SwitchOff {
+		result.File = i.File()
+	}
+	return result
+}
+
+// File is the one that a change of Continua is in, or "" when there is none.
+func (i *SetupItem) File() string {
+	if i.change.Edit == nil {
+		return ""
+	}
+	return i.change.Edit.Target()
 }
 
 var errByHand = errors.New("only the user can switch it off")

@@ -69,6 +69,7 @@ const DECISIONS: Partial<Record<CodingFindingKind, { ask: string; done: string; 
 export function WhatToDo({ finding }: { finding: CodingFinding }) {
   const { change, kind } = finding;
   const words = DECISIONS[kind];
+  const canAdd = finding.decision.state === 'open' && change?.can_add === true;
   return (
     <Card labelledBy="the-change" className={`min-[1417px]:row-span-2 ${ROOMY} ${BESIDE}`}>
       <CardHead id="the-change" title={TITLES[kind]}>
@@ -76,14 +77,16 @@ export function WhatToDo({ finding }: { finding: CodingFinding }) {
       </CardHead>
       {change ? (
         <>
-          <p className="m-0 text-fg-2">Put this line into {fullName(finding.repository)}:</p>
-          <Change file={change.put_in} text={change.text} />
+          {canAdd ? null : (
+            <p className="m-0 text-fg-2">Put this line into {fullName(finding.repository)}:</p>
+          )}
+          <Change file={change.put_in} path={canAdd ? change.file : undefined} text={change.text} />
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {finding.decision.state === 'open' && change.can_add ? (
+            {canAdd ? (
               <SetupButton
                 main
                 action="add_advice"
-                done={`Added to ${change.put_in}.`}
+                done={`Added to ${change.file ?? change.put_in}.`}
                 ids={[finding.id]}
                 label={`Add it to ${change.put_in}`}
               />

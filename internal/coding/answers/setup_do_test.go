@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,8 +41,8 @@ func TestAddAdvice(t *testing.T) {
 	require.NotEmpty(t, withChange)
 	require.NotEmpty(t, noFile)
 	claim := &withChange[0]
-	assert.True(t, scope.CanAdd(claim))
-	assert.False(t, scope.CanAdd(&noFile[0]))
+	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileFor(claim))
+	assert.Empty(t, scope.FileFor(&noFile[0]))
 	state := func() coding.DecisionState {
 		again, err := FindClaim(ctx, db, scope, claim.ID)
 		require.NoError(t, err)
@@ -58,13 +60,13 @@ func TestAddAdvice(t *testing.T) {
 	assert.Equal(t, madeUpRules+"\n"+agentsetup.AdviceHeading+"\n\n- "+claim.Change+"\n", s.read(t, "harbor/CLAUDE.md"))
 	assert.Equal(t, coding.DecisionApplied, state())
 	assert.Contains(t, do(t, db, scope, AddAdvice, claim.ID)[0].Problem, "CLAUDE.md has this sentence already.")
-	assert.False(t, scope.CanAdd(claim), "it is there")
+	assert.Empty(t, scope.FileFor(claim), "it is there")
 
 	cleaning, err := CleanUp(ctx, db, scope)
 	require.NoError(t, err)
 	require.Len(t, cleaning.Done, 1)
 	assert.Equal(t, []string{KindAdvice, results[0].Change, "harbor"}, []string{cleaning.Done[0].Kind, cleaning.Done[0].ID, cleaning.Done[0].Project.Name})
-	assert.Contains(t, cleaning.Done[0].Says, "Continua added it to CLAUDE.md on ")
+	assert.Contains(t, cleaning.Done[0].Says, "Continua added it to `~/harbor/CLAUDE.md` on ")
 	assert.Equal(t, []string{SubjectID(claim.ID)}, cleaning.Done[0].Answers)
 
 	// The changes have it as the suggestion that the user took, and as nothing that is off.
@@ -84,24 +86,31 @@ func TestAddAdvice(t *testing.T) {
 	// Continua writes only in a project that it may read.
 	none := *scope
 	none.Projects = []coding.Repository{}
-	assert.False(t, none.CanAdd(claim))
+	assert.Empty(t, none.FileFor(claim))
 	assert.NotEmpty(t, do(t, db, &none, AddAdvice, claim.ID)[0].Problem)
 	assert.Equal(t, madeUpRules, s.read(t, "harbor/CLAUDE.md"))
 }
 
-func TestCanAddOf(t *testing.T) {
+func TestFileForFinding(t *testing.T) {
 	s := newMadeUpSetup(t)
 	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, s.project)}
 	finding := &coding.Finding{Agent: "claude_code", Repository: scope.Projects[0], Change: "Run `make check`."}
-	assert.True(t, scope.CanAddOf(finding))
+	assert.Equal(t, filepath.Join(s.project, "CLAUDE.md"), scope.FileForFinding(finding))
 	finding.Review.Verdict = "wrong"
-	assert.False(t, scope.CanAddOf(finding))
+	assert.Empty(t, scope.FileForFinding(finding))
 	finding.Review.Verdict = ""
 	rules := filepath.Join(s.project, "CLAUDE.md")
 	require.NoError(t, os.Remove(rules))
 	s.write(t, "shared/CLAUDE.md", "# Shared\n")
 	require.NoError(t, os.Symlink(filepath.Join(s.root, "shared/CLAUDE.md"), rules))
-	assert.False(t, scope.CanAddOf(finding), "it is a link to another place")
+	assert.Empty(t, scope.FileForFinding(finding), "it is a link to another place")
+	require.NoError(t, os.Remove(rules))
+	s.write(t, "harbor/AGENTS.md", "# Rules\n")
+	require.NoError(t, os.Symlink("AGENTS.md", rules))
+	assert.Equal(t, filepath.Join(s.project, "AGENTS.md"), scope.FileForFinding(finding), "the line goes where the link leads")
+	s.write(t, "dotfiles/claude.md", "# Mine\n")
+	require.NoError(t, os.Symlink(filepath.Join(s.root, "dotfiles/claude.md"), filepath.Join(s.root, ".claude/CLAUDE.md")))
+	assert.Equal(t, filepath.Join(s.root, "dotfiles/claude.md"), scope.FileFor(&Claim{Agent: "claude_code", Setup: true, Change: finding.Change, Where: "CLAUDE.md"}))
 }
 
 func TestInstructionsFor(t *testing.T) {
@@ -134,6 +143,17 @@ func TestSwitchOffSkills(t *testing.T) {
 	s.write(t, "harbor/.claude/commands/ship.md", "Ship it.\n")
 	scope := &SetupScope{Places: &s.places, Projects: harborIn(s.project, facts.Folder)}
 	settings := s.read(t, ".claude/settings.json")
+	inProject, inUser := filepath.Join(s.project, ".claude", "settings.local.json"), filepath.Join(s.root, ".claude", "settings.json")
+	offFiles := func(name string) []string {
+		list, err := Skills(ctx, db, scope, &coding.Filter{}, time.Now())
+		require.NoError(t, err)
+		at := slices.IndexFunc(list.Skills, func(skill SkillAdvice) bool { return skill.Name == name }) //nolint:gocritic // hugeParam: slices.IndexFunc takes it by value.
+		require.GreaterOrEqual(t, at, 0, name)
+		return list.Skills[at].OffFiles
+	}
+	assert.Equal(t, []string{inProject}, offFiles("tide-tables"))
+	assert.ElementsMatch(t, []string{inProject, inUser}, offFiles("pdf-forms"))
+	assert.Empty(t, offFiles("odd-name"), "only its user can switch it off")
 
 	// tide-tables is in use, and pdf-forms is there two times.
 	results := do(t, db, scope, SwitchOffSkills, "tide-tables", "pdf-forms", "odd-name", "ship", "none")
@@ -148,6 +168,9 @@ func TestSwitchOffSkills(t *testing.T) {
 	}
 	assert.Equal(t, []string{"tide-tables", "pdf-forms", "pdf-forms", "odd-name", "ship", "none"}, names)
 	require.Len(t, changes, 3)
+	assert.Equal(t, inProject, results[0].File)
+	assert.ElementsMatch(t, []string{inProject, inUser}, []string{results[1].File, results[2].File})
+	assert.Empty(t, results[3].File)
 	assert.Contains(t, results[3].Problem, "/skills")
 	assert.Contains(t, results[4].Problem, "command file")
 	assert.Contains(t, results[5].Problem, "not there any more")
@@ -199,7 +222,7 @@ func TestSwitchOffServers(t *testing.T) {
 	assert.Nil(t, items["claim_gone"])
 	says, err := ServersOff(ctx, db, scope, claims)
 	require.NoError(t, err)
-	assert.Contains(t, says["claim_c"].Change, "Continua switches it off in .claude/settings.local.json.")
+	assert.Contains(t, says["claim_c"].Change, "Continua switches it off in `~/harbor/.claude/settings.local.json`.")
 	assert.True(t, says["claim_a"].AllProjects)
 	assert.False(t, says["claim_c"].AllProjects)
 

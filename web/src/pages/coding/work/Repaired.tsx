@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { CodingRepair } from '../../../api/coding';
 import { DateTime } from '../../../components/ui/DateTime';
-import { Action, QUIET_ACTION } from '../kit';
+import { Action, Code, QUIET_ACTION } from '../kit';
 import { useChangeRepair, useCodingRepair, useCodingRepairs } from '../queries';
 import { Fold } from '../simple';
 import { plural } from '../words';
 import { FileChanges } from './FileChanges';
+
+/** So many files of a repair stand beside its Undo. The change itself shows the others. */
+const NAMED = 3;
 
 /** What an agent repaired here, with the way back. */
 export function Repaired() {
@@ -24,7 +27,9 @@ export function Repaired() {
 
 function One({ repair: { decided_at, id, skills } }: { repair: CodingRepair }) {
   const [isOpen, setIsOpen] = useState(false);
-  const { data } = useCodingRepair(id, isOpen);
+  // Closed too, because the paths of the files stand beside Undo.
+  const { data } = useCodingRepair(id, true);
+  const files = data?.files.filter(({ saved }) => saved) ?? [];
   const change = useChangeRepair(id);
   return (
     <li className="py-2.5">
@@ -37,6 +42,14 @@ function One({ repair: { decided_at, id, skills } }: { repair: CodingRepair }) {
           </span>
           <span className="block text-xs text-fg-3">
             Saved <DateTime relative value={decided_at} />
+            {files.length > 0 ? '. Undo changes ' : null}
+            {files.slice(0, NAMED).map(({ path }, index) => (
+              <Fragment key={path}>
+                {index > 0 ? ', ' : null}
+                <Code>{path}</Code>
+              </Fragment>
+            ))}
+            {files.length > NAMED ? ` and ${plural(files.length - NAMED, 'more file')}` : null}
           </span>
         </span>
         <span className="flex gap-2">
@@ -58,7 +71,7 @@ function One({ repair: { decided_at, id, skills } }: { repair: CodingRepair }) {
           {change.error.message}
         </p>
       ) : null}
-      {isOpen && data ? <FileChanges files={data.files.filter(({ saved }) => saved)} /> : null}
+      {isOpen && data ? <FileChanges files={files} /> : null}
     </li>
   );
 }

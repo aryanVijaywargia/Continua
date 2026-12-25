@@ -66,7 +66,7 @@ import { sampleEffects } from './effects';
 import { fullClaims, fullExtensions, fullSkills } from './fullSetup';
 import { moreServers, moreSkills, SERVER_ORIGINS } from './moreSkills';
 import { CLAIM_PREFIX, extensionOf, isUseOf, listClaims, writeOverview } from './overview';
-import { findFindings, findingId, isAfter, type Found } from './findings';
+import { fileIn, findFindings, findingId, isAfter, type Found } from './findings';
 import { seenIn, usesInSessions, usesOfMade, withPlaces } from './skillPlaces';
 import { sampleMissed, sampleSkills } from './skills';
 import { factsOfTests, sampleSkillTests } from './skillTests';
@@ -629,9 +629,12 @@ class SampleApi implements CodingApi {
     }
     list.claims = list.claims.map((claim) => {
       const change = this.repairs.lineFor(claim.id);
-      return change
+      const made = change
         ? { ...claim, change, where: 'CLAUDE.md', can_add: true, can_write: false }
         : claim;
+      return made.can_add && made.where
+        ? { ...made, file: fileIn(made.repository ?? {}, made.where) }
+        : made;
     });
     return list;
   }
@@ -793,8 +796,9 @@ class SampleApi implements CodingApi {
         id: change_id,
         kind: 'advice',
         agent: claim?.agent ?? 'claude_code',
+        repository: claim?.repository,
         name: claim?.change ?? change?.text ?? '',
-        says: `Continua added it to ${claim?.where ?? change?.put_in ?? 'CLAUDE.md'}.`,
+        says: `Continua added it to \`${claim?.file ?? change?.file ?? '~/.claude/CLAUDE.md'}\`.`,
         answers: body.ids.map((id) => id.replace(/^claim_/, '')),
         ...(claim && claim.agent !== 'claude_code'
           ? {
@@ -974,6 +978,9 @@ class SampleApi implements CodingApi {
       ...list,
       skills: there
         .map(withPlaces)
+        .map((skill) =>
+          skill.files.length > 0 ? { ...skill, off_files: ['~/.claude/settings.json'] } : skill
+        )
         .flatMap((skill) => {
           const own = made.get(skill.name);
           if (!own) return [skill];

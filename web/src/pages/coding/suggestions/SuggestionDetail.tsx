@@ -77,7 +77,7 @@ function FindingBody({
           ))}
         </Block>
       ) : null}
-      {change ? <Change file={change.put_in} text={change.text} /> : null}
+      {change ? <Change file={change.put_in} path={change.file} text={change.text} /> : null}
       {/* The page of the finding asks for the name of a skill that the person made. */}
       {kind === 'repeated' ? (
         <WriteSkill claim={claim} reasons={reasons}>
@@ -88,6 +88,7 @@ function FindingBody({
           reasons={reasons}
           change={change?.text}
           file={change?.can_add ? change.put_in : undefined}
+          path={change?.file}
         >
           {own(true)}
         </Decide>
@@ -142,7 +143,7 @@ function ClaimBody({
   place: string;
   reasons: Suggestion['reasons'];
 }) {
-  const { can_add, change = '', id, proof, says, where } = claim;
+  const { can_add, change = '', file, id, proof, says, where } = claim;
   const repair = useWorkFor(id);
   return (
     <>
@@ -159,9 +160,14 @@ function ClaimBody({
       </Part>
       {where ? (
         <>
-          <Change file={where} text={change} />
+          <Change file={where} path={file} text={change} />
           {repair ? <WrittenBy repair={repair} /> : null}
-          <Decide reasons={reasons} change={change} file={can_add ? where : undefined} />
+          <Decide
+            reasons={reasons}
+            change={change}
+            file={can_add ? where : undefined}
+            path={file}
+          />
         </>
       ) : (
         <WriteLine claim={claim} prompt={taskPrompt(claim)} reasons={reasons} />

@@ -141,7 +141,7 @@ func TestCodingSharedSetup(t *testing.T) {
 	done := getCoding[CodingCleanUp](t, router, "/api/coding/clean-up").Done
 	require.Len(t, done, 2)
 	assert.Equal(t, CodingSetupItemKindSharedRules, done[0].Kind)
-	assert.Contains(t, done[0].Says, "into AGENTS.md on ")
+	assert.Contains(t, done[0].Says, "into `~/shop/AGENTS.md` on ")
 	assert.Equal(t, http.StatusOK, codingRequestTo(router, http.MethodGet, "/api/coding/changes", "").Code)
 
 	// The first one has the same files, so it has to wait. Without AGENTS.md, both can still be undone.

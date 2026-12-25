@@ -163,7 +163,8 @@ func findingIn(scope *answers.SetupScope) func(*coding.Finding) CodingFinding {
 	return func(f *coding.Finding) CodingFinding {
 		mapped := codingFinding(f)
 		if mapped.Change != nil {
-			mapped.Change.CanAdd = scope.CanAddOf(f)
+			mapped.Change.File = present(homePath(scope.FileForFinding(f)))
+			mapped.Change.CanAdd = mapped.Change.File != nil
 		}
 		return mapped
 	}

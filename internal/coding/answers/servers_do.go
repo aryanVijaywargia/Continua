@@ -119,7 +119,7 @@ func switchOffServers(ctx context.Context, db *coding.DB, scope *SetupScope, ids
 		result, isDone := done[item.ID]
 		if !isDone {
 			change, err := item.do(ctx, db, SwitchOff)
-			result = SetupResult{Name: item.Name, Problem: whyNot(err), Change: change}
+			result = item.result(id, SwitchOff, change, err)
 			done[item.ID] = result
 		}
 		result.ID = id

@@ -48,17 +48,11 @@ const serverOf = (
 ) => serversOf([row(more)], claims, items)[0];
 
 describe('the switch of a server that no session used', () => {
-  it('names the project, or says that it is for all', () => {
+  it('says what changes, and in which file', () => {
     const change = 'Continua switches it off in .claude/settings.local.json.';
-    const item = { ...unused('claude_code'), change };
-    const repository = { id: 'shop', name: 'shop' };
-    expect(serverOf([], [{ ...item, repository }]).off).toMatchObject({
-      change: `In shop: ${change}`,
-      where: 'shop',
-    });
-    expect(serverOf([], [item]).off).toMatchObject({
+    expect(serverOf([], [{ ...unused('claude_code'), change }]).off).toEqual({
       change,
-      where: 'all projects of Claude Code',
+      request: { action: 'switch_off', ids: ['claude_code'] },
     });
   });
 });
@@ -118,8 +112,7 @@ describe('what switches a server off', () => {
   it('is there for the places where Continua can do it', () => {
     const server = serverOf([claim('one', { switch_off: off }), claim('two')]);
     expect(server.off).toEqual({
-      change: 'In one: It changes a file.',
-      where: 'one',
+      change: 'It changes a file.',
       request: { action: 'switch_off_servers', ids: ['claim_one'] },
     });
     expect(serverOf([claim('two')]).off).toBeUndefined();
@@ -127,7 +120,7 @@ describe('what switches a server off', () => {
 
   it('is there for one unused entry that Continua can change', () => {
     const item = { ...unused('codex'), change: 'It changes a file.' };
-    expect(serverOf([], [item]).off).toMatchObject({ where: 'all projects of Codex' });
+    expect(serverOf([], [item]).off).toMatchObject({ change: item.change });
     expect(serverOf([], [unused('codex')]).off).toBeUndefined();
     expect(serverOf([], [item, { ...item, id: 'other' }]).off).toBeUndefined();
   });

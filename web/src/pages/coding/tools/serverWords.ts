@@ -18,8 +18,8 @@ export interface Server {
   claims: readonly CodingClaim[];
   /** The agents that load it and never used it. The person can switch it off for them. */
   idleFor: readonly CodingAgentId[];
-  /** What switches it off, when Continua can do that: the request, what it changes, and for which projects. */
-  off?: { change: string; request: CodingSetupRequest; where: string };
+  /** What switches it off, when Continua can do that: the request, and what it changes in which file. */
+  off?: { change: string; request: CodingSetupRequest };
 }
 
 /** The id of its link in the table. */
@@ -30,7 +30,7 @@ export const ORIGIN_NAMES: Record<NonNullable<CodingExtension['origin']>, string
   user: 'Yours',
   project: 'Project',
   plugin: 'Plugin',
-  provider: 'Your provider',
+  provider: 'Provider',
   other_app: 'Another app',
 };
 
@@ -72,28 +72,20 @@ const isAbout = ({ kind, name }: CodingSetupItem, server: string) =>
 /** What the sessions of each project and agent show about one server is a claim of its own. */
 function offOf(claims: readonly CodingClaim[], idle: readonly CodingSetupItem[]): Server['off'] {
   if (claims.length > 0) {
-    const known = claims.flatMap(({ agent, id, repository, switch_off }) => {
-      if (!switch_off) return [];
-      const { all_projects, change } = switch_off;
-      const project = repository ? fullName(repository) : 'its project';
-      return all_projects
-        ? { id, change, where: `all projects of ${AGENT_NAMES[agent]}` }
-        : { id, change: `In ${project}: ${change}`, where: project };
-    });
+    const known = claims.flatMap(({ id, switch_off }) =>
+      switch_off ? { id, change: switch_off.change } : []
+    );
     if (known.length === 0) return undefined;
     return {
       change: [...new Set(known.map(({ change }) => change))].join(' '),
-      where: [...new Set(known.map(({ where }) => where))].join(' and '),
       request: { action: 'switch_off_servers', ids: known.map(({ id }) => id) },
     };
   }
   // Several places, or a whole plugin, are a choice that Suggestions shows.
   const [item] = idle;
   if (idle.length !== 1 || item.kind !== 'mcp_server' || !item.change) return undefined;
-  const project = item.repository && fullName(item.repository);
   return {
-    change: project ? `In ${project}: ${item.change}` : item.change,
-    where: project ?? `all projects of ${AGENT_NAMES[item.agent]}`,
+    change: item.change,
     request: { action: 'switch_off', ids: [item.id] },
   };
 }
