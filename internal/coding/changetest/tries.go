@@ -28,15 +28,15 @@ type tries struct {
 	// Program is the Continua that made them, with how many checks at the same time. Another one can try in another way.
 	Program string         `json:"program"`
 	Tried   map[string]try `json:"tried"`
-	// Gets says which packages the runs get and do not get.
-	Gets []string `json:"gets,omitempty"`
-	name string
+	name    string
 }
 
 // try is one of them. Why is "" when the check passed.
 type try struct {
 	Why Why       `json:"why,omitempty"`
 	At  time.Time `json:"at"`
+	// Gets says which packages the runs get and do not get.
+	Gets []string `json:"gets,omitempty"`
 }
 
 // readTries reads them. What is damaged, old or of another Continua is as good as none.
@@ -69,8 +69,8 @@ func (t *tries) of(r *Request) (one try, isKnown bool) {
 	return one, isKnown && time.Since(one.At) < asBefore
 }
 
-func (t *tries) add(r *Request, why Why) error {
-	t.Tried[r.tryKey()] = try{Why: why, At: time.Now()}
+func (t *tries) add(r *Request, why Why, gets []string) error {
+	t.Tried[r.tryKey()] = try{Why: why, At: time.Now(), Gets: gets}
 	data, err := json.Marshal(t)
 	if err == nil {
 		err = errors.Join(os.WriteFile(t.name+".half", data, 0o600), os.Rename(t.name+".half", t.name))
@@ -144,10 +144,10 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 				errs = append(errs, one.err)
 			case one.why != nil:
 				t.Say(name + fmt.Sprintf("left out: %s.", one.why.text))
-				errs = append(errs, known.add(&some[one.at], one.why.why))
+				errs = append(errs, known.add(&some[one.at], one.why.why, nil))
 			default:
 				t.Say(name + fmt.Sprintf("its check passed, in %s.", one.took.Round(time.Second)))
-				errs = append(errs, known.add(&some[one.at], ""))
+				errs = append(errs, known.add(&some[one.at], "", t.gets[some[one.at].key()]))
 			}
 		case <-still.C:
 			longest := time.Duration(0)

@@ -54,7 +54,6 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 	next, known := append(append([]Request{}, t.Requests...), t.spare...), readTries(t.Folder, t.AtOnce)
 	if isAgain {
 		clear(known.Tried)
-		known.Gets = nil
 	}
 	t.Requests, t.leftOut = nil, nil
 	if t.Try != nil {
@@ -67,10 +66,12 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 			size = max(size, t.AtOnce)
 		}
 		var some []Request
-		for ; len(next) > 0 && len(some) < min(size, mostTried-tried) && lacking < mostLacking; next = next[1:] {
+		sure := len(t.Requests)
+		for ; len(next) > 0 && len(some) < min(size, mostTried-tried) && sure < verdict.MostRequests && lacking < mostLacking; next = next[1:] {
 			one := &next[0]
 			last, isKnown := known.of(one)
 			if t.Try == nil || isKnown && last.Why == "" {
+				sure++
 				some = append(some, *one)
 				continue
 			}
@@ -87,7 +88,7 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 				lacking++
 				t.leaveOut(one, Lacks)
 				t.Say(fmt.Sprintf("%s: left out: its check needs the Go module %s, which is not on this computer.", one.ID(), module))
-				if err := known.add(one, Lacks); err != nil {
+				if err := known.add(one, Lacks, nil); err != nil {
 					return err
 				}
 				continue
@@ -135,18 +136,18 @@ func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, firs
 		})); err != nil {
 			return err
 		}
-		if len(t.gets) > 0 { // The next line that adds a try writes it.
-			known.Gets = t.gets
-		}
-		for _, text := range known.Gets { // Of the last start, when nothing was copied now.
-			t.sayOnce(text)
+		for i := range some {
+			one, _ := known.of(&some[i])
+			for _, text := range one.Gets { // Of the last start, because nothing was copied for it now.
+				t.sayOnce(text)
+			}
 		}
 	}
 	whys, untried, err := t.tryAll(ctx, some, known, first)
 	if err != nil {
 		return err
 	}
-	if err := t.mustWork(ctx, slices.Concat(t.Requests, some), known); err != nil {
+	if err := t.mustWork(ctx, some, whys, known); err != nil {
 		return err
 	}
 	keeps := map[int]bool{}
@@ -173,21 +174,35 @@ func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, firs
 }
 
 // mustWork is an error when Claude Code did not work in any closed copy, because the runs could not work either. When it
-// worked at an earlier start, one of those tasks says if it still does.
-func (t *Test) mustWork(ctx context.Context, some []Request, known *tries) error {
+// worked at an earlier start, one of those tasks says if it still does. When its check does not pass any more, it is left out:
+// whys are the failures of some.
+func (t *Test) mustWork(ctx context.Context, some []Request, whys []*failure, known *tries) error {
 	if t.noStart == nil || t.canRun.Load() {
 		return nil
 	}
-	for i := range some {
-		if last, isKnown := known.of(&some[i]); !isKnown || last.Why != "" {
+	all := slices.Concat(t.Requests, some)
+	for i := range all {
+		one := &all[i]
+		if last, isKnown := known.of(one); !isKnown || last.Why != "" {
 			continue
 		}
 		t.Say("Claude Code did not work there. Continua tries it once more with a task whose check passed at the last start.")
-		if err := t.copyAll(ctx, some[i:i+1]); err != nil {
+		if err := t.copyAll(ctx, all[i:i+1]); err != nil {
 			return err
 		}
-		if _, err := t.try(ctx, &some[i]); err != nil && !errors.Is(err, skilltest.ErrNotTried) {
+		why, err := t.try(ctx, one)
+		if err != nil && !errors.Is(err, skilltest.ErrNotTried) {
 			return err
+		}
+		if why != nil {
+			t.Say(one.ID() + ": left out: " + why.text + ".")
+			if n := len(t.Requests); i >= n {
+				whys[i-n] = why
+			} else {
+				t.leaveOut(one, why.why)
+				t.Requests = slices.Delete(t.Requests, i, i+1)
+			}
+			return known.add(one, why.why, nil)
 		}
 		if t.canRun.Load() {
 			return nil

@@ -261,6 +261,7 @@ func TestPrepare_GoesOn(t *testing.T) {
 	assert.Empty(t, copies)
 	assert.NoDirExists(t, test.Runs)
 	assert.Contains(t, strings.Join(said, "\n"), "the runs also get", "it is known from the last start")
+	assert.Len(t, is.lines, 4)
 	r, err := test.Play(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 8, r.Runs)
@@ -302,17 +303,43 @@ func TestPrepare_SameAgain(t *testing.T) {
 	}
 }
 
+// TestPrepare_NoMoreThanNeeded has places for more checks than the test needs. A second start tries none beside those it knows.
+func TestPrepare_NoMoreThanNeeded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	numbered(t, w, "good1", "good2", "good3", "good4", "good5", "good6", "port1", "port2")
+	var first []string
+	for i := range 2 {
+		is := &checks{}
+		test := newTest(t, w, careful)
+		test.Try, test.AtOnce = is.try, 6
+		_, err := test.Prepare(t.Context(), false)
+		require.NoError(t, err)
+		require.NoError(t, test.Close())
+		if i == 0 {
+			first = texts(test.Requests)
+			assert.Len(t, is.lines, 6)
+			continue
+		}
+		assert.Equal(t, first, texts(test.Requests))
+		assert.Empty(t, is.lines)
+	}
+}
+
 // TestPrepare_OneIll has one task that Claude Code never works for. At the next start the others are known, and not tried.
 func TestPrepare_OneIll(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, 2, nil)
 	numbered(t, w, "good1", "ill1")
-	is, works := (&checks{}).try, true
+	is, works, breaks := (&checks{}).try, true, false
 	start := func() (*Test, error) {
 		test := newTest(t, w, careful)
 		test.Try = func(ctx context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error) {
 			if !works || strings.Contains(strings.Join(lines, ""), "ill") {
 				return nil, fmt.Errorf("%w: %w: it did not start in time", skilltest.ErrNotTried, skilltest.ErrNoStart)
+			}
+			if breaks {
+				return (&checks{own: "FAIL\tlisten: operation not permitted"}).try(ctx, job, lines)
 			}
 			return is(ctx, job, lines)
 		}
@@ -324,8 +351,13 @@ func TestPrepare_OneIll(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, test.Requests, 4)
 	}
+	breaks = true
+	test, err := start()
+	require.NoError(t, err)
+	assert.Len(t, test.Requests, 3, "the check of the one that it tried does not pass any more")
+	assert.Len(t, test.leftOut, 1)
 	works = false
-	_, err := start()
+	_, err = start()
 	require.ErrorContains(t, err, "Claude Code does not work in a closed copy of your project")
 }
 

@@ -350,7 +350,7 @@ type Test struct {
 	supplies map[string]*skilltest.Supplies // By the key of the request.
 	canRun   atomic.Bool                    // Claude Code did work in a closed copy.
 	noStart  error                          // Why it did not work in one of them.
-	gets     []string                       // What the runs get and do not get, for the person.
+	gets     map[string][]string            // What the runs of a request get and do not get, for the person. By its key.
 	said     []string
 	release  func() error
 }

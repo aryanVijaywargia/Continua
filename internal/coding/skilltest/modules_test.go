@@ -30,6 +30,8 @@ func TestMissingModule(t *testing.T) {
 	} {
 		put(t, project, name, text)
 	}
+	require.NoError(t, os.MkdirAll(filepath.Join(project, "vendor", "bin"), 0o700))
+	require.NoError(t, os.Symlink("../../far", filepath.Join(project, "vendor", "bin", "tool"))) // Of no use to Go.
 	gitIn(t, project, "add", ".")
 	gitIn(t, project, "commit", "-q", "-m", "Work")
 	old := strings.TrimSpace(gitIn(t, project, "rev-parse", "HEAD"))

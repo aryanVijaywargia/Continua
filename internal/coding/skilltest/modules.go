@@ -112,7 +112,7 @@ func goFilesOf(ctx context.Context, project, commitID, folder string) (map[strin
 	has := map[string][]string{}
 	for line := range strings.SplitSeq(listed, "\x00") {
 		about, name, _ := strings.Cut(line, "\t")
-		if strings.HasPrefix(about, "120") {
+		if isInVendor := strings.Contains("/"+name, "/vendor/"); strings.HasPrefix(about, "120") && !isInVendor {
 			return nil, errors.New(name + " is a link")
 		}
 		if !strings.HasPrefix(about, "100") { // Not a file.
