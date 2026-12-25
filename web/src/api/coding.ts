@@ -17,6 +17,7 @@ export type CodingAgentId = Schemas['CodingAgentId'];
 export type CodingAgentHealth = Schemas['CodingAgentHealth'];
 export type CodingAgentSource = Schemas['CodingAgentSource'];
 export type CodingCheckCount = Schemas['CodingCheckCount'];
+export type CodingCheckout = Schemas['CodingCheckout'];
 export type CodingClaim = Schemas['CodingClaim'];
 export type CodingClaimList = Schemas['CodingClaimList'];
 export type CodingSameChange = Schemas['CodingSameChange'];

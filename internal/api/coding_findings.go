@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -36,7 +37,7 @@ func (s *Server) ListCodingFindings(w http.ResponseWriter, r *http.Request, para
 		if err != nil {
 			return nil, err
 		}
-		return CodingFindingList{Findings: mapAll(findings, findingIn(scope)), Outdated: outdated}, nil
+		return CodingFindingList{Findings: mapAll(findings, findingIn(r.Context(), scope)), Outdated: outdated}, nil
 	})
 }
 
@@ -56,7 +57,7 @@ func (s *Server) GetCodingFinding(w http.ResponseWriter, r *http.Request, id Cod
 		if err != nil {
 			return nil, err
 		}
-		return CodingFindingDetail{Finding: findingIn(scope)(finding), Cases: mapAll(cases, codingCase), CaseTotal: total}, nil
+		return CodingFindingDetail{Finding: findingIn(r.Context(), scope)(finding), Cases: mapAll(cases, codingCase), CaseTotal: total}, nil
 	})
 }
 
@@ -119,7 +120,7 @@ func (s *Server) ReviewCodingFinding(w http.ResponseWriter, r *http.Request, id 
 		if err != nil {
 			return nil, err
 		}
-		return findingIn(scope)(finding), nil
+		return findingIn(r.Context(), scope)(finding), nil
 	})
 }
 
@@ -159,12 +160,13 @@ func codingDecision(d *coding.Decision) CodingDecision {
 }
 
 // findingIn maps a finding, and says if Continua can write its change. scope has all projects.
-func findingIn(scope *answers.SetupScope) func(*coding.Finding) CodingFinding {
+func findingIn(ctx context.Context, scope *answers.SetupScope) func(*coding.Finding) CodingFinding {
 	return func(f *coding.Finding) CodingFinding {
 		mapped := codingFinding(f)
 		if mapped.Change != nil {
-			mapped.Change.File = present(homePath(scope.FileForFinding(f)))
-			mapped.Change.CanAdd = mapped.Change.File != nil
+			file, change := scope.FileForFinding(ctx, f), mapped.Change
+			change.File, change.FileIsNew, change.Checkout = present(homePath(file.Path)), present(file.IsNew), codingCheckout(file.Checkout)
+			change.CanAdd = change.File != nil
 		}
 		return mapped
 	}

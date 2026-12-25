@@ -4,20 +4,27 @@ import { Link } from 'react-router-dom';
 import type { CodingAgentId } from '../../api/coding';
 import { CountBar } from './overview';
 import { MarkDot, type Mark } from './simple';
-import { agentsText, countText, plural } from './words';
+import { agentNames, countText, plural } from './words';
 
 export const NAME_LINK =
   'inline-block min-w-0 max-w-full align-bottom font-mono text-[12px] hover:underline';
 export const Nothing = () => <span className="text-fg-3">–</span>;
 
-export const Agents = ({ agents }: { agents: readonly CodingAgentId[] }) =>
-  agents.length === 0 ? (
-    <Nothing />
-  ) : (
-    <span title={agentsText(agents)} className="text-fg-2">
-      {agentsText(agents)}
+/** So many agents are named in a row. */
+const NAMED = 2;
+
+/** Names are never cut. With more agents than have room, the last one says how many. */
+export function Agents({ agents }: { agents: readonly CodingAgentId[] }) {
+  const names = agentNames(agents);
+  if (names.length === 0) return <Nothing />;
+  const more = names.length - NAMED;
+  return (
+    <span title={more > 0 ? names.join(', ') : undefined} className="text-fg-2">
+      {names.slice(0, NAMED).join(', ')}
+      {more > 0 ? <span className="text-fg-3"> +{more}</span> : null}
     </span>
   );
+}
 
 /** Of the same length in each row, so that they can be compared. A narrow window needs the room for the names. */
 export const BAR = 'hidden w-[72px] shrink-0 min-[1400px]:block min-[1700px]:w-[120px]';
@@ -46,8 +53,8 @@ export function UsedIn({ had, used }: { had: number; used: number }) {
   );
 }
 
-/** A phone has no hover for what is cut, so it takes a second line there. */
-const WHOLE_ON_PHONE = 'max-md:whitespace-normal max-md:leading-[1.35]';
+/** What has no room takes a second line. A phone has no hover for what is cut. */
+const WHOLE = 'whitespace-normal leading-[1.35]';
 
 /** What is so for it. When there is something to do, a click leads to it. */
 export function State({
@@ -62,18 +69,13 @@ export function State({
   name: string;
   to?: string;
 }) {
-  if (!to || !mark)
-    return (
-      <span title={children} className={`text-fg-3 ${WHOLE_ON_PHONE}`}>
-        {children}
-      </span>
-    );
+  if (!to || !mark) return <span className={`text-fg-3 ${WHOLE}`}>{children}</span>;
   return (
-    <span title={children} className="flex min-w-0 items-center gap-2">
+    <span className="flex min-w-0 items-center gap-2">
       <MarkDot mark={mark} />
       <Link
         to={to}
-        className={`relative truncate font-medium underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg ${WHOLE_ON_PHONE}`}
+        className={`relative font-medium underline decoration-fg-3 underline-offset-[3px] hover:decoration-fg ${WHOLE}`}
       >
         {children}
         <span className="sr-only">: {name}</span>

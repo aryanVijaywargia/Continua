@@ -92,7 +92,7 @@ func TestLine(t *testing.T) {
 	})
 	asks := claim()
 	assert.True(t, scope.CanWrite(asks))
-	assert.Empty(t, scope.FileFor(asks), "it is a task")
+	assert.Empty(t, scope.FileFor(ctx, asks).Path, "it is a task")
 
 	// The line of the agent is the change of the claim, and nothing is written before the user adds it.
 	started, err := start()
@@ -108,7 +108,7 @@ func TestLine(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(task.Prompt, "## Case"), "each message once")
 	written := claim()
 	assert.Equal(t, []string{line, "CLAUDE.md"}, []string{written.Change, written.Where})
-	assert.NotEmpty(t, scope.FileFor(written))
+	assert.NotEmpty(t, scope.FileFor(ctx, written).Path)
 	assert.Equal(t, "# Harbor\n", read(t, rules))
 	_, err = start()
 	require.ErrorIs(t, err, ErrNothing, "there is a line")

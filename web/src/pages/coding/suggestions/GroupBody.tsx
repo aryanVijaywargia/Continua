@@ -24,7 +24,7 @@ export function GroupBody({ suggestion: { claim, reasons } }: { suggestion: Sugg
         )}
       </Part>
       {claim.where && claim.change ? (
-        <Change file={claim.where} path={claim.file} text={claim.change} />
+        <Change file={claim.where} into={claim} text={claim.change} />
       ) : null}
       <Decide
         reasons={reasons}

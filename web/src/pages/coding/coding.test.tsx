@@ -2783,7 +2783,7 @@ describe('a finding', () => {
     const api = createSampleApi();
     const decide = vi.spyOn(api, 'decide');
     const { user } = open(`/agents/suggestions/${(await findingOf(api, 'quill-parser')).id}`, api);
-    const writes = () => screen.queryByText(/^Continua writes into this file/);
+    const writes = () => screen.queryByText(/^Continua (writes into this|makes this new) file/);
     const notUseful = await screen.findByRole('button', { name: 'Not useful' });
     expect(writes()).toHaveTextContent(/CLAUDE\.md$/);
     await user.click(notUseful);
@@ -2833,6 +2833,9 @@ describe('the other kinds of findings', () => {
     expect(
       await screen.findByText(/In 4 of 5 sessions, another command worked within the next 3/)
     ).toBeInTheDocument();
+    expect(screen.getByText(/^This folder is on the branch/)).toHaveTextContent(
+      'cart-total, so other worktrees get the line only after you commit and merge it.'
+    );
     expect(document.body).not.toHaveTextContent(/fix/i);
   });
 
@@ -4380,7 +4383,7 @@ describe('the buttons that do it here', () => {
       await user.click(row);
     }
     // Several copies of a project can have the same name, so the path is there before and after.
-    const says = screen.getByText('Continua writes into this file:').parentElement!;
+    const says = screen.getByText(/^Continua (writes into this|makes this new) file:$/);
     const [, path] = says.textContent!.match(/file: (~\/projects\/.+\/(?:CLAUDE|AGENTS)\.md)$/)!;
     await user.click(adds()[0]);
     expect(await screen.findByText(`Added to ${path}.`)).toBeVisible();

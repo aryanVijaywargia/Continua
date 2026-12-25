@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -84,6 +85,17 @@ func TestCodingChangeTest(t *testing.T) {
 	require.NotNil(t, claims[open].File)
 	path := *claims[open].Repository.Path + "/CLAUDE.md"
 	assert.Equal(t, path, *claims[open].File, "with the home folder as ~")
+	assert.Nil(t, claims[open].Checkout, "the main branch is open")
+	project := filepath.Join(w.Home, strings.TrimPrefix(*claims[open].Repository.Path, "~"))
+	out, err := exec.Command("git", "-C", project, "checkout", "-q", "-b", "fix/tides").CombinedOutput() //nolint:gosec // G204: a test.
+	require.NoError(t, err, string(out))
+	rules, err := os.ReadFile(filepath.Join(project, "CLAUDE.md"))
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(project, "CLAUDE.md")))
+	claim := getCoding[CodingClaimDetail](t, router, "/api/coding/claims/"+claims[open].Id).Claim
+	assert.Equal(t, &CodingCheckout{Branch: present("fix/tides")}, claim.Checkout)
+	assert.True(t, *claim.FileIsNew)
+	require.NoError(t, os.WriteFile(filepath.Join(project, "CLAUDE.md"), rules, 0o600))
 	added := change("add_advice", w.Change.Subject)
 	assert.Contains(t, getCoding[CodingCleanUp](t, router, cleanUp).Done[0].Says, "`"+path+"`")
 	assert.Nil(t, getCoding[CodingChangeTest](t, router, "/api/coding/changes/"+*added.Change+"/test").Result, "its own test is another one")

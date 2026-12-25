@@ -3247,18 +3247,19 @@ class CodingDraftFile(BaseModel):
     text: str = Field(..., description="Private text")
 
 
-class CodingChange(BaseModel):
-    text: str = Field(..., description="The exact text for the user to copy")
-    put_in: str = Field(
+class CodingCheckout(BaseModel):
+    """
+    The working copy that has the file. It is there when the line does not reach the whole project at once: the open
+    branch is not the main one, or the project has other worktrees. Absent when Git ignores the file.
+
+    """
+
+    branch: str | None = Field(
+        None, description="The branch that is open there. Absent when none is."
+    )
+    has_worktrees: bool = Field(
         ...,
-        description="The file of the repository where it belongs, such as `CLAUDE.md`",
-    )
-    can_add: bool = Field(
-        ..., description="Whether `add_advice` can write it there, as for a claim"
-    )
-    file: str | None = Field(
-        None,
-        description="The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.",
+        description="Whether other worktrees get the line only after it is committed and merged",
     )
 
 
@@ -5500,6 +5501,26 @@ class CodingDraft(BaseModel):
     )
 
 
+class CodingChange(BaseModel):
+    text: str = Field(..., description="The exact text for the user to copy")
+    put_in: str = Field(
+        ...,
+        description="The file of the repository where it belongs, such as `CLAUDE.md`",
+    )
+    can_add: bool = Field(
+        ..., description="Whether `add_advice` can write it there, as for a claim"
+    )
+    file: str | None = Field(
+        None,
+        description="The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.",
+    )
+    file_is_new: bool | None = Field(
+        None,
+        description="Whether `file` is not there yet, so that `add_advice` makes it",
+    )
+    checkout: CodingCheckout | None = None
+
+
 class CodingComparison(BaseModel):
     """
     The check before and after the user applied the change, for the same repository, agent,
@@ -5950,6 +5971,11 @@ class CodingClaim(BaseModel):
         None,
         description="The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than\n`where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.\n",
     )
+    file_is_new: bool | None = Field(
+        None,
+        description="Whether `file` is not there yet, so that `add_advice` makes it",
+    )
+    checkout: CodingCheckout | None = None
     can_write: bool | None = Field(
         None,
         description="Whether the user's agent can write the line or the skill that `change` asks for, with the\nkind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,\nand a skill waits in the repair.\n",

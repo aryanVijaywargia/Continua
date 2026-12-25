@@ -663,8 +663,7 @@ func (r *reader) headOf(tree *files) head {
 // isNotIgnored is false when Git ignores the path, and also when Git does not say it.
 func (r *reader) isNotIgnored(tree *files, path string) bool {
 	_, err := gitOutput(r.ctx, tree.project, "check-ignore", "--no-index", "--", path)
-	var exit *exec.ExitError
-	return errors.As(err, &exit) && exit.ExitCode() == 1
+	return isNo(err)
 }
 
 // historyAnswers keeps what Git said about the history of the projects.
@@ -721,6 +720,21 @@ func InGit(ctx context.Context, files []string) map[string]bool {
 		has[file] = of[1] == hash
 	}
 	return has
+}
+
+// CanCommit reports whether Git would take the file into a commit. It is false for one that it ignores, outside of a
+// repository, and when Git does not answer in time.
+func CanCommit(ctx context.Context, file string) bool {
+	ctx, cancel := context.WithTimeout(ctx, gitFor)
+	defer cancel()
+	_, err := gitOutput(ctx, filepath.Dir(file), "check-ignore", "--quiet", "--", filepath.Base(file))
+	return isNo(err)
+}
+
+// isNo reports whether Git answered a question with no, and did not fail.
+func isNo(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
 }
 
 // git returns "" when Git fails.

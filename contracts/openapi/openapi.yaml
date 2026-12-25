@@ -12496,6 +12496,25 @@ components:
         file:
           type: string
           description: The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.
+        file_is_new:
+          type: boolean
+          description: Whether `file` is not there yet, so that `add_advice` makes it
+        checkout:
+          $ref: '#/components/schemas/CodingCheckout'
+
+    CodingCheckout:
+      type: object
+      description: |
+        The working copy that has the file. It is there when the line does not reach the whole project at once: the open
+        branch is not the main one, or the project has other worktrees. Absent when Git ignores the file.
+      required: [has_worktrees]
+      properties:
+        branch:
+          type: string
+          description: The branch that is open there. Absent when none is.
+        has_worktrees:
+          type: boolean
+          description: Whether other worktrees get the line only after it is committed and merged
 
     CodingDecision:
       type: object
@@ -14764,6 +14783,11 @@ components:
           description: |
             The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than
             `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
+        file_is_new:
+          type: boolean
+          description: Whether `file` is not there yet, so that `add_advice` makes it
+        checkout:
+          $ref: '#/components/schemas/CodingCheckout'
         can_write:
           type: boolean
           description: |

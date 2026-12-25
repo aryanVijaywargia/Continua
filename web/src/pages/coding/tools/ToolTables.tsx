@@ -171,7 +171,7 @@ function ServerTable({
     {
       id: 'agents',
       title: 'Used by',
-      share: 12,
+      isWhole: true,
       isExtra: true,
       by: ({ row }) => agentsText(row.used_by.map(({ agent }) => agent)) || undefined,
       cell: ({ row }) => <Agents agents={row.used_by.map(({ agent }) => agent)} />,
@@ -297,7 +297,7 @@ export function BuiltInTools({
     {
       id: 'agents',
       title: 'Agents',
-      share: 18,
+      isWhole: true,
       isExtra: true,
       by: ({ agents }) => agentsText(agents),
       cell: ({ agents }) => <Agents agents={agents} />,
