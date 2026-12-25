@@ -2833,6 +2833,9 @@ describe('the other kinds of findings', () => {
     expect(
       await screen.findByText(/In 4 of 5 sessions, another command worked within the next 3/)
     ).toBeInTheDocument();
+    expect(screen.getByText(/^This folder is on the branch/)).toHaveTextContent(
+      'cart-total, so other worktrees get the line only after you commit and merge it.'
+    );
     expect(document.body).not.toHaveTextContent(/fix/i);
   });
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
@@ -172,6 +173,9 @@ func (scope *SetupScope) FileFor(ctx context.Context, claim *Claim) LineFile {
 	return LineFile{Path: edit.Target(), IsNew: errors.Is(err, fs.ErrNotExist), Checkout: scope.checkoutOf(ctx, project, edit.Target())}
 }
 
+// checkoutsFor is how long a page waits for what Git says about all its files.
+const checkoutsFor = 2 * time.Second
+
 // checkoutOf returns nil when the file is in no project, and when Git ignores it: then no commit takes it anywhere.
 func (scope *SetupScope) checkoutOf(ctx context.Context, project, file string) *coding.Checkout {
 	if project == "" {
@@ -181,11 +185,13 @@ func (scope *SetupScope) checkoutOf(ctx context.Context, project, file string) *
 	if known {
 		return checkout
 	}
-	if checkout = coding.CheckoutIn(project); checkout != nil && !agentsetup.CanCommit(ctx, file) {
-		checkout = nil
-	}
 	if scope.checkouts == nil {
-		scope.checkouts = map[string]*coding.Checkout{}
+		scope.checkouts, scope.checkoutsUntil = map[string]*coding.Checkout{}, time.Now().Add(checkoutsFor)
+	}
+	ctx, cancel := context.WithDeadline(ctx, scope.checkoutsUntil)
+	defer cancel()
+	if checkout = coding.CheckoutOf(ctx, project, file); checkout != nil && !agentsetup.CanCommit(ctx, file) {
+		checkout = nil
 	}
 	scope.checkouts[file] = checkout
 	return checkout
