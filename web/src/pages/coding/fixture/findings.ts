@@ -2,6 +2,7 @@
 
 import type {
   CodingAgentId,
+  CodingClaim,
   CodingComparison,
   CodingFinding,
   CodingStep,
@@ -115,19 +116,27 @@ const ownCases = ({ sessions }: Group): FoundCase[] =>
     built.steps.filter((step) => !step.inherited).map((step) => ({ built, step }))
   );
 
-/** What every finding has. */
-/** Where the file for a line is. */
-export const fileIn = ({ path }: { path?: string }, name: string): string =>
-  `${path ?? '~/.claude'}/${name}`;
+/** The file for a line. One project has other worktrees, and in another one the file is not there yet. */
+export const fileIn = (
+  { path }: { path?: string },
+  name: string
+): Pick<CodingClaim, 'checkout' | 'file' | 'file_is_new'> => ({
+  file: `${path ?? '~/.claude'}/${name}`,
+  ...(path === REPOSITORIES.quill.path ? { file_is_new: true } : {}),
+  ...(path === REPOSITORIES.tidepool.path
+    ? { checkout: { branch: 'cart-total', has_worktrees: true } }
+    : {}),
+});
 
 /** The line for the instructions of a group. */
 const lineFor = ({ agent, repository }: Group, text: string) => ({
   text,
   put_in: INSTRUCTION_FILES[agent],
   can_add: true,
-  file: fileIn(repository, INSTRUCTION_FILES[agent]),
+  ...fileIn(repository, INSTRUCTION_FILES[agent]),
 });
 
+/** What every finding has. */
 function common(
   { agent, repository }: Group,
   what: string,

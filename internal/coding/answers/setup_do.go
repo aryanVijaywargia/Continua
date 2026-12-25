@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/continua-ai/continua/internal/agentlog"
 	"github.com/continua-ai/continua/internal/agentsetup"
@@ -144,29 +146,63 @@ func (c *Claim) hasLine() bool {
 	return c.Where != "" && c.Change != ""
 }
 
-// FileFor returns the instruction file that AddLines writes the change of the claim into, or "" when Continua can't do
-// that. scope has all projects.
-func (scope *SetupScope) FileFor(claim *Claim) string {
+// LineFile is the instruction file that a line goes into.
+type LineFile struct {
+	// Path is "" when Continua can't write the line.
+	Path string
+	// IsNew is true when Continua makes the file.
+	IsNew bool
+	// Checkout is there when the line does not reach every working copy of the project at once.
+	Checkout *coding.Checkout
+}
+
+// FileFor returns the file that AddLines writes the change of the claim into. scope has all projects.
+func (scope *SetupScope) FileFor(ctx context.Context, claim *Claim) LineFile {
 	if !claim.hasLine() {
-		return ""
+		return LineFile{}
 	}
 	project, file := instructionsFor(claim, scope)
 	if file == "" {
-		return ""
+		return LineFile{}
 	}
 	edit := agentsetup.Advice(project, file, claim.Change)
 	if edit.Try() != nil { // Such as for a link to another place, or a line that is there.
-		return ""
+		return LineFile{}
 	}
-	return edit.Target()
+	_, err := os.Stat(file)
+	return LineFile{Path: edit.Target(), IsNew: errors.Is(err, fs.ErrNotExist), Checkout: scope.checkoutOf(ctx, project, edit.Target())}
+}
+
+// checkoutsFor is how long a page waits for what Git says about all its files.
+const checkoutsFor = 2 * time.Second
+
+// checkoutOf returns nil when the file is in no project, and when Git ignores it: then no commit takes it anywhere.
+func (scope *SetupScope) checkoutOf(ctx context.Context, project, file string) *coding.Checkout {
+	if project == "" {
+		return nil
+	}
+	checkout, known := scope.checkouts[file]
+	if known {
+		return checkout
+	}
+	if scope.checkouts == nil {
+		scope.checkouts, scope.checkoutsUntil = map[string]*coding.Checkout{}, time.Now().Add(checkoutsFor)
+	}
+	ctx, cancel := context.WithDeadline(ctx, scope.checkoutsUntil)
+	defer cancel()
+	if checkout = coding.CheckoutOf(ctx, project, file); checkout != nil && !agentsetup.CanCommit(ctx, file) {
+		checkout = nil
+	}
+	scope.checkouts[file] = checkout
+	return checkout
 }
 
 // FileForFinding is FileFor for the change of a finding.
-func (scope *SetupScope) FileForFinding(f *coding.Finding) string {
+func (scope *SetupScope) FileForFinding(ctx context.Context, f *coding.Finding) LineFile {
 	if f.Review.Verdict == "wrong" {
-		return ""
+		return LineFile{}
 	}
-	return scope.FileFor(&Claim{Agent: f.Agent, Repository: f.Repository, Change: f.Change, Where: InstructionFile(f.Agent)})
+	return scope.FileFor(ctx, &Claim{Agent: f.Agent, Repository: f.Repository, Change: f.Change, Where: InstructionFile(f.Agent)})
 }
 
 // instructionsFor returns the file with the instructions for all that the claim is about. The file is "" when

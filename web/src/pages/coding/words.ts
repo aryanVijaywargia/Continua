@@ -550,5 +550,7 @@ export function shareText(part: number, all: number): string {
 }
 
 /** "Claude Code, Codex" */
-export const agentsText = (agents: readonly CodingAgentId[]) =>
-  [...new Set(agents.map((agent) => AGENT_NAMES[agent]))].sort().join(', ');
+export const agentsText = (agents: readonly CodingAgentId[]) => agentNames(agents).join(', ');
+
+export const agentNames = (agents: readonly CodingAgentId[]) =>
+  [...new Set(agents.map((agent) => AGENT_NAMES[agent]))].sort();

@@ -75,7 +75,7 @@ export function SkillTable({
     {
       id: 'agents',
       title: 'Agents',
-      share: 12,
+      isWhole: true,
       isExtra: true,
       by: ({ seen }) => agentsText(seen.map(({ agent }) => agent)) || undefined,
       cell: ({ seen }) => <Agents agents={seen.map(({ agent }) => agent)} />,

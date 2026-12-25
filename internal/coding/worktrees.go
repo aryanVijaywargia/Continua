@@ -26,13 +26,16 @@ func repositoryIn(home []string) string {
 
 // worktreesOf returns the folders of the worktrees that a repository has a note about. The note stays
 // when somebody deletes the folder without Git.
-func worktreesOf(project string) (worktrees []string) {
-	notes, err := os.ReadDir(filepath.Join(project, ".git", "worktrees"))
+func worktreesOf(project string) []string { return worktreesIn(filepath.Join(project, ".git")) }
+
+// worktreesIn is worktreesOf for the folder of the repository itself.
+func worktreesIn(git string) (worktrees []string) {
+	notes, err := os.ReadDir(filepath.Join(git, "worktrees"))
 	if err != nil {
 		return nil
 	}
 	for _, note := range notes {
-		if folder := worktreeIn(filepath.Join(project, ".git", "worktrees", note.Name())); folder != "" {
+		if folder := worktreeIn(filepath.Join(git, "worktrees", note.Name())); folder != "" {
 			worktrees = append(worktrees, folder)
 		}
 	}

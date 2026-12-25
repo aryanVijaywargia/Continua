@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -38,7 +39,7 @@ func (s *Server) GetCodingOverview(w http.ResponseWriter, r *http.Request, param
 			if err != nil {
 				return nil, err
 			}
-			claims := mapAll(overview.Claims, claimIn(scope))
+			claims := mapAll(overview.Claims, claimIn(r.Context(), scope))
 			mapped.Claims, mapped.ClaimTotal = &claims, &overview.ClaimTotal
 		}
 		return mapped, nil
@@ -78,7 +79,7 @@ func (s *Server) ListCodingClaims(w http.ResponseWriter, r *http.Request, params
 		if err != nil {
 			return nil, err
 		}
-		mapped := mapAll(claims[:min(limit, len(claims))], claimIn(scope))
+		mapped := mapAll(claims[:min(limit, len(claims))], claimIn(r.Context(), scope))
 		for i := range mapped {
 			if server, ok := off[mapped[i].Id]; ok {
 				mapped[i].SwitchOff = &CodingServerOff{Change: server.Change, AllProjects: server.AllProjects}
@@ -104,7 +105,7 @@ func (s *Server) GetCodingClaim(w http.ResponseWriter, r *http.Request, id strin
 		if err != nil {
 			return nil, err
 		}
-		return CodingClaimDetail{Claim: claimIn(scope)(claim), Cases: mapAll(cases, codingClaimCase), CaseTotal: total}, nil
+		return CodingClaimDetail{Claim: claimIn(r.Context(), scope)(claim), Cases: mapAll(cases, codingClaimCase), CaseTotal: total}, nil
 	})
 }
 
@@ -174,16 +175,24 @@ func codingTotals(totals *answers.Totals) CodingTotals {
 }
 
 // claimIn maps a claim, and says if Continua can write its change. scope has all projects.
-func claimIn(scope *answers.SetupScope) func(*answers.Claim) CodingClaim {
+func claimIn(ctx context.Context, scope *answers.SetupScope) func(*answers.Claim) CodingClaim {
 	return func(claim *answers.Claim) CodingClaim {
 		mapped := codingClaim(claim)
-		mapped.File = present(homePath(scope.FileFor(claim)))
+		file := scope.FileFor(ctx, claim)
+		mapped.File, mapped.FileIsNew, mapped.Checkout = present(homePath(file.Path)), present(file.IsNew), codingCheckout(file.Checkout)
 		mapped.CanAdd = mapped.File != nil
 		if scope.CanWrite(claim) {
 			mapped.CanWrite = present(true)
 		}
 		return mapped
 	}
+}
+
+func codingCheckout(checkout *coding.Checkout) *CodingCheckout {
+	if checkout == nil {
+		return nil
+	}
+	return &CodingCheckout{Branch: present(checkout.Branch), HasWorktrees: checkout.Worktrees}
 }
 
 func codingClaim(claim *answers.Claim) CodingClaim {

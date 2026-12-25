@@ -6780,6 +6780,18 @@ export interface components {
             can_add: boolean;
             /** @description The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`. */
             file?: string;
+            /** @description Whether `file` is not there yet, so that `add_advice` makes it */
+            file_is_new?: boolean;
+            checkout?: components["schemas"]["CodingCheckout"];
+        };
+        /** @description The working copy that has the file. It is there when the line does not reach the whole project at once: the open
+         *     branch is not the main one, or the project has other worktrees. Absent when Git ignores the file.
+         *      */
+        CodingCheckout: {
+            /** @description The branch that is open there. Absent when none is. */
+            branch?: string;
+            /** @description Whether other worktrees get the line only after it is committed and merged */
+            has_worktrees: boolean;
         };
         CodingDecision: {
             /** @enum {string} */
@@ -8178,6 +8190,9 @@ export interface components {
              *     `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
              *      */
             file?: string;
+            /** @description Whether `file` is not there yet, so that `add_advice` makes it */
+            file_is_new?: boolean;
+            checkout?: components["schemas"]["CodingCheckout"];
             /** @description Whether the user's agent can write the line or the skill that `change` asks for, with the
              *     kind `line` or `new_skill` of `POST /api/coding/repairs`. After it, `change` is that line,
              *     and a skill waits in the repair.

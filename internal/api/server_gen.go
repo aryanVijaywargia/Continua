@@ -2178,8 +2178,15 @@ type CodingChange struct {
 	// CanAdd Whether `add_advice` can write it there, as for a claim
 	CanAdd bool `json:"can_add"`
 
+	// Checkout The working copy that has the file. It is there when the line does not reach the whole project at once: the open
+	// branch is not the main one, or the project has other worktrees. Absent when Git ignores the file.
+	Checkout *CodingCheckout `json:"checkout,omitempty"`
+
 	// File The path of the file that `add_advice` writes into, as for a claim. Absent without `can_add`.
 	File *string `json:"file,omitempty"`
+
+	// FileIsNew Whether `file` is not there yet, so that `add_advice` makes it
+	FileIsNew *bool `json:"file_is_new,omitempty"`
 
 	// PutIn The file of the repository where it belongs, such as `CLAUDE.md`
 	PutIn string `json:"put_in"`
@@ -2302,6 +2309,16 @@ type CodingCheckCount struct {
 	Unmarked int `json:"unmarked"`
 }
 
+// CodingCheckout The working copy that has the file. It is there when the line does not reach the whole project at once: the open
+// branch is not the main one, or the project has other worktrees. Absent when Git ignores the file.
+type CodingCheckout struct {
+	// Branch The branch that is open there. Absent when none is.
+	Branch *string `json:"branch,omitempty"`
+
+	// HasWorktrees Whether other worktrees get the line only after it is committed and merged
+	HasWorktrees bool `json:"has_worktrees"`
+}
+
 // CodingClaim defines model for CodingClaim.
 type CodingClaim struct {
 	// Agent A coding agent whose session histories Continua can read
@@ -2321,6 +2338,10 @@ type CodingClaim struct {
 	// Change What makes it better for good. Absent when the histories do not show it.
 	Change *string `json:"change,omitempty"`
 
+	// Checkout The working copy that has the file. It is there when the line does not reach the whole project at once: the open
+	// branch is not the main one, or the project has other worktrees. Absent when Git ignores the file.
+	Checkout *CodingCheckout `json:"checkout,omitempty"`
+
 	// Decision What the user did about it. Absent while it is open, or when it came back.
 	Decision *CodingDecision `json:"decision,omitempty"`
 
@@ -2330,6 +2351,9 @@ type CodingClaim struct {
 	// File The path of the file that `add_advice` writes into, with `~` for the home folder. It can be another one than
 	// `where` says, such as `~/shop/.claude/CLAUDE.md`. Absent without `can_add`.
 	File *string `json:"file,omitempty"`
+
+	// FileIsNew Whether `file` is not there yet, so that `add_advice` makes it
+	FileIsNew *bool `json:"file_is_new,omitempty"`
 
 	// FindingId The finding to draft from. Absent when there is none.
 	FindingId   *string   `json:"finding_id,omitempty"`

@@ -633,7 +633,7 @@ class SampleApi implements CodingApi {
         ? { ...claim, change, where: 'CLAUDE.md', can_add: true, can_write: false }
         : claim;
       return made.can_add && made.where
-        ? { ...made, file: fileIn(made.repository ?? {}, made.where) }
+        ? { ...made, ...fileIn(made.repository ?? {}, made.where) }
         : made;
     });
     return list;
