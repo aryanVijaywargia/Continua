@@ -88,7 +88,7 @@ func TestCallLoad(t *testing.T) {
 }
 
 // TestLongRunLoad measures that a write in a long run is not slower than one in a new run.
-// It runs only with CONTINUA_LOAD_TEST=1, as TestCallLoad does:
+// The limit holds for an idle machine, so it runs only with CONTINUA_LOAD_TEST=1:
 //
 //	CONTINUA_LOAD_TEST=1 go test ./cmd/continua -run TestLongRunLoad -v
 func TestLongRunLoad(t *testing.T) {

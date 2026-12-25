@@ -542,10 +542,10 @@ func TestBeginQueriesSearchAnIndex(t *testing.T) {
 		}},
 		// Each write asks for these two, so they do not read the steps of a long run.
 		{"ListUnreadSteps :many", []string{
-			"SEARCH engine_unread_answers USING PRIMARY KEY (run_id=?)\n" + steps,
+			"SEARCH engine_unread_answers USING PRIMARY KEY (run_id=?)\n" + steps + "sqlite_autoindex_engine_steps_3 (run_id=? AND client_call_id=?)",
 		}},
 		{"ListReadSteps :many", []string{
-			"SEARCH engine_unread_answers USING PRIMARY KEY (run_id=?)\n" + steps,
+			"SEARCH engine_unread_answers USING PRIMARY KEY (run_id=?)\n" + steps + "sqlite_autoindex_engine_steps_3 (run_id=? AND client_call_id=?)",
 		}},
 		{"CountReplayedWrites :one", []string{steps + "idx_engine_steps_match (run_id=? AND"}},
 		{"GetPassCallWithAnyArgs :one", []string{passCalls + ")"}},
