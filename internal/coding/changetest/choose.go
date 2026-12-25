@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,7 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 	next, known := append(append([]Request{}, t.Requests...), t.spare...), readTries(t.Folder, t.AtOnce)
 	if isAgain {
 		clear(known.Tried)
+		known.Gets = nil
 	}
 	t.Requests, t.leftOut = nil, nil
 	if t.Try != nil {
@@ -65,19 +67,16 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 			size = max(size, t.AtOnce)
 		}
 		var some []Request
-		for ; len(next) > 0 && len(some) < min(size, mostTried-tried) && len(t.Requests) < verdict.MostRequests && lacking < mostLacking; next = next[1:] {
+		for ; len(next) > 0 && len(some) < min(size, mostTried-tried) && lacking < mostLacking; next = next[1:] {
 			one := &next[0]
-			if t.Try == nil {
-				t.Requests = append(t.Requests, *one)
+			last, isKnown := known.of(one)
+			if t.Try == nil || isKnown && last.Why == "" {
+				some = append(some, *one)
 				continue
 			}
-			if last, isKnown := known.of(one); isKnown && last.Why != "" { // So the next start gets to other ones.
+			if isKnown { // So the next start gets to other ones.
 				t.leaveOut(one, last.Why)
 				t.Say(one.ID() + ": left out, as at the last start. --again tries it once more.")
-				continue
-			} else if isKnown {
-				t.Requests = append(t.Requests, *one)
-				t.Say(one.ID() + ": its check passed at the last start.")
 				continue
 			}
 			module, err := skilltest.MissingModule(ctx, t.Change.Project, one.Commit, one.files, filepath.Join(t.Runs, "modules"))
@@ -88,11 +87,14 @@ func (t *Test) choose(ctx context.Context, isAgain bool) error {
 				lacking++
 				t.leaveOut(one, Lacks)
 				t.Say(fmt.Sprintf("%s: left out: its check needs the Go module %s, which is not on this computer.", one.ID(), module))
+				if err := known.add(one, Lacks); err != nil {
+					return err
+				}
 				continue
 			}
 			some = append(some, *one)
 		}
-		if len(some) == 0 || len(t.Requests) == verdict.MostRequests {
+		if len(some) == 0 {
 			break
 		}
 		if err := t.tryCopies(ctx, some, known, tried+1); err != nil {
@@ -123,18 +125,28 @@ type failure struct {
 	why  Why
 }
 
-// tryCopies makes the copies for some tasks and keeps the tasks that can stay, as many as the test takes.
+// tryCopies makes the copies for the tasks whose check it has to try, and keeps the tasks that can stay, as many as the test
+// takes.
 func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, first int) error {
-	what := "Copying your project as it was before the next task."
-	if len(some) > 1 {
-		what = fmt.Sprintf("Copying your project as it was before each of %d tasks.", len(some))
-	}
-	t.Say(what)
-	if err := t.copyAll(ctx, some); err != nil {
-		return err
+	if t.Try != nil {
+		if err := t.copyAll(ctx, slices.DeleteFunc(slices.Clone(some), func(r Request) bool {
+			_, isKnown := known.of(&r)
+			return isKnown
+		})); err != nil {
+			return err
+		}
+		if len(t.gets) > 0 { // The next line that adds a try writes it.
+			known.Gets = t.gets
+		}
+		for _, text := range known.Gets { // Of the last start, when nothing was copied now.
+			t.sayOnce(text)
+		}
 	}
 	whys, untried, err := t.tryAll(ctx, some, known, first)
 	if err != nil {
+		return err
+	}
+	if err := t.mustWork(ctx, slices.Concat(t.Requests, some), known); err != nil {
 		return err
 	}
 	keeps := map[int]bool{}
@@ -160,7 +172,40 @@ func (t *Test) tryCopies(ctx context.Context, some []Request, known *tries, firs
 	return nil
 }
 
+// mustWork is an error when Claude Code did not work in any closed copy, because the runs could not work either. When it
+// worked at an earlier start, one of those tasks says if it still does.
+func (t *Test) mustWork(ctx context.Context, some []Request, known *tries) error {
+	if t.noStart == nil || t.canRun.Load() {
+		return nil
+	}
+	for i := range some {
+		if last, isKnown := known.of(&some[i]); !isKnown || last.Why != "" {
+			continue
+		}
+		t.Say("Claude Code did not work there. Continua tries it once more with a task whose check passed at the last start.")
+		if err := t.copyAll(ctx, some[i:i+1]); err != nil {
+			return err
+		}
+		if _, err := t.try(ctx, &some[i]); err != nil && !errors.Is(err, skilltest.ErrNotTried) {
+			return err
+		}
+		if t.canRun.Load() {
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("Claude Code does not work in a closed copy of your project, so no run could: %s. No run was started", strings.TrimPrefix(t.noStart.Error(), skilltest.ErrNotTried.Error()+": ")) //nolint:staticcheck // ST1005: a name.
+}
+
 func (t *Test) copyAll(ctx context.Context, some []Request) error {
+	switch n := len(some); n {
+	case 0:
+		return nil
+	case 1:
+		t.Say("Copying your project as it was before the next task.")
+	default:
+		t.Say(fmt.Sprintf("Copying your project as it was before each of %d tasks.", n))
+	}
 	for i := range some {
 		if err := t.copyProject(ctx, &some[i]); err != nil {
 			return err
@@ -177,10 +222,6 @@ func (t *Test) makeReady(ctx context.Context) error {
 			some = append(some, t.Requests[i])
 		}
 	}
-	if len(some) == 0 {
-		return nil
-	}
-	t.Say("Copying your project as it was before each task.")
 	return t.copyAll(ctx, some)
 }
 
@@ -210,7 +251,7 @@ func (t *Test) try(ctx context.Context, request *Request) (*failure, error) {
 	}
 	job.Limit = longestCheck
 	a, err := t.Try(ctx, job, lines)
-	if err == nil {
+	if !errors.Is(err, skilltest.ErrNoStart) {
 		t.canRun.Store(true)
 	}
 	switch {

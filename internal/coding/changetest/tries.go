@@ -22,12 +22,15 @@ const (
 	sayAgain = 20 * time.Second
 )
 
-// tries are the outcomes of earlier tries, so that a second start of a test is quick. They have no text of the project.
+// tries are the outcomes of earlier tries, so that a second start of a test is quick. They have no text of the project
+// but the names of files that say which packages it needs.
 type tries struct {
 	// Program is the Continua that made them, with how many checks at the same time. Another one can try in another way.
 	Program string         `json:"program"`
 	Tried   map[string]try `json:"tried"`
-	name    string
+	// Gets says which packages the runs get and do not get.
+	Gets []string `json:"gets,omitempty"`
+	name string
 }
 
 // try is one of them. Why is "" when the check passed.
@@ -95,6 +98,10 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 	all, came := sync.WaitGroup{}, make(chan news)
 	places := make(chan struct{}, max(t.AtOnce, 1))
 	for i := range some {
+		if _, isKnown := known.of(&some[i]); isKnown { // It passed: those that did not are not here.
+			t.Say(some[i].ID() + ": its check passed at the last start.")
+			continue
+		}
 		all.Go(func() {
 			places <- struct{}{}
 			defer func() { <-places }()
@@ -109,16 +116,12 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 		close(came)
 	}()
 	var errs []error
-	var noStart error
 	still, running := time.NewTicker(sayAgain), map[int]time.Time{}
 	defer still.Stop()
 	for {
 		select {
 		case one, isOpen := <-came:
 			if !isOpen {
-				if noStart != nil && !t.canRun.Load() {
-					errs = append(errs, fmt.Errorf("Claude Code does not work in a closed copy of your project, so no run could: %s. No run was started", strings.TrimPrefix(noStart.Error(), skilltest.ErrNotTried.Error()+": "))) //nolint:staticcheck // ST1005: a name.
-				}
 				return whys, untried, errors.Join(errs...)
 			}
 			still.Reset(sayAgain)
@@ -134,7 +137,7 @@ func (t *Test) tryAll(ctx context.Context, some []Request, known *tries, first i
 			case errors.Is(one.err, skilltest.ErrNotTried): // It says nothing about the task.
 				untried[one.at] = true
 				if errors.Is(one.err, skilltest.ErrNoStart) {
-					noStart = one.err
+					t.noStart = one.err
 				}
 				t.Say(name + fmt.Sprintf("it could not be tried: %s.", strings.TrimPrefix(one.err.Error(), skilltest.ErrNotTried.Error()+": ")))
 			case one.err != nil:

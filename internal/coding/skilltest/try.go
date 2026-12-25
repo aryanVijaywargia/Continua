@@ -57,7 +57,7 @@ func Try(ctx context.Context, job *Job, lines []string) (*Attempt, error) {
 		return nil, fmt.Errorf("%w: %w: it did not start in time", ErrNotTried, ErrNoStart)
 	case a.End != EndTime && a.Broken != "" && a.Broken != SawSecret, a.End != EndTime && len(a.Calls) < len(lines):
 		why := strings.TrimSpace(string(a.Broken) + " " + a.Why)
-		if len(a.Calls) == 0 {
+		if len(a.Calls) == 0 || a.Broken == NotLocked || a.Broken == Refused { // Refused is for all of them.
 			return nil, fmt.Errorf("%w: %w: it did not run them (%s)", ErrNotTried, ErrNoStart, why)
 		}
 		return nil, fmt.Errorf("%w: Claude Code did not run all of them (%s)", ErrNotTried, why)

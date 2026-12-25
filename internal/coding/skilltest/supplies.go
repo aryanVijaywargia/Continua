@@ -292,7 +292,7 @@ func (s *Supplies) completeSum(ctx context.Context, copied, name, modules, root 
 		return nil, err
 	}
 	sum, nothing := filepath.Join(place, "copy", name), filepath.Join(place, "nothing")
-	if err := errors.Join(os.Mkdir(nothing, 0o700), os.WriteFile(sum, text, 0o600)); err != nil {
+	if err := errors.Join(os.Mkdir(nothing, 0o700), os.WriteFile(sum, text, 0o600), quietGo(place)); err != nil {
 		return nil, err
 	}
 	run := func(args ...string) ([]byte, error) {

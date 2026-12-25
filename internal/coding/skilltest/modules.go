@@ -30,9 +30,9 @@ func MissingModule(ctx context.Context, project, commitID string, files []string
 	const longest = time.Minute
 	short, stop := context.WithTimeout(ctx, longest)
 	defer stop()
-	defer func() { err = errors.Join(err, takeAway(place)) }()
+	defer func() { _ = takeAway(place) }() // Of no use to the person. The end of the test takes the rest away.
 	copied, nothing := filepath.Join(place, "copy"), filepath.Join(place, "nothing")
-	if err := errors.Join(os.MkdirAll(copied, 0o700), os.MkdirAll(nothing, 0o700)); err != nil {
+	if err := errors.Join(os.MkdirAll(copied, 0o700), os.MkdirAll(nothing, 0o700), quietGo(place)); err != nil {
 		return "", fmt.Errorf("make a folder to look for modules: %w", err)
 	}
 	has, err := goFilesOf(short, project, commitID, copied)
@@ -56,28 +56,42 @@ func MissingModule(ctx context.Context, project, commitID string, files []string
 	}
 	roots, packages := goPackages(copied, files)
 	for _, at := range roots {
-		cmd := exec.CommandContext(short, filepath.Join(root, "bin", "go"), append([]string{"list", "-e", "-deps", "-test", "-f", "{{with .Error}}{{.Err}}{{end}}", "--"}, packages[at]...)...) //nolint:gosec // G204: the Go of the project.
-		cmd.Dir, cmd.WaitDelay = filepath.Join(copied, filepath.FromSlash(at)), time.Second
-		cmd.Env = goVariables(place, nothing, modules, "off")
+		variables := goVariables(place, nothing, modules, "off")
 		_, isUnder := above(at, func(place string) bool { return isFile(copied, place, "go.work") })
 		if !isUnder || !inWorkspace(copied, at) { // One above the copy is not the project's.
-			cmd.Env = append(cmd.Env, "GOWORK=off")
+			variables = append(variables, "GOWORK=off")
 		}
-		out, _ := cmd.CombinedOutput() // Its words say more than its exit code.
-		if ctx.Err() != nil {
-			return "", ctx.Err()
-		}
-		for _, words := range noModule {
-			if found := words.FindSubmatch(out); found != nil {
-				return string(found[1]) + " " + string(found[2]), nil
+		for _, cgo := range []string{"1", "0"} { // Without a C compiler Go takes other files, which can need less.
+			cmd := exec.CommandContext(short, filepath.Join(root, "bin", "go"), append([]string{"list", "-e", "-deps", "-test", "-f", "{{with .Error}}{{.Err}}{{end}}", "--"}, packages[at]...)...) //nolint:gosec // G204: the Go of the project.
+			cmd.Dir, cmd.WaitDelay = filepath.Join(copied, filepath.FromSlash(at)), time.Second
+			cmd.Env = append(slices.Clone(variables), "CGO_ENABLED="+cgo)
+			out, _ := cmd.CombinedOutput() // Its words say more than its exit code.
+			if ctx.Err() != nil {
+				return "", ctx.Err()
 			}
+			if name = lacks(out); name == "" {
+				break
+			}
+		}
+		if name != "" {
+			return name, nil
 		}
 	}
 	return "", nil
 }
 
-// goFilesOf writes the files of a commit that Go reads into a folder, without links, and returns those that say which modules
-// it needs, by their base names.
+// lacks is the module that Go could not get, by its words.
+func lacks(said []byte) string {
+	for _, words := range noModule {
+		if found := words.FindSubmatch(said); found != nil {
+			return string(found[1]) + " " + string(found[2])
+		}
+	}
+	return ""
+}
+
+// goFilesOf writes the files of a commit that Go reads into a folder, and returns those that say which modules it needs, by
+// their base names. A commit where one of them, or vendor, is a link is an error: a link can lead out of the project.
 func goFilesOf(ctx context.Context, project, commitID, folder string) (map[string][]string, error) {
 	index := folder + ".index"
 	defer func() { _ = os.Remove(index) }()
@@ -90,7 +104,7 @@ func goFilesOf(ctx context.Context, project, commitID, folder string) (map[strin
 	if _, err := run("", "read-tree", commitID); err != nil {
 		return nil, err
 	}
-	listed, err := run("", "ls-files", "-s", "-z", "--", "*.go", "*go.mod", "*go.sum", "*go.work", "*go.work.sum", "*vendor/modules.txt")
+	listed, err := run("", "ls-files", "-s", "-z", "--", "*.go", "*go.mod", "*go.sum", "*go.work", "*go.work.sum", "*vendor/modules.txt", "vendor", "*/vendor")
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +112,9 @@ func goFilesOf(ctx context.Context, project, commitID, folder string) (map[strin
 	has := map[string][]string{}
 	for line := range strings.SplitSeq(listed, "\x00") {
 		about, name, _ := strings.Cut(line, "\t")
+		if strings.HasPrefix(about, "120") {
+			return nil, errors.New(name + " is a link")
+		}
 		if !strings.HasPrefix(about, "100") { // Not a file.
 			continue
 		}
@@ -118,6 +135,18 @@ func goVariables(home, nothing, modules, server string) []string {
 		"GOPROXY=" + server, "GOPRIVATE=", "GONOPROXY=none", "GOSUMDB=off", "GOMODCACHE=" + modules, "GOCACHE=" + filepath.Join(home, "cache"),
 		"CGO_ENABLED=1", // Without it Go leaves out the files with C, and what they import. It does not compile them here.
 	}
+}
+
+// quietGo keeps the Go with this home folder from counting how it is used. It does that in a second process, which can still
+// write there after Go ended.
+func quietGo(home string) error {
+	places := []string{".config", "Library/Application Support"} // Linux, macOS.
+	errs := make([]error, 0, 2*len(places))
+	for _, settings := range places {
+		folder := filepath.Join(home, filepath.FromSlash(settings), "go", "telemetry")
+		errs = append(errs, os.MkdirAll(folder, 0o700), os.WriteFile(filepath.Join(folder, "mode"), []byte("off"), 0o600))
+	}
+	return errors.Join(errs...)
 }
 
 // packedModules is the folder of the packed modules as a server for Go.

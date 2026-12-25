@@ -291,6 +291,7 @@ func (t *Test) supply(ctx context.Context, requests []Request) error {
 		for _, text := range []string{join("To build and test the project the runs also get", s.About), join("What the runs do not get, on both sides", s.Missing)} {
 			if text != "" {
 				t.sayOnce(text)
+				t.gets = append(t.gets, text)
 			}
 		}
 	}

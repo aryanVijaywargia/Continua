@@ -3,6 +3,7 @@ package changetest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/continua-ai/continua/internal/coding/madeup"
 	"github.com/continua-ai/continua/internal/coding/skilltest"
 )
 
@@ -247,8 +249,9 @@ func TestPrepare_GoesOn(t *testing.T) {
 	assert.Len(t, is.lines, 4, "one more port, and the good ones")
 
 	// All is known now, so nothing is copied before the person said yes.
+	var said []string
 	test = newTest(t, w, careful)
-	test.Try = is.try
+	test.Try, test.Say = is.try, func(line string) { said = append(said, line) }
 	_, err = test.Prepare(t.Context(), false)
 	require.NoError(t, err)
 	assert.Len(t, test.Requests, 4)
@@ -257,10 +260,103 @@ func TestPrepare_GoesOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, copies)
 	assert.NoDirExists(t, test.Runs)
+	assert.Contains(t, strings.Join(said, "\n"), "the runs also get", "it is known from the last start")
 	r, err := test.Play(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 8, r.Runs)
 	require.NoError(t, test.Close())
+}
+
+// numbered makes a commit with a change in each of some folders. The name of a folder without its number says how its check ends.
+func numbered(t *testing.T, w *madeup.World, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n")
+		w.Write(t, name+"/check.txt", strings.TrimRight(name, "0123456789"))
+	}
+	w.Commit(t, 0, "Work")
+	for _, name := range names {
+		w.Write(t, name+"/a.go", "package a\n\n// A is new.\nconst A = 1\n")
+		w.Commit(t, 0, "Add the number of "+name)
+	}
+}
+
+// TestPrepare_SameAgain has a request whose check nobody can try, so nothing remembers it. It stays before the commits.
+func TestPrepare_SameAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	numbered(t, w, "good1", "good2", "good3", "good4", "good5", "good6")
+	var first []string
+	for i := range 3 {
+		test := newTest(t, w, careful)
+		test.Try = (&checks{own: "FAIL\t./discount/... [setup failed]"}).try
+		_, err := test.Prepare(t.Context(), false)
+		require.NoError(t, err)
+		if i == 0 {
+			first = texts(test.Requests)
+			assert.Contains(t, first, "Add part 1 to the cart")
+			assert.Contains(t, first, "Add part 2 to the cart")
+		}
+		assert.Equal(t, first, texts(test.Requests))
+		require.NoError(t, test.Close())
+	}
+}
+
+// TestPrepare_OneIll has one task that Claude Code never works for. At the next start the others are known, and not tried.
+func TestPrepare_OneIll(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	numbered(t, w, "good1", "ill1")
+	is, works := (&checks{}).try, true
+	start := func() (*Test, error) {
+		test := newTest(t, w, careful)
+		test.Try = func(ctx context.Context, job *skilltest.Job, lines []string) (*skilltest.Attempt, error) {
+			if !works || strings.Contains(strings.Join(lines, ""), "ill") {
+				return nil, fmt.Errorf("%w: %w: it did not start in time", skilltest.ErrNotTried, skilltest.ErrNoStart)
+			}
+			return is(ctx, job, lines)
+		}
+		_, err := test.Prepare(t.Context(), false)
+		return test, errors.Join(err, test.Close())
+	}
+	for range 2 {
+		test, err := start()
+		require.NoError(t, err)
+		assert.Len(t, test.Requests, 4)
+	}
+	works = false
+	_, err := start()
+	require.ErrorContains(t, err, "Claude Code does not work in a closed copy of your project")
+}
+
+// TestPrepare_ManyLack has more commits that lack a module than a start looks at.
+func TestPrepare_ManyLack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 2, nil)
+	sum := "h1:" + strings.Repeat("A", 43) + "=\n"
+	w.Write(t, "go.mod", "module shop\n\ngo 1.24\n\nrequire example.com/none v1.2.3\n")
+	w.Write(t, "go.sum", "example.com/none v1.2.3 "+sum+"example.com/none v1.2.3/go.mod "+sum)
+	numbered(t, w, "good1", "good2")
+	for i := range mostLacking + 1 {
+		w.Write(t, fmt.Sprintf("far%d/a.go", i), "package far\n\nimport _ \"example.com/none\"\n")
+	}
+	w.Commit(t, 0, "More work")
+	for i := range mostLacking + 1 {
+		w.Write(t, fmt.Sprintf("far%d/b.go", i), "package far\n\n// B is new.\nconst B = 1\n")
+		w.Commit(t, 0, fmt.Sprintf("Add the number of the far shop %d", i))
+	}
+	for _, want := range []int{2, 4} {
+		test := newTest(t, w, careful)
+		test.Try = (&checks{}).try
+		_, err := test.Prepare(t.Context(), false)
+		if want == 4 {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "There are more commits. The same command goes on with them")
+		}
+		assert.Len(t, test.Requests, want)
+		require.NoError(t, test.Close())
+	}
 }
 
 // TestPrepare_Untried has a commit that nobody could try beside enough that passed.
