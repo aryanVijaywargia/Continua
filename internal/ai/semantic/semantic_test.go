@@ -99,11 +99,16 @@ func (w *world) documents(queries ...string) []string {
 	return slices.DeleteFunc(w.server.Texts(), func(text string) bool { return slices.Contains(queries, text) })
 }
 
-func (w *world) tokens(t *testing.T) int64 {
+// tokens returns what the test used. Midnight can come while it runs.
+func (w *world) tokens(t *testing.T) (all int64) {
 	t.Helper()
-	used, err := w.store.AITokensOn(context.Background(), ai.Today())
-	require.NoError(t, err)
-	return used
+	yesterday := time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+	for _, day := range []string{yesterday, ai.Today()} {
+		used, err := w.store.AITokensOn(context.Background(), day)
+		require.NoError(t, err)
+		all += used
+	}
+	return all
 }
 
 // A server that stops in the middle of a catch-up goes on after the last batch that it
