@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/continua-mark-C-ZLhUfd.svg" />
+    <link rel="apple-touch-icon" href="/assets/continua-mark-C-ZLhUfd.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Continua</title>
+    <script>
+      (function () {
+        var storageKey = 'continua_theme_mode';
+        var storedMode = localStorage.getItem(storageKey);
+        var mode =
+          storedMode === 'light' || storedMode === 'dark' || storedMode === 'system'
+            ? storedMode
+            : 'system';
+        var shouldUseDark =
+          mode === 'dark' ||
+          (mode === 'system' &&
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (shouldUseDark) {
+          document.documentElement.classList.add('dark');
+          document.documentElement.dataset.theme = 'dark';
+          return;
+        }
+        document.documentElement.classList.remove('dark');
+        document.documentElement.dataset.theme = 'light';
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-DcnBXcXg.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-BMZlkDHp.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
