@@ -56,7 +56,7 @@ dev = [
 
 [build-system]
 # 1.24.1 keeps the executable bit of the binary.
-requires = ["hatchling>=1.24.1"]
+requires = ["hatchling>=1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
