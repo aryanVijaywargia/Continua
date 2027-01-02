@@ -39,6 +39,9 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
   archives as a GitHub release, after the checks pass, opens a pull request that updates the
   Homebrew cask `Casks/continua.rb`, and uploads the Python packages to PyPI. Merge that pull
   request to release the cask.
+- GitHub often has no free Mac with an Apple chip, and cancels a job that waited 15 minutes for
+  one. The workflow then tries again by itself, three times in all. When the job `macOS` fails
+  because all tries were cancelled, use "Re-run failed jobs".
 
 **Repository setup.** The owner did these two steps before `v0.2.0`. Check them again when the
 repository, the workflow or the PyPI project changes:
