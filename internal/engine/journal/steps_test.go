@@ -184,6 +184,9 @@ func TestStepRoundTrip(t *testing.T) {
 		assert.Equal(t, *want, got)
 		assert.Equal(t, inputJSON, string(got.Input.Value))
 		assert.Equal(t, int64(len(inputJSON)), got.Input.Size)
+		got, err = tx.Step(ctx, run.ID, 1)
+		require.NoError(t, err)
+		assert.Equal(t, *want, got)
 
 		output := putPayload(ctx, t, tx, `{"merged":true}`)
 		gateID := uuid.New()
@@ -209,4 +212,47 @@ func TestStepRoundTrip(t *testing.T) {
 	detail, err := f.j.GetRun(ctx, f.project, run.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []journal.Step{*want}, detail.Steps)
+}
+
+// EndStep stores the end of a call, and answers with the step as it reads back. What it does not
+// store stays as it was.
+func TestEndStep(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	run := f.createRun(t, nil)
+	f.write(t, func(ctx context.Context, tx *journal.Tx) {
+		for i, end := range []struct {
+			key   string
+			order *int64
+			set   func(st *journal.Step)
+		}{
+			{key: "a", order: ptr(int64(1)), set: func(st *journal.Step) {
+				st.Status, st.Output = journal.StepStatusCompleted, ptr(putPayload(ctx, t, tx, `{"merged":true}`))
+				st.UndoState, st.UndoSpec = journal.UndoStateAvailable, &journal.UndoSpec{Server: "github", Tool: "revert"}
+			}},
+			{key: "b", set: func(st *journal.Step) { st.Status, st.Error = journal.StepStatusFailed, ptr("refused") }},
+			{key: "c", order: ptr(int64(2)), set: func(st *journal.Step) {
+				st.Status, st.Output, st.IsError = journal.StepStatusCompleted, ptr(putPayload(ctx, t, tx, `{}`)), true
+			}},
+		} {
+			st := newStep(run.ID, end.key)
+			st.Input, st.ExecutorID, st.Attempt = ptr(putPayload(ctx, t, tx, `{"pr":7}`)), ptr("shim-1"), 1
+			st.StartedAt = ptr(tx.Now())
+			want, err := tx.InsertStep(ctx, st)
+			require.NoError(t, err)
+			end.set(&want)
+			want.EndedAt = ptr(tx.Now().Add(time.Second))
+			got, err := tx.EndStep(ctx, &want)
+			require.NoError(t, err)
+			want.CompletionOrder = end.order
+			assert.Equal(t, want, got)
+			got, err = tx.Step(ctx, run.ID, int64(i+1))
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		}
+		missing := newStep(run.ID, "d")
+		missing.Seq = 9
+		_, err := tx.EndStep(ctx, missing)
+		assert.ErrorIs(t, err, journal.ErrNotFound)
+	})
 }

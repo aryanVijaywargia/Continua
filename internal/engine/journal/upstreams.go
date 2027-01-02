@@ -59,8 +59,7 @@ func (s *Store) SealUpstreams(ctx context.Context, seal func(hash string) string
 	if sealed == 0 {
 		return nil
 	}
-	var busy, pages, moved int
-	if err := s.db.WriteDB().QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &pages, &moved); err != nil || busy != 0 {
+	if busy, err := s.db.TruncateWAL(ctx); err != nil || busy {
 		// Another process reads the file. A later checkpoint overwrites the old hashes.
 		slog.WarnContext(ctx, "engine_old_upstream_hashes_in_wal", "busy", busy, "error", err)
 	}

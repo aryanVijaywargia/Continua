@@ -4,7 +4,7 @@ SELECT CAST(coalesce(max(seq), 0) + 1 AS INTEGER) FROM engine_steps WHERE run_id
 -- name: NextCompletionOrder :one
 SELECT CAST(coalesce(max(completion_order), 0) + 1 AS INTEGER) FROM engine_steps WHERE run_id = ?;
 
--- name: InsertStep :one
+-- name: InsertStep :exec
 INSERT INTO engine_steps (
     run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash,
     effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt,
@@ -23,8 +23,7 @@ INSERT INTO engine_steps (
     sqlc.arg(undo_state), sqlc.narg(undo_spec), sqlc.narg(policy_version), sqlc.narg(policy_rule),
     sqlc.arg(span_id), sqlc.narg(started_at), sqlc.narg(ended_at), sqlc.narg(ran_executor_id),
     sqlc.narg(ran_at), sqlc.narg(ran_before_executor_id), sqlc.narg(ran_before_at)
-)
-RETURNING *;
+);
 
 -- name: GetStep :one
 SELECT * FROM engine_steps WHERE run_id = ? AND seq = ?;
@@ -93,6 +92,20 @@ SET pass_id = sqlc.narg(pass_id),
     ran_before_at = sqlc.narg(ran_before_at)
 WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq)
 RETURNING *;
+
+-- name: EndStep :execrows
+-- Writes only the columns that the end of a call changes. SQLite writes each index again that has a
+-- column of the SET, so UpdateStep would also write those of the call, which stay as they are.
+UPDATE engine_steps
+SET status = sqlc.arg(status),
+    output_ref = sqlc.narg(output_ref),
+    is_error = sqlc.arg(is_error),
+    error = sqlc.narg(error),
+    completion_order = sqlc.narg(completion_order),
+    undo_state = sqlc.arg(undo_state),
+    undo_spec = sqlc.narg(undo_spec),
+    ended_at = sqlc.narg(ended_at)
+WHERE run_id = sqlc.arg(run_id) AND seq = sqlc.arg(seq);
 
 -- name: ListRunningExecutors :many
 -- The executors that have a running step.
