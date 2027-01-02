@@ -56,7 +56,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
 - `db/platform`: SQLC config and query inputs. `db/schema`: the SQLite schema and its migrations.
 - `contracts`: OpenAPI and generated client/server types.
 - `web`: Vite React debugger UI.
-- `sdks/python`: functional SDK (0.2.0) with batching, retries, and trace/span/session helpers. It takes `project=` (or `CONTINUA_PROJECT`), `CONTINUA_ENDPOINT`, and `token=` (or `CONTINUA_AUTH_TOKEN`); there is no API key. Release wheels also contain the `continua` binary: `hatch_build.py` and `scripts/build_wheels.py` add it, and a plain `uv build` does not need it.
+- `sdks/python`: functional SDK (0.3.0) with batching, retries, and trace/span/session helpers. It takes `project=` (or `CONTINUA_PROJECT`), `CONTINUA_ENDPOINT`, and `token=` (or `CONTINUA_AUTH_TOKEN`); there is no API key. Release wheels also contain the `continua` binary: `hatch_build.py` and `scripts/build_wheels.py` add it, and a plain `uv build` does not need it.
 
 ## Architecture Conventions
 - Keep handlers feature-split in `internal/api/`:

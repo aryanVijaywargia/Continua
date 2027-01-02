@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Removed: `EngineControlClient`, `ActivityWorker`, `ActivityTaskContext`, `NonRetryableError`
   and the four `EngineRun*Error` exceptions, with the old workflow engine of the server (#445).
@@ -30,6 +30,10 @@
 - New `continua.wrap(client)` for the clients of Anthropic and OpenAI: the answers of the model
   are steps of the run too. A program that runs again gets the same answers, so it makes the
   same tool calls (#608).
+- New `continua.run(..., on_failure="undo")`: when the block raises, the writes of the run are
+  undone, the last one first. The policy of the server says how to undo a tool (#609).
+- A tool call that waits for an approval gets your decision also after a restart of the program.
+  A rejection raises `GateRejectedError` (#609).
 - Fixed: a trace keeps the input that `set_input()` sets inside the `with TraceContext(...)`
   block. Before, only an input set before the block was sent. A string with a lone surrogate, for
   example from JSON that was cut inside an emoji, no longer drops its record: the surrogate
