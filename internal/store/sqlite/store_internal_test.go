@@ -148,6 +148,7 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 		{s.write, "checkpoint_fullfsync", "1"},
 		{s.write, "foreign_keys", "1"},
 		{s.write, "busy_timeout", "5000"},
+		{s.write, "cache_size", "-8000"}, // 8 MB: a burst of calls fits into it (#959)
 		{s.write, "wal_autocheckpoint", "4000"},
 		// A checkpoint syncs as its own connection says.
 		{s.checkpoints, "synchronous", "2"},
@@ -235,6 +236,29 @@ func TestCheckpointRunsAgainAfterALongRead(t *testing.T) {
 		info, err := os.Stat(path)
 		return err == nil && info.Size() >= pages*4096
 	}, 10*time.Second, 5*time.Millisecond)
+}
+
+// Only an engine transaction keeps its savepoints in memory: a statement of another one can change
+// a large part of the file.
+func TestEngineTxKeepsSavepointsInMemory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	const inMemory, inFile = 2, 0
+
+	failed := errors.New("failed")
+	for _, want := range []error{nil, failed} {
+		var got int
+		err = s.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+			return errors.Join(tx.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&got), want)
+		})
+		require.ErrorIs(t, err, want)
+		assert.Equal(t, inMemory, got)
+		require.NoError(t, s.write.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&got))
+		assert.Equal(t, inFile, got)
+	}
 }
 
 // The write connection prepares each query once (#569): more ingest batches add no

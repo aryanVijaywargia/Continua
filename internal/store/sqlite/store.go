@@ -91,11 +91,13 @@ import (
 
 const (
 	// writePragmas configure the write connection. analysis_limit bounds the rows
-	// that PRAGMA optimize reads per index. The background runs the checkpoints
-	// (checkpoint.go). wal_autocheckpoint is for a writer that gives it no moment to empty
-	// the WAL: then a commit copies what is left at 4,000 pages, 16 MB.
+	// that PRAGMA optimize reads per index. The cache of 8 MB holds the pages that a burst
+	// of 100 calls changes in one transaction: at SQLite's default of 2 MB, a transaction
+	// writes pages to the WAL before its commit, and reads them back (#959). The background
+	// runs the checkpoints (checkpoint.go). wal_autocheckpoint is for a writer that gives it
+	// no moment to empty the WAL: then a commit copies what is left at 4,000 pages, 16 MB.
 	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)" +
-		"&_pragma=checkpoint_fullfsync(1)&_pragma=wal_autocheckpoint(4000)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
+		"&_pragma=checkpoint_fullfsync(1)&_pragma=wal_autocheckpoint(4000)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_pragma=cache_size(-8000)&_txlock=immediate"
 	// readPragmas configure the read connections. Open has switched the file to WAL
 	// before the first of them opens. A scan, such as a semantic search, fills a read
 	// connection's page cache, and modernc.org/sqlite's allocator keeps that memory
@@ -404,9 +406,24 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 //
 // ctx bounds the wait for the transaction only. Once it has begun, the end of ctx does not
 // roll it back: it holds the writes of other callers too (the journal's group commit).
+//
+// Each of these writes has a savepoint, and SQLite keeps a copy of each page that the write
+// changes, in memory and not in a temporary file. With this and the larger cache, 100 calls at
+// once take about 80 ms on a Mac and not 93 ms; on Linux it makes no clear difference (#959). Other
+// transactions keep the file, because one statement of theirs can change a large part of the
+// database, such as a migration or the delete of a project.
 func (s *Store) WithEngineTx(ctx context.Context, fn func(*sql.Tx, store.Tx) error) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
-		return inWriteTx(context.WithoutCancel(ctx), conn, s.writeQ, func(tx *Tx) error { return fn(tx.sql, tx) })
+		ctx := context.WithoutCancel(ctx)
+		if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = MEMORY"); err != nil {
+			return fmt.Errorf("keep the savepoints in memory: %w", err)
+		}
+		defer func() {
+			if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = DEFAULT"); err != nil {
+				slog.Warn("sqlite_temp_store_not_reset", "path", s.path, "err", err)
+			}
+		}()
+		return inWriteTx(ctx, conn, s.writeQ, func(tx *Tx) error { return fn(tx.sql, tx) })
 	})
 }
 
