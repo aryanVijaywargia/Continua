@@ -68,7 +68,7 @@ data loads, so the provider never sees loading/error states.
 > from it." The provider does not fetch. Selection stays URL-derived (see **Selected
 > span**) and expansion stays owned by the expansion reducer — the provider re-exports
 > their surfaces, never forks their state. Reusable, individually tested leaves
-> (TreeRail, ExecutionWaterfall, SpanDetail, FailureSummary) keep props as their real
+> (ExecutionWaterfall, SpanDetail, FailureSummary) keep props as their real
 > interface; the provider exists to delete pass-through props in the intermediate
 > layers, not to make every component a context consumer. Do not add a second context
 > or move fetching into this one.

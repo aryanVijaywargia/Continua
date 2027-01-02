@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useElementWidth } from '../hooks/useElementWidth';
-import { formatCost, formatDuration, formatTokens, stepLabel } from '../utils/format';
+import { formatDuration, stepLabel } from '../utils/format';
 import {
   getAccessibleSummary,
   getReasonExplanation,
@@ -28,8 +28,6 @@ interface SpanTreeProps {
   /** A change scrolls to the selected span again, also when it did not change (#657). */
   revealRequest?: number;
   inlineErrorPreviews: ReadonlyMap<string, string>;
-  showMetrics?: boolean;
-  matchedSpanIds?: ReadonlySet<string> | null;
   spanAssessments?: ReadonlyMap<string, RetrySafetyAssessment>;
 }
 
@@ -61,8 +59,6 @@ export function SpanTree({
   revealPath,
   revealRequest = 0,
   inlineErrorPreviews,
-  showMetrics = false,
-  matchedSpanIds = null,
   spanAssessments = EMPTY_SPAN_ASSESSMENTS,
 }: SpanTreeProps) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
@@ -124,8 +120,6 @@ export function SpanTree({
         const rowStateId = `span-row-state-${span.id}`;
         const indent = getStepIndent(row.depth, listWidth, indentLayout);
         const depthId = `span-row-depth-${span.id}`;
-        const isMatch = matchedSpanIds?.has(span.span_id) ?? false;
-        const shouldDim = matchedSpanIds !== null && !isMatch;
         const retrySafety = shownRetrySafety(span.span_id);
         const label = stepLabel(span.name);
 
@@ -141,7 +135,7 @@ export function SpanTree({
             }}
             className={`relative flex items-start border-b border-line pr-3 ${
               isSelected ? 'bg-sel shadow-[inset_3px_0_0_var(--mark)]' : ''
-            } ${shouldDim ? 'opacity-45' : ''}`}
+            }`}
             style={{ paddingLeft: `${8 + indent.indentPx}px` }}
           >
             {indent.capped ? (
@@ -180,7 +174,7 @@ export function SpanTree({
                 <span
                   title={label}
                   className={`min-w-0 truncate font-mono text-xs ${
-                    isMatch ? 'bg-warn-bg text-fg' : isFailed ? 'text-err' : 'text-fg'
+                    isFailed ? 'text-err' : 'text-fg'
                   }`}
                 >
                   <StepName name={span.name} />
@@ -209,13 +203,6 @@ export function SpanTree({
 
               {errorPreview ? (
                 <span className="line-clamp-2 pl-12 text-xs text-err">{errorPreview}</span>
-              ) : null}
-
-              {showMetrics ? (
-                <span className="pl-12 font-mono text-[11px] text-fg-3">
-                  {formatTokens((span.tokens_in ?? 0) + (span.tokens_out ?? 0))} tokens ·{' '}
-                  {formatCost(span.cost_usd)}
-                </span>
               ) : null}
             </button>
           </li>

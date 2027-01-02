@@ -7,72 +7,10 @@ import type {
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
-  ChevronRight,
   Search,
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { normalizeStatus, STATUS_TONE } from './statusTone';
-
-export function StatusDot({
-  status,
-  withLabel = true,
-  pulse,
-}: {
-  status?: string | null;
-  withLabel?: boolean;
-  pulse?: boolean;
-}) {
-  const normalizedStatus = normalizeStatus(status);
-  const tone = STATUS_TONE[normalizedStatus];
-  const isLive =
-    pulse ?? (normalizedStatus === 'RUNNING' || normalizedStatus === 'STARTED');
-
-  return (
-    <span
-      className="inline-flex items-center gap-[7px] whitespace-nowrap text-xs font-medium"
-      style={{ color: tone.text }}
-    >
-      <span className="relative inline-block h-[7px] w-[7px]">
-        <span
-          className="absolute inset-0 rounded-full"
-          style={{ background: tone.dot }}
-        />
-        {isLive ? (
-          <span
-            className="absolute -inset-1 rounded-full"
-            style={{
-              animation: 'continua-pulse 1.6s ease-out infinite',
-              background: tone.dot,
-              opacity: 0.25,
-            }}
-          />
-        ) : null}
-      </span>
-      {withLabel ? tone.label : null}
-    </span>
-  );
-}
-
-export function Mono({
-  children,
-  className = '',
-  dim = false,
-}: {
-  children: ReactNode;
-  className?: string;
-  dim?: boolean;
-}) {
-  return (
-    <span
-      className={`font-mono text-xs tabular-nums ${className}`}
-      style={{ color: dim ? 'var(--c-text-muted)' : 'var(--c-text-secondary)' }}
-    >
-      {children}
-    </span>
-  );
-}
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
@@ -330,64 +268,5 @@ export function Tr({
     >
       {children}
     </tr>
-  );
-}
-
-export function FacetGroup({
-  children,
-  count,
-  defaultOpen = true,
-  label,
-}: {
-  children: ReactNode;
-  count?: number;
-  defaultOpen?: boolean;
-  label: ReactNode;
-}) {
-  return (
-    <details className="border-b border-[var(--c-border)]" open={defaultOpen}>
-      <summary className="flex h-9 cursor-pointer list-none items-center gap-2 px-3.5 text-xs font-semibold text-[var(--c-text-primary)] [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="h-3 w-3 text-[var(--c-text-muted)] details-open:hidden" />
-        <ChevronDown className="hidden h-3 w-3 text-[var(--c-text-muted)] details-open:block" />
-        <span>{label}</span>
-        {count ? <span className="font-mono text-[11px] text-[var(--c-text-muted)]">{count}</span> : null}
-      </summary>
-      <div className="px-3.5 pb-3">{children}</div>
-    </details>
-  );
-}
-
-export function FacetItem({
-  ariaLabel,
-  checked,
-  count,
-  dot,
-  label,
-  onChange,
-}: {
-  ariaLabel?: string;
-  checked: boolean;
-  count?: number;
-  dot?: string;
-  label: ReactNode;
-  onChange: () => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center gap-2 py-1 text-[12.5px] text-[var(--c-text-secondary)]">
-      <input
-        aria-label={ariaLabel}
-        checked={checked}
-        className="h-[13px] w-[13px] accent-[var(--c-accent)]"
-        onChange={onChange}
-        type="checkbox"
-      />
-      {dot ? <span className="h-1.5 w-1.5 rounded-full" style={{ background: dot }} /> : null}
-      <span className={`min-w-0 flex-1 truncate ${checked ? 'font-medium text-[var(--c-text-primary)]' : ''}`}>
-        {label}
-      </span>
-      {count != null ? (
-        <span className="font-mono text-[11px] tabular-nums text-[var(--c-text-muted)]">{count}</span>
-      ) : null}
-    </label>
   );
 }

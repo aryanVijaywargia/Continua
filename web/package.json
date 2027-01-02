@@ -14,7 +14,6 @@
     "test:e2e": "playwright test",
     "test:e2e:ai": "playwright test --config playwright.ai.config.ts",
     "test:e2e:update": "playwright test --update-snapshots",
-    "profile:workspace": "node ./scripts/profile-visual-workspace.mjs",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -22,17 +21,12 @@
     "@fontsource/ibm-plex-mono": "^5.2.7",
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "@fontsource/ibm-plex-sans-condensed": "^5.3.1",
-    "@fontsource/inter": "^5.2.8",
     "@tanstack/react-query": "5.100.10",
-    "class-variance-authority": "0.7.0",
-    "clsx": "2.1.1",
     "lucide-react": "0.453.0",
     "marked": "18.4.2",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-resizable-panels": "^4.11.2",
-    "react-router-dom": "6.28.0",
-    "tailwind-merge": "2.5.4"
+    "react-router-dom": "6.28.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

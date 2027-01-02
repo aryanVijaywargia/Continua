@@ -86,8 +86,7 @@ function formatCalendarDay(date: Date, now: Date): string {
 /**
  * The one local date-time format for timestamps: "Today 14:02:11",
  * "Yesterday 09:12:40", "Dec 8 14:02:11", "Dec 8, 2025 14:02:11".
- * Pair it with formatTimestamp for the UTC ISO value in a title tooltip
- * (components/ui/DateTime does both).
+ * components/ui/DateTime adds the UTC ISO value as a title tooltip.
  */
 export function formatDateTime(
   value: string | Date | undefined | null,
@@ -136,14 +135,6 @@ export function formatRelativeTime(
           ? `${Math.floor(absSec / HOUR_SECONDS)}h`
           : `${Math.floor(absSec / DAY_SECONDS)}d`;
   return diffSec > 0 ? `${amount} ago` : `in ${amount}`;
-}
-
-/**
- * Format a timestamp as its UTC ISO string, for title tooltips and exports.
- */
-export function formatTimestamp(dateStr: string | undefined | null): string {
-  const date = parseDate(dateStr);
-  return date ? date.toISOString() : '—';
 }
 
 /**
@@ -251,23 +242,6 @@ export function formatDerivedDuration(ms: number | null | undefined): string {
     return '<10ms';
   }
   return formatDuration(ms);
-}
-
-/**
- * Format an exact local time, e.g. "Aug 17, 03:02". Lists show exact times
- * instead of relative ones so two rows can be compared.
- */
-export function formatExactTime(dateStr: string | undefined | null): string {
-  if (!dateStr) return '-';
-  const date = new Date(dateStr);
-  if (Number.isNaN(date.getTime())) return '-';
-  return date.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
 }
 
 /**

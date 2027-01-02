@@ -125,9 +125,6 @@ export function TraceDetailWorkspaceProvider({
     expandedSpanIds,
     toggleExpandedSpan,
     revealAncestors,
-    expandAll,
-    collapseAll,
-    setExact,
   } = useSpanExpansion(expandableSpanIds);
 
   // Selection derives from the URL — the single source of truth (see CONTEXT.md)
@@ -302,9 +299,6 @@ export function TraceDetailWorkspaceProvider({
       revealPath,
       expandedSpanIds,
       toggleExpandedSpan,
-      expandAll,
-      collapseAll,
-      setExact,
       revealRequest,
       selectSpan,
       requestReveal,
@@ -342,9 +336,6 @@ export function TraceDetailWorkspaceProvider({
       revealPath,
       expandedSpanIds,
       toggleExpandedSpan,
-      expandAll,
-      collapseAll,
-      setExact,
       revealRequest,
       selectSpan,
       requestReveal,

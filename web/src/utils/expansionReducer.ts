@@ -1,8 +1,8 @@
 // Pure span-expansion model for the trace-detail workspace.
 //
-// This is the one deep module extracted from useWorkspaceState/useTreeRailState:
+// This is the one deep module of the tree's open set:
 // it owns every way the tree's open set changes, so the raw setExpandedSpanIds
-// setter no longer has to be threaded through TraceWorkspace -> TreeRail.
+// setter no longer has to be threaded through TraceWorkspace.
 // See CONTEXT.md ("Span expansion"). The reducer is the test surface; the React
 // hook around it is thin wiring.
 
@@ -19,10 +19,7 @@ export interface ExpansionState {
 export type ExpansionEvent =
   | { type: 'toggle'; spanId: string }
   | { type: 'syncExpandable'; expandable: ReadonlySet<string> }
-  | { type: 'revealAncestors'; spanIds: readonly string[] }
-  | { type: 'expandAll'; expandable: ReadonlySet<string> }
-  | { type: 'collapseAll' }
-  | { type: 'setExact'; expanded: ReadonlySet<string> };
+  | { type: 'revealAncestors'; spanIds: readonly string[] };
 
 export function initExpansionState(
   expandable: ReadonlySet<string>
@@ -65,23 +62,12 @@ export function expansionReducer(
       return commit(state, expanded, state.known);
     }
 
-    case 'expandAll':
-      return commit(state, event.expandable, event.expandable);
-
-    case 'collapseAll':
-      return commit(state, EMPTY, state.known);
-
-    case 'setExact':
-      return commit(state, event.expanded, state.known);
-
     default: {
       const _exhaustive: never = event;
       return _exhaustive;
     }
   }
 }
-
-const EMPTY: ReadonlySet<string> = new Set();
 
 // Return the SAME state reference when neither set changed, so useReducer bails
 // out of re-rendering. Without this, a syncExpandable effect keyed on a

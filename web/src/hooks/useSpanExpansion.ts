@@ -33,24 +33,9 @@ export function useSpanExpansion(expandableSpanIds: ReadonlySet<string>) {
     dispatch({ type: 'revealAncestors', spanIds });
   }, []);
 
-  const expandAll = useCallback(() => {
-    dispatch({ type: 'expandAll', expandable: expandableSpanIds });
-  }, [expandableSpanIds]);
-
-  const collapseAll = useCallback(() => {
-    dispatch({ type: 'collapseAll' });
-  }, []);
-
-  const setExact = useCallback((expanded: ReadonlySet<string>) => {
-    dispatch({ type: 'setExact', expanded });
-  }, []);
-
   return {
     expandedSpanIds: state.expanded,
     toggleExpandedSpan,
     revealAncestors,
-    expandAll,
-    collapseAll,
-    setExact,
   };
 }

@@ -95,9 +95,6 @@ export interface TraceDetailWorkspaceValue {
   // Expansion, owned by the pure expansionReducer via useSpanExpansion.
   expandedSpanIds: ReadonlySet<string>;
   toggleExpandedSpan: (spanId: string) => void;
-  expandAll: () => void;
-  collapseAll: () => void;
-  setExact: (expanded: ReadonlySet<string>) => void;
 
   /**
    * Counts reveal requests. A jump command (Jump to failure, Open step) adds
