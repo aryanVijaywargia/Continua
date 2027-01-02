@@ -10,7 +10,7 @@ and events to a Continua server, and makes the tool calls of an agent durable wi
 pip install continua-sdk
 ```
 
-This page describes 0.2.0. The wheel for macOS 12 or later, Linux, or Windows, on amd64 or
+This page describes 0.3.0. The wheel for macOS 12 or later, Linux, or Windows, on amd64 or
 arm64, also contains the Continua server with the debugger UI. One install gives
 `import continua` and the `continua` command, and both have the same version.
 
