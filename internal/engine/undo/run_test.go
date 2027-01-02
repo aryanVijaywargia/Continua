@@ -11,10 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/gates"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/undo"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/gates"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/undo"
 )
 
 // poll asks once for a compensation of the server github, and does not wait.

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/policy"
 )
 
 // ErrInvalidPolicy reports a stored policy that cannot be applied to a call.

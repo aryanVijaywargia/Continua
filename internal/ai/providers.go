@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
 )
 
 // ProviderKey is the state of one API key of a provider, without the key.

@@ -27,11 +27,11 @@ import (
 
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/otlp"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/otlp"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/testutil"
 )
 
 // ---------------------------------------------------------------------------

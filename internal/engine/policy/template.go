@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // The two ends of a template in a text.

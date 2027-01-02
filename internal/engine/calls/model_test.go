@@ -17,10 +17,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/gates"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/gates"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
 )
 
 // modelMode is what can happen to the calls of a program besides the death of its passes.

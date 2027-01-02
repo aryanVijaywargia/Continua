@@ -14,9 +14,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // writeJSON encodes v before it writes the status, so a value that cannot be encoded

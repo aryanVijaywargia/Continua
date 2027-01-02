@@ -13,8 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
-	"github.com/continua-ai/continua/internal/digest"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/digest"
 )
 
 const (

@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/continua-ai/continua/internal/ai/signin"
+	"github.com/aryanvijaywargia/continua/internal/ai/signin"
 )
 
 // The scopes of a sign-in with and without the permission to use the plan.

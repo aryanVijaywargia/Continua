@@ -16,11 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/schema"
-	engineschema "github.com/continua-ai/continua/db/schema/engine"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/db/schema"
+	engineschema "github.com/aryanvijaywargia/continua/db/schema/engine"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // doctor reports the version, the data file, its schema, whether a program has it open,

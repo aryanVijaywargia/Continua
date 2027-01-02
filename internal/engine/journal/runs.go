@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // ErrTraceHasRun reports a new run on a trace that another run has: a run is one trace.

@@ -18,7 +18,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
 )
 
 // Turn is one scripted model turn. With neither Err nor StreamErr, the stream sends

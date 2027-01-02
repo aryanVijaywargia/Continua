@@ -16,8 +16,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/continua-ai/continua/internal/engine/shim"
-	"github.com/continua-ai/continua/internal/engine/upstreams"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
+	"github.com/aryanvijaywargia/continua/internal/engine/upstreams"
 )
 
 // mcpCmd is the parent of the MCP commands: serve is the MCP server for the traces (#619),

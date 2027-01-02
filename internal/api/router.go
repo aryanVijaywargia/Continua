@@ -9,8 +9,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/web"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/web"
 )
 
 // NewRouter creates the main HTTP router with all handlers mounted. With

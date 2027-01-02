@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // Warning is something in a document that can surprise its user, and does not stop the store.

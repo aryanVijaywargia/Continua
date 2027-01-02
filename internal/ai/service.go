@@ -21,10 +21,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/ai/signin"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/signin"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // The keys of the ai_settings table.

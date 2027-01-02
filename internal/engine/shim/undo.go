@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
 )
 
 // The undo of a run (#603). The user starts it in Continua, and its compensations are calls of the

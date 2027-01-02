@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/tools"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/tools"
 )
 
 // The system prompt and the tools block are the cached prefix of every request. Both are

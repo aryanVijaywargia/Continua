@@ -6,8 +6,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/ai"
-	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
 )
 
 // GetAISemantic implements ServerInterface.

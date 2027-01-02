@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
 )
 
 // gated makes the fake answer each begin with a wait on a gate of this kind, for holdFor. claim

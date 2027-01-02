@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm/llmtest"
 )
 
 func play(t *testing.T, p llm.Provider, req llm.Request) ([]llm.Event, error) {

@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/config"
 )
 
 // startServer starts the server with serve and returns its handler, and stop, which

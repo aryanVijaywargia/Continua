@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/policy"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 func newEngine(t *testing.T) (*supervisor.Supervisor, *journal.Store) {

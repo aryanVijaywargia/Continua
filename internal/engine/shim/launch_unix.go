@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/continua-ai/continua/internal/engine/proc"
+	"github.com/aryanvijaywargia/continua/internal/engine/proc"
 )
 
 var (

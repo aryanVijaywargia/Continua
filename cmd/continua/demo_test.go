@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/api"
 )
 
 // continua demo sends the sample traces to the server, which stores them in project demo,

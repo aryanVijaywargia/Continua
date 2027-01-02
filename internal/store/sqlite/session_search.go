@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // ListSessionsFiltered implements store.Store. A search query matches, as a substring,

@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/api"
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/testutil"
-	"github.com/continua-ai/continua/internal/tools"
+	"github.com/aryanvijaywargia/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/testutil"
+	"github.com/aryanvijaywargia/continua/internal/tools"
 )
 
 // OnlyTraces holds for each tool that looks through the project, whatever the call asks

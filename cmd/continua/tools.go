@@ -12,13 +12,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/continua-ai/continua/internal/api"
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/sqlite"
-	"github.com/continua-ai/continua/internal/tools"
+	"github.com/aryanvijaywargia/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/tools"
 )
 
 func toolsCmd() *cobra.Command {

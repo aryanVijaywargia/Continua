@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 	moderncsqlite "modernc.org/sqlite"
 
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // A writer that gives up waiting for the write lock gets a *store.ConflictError, which

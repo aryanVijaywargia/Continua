@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/calls"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
 )
 
 // taskMeta is the _meta of a request of a client that takes tasks.

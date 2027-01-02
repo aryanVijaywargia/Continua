@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
-	"github.com/continua-ai/continua/internal/engine/shim"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
 )
 
 // The exit codes of a command that did not start, as a shell gives them.

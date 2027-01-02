@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
 )
 
 var projectID = uuid.MustParse("01a276ed-7dbb-730d-8b9c-91fa106b5c06")

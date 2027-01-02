@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
 )
 
 // OpenTelemetry GenAI span attributes, as semantic-conventions-genai v0.1.0 defines them

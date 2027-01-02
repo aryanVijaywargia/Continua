@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/ai/agent"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/tools"
+	"github.com/aryanvijaywargia/continua/internal/ai/agent"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/tools"
 )
 
 // StopAI ends the active AI runs, and so their event streams, and the work on the semantic

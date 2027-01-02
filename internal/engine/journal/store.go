@@ -40,10 +40,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
-	engineschema "github.com/continua-ai/continua/db/schema/engine"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
+	engineschema "github.com/aryanvijaywargia/continua/db/schema/engine"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // component names the engine tables in schema_versions.

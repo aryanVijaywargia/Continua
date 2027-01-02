@@ -1,4 +1,4 @@
-module github.com/continua-ai/continua/tools/sqlc
+module github.com/aryanvijaywargia/continua/tools/sqlc
 
 go 1.25.0
 

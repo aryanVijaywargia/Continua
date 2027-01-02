@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/api"
 )
 
 // testAgent is an agent that uses the MCP server of a process of its own: the toy, or the

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // startOf is the start of the UTC day or hour of a time column, as microseconds since

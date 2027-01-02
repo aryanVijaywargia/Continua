@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 const originalEventTypePayloadKey = "__continua_original_event_type"

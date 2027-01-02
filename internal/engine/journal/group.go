@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // maxGroup is the largest number of writes in one transaction. It bounds how long a

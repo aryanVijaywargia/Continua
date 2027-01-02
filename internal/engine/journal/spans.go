@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
-	"github.com/continua-ai/continua/pkg/truncation"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/pkg/truncation"
 )
 
 // SpanPayload is the copy of a value that a span keeps, truncated as ingest truncates it.
