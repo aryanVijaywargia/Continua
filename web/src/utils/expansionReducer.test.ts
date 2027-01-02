@@ -62,30 +62,6 @@ describe('expansionReducer', () => {
     expect(expanded(s)).toEqual(['root']);
   });
 
-  it('expandAll opens every expandable span and refreshes known', () => {
-    const s = expansionReducer(state([], ['root']), {
-      type: 'expandAll',
-      expandable: new Set(['root', 'child']),
-    });
-    expect(expanded(s)).toEqual(['child', 'root']);
-    expect(Array.from(s.known).sort()).toEqual(['child', 'root']);
-  });
-
-  it('collapseAll closes everything', () => {
-    const s = expansionReducer(state(['root', 'child'], ['root', 'child']), {
-      type: 'collapseAll',
-    });
-    expect(expanded(s)).toEqual([]);
-  });
-
-  it('setExact replaces the open set (used for search save/restore)', () => {
-    const s = expansionReducer(state(['root'], ['root', 'child']), {
-      type: 'setExact',
-      expanded: new Set(['child']),
-    });
-    expect(expanded(s)).toEqual(['child']);
-  });
-
   it('keeps input immutable when toggling', () => {
     const before = state(['root'], ['root']);
     const after = expansionReducer(before, { type: 'toggle', spanId: 'root' });
@@ -120,12 +96,6 @@ describe('expansionReducer', () => {
       type: 'revealAncestors',
       spanIds: ['root'],
     });
-    expect(after).toBe(before);
-  });
-
-  it('collapseAll returns the same reference when already fully collapsed', () => {
-    const before = state([], ['root', 'child']);
-    const after = expansionReducer(before, { type: 'collapseAll' });
     expect(after).toBe(before);
   });
 });

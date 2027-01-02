@@ -82,26 +82,4 @@ describe('useSpanExpansion', () => {
       'root',
     ]);
   });
-
-  it('exposes expandAll, collapseAll, and setExact for the tree rail', () => {
-    // root and child are both expandable (each has a descendant); leaf is not.
-    const spans = [
-      createSpan({ span_id: 'root' }),
-      createSpan({ span_id: 'child', parent_span_id: 'root' }),
-      createSpan({ span_id: 'leaf', parent_span_id: 'child' }),
-    ];
-    const { result } = renderHook(() => useSpanExpansion(expandableOf(spans)));
-
-    act(() => result.current.collapseAll());
-    expect(result.current.expandedSpanIds.size).toBe(0);
-
-    act(() => result.current.expandAll());
-    expect(Array.from(result.current.expandedSpanIds).sort()).toEqual([
-      'child',
-      'root',
-    ]);
-
-    act(() => result.current.setExact(new Set(['root'])));
-    expect(Array.from(result.current.expandedSpanIds)).toEqual(['root']);
-  });
 });

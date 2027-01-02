@@ -52,7 +52,6 @@
     --kind-agent: #12161a;
     --kind-state: #8a5a00;
 
-    --continua-shadow-soft: 0 20px 48px -28px rgba(18, 22, 26, 0.2);
   }
 
   html.dark {
@@ -87,7 +86,6 @@
     --kind-agent: #eceee8;
     --kind-state: #f0b45a;
 
-    --continua-shadow-soft: 0 20px 48px -28px rgba(0, 0, 0, 0.72);
   }
 
   /*
@@ -104,7 +102,6 @@
     --continua-surface-elevated: var(--panel);
     --continua-surface-muted: var(--code);
     --continua-border-soft: var(--line);
-    --continua-border-strong: var(--line-strong);
     --continua-text-primary: var(--fg);
     --continua-text-secondary: var(--fg-2);
     --continua-text-muted: var(--fg-3);
@@ -315,12 +312,6 @@
     border: 1px solid var(--c-border);
     color: var(--c-text-primary);
     @apply inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium transition hover:border-[var(--c-accent-border)] hover:bg-[var(--c-accent-faint)] hover:text-[var(--c-accent-text)] focus:outline-none focus:ring-2 focus:ring-[var(--c-focus)];
-  }
-  .app-button-ghost {
-    background: transparent;
-    border: 1px solid transparent;
-    color: var(--c-text-secondary);
-    @apply inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium transition hover:bg-[var(--c-nav-hover-bg)] hover:text-[var(--c-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--c-focus)];
   }
   .app-input,
   .app-select {
