@@ -237,8 +237,7 @@ func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
 	if err := t.q.InsertStep(ctx, params); err != nil {
 		return Step{}, fmt.Errorf("insert step %q of run %s: %w", st.StepKey, st.RunID, err)
 	}
-	// The row is what the query bound. To read its 40 columns back costs as much as some of the
-	// lookups of a call.
+	// The row is what the query bound. Reading its 39 columns back would only cost time.
 	row := enginesqlite.EngineStep(params)
 	return stepFromRow(&row)
 }
