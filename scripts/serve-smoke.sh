@@ -19,7 +19,7 @@ unset DATABASE_URL CONTINUA_AUTH_TOKEN HOST
 export CONTINUA_HOME="$work/home" PORT="$port"
 "$binary" > "$work/server.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" || true' EXIT
+trap 'kill "$pid" && wait "$pid" || true; rm -rf "$work"' EXIT
 
 fail() {
   echo "smoke: $*" >&2

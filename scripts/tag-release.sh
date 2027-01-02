@@ -40,11 +40,11 @@ fi
 # A new checkout: an ignored file of this one, such as web/.env.local, changes the built UI.
 work=$(mktemp -d)
 tagged=false
+good=false
 cleanup() {
-  status=$?
   git worktree remove --force "$work/tree" || true
   rm -rf "$work"
-  if [ "$status" -ne 0 ] && [ "$tagged" = true ]; then
+  if [ "$tagged" = true ] && [ "$good" = false ]; then
     git tag -d "$tag"
   fi
 }
@@ -62,13 +62,16 @@ fi
   pnpm install --frozen-lockfile
   make build-web
   git add --force internal/web/static
-  git commit --quiet --no-verify -m "Release $tag: add the built web UI" \
+  # Empty when <commit> is a release tag itself, which has the built UI.
+  git commit --quiet --no-verify --allow-empty -m "Release $tag: add the built web UI" \
     -m "Made by scripts/tag-release.sh from $commit, for go install."
-  git tag "$tag"
+  git rev-parse HEAD > "$work/commit"
 )
 tagged=true
+git tag --no-sign -m "Continua $version" "$tag" "$(cat "$work/commit")"
 
 scripts/go-install-smoke.sh "$tag"
+good=true
 
 echo
 echo "Made $tag from $commit. To release it:"
