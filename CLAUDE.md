@@ -206,7 +206,7 @@ cd sdks/python && uv run pytest
 ```
 
 Notes:
-- Many backend tests use a real SQLite file through `testutil.NewStore`, even without the `integration` build tag.
+- Many backend tests use a real SQLite file through `testutil.NewStore`.
 - Do not assume a package has clean unit-test isolation; read the tests first.
 
 ## Review And Safety
