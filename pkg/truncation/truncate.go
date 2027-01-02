@@ -23,15 +23,11 @@ type TruncateResult struct {
 	Reason            TruncateReason
 }
 
-// TruncateJSON truncates a JSON payload to fit within the maximum size.
+// TruncateWithLimit truncates a JSON payload to fit within maxBytes, which is above 0.
 // If the payload is already within the limit, it returns the payload unchanged.
 // For objects and arrays, it attempts to preserve the structure by truncating
-// nested content. As a fallback, it truncates the raw bytes.
-func TruncateJSON(data []byte, maxBytes int) TruncateResult {
-	if maxBytes <= 0 {
-		maxBytes = DefaultMaxBytes
-	}
-
+// nested content. As a fallback, it returns only a marker.
+func TruncateWithLimit(data []byte, maxBytes int) TruncateResult {
 	originalSize := int64(len(data))
 
 	if len(data) <= maxBytes {
@@ -58,10 +54,9 @@ func TruncateJSON(data []byte, maxBytes int) TruncateResult {
 		}
 	}
 
-	// Fallback: raw byte truncation with marker
-	result := rawTruncate(data, maxBytes)
+	marker := []byte(`{"_truncated":true}`)
 	return TruncateResult{
-		Data:              result,
+		Data:              marker[:min(len(marker), maxBytes)],
 		Truncated:         true,
 		OriginalSizeBytes: originalSize,
 		Reason:            TruncateReasonSize,
@@ -156,23 +151,4 @@ func truncateArray(arr []interface{}, maxBytes int) []interface{} {
 	}
 
 	return result
-}
-
-// rawTruncate performs raw byte truncation with a JSON-safe marker.
-func rawTruncate(_ []byte, maxBytes int) []byte {
-	fallback := []byte(`{"_truncated":true}`)
-	if maxBytes < len(fallback) {
-		return fallback[:maxBytes]
-	}
-	if maxBytes < 30 {
-		return fallback
-	}
-
-	// Use the simple fallback which is guaranteed to fit
-	return fallback
-}
-
-// TruncateWithLimit truncates a payload with a custom max size.
-func TruncateWithLimit(data []byte, maxBytes int) TruncateResult {
-	return TruncateJSON(data, maxBytes)
 }

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"log"
 	"log/slog"
 	"math"
 	"path/filepath"
@@ -232,14 +231,9 @@ func TestIngest_WarnsForMissingSemanticEventFieldsButStillAccepts(t *testing.T) 
 	decisionType := "decision"
 
 	var logBuffer bytes.Buffer
-	originalWriter := log.Writer()
-	originalFlags := log.Flags()
-	log.SetOutput(&logBuffer)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(originalWriter)
-		log.SetFlags(originalFlags)
-	})
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuffer, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
 
 	resp, err := svc.Ingest(ctx, projectID, &ingest.IngestRequest{
 		BatchKey: "batch-" + uuid.NewString()[:8],
@@ -287,8 +281,8 @@ func TestIngest_WarnsForMissingSemanticEventFieldsButStillAccepts(t *testing.T) 
 	require.Len(t, events, 2)
 
 	logOutput := logBuffer.String()
-	assert.Contains(t, logOutput, "[WARN] ingest state_change event missing semantic payload field 'key'")
-	assert.Contains(t, logOutput, "[WARN] ingest decision event missing semantic payload fields")
+	assert.Contains(t, logOutput, `level=WARN msg="a state_change event has no payload field key"`)
+	assert.Contains(t, logOutput, `level=WARN msg="a decision event has no payload field question or chosen"`)
 }
 
 func TestIngest_RejectsInvalidEventLevel(t *testing.T) {

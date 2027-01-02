@@ -143,12 +143,6 @@ test-js: ## Run JavaScript/TypeScript tests
 	@echo "==> Running JS tests..."
 	pnpm test
 
-test-integration: ## Run integration tests
-	@echo "==> Running integration tests..."
-	go test -v -tags=integration ./...
-
-test-all: test test-integration ## Run all tests including integration
-
 e2e: ## Run E2E tests (requires a running server)
 	@echo "==> Running E2E tests..."
 	cd sdks/python && uv run python examples/e2e_demo.py

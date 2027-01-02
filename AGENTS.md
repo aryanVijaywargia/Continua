@@ -132,7 +132,7 @@ Keep this managed block so 'openspec update' can refresh the instructions.
   - `make generate`
   - `make lint`
   - `make test`
-- `make test-integration` exists for `-tags=integration`, but many current backend tests already use a real SQLite file without that tag. Read the package tests before assuming a suite is purely unit-level.
+- Many backend tests use a real SQLite file. Read the package tests before assuming a suite is purely unit-level.
 
 ## OpenSpec Expectations
 - OpenSpec (`openspec/`) is gitignored and only present on the maintainer's local checkout. If not present, skip this section.

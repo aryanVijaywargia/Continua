@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -435,23 +434,14 @@ func warnForMissingSemanticPayloadFields(event *EventInput) {
 	switch eventType {
 	case "state_change":
 		if !hasSemanticStringField(event.Payload, "key") {
-			log.Printf(
-				"[WARN] ingest state_change event missing semantic payload field 'key' for trace %s span %s",
-				event.TraceID,
-				event.SpanID,
-			)
+			slog.Warn("a state_change event has no payload field key", "trace_id", event.TraceID, "span_id", event.SpanID)
 		}
 	case "decision":
 		missingQuestion := !hasSemanticStringField(event.Payload, "question")
 		missingChosen := !hasSemanticStringField(event.Payload, "chosen")
 		if missingQuestion || missingChosen {
-			log.Printf(
-				"[WARN] ingest decision event missing semantic payload fields for trace %s span %s (question=%t chosen=%t)",
-				event.TraceID,
-				event.SpanID,
-				missingQuestion,
-				missingChosen,
-			)
+			slog.Warn("a decision event has no payload field question or chosen", "trace_id", event.TraceID, "span_id", event.SpanID,
+				"missing_question", missingQuestion, "missing_chosen", missingChosen)
 		}
 	}
 }
@@ -481,11 +471,11 @@ func (p *Processor) upsertTrace(
 	// unbounded, and the trace read did not say that a payload was truncated.
 	var metadata []byte
 	if input.Metadata != nil {
-		metadata, _, _, _ = processPayload(input.Metadata, truncation.DefaultMaxBytes)
+		metadata, _, _, _ = processPayload(input.Metadata)
 	}
 
-	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input, truncation.DefaultMaxBytes)
-	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output, truncation.DefaultMaxBytes)
+	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input)
+	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output)
 
 	trace, err := tx.UpsertTrace(ctx, &store.UpsertTraceParams{
 		ProjectID:               projectID,
@@ -543,11 +533,11 @@ func (p *Processor) upsertSpan(ctx context.Context, tx store.Tx, projectID, trac
 	// block onto every span could write unbounded jsonb in one transaction.
 	var metadata []byte
 	if input.Metadata != nil {
-		metadata, _, _, _ = processPayload(input.Metadata, truncation.DefaultMaxBytes)
+		metadata, _, _, _ = processPayload(input.Metadata)
 	}
 
-	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input, truncation.DefaultMaxBytes)
-	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output, truncation.DefaultMaxBytes)
+	inputData, inputTruncated, inputOrigSize, inputTruncReason := processPayload(input.Input)
+	outputData, outputTruncated, outputOrigSize, outputTruncReason := processPayload(input.Output)
 
 	spanType := defaultString(input.Type, "default")
 	status := defaultString(input.Status, "running")
@@ -592,7 +582,7 @@ func (p *Processor) upsertSpan(ctx context.Context, tx store.Tx, projectID, trac
 func (p *Processor) insertEvent(ctx context.Context, tx store.Tx, projectID, traceUUID uuid.UUID, input *EventInput) (bool, error) {
 	eventType := defaultString(input.EventType, "log")
 	level := defaultString(input.Level, "info")
-	payloadData, truncated, origSize, truncReason := processEventPayload(eventType, input, truncation.DefaultMaxBytes)
+	payloadData, truncated, origSize, truncReason := processEventPayload(eventType, input)
 
 	id, err := tx.InsertSpanEvent(ctx, &store.InsertSpanEventParams{
 		ProjectID:         projectID,
@@ -615,23 +605,13 @@ func (p *Processor) insertEvent(ctx context.Context, tx store.Tx, projectID, tra
 	return id != uuid.Nil, nil
 }
 
-// processPayload processes an input payload, ensuring it's valid JSON
-// and truncating if necessary.
-//
-//nolint:unparam // maxBytes is configurable for testing and future flexibility
-func processPayload(data any, maxBytes int) (jsonData []byte, truncated bool, origSize *int64, reason *string) {
+// processPayload returns data as JSON, truncated to truncation.DefaultMaxBytes.
+func processPayload(data any) (jsonData []byte, truncated bool, origSize *int64, reason *string) {
 	if data == nil {
 		return nil, false, nil, nil
 	}
 
-	jsonBytes := marshalPayloadData(data)
-
-	if maxBytes <= 0 {
-		maxBytes = truncation.DefaultMaxBytes
-	}
-
-	result := truncation.TruncateWithLimit(jsonBytes, maxBytes)
-
+	result := truncation.TruncateWithLimit(marshalPayloadData(data), truncation.DefaultMaxBytes)
 	if !result.Truncated {
 		return result.Data, false, nil, nil
 	}
@@ -646,8 +626,6 @@ func marshalPayloadData(data any) []byte {
 		wrapped := map[string]string{"error": "failed to serialize", "type": "unknown"}
 		jsonBytes, _ = json.Marshal(wrapped)
 	}
-
-	jsonBytes, _ = truncation.EnsureJSON(jsonBytes)
 	return jsonBytes
 }
 

@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func TestTruncateJSON_SmallPayload(t *testing.T) {
+func TestTruncateWithLimit_SmallPayload(t *testing.T) {
 	data := []byte(`{"key": "value"}`)
-	result := TruncateJSON(data, DefaultMaxBytes)
+	result := TruncateWithLimit(data, DefaultMaxBytes)
 
 	if result.Truncated {
 		t.Error("expected Truncated to be false for small payload")
@@ -24,13 +24,13 @@ func TestTruncateJSON_SmallPayload(t *testing.T) {
 	}
 }
 
-func TestTruncateJSON_LargePayload(t *testing.T) {
+func TestTruncateWithLimit_LargePayload(t *testing.T) {
 	// Create a payload larger than the limit
 	largeValue := strings.Repeat("x", 1000)
 	data := []byte(`{"key": "` + largeValue + `"}`)
 	maxBytes := 100
 
-	result := TruncateJSON(data, maxBytes)
+	result := TruncateWithLimit(data, maxBytes)
 
 	if !result.Truncated {
 		t.Error("expected Truncated to be true for large payload")
@@ -51,7 +51,7 @@ func TestTruncateJSON_LargePayload(t *testing.T) {
 	}
 }
 
-func TestTruncateJSON_LargeArray(t *testing.T) {
+func TestTruncateWithLimit_LargeArray(t *testing.T) {
 	// Create a large array
 	elements := make([]int, 1000)
 	for i := range elements {
@@ -60,7 +60,7 @@ func TestTruncateJSON_LargeArray(t *testing.T) {
 	data, _ := json.Marshal(elements)
 	maxBytes := 200
 
-	result := TruncateJSON(data, maxBytes)
+	result := TruncateWithLimit(data, maxBytes)
 
 	if !result.Truncated {
 		t.Error("expected Truncated to be true for large array")
@@ -75,7 +75,7 @@ func TestTruncateJSON_LargeArray(t *testing.T) {
 	}
 }
 
-func TestTruncateJSON_NestedObject(t *testing.T) {
+func TestTruncateWithLimit_NestedObject(t *testing.T) {
 	// Create a nested object
 	nested := map[string]interface{}{
 		"level1": map[string]interface{}{
@@ -88,7 +88,7 @@ func TestTruncateJSON_NestedObject(t *testing.T) {
 	data, _ := json.Marshal(nested)
 	maxBytes := 100
 
-	result := TruncateJSON(data, maxBytes)
+	result := TruncateWithLimit(data, maxBytes)
 
 	if !result.Truncated {
 		t.Error("expected Truncated to be true for large nested object")

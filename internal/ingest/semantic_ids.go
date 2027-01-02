@@ -83,10 +83,10 @@ func semanticPayloadIDValue(eventType string, input *EventInput) string {
 	)
 }
 
-func processEventPayload(eventType string, input *EventInput, maxBytes int) (jsonData []byte, truncated bool, origSize *int64, reason *string) {
+func processEventPayload(eventType string, input *EventInput) (jsonData []byte, truncated bool, origSize *int64, reason *string) {
 	semanticKey := semanticPayloadIDKey(eventType)
 	if semanticKey == "" {
-		return processPayload(input.Payload, maxBytes)
+		return processPayload(input.Payload)
 	}
 
 	semanticID := semanticPayloadIDValue(eventType, input)
@@ -99,39 +99,28 @@ func processEventPayload(eventType string, input *EventInput, maxBytes int) (jso
 	fullPayload[semanticKey] = semanticID
 
 	fullJSONBytes := marshalPayloadData(fullPayload)
-	if maxBytes <= 0 {
-		maxBytes = truncation.DefaultMaxBytes
-	}
-
-	if len(fullJSONBytes) <= maxBytes {
+	if len(fullJSONBytes) <= truncation.DefaultMaxBytes {
 		return fullJSONBytes, false, nil, nil
 	}
 
 	delete(basePayload, semanticKey)
-	truncatedBytes := truncatePayloadWithReservedString(basePayload, semanticKey, semanticID, maxBytes)
+	truncatedBytes := truncatePayloadWithReservedString(basePayload, semanticKey, semanticID)
 	originalSize := int64(len(fullJSONBytes))
 	reasonStr := string(truncation.TruncateReasonSize)
 
 	return truncatedBytes, true, &originalSize, &reasonStr
 }
 
-func truncatePayloadWithReservedString(payload map[string]any, reservedKey, reservedValue string, maxBytes int) []byte {
+func truncatePayloadWithReservedString(payload map[string]any, reservedKey, reservedValue string) []byte {
 	baseJSONBytes := marshalPayloadData(payload)
-	if maxBytes <= 0 {
-		maxBytes = truncation.DefaultMaxBytes
-	}
-
-	baseBudget := maxBytes - reservedStringJSONBudget(reservedKey, reservedValue)
-	if baseBudget < 2 {
-		baseBudget = 2
-	}
+	baseBudget := max(2, truncation.DefaultMaxBytes-reservedStringJSONBudget(reservedKey, reservedValue))
 
 	for {
 		truncatedPayload := parsePayloadObject(truncation.TruncateWithLimit(baseJSONBytes, baseBudget).Data)
 		truncatedPayload[reservedKey] = reservedValue
 
 		finalJSONBytes := marshalPayloadData(truncatedPayload)
-		if len(finalJSONBytes) <= maxBytes || baseBudget <= 2 {
+		if len(finalJSONBytes) <= truncation.DefaultMaxBytes || baseBudget <= 2 {
 			return finalJSONBytes
 		}
 
@@ -140,12 +129,7 @@ func truncatePayloadWithReservedString(payload map[string]any, reservedKey, rese
 }
 
 func reservedStringJSONBudget(key, value string) int {
-	reservedOnlyJSON := marshalPayloadData(map[string]string{key: value})
-	if len(reservedOnlyJSON) == 0 {
-		return 0
-	}
-
-	return len(reservedOnlyJSON) - 1
+	return len(marshalPayloadData(map[string]string{key: value})) - 1
 }
 
 func parsePayloadObject(data []byte) map[string]any {

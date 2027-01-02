@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -141,7 +140,7 @@ func (s *Server) OTLPTraces(w http.ResponseWriter, r *http.Request) {
 				"An earlier server stored this export with other records; it was not stored again")
 			return
 		}
-		log.Printf("otlp trace ingest failed: %v", err)
+		slog.Error("otlp ingest failed", "err", err)
 		writeOTLPError(w, r, http.StatusInternalServerError, otlpCodeInternal, "An internal error occurred")
 		return
 	}
