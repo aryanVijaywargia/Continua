@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+Version 0.2.0 showed you what an agent did. With 0.3.0, Continua also steps in while the agent works: an agent that crashed goes on where it stopped, a risky tool call waits for your decision, and a run that went wrong can be undone. This part is called the engine. It is a preview, so its API can still change.
+
+### Highlights
+
+- **Resume an agent.** Put `continua.run` around a Python program and `@continua.tool` on its tools. When the program dies and starts again, the steps that are done return their recorded results. A write that may have run already waits for your answer, so it does not run twice by accident. It also works for the calls of an MCP client and for the models of Anthropic and OpenAI. See [Resume an agent](https://www.continua.in/docs/guides/resume-an-agent).
+- **Record Claude Code, Cursor, Hermes and other MCP agents.** Put `continua mcp wrap` in front of an MCP server, or connect the agent to the server at `/mcp/{server}`. `continua run -- COMMAND` records one agent as one run. See [Claude Code](https://www.continua.in/docs/guides/agents/claude-code).
+- **Approve risky calls.** A policy allows a tool, denies it, or asks you first. You decide on the new **Approvals** page or with `continua engine decide`, and can edit the arguments before the call runs. See [Policy](https://www.continua.in/docs/guides/agents/policy) and [Approve a call](https://www.continua.in/docs/guides/agents/approvals).
+- **Fork a run.** Replay a run up to a step, change a result, and let the rest run live. The console compares the run and its fork side by side.
+- **Undo a run.** Say in the policy how to undo a tool, and Continua undoes the writes of a run, the last one first.
+- **AI features for everyone.** The Copilot panel, Investigate, semantic search and the MCP tools are on by default, with 13 more model providers and a sign-in with a ChatGPT plan. Nothing goes to a model until you connect one.
+
+### Upgrade from 0.2.0
+
+- **Copy your data first.** Stop `continua`, and copy the folder `~/.continua` before you start the new version. The first start changes the file, and 0.2.0 cannot open it after that. It takes about 10 seconds for a file of 300 MB, and needs as much free disk space as the file. Your traces stay.
+- **You use Postgres (`DATABASE_URL`):** stay on 0.2.0, or start with an empty SQLite file. Version 0.3.0 stores data only in SQLite and copies nothing from Postgres. Your database is not changed. See [how to stay on 0.2.0 or export your data](https://www.continua.in/docs/concepts/engine-foundation#the-old-engine-for-go-workflows).
+- **You run workflows written in Go, or Python activity workers:** stay on 0.2.0. The old engine is removed: `continua-engine`, its Go packages, `/v1/engine/*`, and `EngineControlClient` and `ActivityWorker` in the Python SDK. The new engine does not run those workflows.
+- **`continua demo` needs a running server.** Start `continua` first.
+- **`continua repair-totals` is now `continua serve --repair-totals`**, and `continua migrate` is gone: the server applies its migrations at each start.
+- **The AI features are on.** `CONTINUA_AI_PREVIEW` has no effect any more. Set `CONTINUA_AI_DISABLED=1` to remove them.
+- **Python SDK:** the SDK now sends in the background, and its queue holds 10,000 items. Programs that start `multiprocessing` children must call `flush()` in the child before it ends. The SDK 0.2.0 still works with the new server for traces.
+
 ### Added
 - `go install github.com/aryanvijaywargia/continua/cmd/continua@latest` installs Continua with the console. The Go module has this name now, in place of `github.com/continua-ai/continua`, which never existed as a repository (#466)
 - An approval can carry edited arguments: the call runs with them, the step has both the arguments of the agent and the edited ones, and the result of the agent starts with a note that a person edited them. The policy is checked again for the edited arguments, and refuses the decision when it denies them. An approval that a policy asked for can also cover the later calls of its run: `run_tool_args` for the same tool and arguments, `run_tool` for the tool. Both are in the gate dialog and in `continua engine decide` (`--edit-args`, `--scope`) (#596)
