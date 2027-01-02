@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // defaultHoldFor is how long a shim holds the call of an agent that nobody measured. The MCP

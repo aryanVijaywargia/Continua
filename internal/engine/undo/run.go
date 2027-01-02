@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
 )
 
 // Work is a compensation for an executor to run.

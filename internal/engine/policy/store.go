@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
 )
 
 // ChangedError reports a new document that was made from a version that is not active any

@@ -19,10 +19,10 @@ import (
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
-	"github.com/continua-ai/continua/internal/digest"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/digest"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 const (

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
 )
 
 // Attributes of the Langfuse and LangSmith SDKs, which both export OpenTelemetry spans.

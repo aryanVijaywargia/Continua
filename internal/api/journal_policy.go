@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/policy"
 )
 
 // The policy of engine v2 (#594). internal/engine/policy parses, evaluates and stores it; the

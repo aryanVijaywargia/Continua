@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // payloadBudget is how long a search of payload text indexes unread spans before it

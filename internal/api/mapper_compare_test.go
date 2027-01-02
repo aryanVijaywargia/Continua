@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 func TestSessionCompareSpanDiffToAPI_PreservesEmptyChangedFieldsAsArray(t *testing.T) {

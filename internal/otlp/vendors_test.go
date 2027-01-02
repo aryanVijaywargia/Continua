@@ -11,7 +11,7 @@ import (
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
-	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
 )
 
 func ptr[T any](value T) *T { return &value }

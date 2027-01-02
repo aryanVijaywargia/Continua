@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/proc"
+	"github.com/aryanvijaywargia/continua/internal/engine/proc"
 )
 
 func TestGone(t *testing.T) {

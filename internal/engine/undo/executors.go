@@ -6,9 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/policy"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
 )
 
 // withDetails adds to the plan what is not in the undo record: the gate that decides an item in

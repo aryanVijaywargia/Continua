@@ -22,6 +22,12 @@ arm64: 6 archives and a checksum file. Each binary embeds the web UI.
 
 - `make release-snapshot` builds them into `dist/` and publishes nothing. It installs the
   pinned GoReleaser into `bin/`, which fetches the newer Go toolchain that GoReleaser needs.
+- `scripts/tag-release.sh <version>` makes the tag of a release, and pushes nothing. `go install`
+  compiles the files of the tagged commit, and git has no built web UI on main. So the tag is on
+  a commit that adds the built UI on top of a commit of main. This commit is on no branch.
+- `scripts/go-install-smoke.sh <tag>` runs `go install` for such a tag in this checkout, with an
+  empty module cache, and checks the version and the UI of the binary. To try it without a
+  release: `scripts/tag-release.sh --test 0.0.0-test HEAD`, then `git tag -d v0.0.0-test`.
 - `scripts/release-smoke.sh dist <os>_<arch>` starts one binary and checks `GET /api/health`
   and the UI. `scripts/docker-smoke.sh dist` builds the Docker image and checks that it
   keeps its data in a named volume. It needs a running Docker daemon.
@@ -72,7 +78,9 @@ release workflow stops before it publishes anything when the two differ. For eac
 2. Check that the CI workflow passed on that commit of main. The release does not wait for it,
    and it does not run the Go, web and Python test suites. A later push to main can cancel the
    CI run: start it again.
-3. Push the tag `v<version>` on that commit.
+3. Run `scripts/tag-release.sh <version> <commit>` with that commit, and push the tag with the
+   command that it prints. Never move a tag after the push: the Go module proxy keeps the first
+   files that it sees for a version, so a correction needs a new version.
 
 **PyPI.** The package is `continua-sdk`: `pip install continua-sdk` gives `import continua` and
 the `continua` command. The PyPI project `continua` belongs to another author.

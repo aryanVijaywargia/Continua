@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // ErrBatchKeyConflict reports that the batch key holds a stored batch whose records

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
 )
 
 // TestClaimBatch checks the two-query claim: a

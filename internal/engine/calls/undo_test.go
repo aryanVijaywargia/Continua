@@ -11,9 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/gates"
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/gates"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // undoPolicy undoes github/merge and the SDK tool and step charge with their number and result.

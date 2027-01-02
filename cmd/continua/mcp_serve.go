@@ -12,10 +12,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
-	"github.com/continua-ai/continua/internal/ai"
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/mcpserver"
+	"github.com/aryanvijaywargia/continua/internal/ai"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/mcpserver"
 )
 
 // mcpServeFlags are the flags of continua mcp serve.

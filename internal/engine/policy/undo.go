@@ -7,7 +7,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // undoDeclaration is the undo of a rule: a compensator call, or a text for a user, or neither

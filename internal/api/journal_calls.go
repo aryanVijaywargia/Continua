@@ -10,10 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/shim"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
 )
 
 // The runs and the call protocol of engine v2 (#455). internal/engine/calls decides; the

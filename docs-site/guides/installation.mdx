@@ -5,7 +5,7 @@ description: "Run Continua locally: install a release build, build the binary fr
 
 Continua ships as a single Go binary. It stores its data in SQLite at
 `~/.continua/continua.db`. There are three supported local setups: a **release build** (Homebrew, the
-install script, pip, or a download), the
+install script, pip, `go install`, or a download), the
 **built binary** (built from source, with the UI embedded), and the **native dev console**
 (live Vite reload).
 
@@ -74,6 +74,18 @@ The `continua` command comes with the wheels for macOS, Linux and Windows, on am
 arm64. On other platforms, pip installs the SDK only. The package is `continua-sdk`:
 the PyPI project `continua` is a different project, by another author. See
 [Python SDK installation](/sdk/python/installation).
+
+### go install
+
+With Go 1.25 or later, for the releases after 0.2.0:
+
+```bash
+go install github.com/aryanvijaywargia/continua/cmd/continua@latest
+```
+
+Write the path in lower case, as above. Go puts `continua` in `$(go env GOPATH)/bin`, or in
+`GOBIN` if you set it. The binary has the web UI. `@main` in place of `@latest` gives a binary
+without the UI, because only the releases have the built files.
 
 ### Manual download
 

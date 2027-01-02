@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // Registering an executor again updates every field and keeps the time of the first

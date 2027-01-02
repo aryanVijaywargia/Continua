@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
 )
 
 // UndoOutcome is how an item of an undo plan ended.

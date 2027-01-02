@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/api"
 )
 
 // TestMain points CONTINUA_HOME at a temp dir, so that no test writes to the real

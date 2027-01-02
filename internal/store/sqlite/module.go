@@ -5,8 +5,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // Module provides the SQLite store at the configured path, as a store.Store and, for the

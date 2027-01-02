@@ -1,4 +1,4 @@
-module github.com/continua-ai/continua/tools/golangci-lint
+module github.com/aryanvijaywargia/continua/tools/golangci-lint
 
 go 1.25.0
 

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
-	"github.com/continua-ai/continua/internal/tools"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/tools"
 )
 
 // maxCitation bounds the text between [[ and ]] that can be a citation.

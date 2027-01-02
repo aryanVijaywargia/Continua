@@ -13,8 +13,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 func exportCmd() *cobra.Command {

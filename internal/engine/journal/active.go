@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
-	"github.com/continua-ai/continua/internal/engine/proc"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/internal/engine/proc"
 )
 
 // quietAfter is how long after its last call an open run without a known agent becomes inactive, while

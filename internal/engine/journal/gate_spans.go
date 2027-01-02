@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
 )
 
 // The span of a gate (#599) is the audit record of a question to a human: a child of the span of

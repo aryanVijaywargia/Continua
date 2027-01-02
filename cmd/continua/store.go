@@ -9,8 +9,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // openReadOnlyStore opens the SQLite file of cfg for reads only (sqlite.OpenReadOnly). It

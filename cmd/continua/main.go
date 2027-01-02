@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -20,18 +21,44 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxevent"
 
-	"github.com/continua-ai/continua/internal/api"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
+// The release build and the Makefile set these with -X.
 var (
 	version = "dev"
 	commit  = "unknown"
 	date    = "unknown"
 )
+
+// go install and a plain go build set no -X flags, but Go writes the version of the module
+// into the binary, and go build also the commit.
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok && version == "dev" {
+		version, commit, date = moduleBuild(info, version, commit, date)
+	}
+}
+
+// moduleBuild returns the version, commit and date that Go recorded in a build, and the given
+// ones where it recorded none.
+func moduleBuild(info *debug.BuildInfo, version, commit, date string) (moduleVersion, revision, builtAt string) {
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		version = strings.TrimPrefix(v, "v")
+	}
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			commit = setting.Value
+		case "vcs.time":
+			date = setting.Value
+		}
+	}
+	return version, commit, date
+}
 
 func main() {
 	if err := newRootCmd().Execute(); err != nil {

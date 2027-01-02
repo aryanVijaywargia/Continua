@@ -87,8 +87,8 @@ jobs:
         run: pnpm type-check
 
       # shellcheck checks install.sh as POSIX sh, from its shebang. The runner has shellcheck.
-      - name: Lint the install scripts
-        run: shellcheck install.sh scripts/install-smoke.sh
+      - name: Lint the install and release scripts
+        run: shellcheck install.sh scripts/go-install-smoke.sh scripts/install-smoke.sh scripts/release-smoke.sh scripts/serve-smoke.sh scripts/tag-release.sh
 
   test-go:
     name: Test Go

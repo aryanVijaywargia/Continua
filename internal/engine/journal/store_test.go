@@ -19,10 +19,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	engineschema "github.com/continua-ai/continua/db/schema/engine"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	engineschema "github.com/aryanvijaywargia/continua/db/schema/engine"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // fixture is a journal on a new SQLite file with one project.

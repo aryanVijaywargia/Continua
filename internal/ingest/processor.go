@@ -14,8 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/pkg/truncation"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/pkg/truncation"
 )
 
 // Processor validates batches and owns the trace/span/event write path.

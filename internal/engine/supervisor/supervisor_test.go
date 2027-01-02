@@ -18,11 +18,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	engineschema "github.com/continua-ai/continua/db/schema/engine"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	engineschema "github.com/aryanvijaywargia/continua/db/schema/engine"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // The tests that wait for the start grace run in a synctest bubble: its clock moves only

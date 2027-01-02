@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/api"
 )
 
 // crashScene is a real server and real shims, which a test kills with kill -9, and the toy

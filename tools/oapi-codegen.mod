@@ -1,4 +1,4 @@
-module github.com/continua-ai/continua/tools/oapi-codegen
+module github.com/aryanvijaywargia/continua/tools/oapi-codegen
 
 go 1.25.0
 

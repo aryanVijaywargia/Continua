@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/testutil"
 )
 
 // An event written through Tx.InsertSpanEvent reads back field for field through

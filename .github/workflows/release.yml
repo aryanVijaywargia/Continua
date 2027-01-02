@@ -1,9 +1,10 @@
 name: Release
 
 # A v* tag publishes the GoReleaser archives (.goreleaser.yaml) as a GitHub release,
-# after the snapshot build of the same commit passes the smoke tests. The tagged commit
-# must be on main: a tag on any other commit fails the publish job. The tag must name the
-# version in sdks/python/pyproject.toml. The Python packages then go to PyPI, built from the
+# after the snapshot build of the same commit passes the smoke tests. scripts/tag-release.sh
+# makes the tag: on a commit of main plus the built web UI, which `go install` needs. Any
+# other tag fails the first job. The tag must name the version in
+# sdks/python/pyproject.toml. The Python packages then go to PyPI, built from the
 # published archives. Pushes to main, pull requests and manual runs build the snapshot and
 # run the smoke tests only: they publish nothing.
 #
@@ -29,6 +30,12 @@ on:
       - sdks/python/hatch_build.py
       - sdks/python/pyproject.toml
       - sdks/python/scripts/**
+      # scripts/tag-release.sh and go install.
+      - go.mod
+      - internal/web/*.go
+      - scripts/go-install-smoke.sh
+      - scripts/serve-smoke.sh
+      - scripts/tag-release.sh
   workflow_dispatch:
 
 permissions:
@@ -50,6 +57,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      # Nothing protects v* tags, so a tag on an unmerged branch or on hosted would
+      # otherwise publish a release.
+      - name: Check that the tag is a commit of main plus the built web UI
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA^" origin/main ||
+             ! git diff --quiet "$GITHUB_SHA^" "$GITHUB_SHA" -- . ':!internal/web/static' ||
+             ! git cat-file -e "$GITHUB_SHA:internal/web/static/index.html"; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not a commit of main plus the built web UI. Make the tag with scripts/tag-release.sh."
+            exit 1
+          fi
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -84,6 +104,25 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # go install compiles the built files in the tagged commit, which nobody can review.
+      - name: Check that the web UI in the tag is the build of this source
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        run: |
+          make build-web
+          git add --force --all internal/web/static
+          git diff --cached --stat --exit-code
+
+      - name: Install with go install and check the installed binary
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            scripts/go-install-smoke.sh "$GITHUB_REF_NAME" github
+          else
+            git config user.name "GitHub Actions"
+            git config user.email "actions@users.noreply.github.com"
+            scripts/tag-release.sh --test 0.0.0-test HEAD
+            git tag -d v0.0.0-test
+          fi
 
       - name: Build the archives
         uses: goreleaser/goreleaser-action@v7
@@ -301,16 +340,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Nothing protects v* tags, so a tag on an unmerged branch or on hosted would
-      # otherwise publish a release.
-      - name: Check that the tagged commit is on main
-        run: |
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Only a commit on main is released."
-            exit 1
-          fi
-
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -326,6 +355,14 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # GoReleaser lists the changes since this tag. It looks for the nearest tag among the
+      # parents of the commit, and a release tag is on no parent of the next one.
+      - name: Find the release before this one
+        run: |
+          previous=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-version:refname |
+            awk -v tag="$GITHUB_REF_NAME" 'found { print; exit } $0 == tag { found = 1 }')
+          echo "GORELEASER_PREVIOUS_TAG=$previous" >> "$GITHUB_ENV"
 
       - name: Publish the archives
         uses: goreleaser/goreleaser-action@v7

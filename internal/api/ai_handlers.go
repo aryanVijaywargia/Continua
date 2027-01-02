@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/internal/ai"
-	"github.com/continua-ai/continua/internal/ai/agent"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ai"
+	"github.com/aryanvijaywargia/continua/internal/ai/agent"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // maxAIBody bounds the body of an AI request: the longest question (32 KB) has at most

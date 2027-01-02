@@ -15,8 +15,8 @@ import (
 	// connection. It adds 0.3 MB to the binary and no memory that a measurement shows.
 	_ "modernc.org/sqlite/vec"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 const (

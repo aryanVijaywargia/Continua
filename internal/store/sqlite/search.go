@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // likeEscaper makes a search string match only itself inside a LIKE pattern with

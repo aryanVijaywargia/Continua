@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // versionReader is the journal, or a transaction on it.

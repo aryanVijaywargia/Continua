@@ -13,9 +13,9 @@ import (
 
 	"github.com/zalando/go-keyring"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
-	"github.com/continua-ai/continua/internal/ai/signin/signintest"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm/llmtest"
+	"github.com/aryanvijaywargia/continua/internal/ai/signin/signintest"
 )
 
 // The browser tests of the AI features (web/e2e-ai) run a server with the aifake tag. Its

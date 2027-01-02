@@ -17,10 +17,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/continua-ai/continua/db/schema"
-	engineschema "github.com/continua-ai/continua/db/schema/engine"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/db/schema"
+	engineschema "github.com/aryanvijaywargia/continua/db/schema/engine"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // healthTimeout bounds a health request: a server on this machine answers at once,

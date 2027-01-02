@@ -18,9 +18,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/otlp"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/otlp"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // OTLPTracesPath is the standard OTLP/HTTP trace ingestion path

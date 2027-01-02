@@ -6,8 +6,8 @@ import (
 	"regexp"
 	"slices"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/calls"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
 )
 
 // The JSON-RPC methods that the shim looks at.

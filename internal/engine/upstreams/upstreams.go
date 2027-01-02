@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/continua-ai/continua/internal/atomicfile"
+	"github.com/aryanvijaywargia/continua/internal/atomicfile"
 )
 
 var (

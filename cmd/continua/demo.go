@@ -14,9 +14,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/shim"
-	"github.com/continua-ai/continua/internal/ingest"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
 )
 
 // demoProjectName is the project that continua demo writes to.

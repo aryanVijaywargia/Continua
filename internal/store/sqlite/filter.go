@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // traceFilterColumns maps each filter field of a trace to its column expression over

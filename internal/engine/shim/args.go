@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
 )
 
 // Hidden is what continua shows in place of a part of a command that can be a secret: of an

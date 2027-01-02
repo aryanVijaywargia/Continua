@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
 )
 
 // ErrGateConflict reports a change of a gate that is not in the expected status: another

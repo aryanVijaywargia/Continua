@@ -16,9 +16,9 @@ import (
 	moderncsqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
-	"github.com/continua-ai/continua/db/schema"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/db/schema"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // The tests of the SQLite queries in db/platform/queries/sqlite (#450). Each runs the

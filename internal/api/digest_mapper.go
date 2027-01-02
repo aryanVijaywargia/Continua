@@ -5,8 +5,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/digest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/digest"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // digestInput gives the digest the spans and timeline events that the API returns to the

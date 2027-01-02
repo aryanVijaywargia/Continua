@@ -3,7 +3,7 @@ package sqlite
 import (
 	"context"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
 )
 
 // AISettings implements store.Store.
