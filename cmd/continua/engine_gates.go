@@ -15,8 +15,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/shim"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
 )
 
 // gatesEnvironment is engineEnvironment with the project: a gate belongs to one.

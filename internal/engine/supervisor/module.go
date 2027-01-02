@@ -3,8 +3,8 @@ package supervisor
 import (
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // Module provides the Supervisor on the SQLite store. It gives the engine up when the app

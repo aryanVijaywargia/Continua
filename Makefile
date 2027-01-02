@@ -32,9 +32,13 @@ LINT_ENV := GOCACHE=$(GO_BUILD_CACHE) GOLANGCI_LINT_CACHE=$(GOLANGCI_LINT_CACHE)
 GORELEASER_VERSION := v2.20.6
 
 # The -X flags of .goreleaser.yaml, so that `continua version` and GET /api/health name
-# this build. VERSION is the nearest v* tag without its v, as GoReleaser writes it, or the
-# commit when there is no tag. Set it on the command line to override it: make docker VERSION=1.2.3
-VERSION := $(or $(patsubst v%,%,$(shell git describe --tags --match 'v*' --dirty --always)),dev)
+# this build. VERSION is the v* tag on this commit without its v, or else the version of the
+# Python package, which is the last or the next release, with the commit: 0.2.0+5dc4867. The
+# release tags are not on main (scripts/tag-release.sh), so the nearest tag says nothing.
+# Set it on the command line to override it: make docker VERSION=1.2.3
+PACKAGE_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml)
+TAG_VERSION := $(patsubst v%,%,$(shell git describe --tags --match 'v*' --exact-match --dirty 2>/dev/null))
+VERSION := $(or $(TAG_VERSION),$(addprefix $(PACKAGE_VERSION)+,$(shell git describe --always --dirty --exclude '*')),dev)
 COMMIT := $(or $(shell git rev-parse HEAD),unknown)
 DATE := $(or $(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ),unknown)
 VERSION_LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)

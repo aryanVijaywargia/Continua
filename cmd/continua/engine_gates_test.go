@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
 )
 
 // gateServer is a running server with calls that wait on gates.

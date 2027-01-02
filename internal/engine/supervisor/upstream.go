@@ -12,8 +12,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/continua-ai/continua/internal/atomicfile"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/atomicfile"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // upstreamKeyFile is the key that seals the hashes of the upstreams, next to the SQLite file. The

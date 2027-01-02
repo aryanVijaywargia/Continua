@@ -14,11 +14,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/gates"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/gates"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/policy"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
 )
 
 // heldFixture returns a fixture in which each write of a connection to github waits on an approval

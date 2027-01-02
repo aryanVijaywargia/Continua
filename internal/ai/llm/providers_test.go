@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
 )
 
 // chunks returns a Chat Completions stream with a chunk for each delta, then usage in the

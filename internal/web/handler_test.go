@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,4 +40,19 @@ func TestHandlerServesTheSPAOnlyForPageReads(t *testing.T) {
 			assert.Equal(t, "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'", rec.Header().Get("Content-Security-Policy"))
 		})
 	}
+}
+
+// Without the built console, / must say so. It listed the files of an empty directory.
+func TestHandlerSaysThatABuildHasNoConsole(t *testing.T) {
+	t.Parallel()
+	if _, err := fs.Stat(StaticFS, "static/index.html"); err == nil {
+		t.Skip("this build has the console")
+	}
+
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Content-Type"), "text/plain")
+	assert.Equal(t, noConsole, rec.Body.String())
 }

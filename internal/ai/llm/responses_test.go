@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
 )
 
 // planServer answers each request with the next of bodies, and keeps the requests. Like the real

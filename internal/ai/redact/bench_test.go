@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/continua-ai/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
 )
 
 // BenchmarkRedact measures a payload of chat messages, as JSON and as plain text. find

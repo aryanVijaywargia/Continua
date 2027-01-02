@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/platformsqlite"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // maxTraceIDsPerQuery caps the trace ids that one ListTraceSessionExternalIDs binds.

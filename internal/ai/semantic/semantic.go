@@ -23,10 +23,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/ai"
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/ai/redact"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ai"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/redact"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 const (

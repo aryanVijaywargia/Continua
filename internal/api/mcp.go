@@ -7,8 +7,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/mcpserver"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/mcpserver"
 )
 
 // mcpPath is the MCP endpoint for the traces. /mcp/{server} and /mcp/r/ are for engine v2,

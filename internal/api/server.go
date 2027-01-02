@@ -6,15 +6,15 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/continua-ai/continua/internal/ai"
-	"github.com/continua-ai/continua/internal/ai/agent"
-	"github.com/continua-ai/continua/internal/ai/semantic"
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/ai"
+	"github.com/aryanvijaywargia/continua/internal/ai/agent"
+	"github.com/aryanvijaywargia/continua/internal/ai/semantic"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // MaxBodySize is the maximum request body size (5MB).

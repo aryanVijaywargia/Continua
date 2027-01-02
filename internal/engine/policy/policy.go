@@ -39,7 +39,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // SDKServer is the server of the document under which the rules of SDK tools and steps are.

@@ -22,11 +22,11 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/testutil"
-	"github.com/continua-ai/continua/pkg/truncation"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/testutil"
+	"github.com/aryanvijaywargia/continua/pkg/truncation"
 )
 
 // An OTel SDK derives /v1/metrics and /v1/logs from the same endpoint as /v1/traces.

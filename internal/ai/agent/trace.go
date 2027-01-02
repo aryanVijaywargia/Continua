@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/continua-ai/continua/internal/ingest"
-	"github.com/continua-ai/continua/internal/tools"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/tools"
 )
 
 // TraceProject is the project of the traces that the runs leave when the user turned that

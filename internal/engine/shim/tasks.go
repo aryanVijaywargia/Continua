@@ -18,8 +18,8 @@ import (
 
 	"github.com/google/uuid"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/calls"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
 )
 
 // The MCP Tasks extension for a call that waits for a decision (#598, SEP-2663). An agent that takes

@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // Ingest accepts ten span types, and the reads used to return five kinds: an embedding

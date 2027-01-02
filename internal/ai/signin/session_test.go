@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/ai/signin"
-	"github.com/continua-ai/continua/internal/ai/signin/signintest"
+	"github.com/aryanvijaywargia/continua/internal/ai/signin"
+	"github.com/aryanvijaywargia/continua/internal/ai/signin/signintest"
 )
 
 // sealKeys is a keychain in memory. err is what every call returns, unless it is nil.

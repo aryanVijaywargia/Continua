@@ -67,6 +67,12 @@ snapshot:
   # snapshot does not take its version from the tag.
   version_template: "0.0.0-SNAPSHOT-{{ .ShortCommit }}"
 
+changelog:
+  filters:
+    exclude:
+      # The commit that scripts/tag-release.sh makes.
+      - "^Release v"
+
 release:
   # A tag such as v0.2.0-rc.1 makes a pre-release.
   prerelease: auto

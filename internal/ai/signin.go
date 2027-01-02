@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/ai/signin"
-	"github.com/continua-ai/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/signin"
+	"github.com/aryanvijaywargia/continua/internal/config"
 )
 
 // ErrPlanLimit is the error of a request that OpenAI refuses for its usage limit. The limit can

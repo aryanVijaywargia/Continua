@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
 )
 
 // These tests run the shim in the test process, between a fake continua that can fail at

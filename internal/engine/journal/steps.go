@@ -13,7 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
 )
 
 // StepKind is the kind of call that a step journals, or undo for a compensation.

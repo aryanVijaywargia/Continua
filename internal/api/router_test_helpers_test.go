@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // newProjectRouter builds the production router with the local project

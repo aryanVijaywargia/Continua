@@ -21,8 +21,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/atomicfile"
-	"github.com/continua-ai/continua/internal/filelock"
+	"github.com/aryanvijaywargia/continua/internal/atomicfile"
+	"github.com/aryanvijaywargia/continua/internal/filelock"
 )
 
 const (

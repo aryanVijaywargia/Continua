@@ -22,11 +22,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/ai/llm/llmtest"
-	"github.com/continua-ai/continua/internal/config"
-	"github.com/continua-ai/continua/internal/store"
-	"github.com/continua-ai/continua/internal/testutil"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm/llmtest"
+	"github.com/aryanvijaywargia/continua/internal/config"
+	"github.com/aryanvijaywargia/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/internal/testutil"
 )
 
 // TestMain swaps the OS keychain for go-keyring's in-memory mock: no test reads or

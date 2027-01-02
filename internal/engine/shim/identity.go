@@ -5,9 +5,9 @@ import (
 
 	"github.com/google/uuid"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/proc"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/proc"
 )
 
 // maxAncestors is how many processes continua accepts.

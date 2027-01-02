@@ -32,13 +32,13 @@ linters:
             - "**/internal/tools/**"
             - "!$test"
           deny:
-            - pkg: github.com/continua-ai/continua/db/gen/go/platformsqlite
+            - pkg: github.com/aryanvijaywargia/continua/db/gen/go/platformsqlite
               desc: use the store.Store interface and the domain types of internal/store
-            - pkg: github.com/continua-ai/continua/db/gen/go/enginesqlite
+            - pkg: github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite
               desc: use internal/engine/journal, the only code that reads or writes the engine_* tables
             - pkg: modernc.org/sqlite
               desc: use the store.Store interface and the domain types of internal/store
-            - pkg: github.com/continua-ai/continua/internal/store/sqlite
+            - pkg: github.com/aryanvijaywargia/continua/internal/store/sqlite
               desc: use the store.Store interface; only cmd/continua wires the SQLite store (#453)
     gocritic:
       enabled-tags:
@@ -103,7 +103,7 @@ formatters:
       simplify: true
     goimports:
       local-prefixes:
-        - github.com/continua-ai/continua
+        - github.com/aryanvijaywargia/continua
   exclusions:
     generated: lax
     paths:

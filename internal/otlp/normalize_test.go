@@ -14,7 +14,7 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 
-	"github.com/continua-ai/continua/internal/ingest"
+	"github.com/aryanvijaywargia/continua/internal/ingest"
 )
 
 func TestNormalizeValidatesIDs(t *testing.T) {

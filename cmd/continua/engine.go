@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/shim"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
 )
 
 // engineCmd is the parent of the commands for engine v2 (#578). They are clients of a running

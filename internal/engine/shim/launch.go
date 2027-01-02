@@ -15,8 +15,8 @@ import (
 
 	"github.com/google/uuid"
 
-	contract "github.com/continua-ai/continua/contracts/generated/go"
-	"github.com/continua-ai/continua/internal/engine/proc"
+	contract "github.com/aryanvijaywargia/continua/contracts/generated/go"
+	"github.com/aryanvijaywargia/continua/internal/engine/proc"
 )
 
 const (

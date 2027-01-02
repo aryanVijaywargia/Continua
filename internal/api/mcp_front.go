@@ -8,9 +8,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/continua-ai/continua/internal/api/middleware"
-	"github.com/continua-ai/continua/internal/engine/shim"
-	"github.com/continua-ai/continua/internal/engine/upstreams"
+	"github.com/aryanvijaywargia/continua/internal/api/middleware"
+	"github.com/aryanvijaywargia/continua/internal/engine/shim"
+	"github.com/aryanvijaywargia/continua/internal/engine/upstreams"
 )
 
 // The routes of the Streamable HTTP front of engine v2 (#585), which is not REST and not in

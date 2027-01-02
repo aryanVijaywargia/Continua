@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
 )
 
 const (

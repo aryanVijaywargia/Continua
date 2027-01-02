@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/continua-ai/continua/pkg/truncation"
+	"github.com/aryanvijaywargia/continua/pkg/truncation"
 )
 
 const (

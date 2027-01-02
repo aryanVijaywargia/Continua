@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 	_ "modernc.org/sqlite"
 
-	"github.com/continua-ai/continua/db/schema"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/db/schema"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // openFile opens the SQLite file at path with the connection pragmas the store sets

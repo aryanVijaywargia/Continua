@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/continua-ai/continua/db/gen/go/enginesqlite"
-	"github.com/continua-ai/continua/internal/store"
+	"github.com/aryanvijaywargia/continua/db/gen/go/enginesqlite"
+	"github.com/aryanvijaywargia/continua/internal/store"
 )
 
 // rewriteExecutors writes the executors anew, with the rows that go when an executor goes. With

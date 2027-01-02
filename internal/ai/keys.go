@@ -18,9 +18,9 @@ import (
 
 	"github.com/zalando/go-keyring"
 
-	"github.com/continua-ai/continua/internal/ai/llm"
-	"github.com/continua-ai/continua/internal/atomicfile"
-	"github.com/continua-ai/continua/internal/filelock"
+	"github.com/aryanvijaywargia/continua/internal/ai/llm"
+	"github.com/aryanvijaywargia/continua/internal/atomicfile"
+	"github.com/aryanvijaywargia/continua/internal/filelock"
 )
 
 // keyringService is the OS keychain service that holds the API keys: one entry for

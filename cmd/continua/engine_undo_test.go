@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/continua-ai/continua/internal/api"
-	"github.com/continua-ai/continua/internal/engine/upstreams"
+	"github.com/aryanvijaywargia/continua/internal/api"
+	"github.com/aryanvijaywargia/continua/internal/engine/upstreams"
 )
 
 // undoScene is a server whose policy undoes append_line with undo_line, and a run that wrote the

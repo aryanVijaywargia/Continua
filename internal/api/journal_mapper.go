@@ -1,8 +1,8 @@
 package api
 
 import (
-	"github.com/continua-ai/continua/internal/engine/calls"
-	"github.com/continua-ai/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/calls"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
 )
 
 // The journal's rows as the contract's types.

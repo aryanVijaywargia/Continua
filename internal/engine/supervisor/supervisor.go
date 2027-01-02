@@ -54,8 +54,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/store/sqlite"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/store/sqlite"
 )
 
 // The keys of the supervisor's locks on the SQLite file (sqlite.Store.Lock). They are the

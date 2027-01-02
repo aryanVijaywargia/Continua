@@ -53,6 +53,7 @@ You can also get it in one of these ways:
   brew install aryanvijaywargia/continua/continua
   ```
 
+- **With Go.** For the releases after 0.2.0: `go install github.com/aryanvijaywargia/continua/cmd/continua@latest`. It needs Go 1.25 or later.
 - **As a download.** The [releases page](https://github.com/aryanVijaywargia/Continua/releases) has archives for macOS, Linux and Windows.
 
 Now start Continua:

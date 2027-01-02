@@ -10,11 +10,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/continua-ai/continua/internal/engine/gates"
-	"github.com/continua-ai/continua/internal/engine/journal"
-	"github.com/continua-ai/continua/internal/engine/policy"
-	"github.com/continua-ai/continua/internal/engine/supervisor"
-	plans "github.com/continua-ai/continua/internal/engine/undo"
+	"github.com/aryanvijaywargia/continua/internal/engine/gates"
+	"github.com/aryanvijaywargia/continua/internal/engine/journal"
+	"github.com/aryanvijaywargia/continua/internal/engine/policy"
+	"github.com/aryanvijaywargia/continua/internal/engine/supervisor"
+	plans "github.com/aryanvijaywargia/continua/internal/engine/undo"
 )
 
 // Claimant is the caller that claims the decision on a gate: a call whose begin was answered
