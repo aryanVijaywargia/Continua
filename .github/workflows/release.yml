@@ -274,13 +274,14 @@ jobs:
 
   # GitHub often has no free Mac, mostly none with an Apple chip, and cancels a job that got
   # none for 15 minutes. So all checks of a target run in one job, and when GitHub cancels it,
-  # the next job tries again. A check that fails is not tried again. The job `macos` needs one
-  # success for each target.
+  # the next job tries again. A check that fails is not tried again. GitHub also cancels a job
+  # that reaches its own time limit, so each check has a limit, which makes it fail instead.
+  # The job `macos` needs one success for each target.
   mac-arm64-1:
     name: macOS (darwin_arm64, try 1)
     needs: snapshot
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET: darwin_arm64
     steps: &mac-steps
@@ -305,18 +306,23 @@ jobs:
       # First, while the machine has no Continua. Its 60 s limit is for Apple chips.
       - name: Follow the quickstart and time the first trace
         if: env.TARGET == 'darwin_arm64'
+        timeout-minutes: 10
         run: scripts/install-smoke.sh dist quickstart
 
       - name: Start the binary and check /api/health and the UI
+        timeout-minutes: 5
         run: scripts/release-smoke.sh dist "$TARGET"
 
       - name: Install with install.sh and check the installed binary
+        timeout-minutes: 5
         run: scripts/install-smoke.sh dist script
 
       - name: Install the Python packages in clean environments and run them
+        timeout-minutes: 10
         run: python sdks/python/scripts/wheel_smoke.py wheels
 
       - name: Tap this repository and install the cask
+        timeout-minutes: 15
         run: scripts/install-smoke.sh dist brew
 
   mac-arm64-2:
@@ -324,7 +330,7 @@ jobs:
     needs: [snapshot, mac-arm64-1]
     if: ${{ !cancelled() && needs.mac-arm64-1.result == 'cancelled' }}
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET: darwin_arm64
     steps: *mac-steps
@@ -334,7 +340,7 @@ jobs:
     needs: [snapshot, mac-arm64-2]
     if: ${{ !cancelled() && needs.mac-arm64-2.result == 'cancelled' }}
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET: darwin_arm64
     steps: *mac-steps
@@ -343,7 +349,7 @@ jobs:
     name: macOS (darwin_amd64, try 1)
     needs: snapshot
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET: darwin_amd64
     steps: *mac-steps
@@ -353,7 +359,7 @@ jobs:
     needs: [snapshot, mac-amd64-1]
     if: ${{ !cancelled() && needs.mac-amd64-1.result == 'cancelled' }}
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       TARGET: darwin_amd64
     steps: *mac-steps

@@ -86,10 +86,11 @@ publishing. Only a `v*` tag pushed to this repository runs these two jobs.
 
 - A pre-release tag such as `v0.3.0-rc.1` also uploads to PyPI. `pip install continua-sdk`
   keeps the latest final version, and `pip install --pre continua-sdk` takes the pre-release.
-- When `release-wheels` or `pypi` fails, use "Re-run failed jobs" within 14 days: PyPI takes no
-  new files for an older release. PyPI ignores the files that it already has and takes the
-  rest. "Re-run all jobs" does not work: `publish` fails, because the GitHub release already
-  has its archives.
+- When `release-wheels` or `pypi` fails, open that job and use its own "Re-run" button, within
+  14 days: PyPI takes no new files for an older release. PyPI ignores the files that it already
+  has and takes the rest. "Re-run all jobs" does not work, and "Re-run failed jobs" does not
+  when a macOS try was cancelled: both start `publish` again, which fails, because the GitHub
+  release already has its archives.
 - When `publish` fails after it made the GitHub release, for example because it could not open
   the cask pull request, PyPI has no files yet. Correct the cause, delete the GitHub release but
   keep the tag, and use "Re-run failed jobs".
