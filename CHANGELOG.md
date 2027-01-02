@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Many tool calls at the same moment are faster, and no longer get slower as the journal of the engine grows. Their commits did SQLite's checkpoint, which copies the changed pages into the database file, and the calls waited for it. Now the server does it in the background. The file `continua.db-wal` can take 16 MB and a little more while the server runs (#959)
+
 ## [0.3.0] - 2027-01-02
 
 Version 0.2.0 showed you what an agent did. With 0.3.0, Continua also steps in while the agent works: an agent that crashed goes on where it stopped, a risky tool call waits for your decision, and a run that went wrong can be undone. This part is called the engine. It is a preview, so its API can still change.

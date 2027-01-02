@@ -234,10 +234,11 @@ func (t *Tx) InsertStep(ctx context.Context, st *Step) (Step, error) {
 		return Step{}, fmt.Errorf("encode step %q of run %s: %w", st.StepKey, st.RunID, c.err)
 	}
 	t.changedUndo = t.changedUndo || st.Kind == StepKindUndo
-	row, err := t.q.InsertStep(ctx, params)
-	if err != nil {
+	if err := t.q.InsertStep(ctx, params); err != nil {
 		return Step{}, fmt.Errorf("insert step %q of run %s: %w", st.StepKey, st.RunID, err)
 	}
+	// The row is what the query bound. Reading its 39 columns back would only cost time.
+	row := enginesqlite.EngineStep(params)
 	return stepFromRow(&row)
 }
 
@@ -297,6 +298,42 @@ func (t *Tx) UpdateStep(ctx context.Context, st *Step) (Step, error) {
 		return Step{}, rowErr(err, stepName(st.RunID, st.Seq))
 	}
 	return stepFromRow(&row)
+}
+
+// EndStep stores the end of a call that went upstream: the status, the output, the error, the undo
+// and the end time of st. st is otherwise as this transaction read it, because EndStep does not
+// store its other fields, and it is no compensation (UpdateStep).
+func (t *Tx) EndStep(ctx context.Context, st *Step) (Step, error) {
+	completionOrder, err := t.completionOrder(ctx, st)
+	if err != nil {
+		return Step{}, err
+	}
+	var c codec
+	params := enginesqlite.EndStepParams{
+		RunID:           st.RunID,
+		Seq:             st.Seq,
+		Status:          string(st.Status),
+		OutputRef:       c.encode(st.Output),
+		IsError:         flag(st.IsError),
+		Error:           st.Error,
+		CompletionOrder: completionOrder,
+		UndoState:       string(st.UndoState),
+		UndoSpec:        c.encode(st.UndoSpec),
+		EndedAt:         microsPtr(st.EndedAt),
+	}
+	if c.err != nil {
+		return Step{}, fmt.Errorf("encode the end of step %d of run %s: %w", st.Seq, st.RunID, c.err)
+	}
+	updated, err := t.q.EndStep(ctx, params)
+	if err != nil {
+		return Step{}, rowErr(err, stepName(st.RunID, st.Seq))
+	}
+	if updated == 0 {
+		return Step{}, fmt.Errorf("%s: %w", stepName(st.RunID, st.Seq), ErrNotFound)
+	}
+	stored := *st
+	stored.CompletionOrder = completionOrder
+	return stored, nil
 }
 
 // completionOrder returns the completion order to store for st: the one that it has, or

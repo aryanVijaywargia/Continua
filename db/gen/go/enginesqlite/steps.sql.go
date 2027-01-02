@@ -285,6 +285,53 @@ func (q *Queries) DeleteUnreadAnswer(ctx context.Context, arg DeleteUnreadAnswer
 	return err
 }
 
+const endStep = `-- name: EndStep :execrows
+UPDATE engine_steps
+SET status = ?1,
+    output_ref = ?2,
+    is_error = ?3,
+    error = ?4,
+    completion_order = ?5,
+    undo_state = ?6,
+    undo_spec = ?7,
+    ended_at = ?8
+WHERE run_id = ?9 AND seq = ?10
+`
+
+type EndStepParams struct {
+	Status          string
+	OutputRef       *string
+	IsError         int64
+	Error           *string
+	CompletionOrder *int64
+	UndoState       string
+	UndoSpec        *string
+	EndedAt         *int64
+	RunID           uuid.UUID
+	Seq             int64
+}
+
+// Writes only the columns that the end of a call changes. SQLite writes each index again that has a
+// column of the SET, so UpdateStep would also write those of the call, which stay as they are.
+func (q *Queries) EndStep(ctx context.Context, arg EndStepParams) (int64, error) {
+	result, err := q.exec(ctx, q.endStepStmt, endStep,
+		arg.Status,
+		arg.OutputRef,
+		arg.IsError,
+		arg.Error,
+		arg.CompletionOrder,
+		arg.UndoState,
+		arg.UndoSpec,
+		arg.EndedAt,
+		arg.RunID,
+		arg.Seq,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getDeniedCall = `-- name: GetDeniedCall :one
 SELECT run_id, client_call_id, pass_id, seq FROM engine_denied_calls WHERE run_id = ? AND client_call_id = ?
 `
@@ -891,7 +938,7 @@ func (q *Queries) InsertPassCall(ctx context.Context, arg InsertPassCallParams) 
 	return err
 }
 
-const insertStep = `-- name: InsertStep :one
+const insertStep = `-- name: InsertStep :exec
 INSERT INTO engine_steps (
     run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash,
     effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt,
@@ -911,7 +958,6 @@ INSERT INTO engine_steps (
     ?33, ?34, ?35, ?36,
     ?37, ?38, ?39
 )
-RETURNING run_id, seq, step_key, pass_id, occurrence, kind, server, tool, step_name, args_hash, effect, status, input_ref, effective_input_ref, output_ref, is_error, error, attempt, client_call_id, jsonrpc_id, executor_id, source_run_id, source_seq, resumed, diverged, gate_id, compensates_seq, completion_order, undo_state, undo_spec, policy_version, policy_rule, span_id, started_at, ended_at, ran_executor_id, ran_at, ran_before_executor_id, ran_before_at
 `
 
 type InsertStepParams struct {
@@ -956,8 +1002,8 @@ type InsertStepParams struct {
 	RanBeforeAt         *int64
 }
 
-func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) (EngineStep, error) {
-	row := q.queryRow(ctx, q.insertStepStmt, insertStep,
+func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) error {
+	_, err := q.exec(ctx, q.insertStepStmt, insertStep,
 		arg.RunID,
 		arg.Seq,
 		arg.StepKey,
@@ -998,49 +1044,7 @@ func (q *Queries) InsertStep(ctx context.Context, arg InsertStepParams) (EngineS
 		arg.RanBeforeExecutorID,
 		arg.RanBeforeAt,
 	)
-	var i EngineStep
-	err := row.Scan(
-		&i.RunID,
-		&i.Seq,
-		&i.StepKey,
-		&i.PassID,
-		&i.Occurrence,
-		&i.Kind,
-		&i.Server,
-		&i.Tool,
-		&i.StepName,
-		&i.ArgsHash,
-		&i.Effect,
-		&i.Status,
-		&i.InputRef,
-		&i.EffectiveInputRef,
-		&i.OutputRef,
-		&i.IsError,
-		&i.Error,
-		&i.Attempt,
-		&i.ClientCallID,
-		&i.JsonrpcID,
-		&i.ExecutorID,
-		&i.SourceRunID,
-		&i.SourceSeq,
-		&i.Resumed,
-		&i.Diverged,
-		&i.GateID,
-		&i.CompensatesSeq,
-		&i.CompletionOrder,
-		&i.UndoState,
-		&i.UndoSpec,
-		&i.PolicyVersion,
-		&i.PolicyRule,
-		&i.SpanID,
-		&i.StartedAt,
-		&i.EndedAt,
-		&i.RanExecutorID,
-		&i.RanAt,
-		&i.RanBeforeExecutorID,
-		&i.RanBeforeAt,
-	)
-	return i, err
+	return err
 }
 
 const insertTakenCall = `-- name: InsertTakenCall :exec

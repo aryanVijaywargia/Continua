@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -147,6 +148,11 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 		{s.write, "checkpoint_fullfsync", "1"},
 		{s.write, "foreign_keys", "1"},
 		{s.write, "busy_timeout", "5000"},
+		{s.write, "cache_size", "-8000"}, // 8 MB: a burst of calls fits into it (#959)
+		{s.write, "wal_autocheckpoint", "4000"},
+		// A checkpoint syncs as its own connection says.
+		{s.checkpoints, "synchronous", "2"},
+		{s.checkpoints, "checkpoint_fullfsync", "1"},
 		{s.read, "query_only", "1"},
 		{s.read, "busy_timeout", "5000"},
 		{s.read, "cache_size", "-500"}, // 500 KiB: an idle server keeps what a scan fills (#737)
@@ -159,6 +165,100 @@ func TestOpenConfiguresTheConnections(t *testing.T) {
 
 	require.NoError(t, s.Close())
 	require.NoError(t, s.Close())
+}
+
+// The background copies the WAL into the database file once enough pages are in it, while the
+// store is open and no writer waits for that (#959). TruncateWAL empties the WAL.
+func TestCheckpointsInTheBackground(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	size := func(path string) int64 {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		return info.Size()
+	}
+
+	const pages = 2 * checkpointPages // fewer than wal_autocheckpoint, so no commit copies them
+	require.NoError(t, s.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+		if _, err := tx.ExecContext(ctx, "CREATE TABLE filler (body BLOB)"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO filler VALUES (zeroblob(?))", pages*4096)
+		return err
+	}))
+	require.Eventually(t, func() bool { return size(path) >= pages*4096 }, 10*time.Second, 5*time.Millisecond)
+
+	assert.Positive(t, size(path+"-wal"))
+	busy, err := s.TruncateWAL(ctx)
+	require.NoError(t, err)
+	assert.False(t, busy)
+	assert.Zero(t, size(path+"-wal"))
+}
+
+// A read that is open keeps a checkpoint from copying the WAL. Then the next commit after the read
+// asks again, also when it is a small one: on macOS, a power loss can take the commits since the last
+// checkpoint.
+func TestCheckpointRunsAgainAfterALongRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	insert := func(pages int) {
+		require.NoError(t, s.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+			_, err := tx.ExecContext(ctx, "INSERT INTO filler VALUES (zeroblob(?))", pages*4096)
+			return err
+		}))
+	}
+	_, err = s.write.ExecContext(ctx, "CREATE TABLE filler (body BLOB)")
+	require.NoError(t, err)
+
+	read, err := s.read.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	var rows int
+	require.NoError(t, read.QueryRowContext(ctx, "SELECT count(*) FROM filler").Scan(&rows))
+	const pages = checkpointPages + 100
+	insert(pages)
+	// The checkpoint ran, and the next writer asks for another one.
+	require.Eventually(t, func() bool { return s.walPages.Load() >= checkpointPages }, 10*time.Second, 5*time.Millisecond)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Less(t, info.Size(), int64(pages*4096))
+
+	require.NoError(t, read.Rollback())
+	insert(1)
+	require.Eventually(t, func() bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Size() >= pages*4096
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
+// Only an engine transaction keeps its savepoints in memory: a statement of another one can change
+// a large part of the file.
+func TestEngineTxKeepsSavepointsInMemory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "continua.db"))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	const inMemory, inFile = 2, 0
+
+	failed := errors.New("failed")
+	for _, want := range []error{nil, failed} {
+		var got int
+		err = s.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+			return errors.Join(tx.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&got), want)
+		})
+		require.ErrorIs(t, err, want)
+		assert.Equal(t, inMemory, got)
+		require.NoError(t, s.write.QueryRowContext(ctx, "PRAGMA temp_store").Scan(&got))
+		assert.Equal(t, inFile, got)
+	}
 }
 
 // The write connection prepares each query once (#569): more ingest batches add no

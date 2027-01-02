@@ -164,7 +164,7 @@ func Complete(
 				return err
 			}
 		}
-		if st, err = tx.UpdateStep(ctx, &st); err != nil {
+		if st, err = tx.EndStep(ctx, &st); err != nil {
 			return err
 		}
 		if err := plans.Ended(ctx, tx, &st); err != nil {

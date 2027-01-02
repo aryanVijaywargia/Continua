@@ -72,6 +72,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.endRunTraceStmt, err = db.PrepareContext(ctx, endRunTrace); err != nil {
 		return nil, fmt.Errorf("error preparing query EndRunTrace: %w", err)
 	}
+	if q.endStepStmt, err = db.PrepareContext(ctx, endStep); err != nil {
+		return nil, fmt.Errorf("error preparing query EndStep: %w", err)
+	}
 	if q.getActivePolicyStmt, err = db.PrepareContext(ctx, getActivePolicy); err != nil {
 		return nil, fmt.Errorf("error preparing query GetActivePolicy: %w", err)
 	}
@@ -446,6 +449,11 @@ func (q *Queries) Close() error {
 	if q.endRunTraceStmt != nil {
 		if cerr := q.endRunTraceStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing endRunTraceStmt: %w", cerr)
+		}
+	}
+	if q.endStepStmt != nil {
+		if cerr := q.endStepStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing endStepStmt: %w", cerr)
 		}
 	}
 	if q.getActivePolicyStmt != nil {
@@ -988,6 +996,7 @@ type Queries struct {
 	deleteUnreadAnswerStmt         *sql.Stmt
 	deleteUnreferencedPayloadsStmt *sql.Stmt
 	endRunTraceStmt                *sql.Stmt
+	endStepStmt                    *sql.Stmt
 	getActivePolicyStmt            *sql.Stmt
 	getArmedRunOfGroupStmt         *sql.Stmt
 	getDeniedCallStmt              *sql.Stmt
@@ -1107,6 +1116,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		deleteUnreadAnswerStmt:         q.deleteUnreadAnswerStmt,
 		deleteUnreferencedPayloadsStmt: q.deleteUnreferencedPayloadsStmt,
 		endRunTraceStmt:                q.endRunTraceStmt,
+		endStepStmt:                    q.endStepStmt,
 		getActivePolicyStmt:            q.getActivePolicyStmt,
 		getArmedRunOfGroupStmt:         q.getArmedRunOfGroupStmt,
 		getDeniedCallStmt:              q.getDeniedCallStmt,

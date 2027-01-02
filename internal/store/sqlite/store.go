@@ -1,8 +1,8 @@
 // Package sqlite implements store.Store on one SQLite file, and applies the platform
 // migrations of db/schema to it.
 //
-// Connections. A Store opens the file twice: one write connection (MaxOpenConns 1,
-// _txlock=immediate) and a pool of query_only read connections. Every write
+// Connections. A Store has one write connection (MaxOpenConns 1, _txlock=immediate), a
+// pool of query_only read connections, and a connection that only runs checkpoints. Every write
 // transaction opens with BEGIN IMMEDIATE, so it holds the database's one write lock
 // from its first statement: a transaction that reads and then writes cannot fail with
 // SQLITE_BUSY between the two, and a read inside it keeps every other writer off the
@@ -26,6 +26,15 @@
 // measure` from about 13,500 to about 3,500 spans/s, below the 10,000 of the plan
 // (#569). checkpoint_fullfsync makes each checkpoint use F_FULLFSYNC instead: one full
 // flush per checkpoint, not per commit (#447).
+//
+// Checkpoints. A checkpoint copies the pages of the WAL into the database file and syncs
+// both, with F_FULLFSYNC on macOS. SQLite runs it in the commit that brings the WAL to 1,000
+// pages, and the callers of that commit wait for it. A burst of 100 engine calls changes more
+// pages than that, so each of its commits did (#959). Now a goroutine runs them on its own
+// connection, and a writer does not wait (checkpoint.go). When a commit is acknowledged, its
+// pages are synced in the WAL, so the durability is the same. This needs SQLite 3.51.3 or
+// later: before, a checkpoint beside a commit of another connection could damage the file
+// (https://www.sqlite.org/wal.html, section 11).
 //
 // Write gate. Before BEGIN IMMEDIATE, a writer takes a flock on <file>.write.lock, next
 // to the real file when the path is a symbolic link.
@@ -68,6 +77,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
@@ -81,9 +91,13 @@ import (
 
 const (
 	// writePragmas configure the write connection. analysis_limit bounds the rows
-	// that PRAGMA optimize reads per index.
+	// that PRAGMA optimize reads per index. The cache of 8 MB holds the pages that a burst
+	// of 100 calls changes in one transaction: at SQLite's default of 2 MB, a transaction
+	// writes pages to the WAL before its commit, and reads them back (#959). The background
+	// runs the checkpoints (checkpoint.go). wal_autocheckpoint is for a writer that gives it
+	// no moment to empty the WAL: then a commit copies what is left at 4,000 pages, 16 MB.
 	writePragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)" +
-		"&_pragma=checkpoint_fullfsync(1)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_txlock=immediate"
+		"&_pragma=checkpoint_fullfsync(1)&_pragma=wal_autocheckpoint(4000)&_pragma=foreign_keys(1)&_pragma=analysis_limit(1000)&_pragma=cache_size(-8000)&_txlock=immediate"
 	// readPragmas configure the read connections. Open has switched the file to WAL
 	// before the first of them opens. A scan, such as a semantic search, fills a read
 	// connection's page cache, and modernc.org/sqlite's allocator keeps that memory
@@ -120,10 +134,19 @@ type Store struct {
 	// catches up. It holds a value while a catch-up runs.
 	payloadLocks sync.Map
 
-	stopOptimize chan struct{}
-	optimizeDone chan struct{}
-	closeOnce    sync.Once
-	closeErr     error
+	// checkpoints is the connection of the background checkpoints (checkpointLoop), and
+	// checkpointMu lets one checkpoint of this process run at a time. walPages counts the
+	// pages since the last one was asked for (countPages).
+	checkpoints  *sql.DB
+	checkpointMu sync.Mutex
+	walPages     atomic.Int64
+	checkpoint   chan struct{}
+
+	stopBackground  chan struct{}
+	optimizeDone    chan struct{}
+	checkpointsDone chan struct{}
+	closeOnce       sync.Once
+	closeErr        error
 }
 
 var _ store.Store = (*Store)(nil)
@@ -137,12 +160,16 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create the directory of %s: %w", path, err)
 	}
-	s := &Store{path: path, stopOptimize: make(chan struct{}), optimizeDone: make(chan struct{})}
+	s := &Store{
+		path: path, checkpoint: make(chan struct{}, 1),
+		stopBackground: make(chan struct{}), optimizeDone: make(chan struct{}), checkpointsDone: make(chan struct{}),
+	}
 	if err := s.open(ctx); err != nil {
 		return nil, errors.Join(err, s.closeDBs())
 	}
-	// Close stops the loop and waits for it.
+	// Close stops the loops and waits for them.
 	go s.optimizeEvery(optimizeInterval)
+	go s.checkpointLoop()
 	return s, nil
 }
 
@@ -232,6 +259,11 @@ func (s *Store) open(ctx context.Context) error {
 	s.read.SetMaxOpenConns(readConns)
 	s.read.SetMaxIdleConns(readConns)
 	s.q = platformsqlite.New(s.read)
+
+	if s.checkpoints, err = sql.Open("sqlite", file+checkpointPragmas); err != nil {
+		return fmt.Errorf("open %s for checkpoints: %w", s.path, err)
+	}
+	s.checkpoints.SetMaxOpenConns(1)
 	return nil
 }
 
@@ -273,8 +305,9 @@ func (s *Store) Close() error {
 			s.closeErr = s.closeDBs()
 			return
 		}
-		close(s.stopOptimize)
+		close(s.stopBackground)
 		<-s.optimizeDone
+		<-s.checkpointsDone
 		s.closeErr = errors.Join(s.optimize(context.Background()), s.closeDBs())
 	})
 	return s.closeErr
@@ -288,6 +321,9 @@ func (s *Store) closeDBs() error {
 	}
 	if s.read != nil {
 		err = errors.Join(err, s.read.Close())
+	}
+	if s.checkpoints != nil {
+		err = errors.Join(err, s.checkpoints.Close())
 	}
 	if s.write != nil {
 		err = errors.Join(err, s.write.Close())
@@ -304,7 +340,7 @@ func (s *Store) optimizeEvery(interval time.Duration) {
 	defer ticker.Stop()
 	for {
 		select {
-		case <-s.stopOptimize:
+		case <-s.stopBackground:
 			return
 		case <-ticker.C:
 			if err := s.optimize(context.Background()); err != nil {
@@ -370,9 +406,24 @@ func (s *Store) WithTx(ctx context.Context, fn func(store.Tx) error) error {
 //
 // ctx bounds the wait for the transaction only. Once it has begun, the end of ctx does not
 // roll it back: it holds the writes of other callers too (the journal's group commit).
+//
+// Each of these writes has a savepoint, and SQLite keeps a copy of each page that the write
+// changes, in memory and not in a temporary file. With this and the larger cache, 100 calls at
+// once take about 80 ms on a Mac and not 93 ms; on Linux it makes no clear difference (#959). Other
+// transactions keep the file, because one statement of theirs can change a large part of the
+// database, such as a migration or the delete of a project.
 func (s *Store) WithEngineTx(ctx context.Context, fn func(*sql.Tx, store.Tx) error) error {
 	return s.withWriteConn(ctx, func(conn *sql.Conn) error {
-		return inWriteTx(context.WithoutCancel(ctx), conn, s.writeQ, func(tx *Tx) error { return fn(tx.sql, tx) })
+		ctx := context.WithoutCancel(ctx)
+		if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = MEMORY"); err != nil {
+			return fmt.Errorf("keep the savepoints in memory: %w", err)
+		}
+		defer func() {
+			if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = DEFAULT"); err != nil {
+				slog.Warn("sqlite_temp_store_not_reset", "path", s.path, "err", err)
+			}
+		}()
+		return inWriteTx(ctx, conn, s.writeQ, func(tx *Tx) error { return fn(tx.sql, tx) })
 	})
 }
 
@@ -433,6 +484,7 @@ func (s *Store) withWriteConn(ctx context.Context, fn func(*sql.Conn) error) err
 		return err
 	}
 	defer unlock()
+	defer s.countPages(conn)
 	return fn(conn)
 }
 
