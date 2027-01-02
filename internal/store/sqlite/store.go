@@ -77,6 +77,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
@@ -132,11 +133,11 @@ type Store struct {
 	payloadLocks sync.Map
 
 	// checkpoints is the connection of the background checkpoints (checkpointLoop), and
-	// checkpointMu lets one checkpoint of this process run at a time. walPages, which the
-	// holder of the write connection owns, counts the pages since the last one was asked for.
+	// checkpointMu lets one checkpoint of this process run at a time. walPages counts the
+	// pages since the last one was asked for (countPages).
 	checkpoints  *sql.DB
 	checkpointMu sync.Mutex
-	walPages     int
+	walPages     atomic.Int64
 	checkpoint   chan struct{}
 
 	stopBackground  chan struct{}

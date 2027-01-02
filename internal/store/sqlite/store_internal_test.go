@@ -198,6 +198,45 @@ func TestCheckpointsInTheBackground(t *testing.T) {
 	assert.Zero(t, size(path+"-wal"))
 }
 
+// A read that is open keeps a checkpoint from copying the WAL. Then the next commit after the read
+// asks again, also when it is a small one: on macOS, a power loss can take the commits since the last
+// checkpoint.
+func TestCheckpointRunsAgainAfterALongRead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "continua.db")
+	s, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, s.Close()) }()
+	insert := func(pages int) {
+		require.NoError(t, s.WithEngineTx(ctx, func(tx *sql.Tx, _ store.Tx) error {
+			_, err := tx.ExecContext(ctx, "INSERT INTO filler VALUES (zeroblob(?))", pages*4096)
+			return err
+		}))
+	}
+	_, err = s.write.ExecContext(ctx, "CREATE TABLE filler (body BLOB)")
+	require.NoError(t, err)
+
+	read, err := s.read.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	var rows int
+	require.NoError(t, read.QueryRowContext(ctx, "SELECT count(*) FROM filler").Scan(&rows))
+	const pages = checkpointPages + 100
+	insert(pages)
+	// The checkpoint ran, and the next writer asks for another one.
+	require.Eventually(t, func() bool { return s.walPages.Load() >= checkpointPages }, 10*time.Second, 5*time.Millisecond)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Less(t, info.Size(), int64(pages*4096))
+
+	require.NoError(t, read.Rollback())
+	insert(1)
+	require.Eventually(t, func() bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Size() >= pages*4096
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
 // The write connection prepares each query once (#569): more ingest batches add no
 // prepared statement to it, and Close closes the statements. A statement left open
 // would keep its connection, and with it the WAL, open: the last connection to close
