@@ -146,10 +146,6 @@ jobs:
             runner: ubuntu-latest
           - target: linux_arm64
             runner: ubuntu-24.04-arm
-          - target: darwin_amd64
-            runner: macos-15-intel
-          - target: darwin_arm64
-            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -189,10 +185,6 @@ jobs:
         include:
           - target: linux_amd64
             runner: ubuntu-latest
-          - target: darwin_amd64
-            runner: macos-15-intel
-          - target: darwin_arm64
-            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -219,8 +211,6 @@ jobs:
         include:
           - target: linux_amd64
             runner: ubuntu-latest
-          - target: darwin_arm64
-            runner: macos-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
@@ -252,10 +242,6 @@ jobs:
             runner: ubuntu-latest
           - target: linux_arm64
             runner: ubuntu-24.04-arm
-          - target: darwin_amd64
-            runner: macos-15-intel
-          - target: darwin_arm64
-            runner: macos-latest
           - target: windows_amd64
             runner: windows-latest
           - target: windows_arm64
@@ -286,11 +272,129 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" python:3.10-alpine
           python /repo/sdks/python/scripts/wheel_smoke.py /repo/wheels
 
+  # GitHub often has no free Mac, mostly none with an Apple chip, and cancels a job that got
+  # none for 15 minutes. So all checks of a target run in one job, and when GitHub cancels it,
+  # the next job tries again. A check that fails is not tried again. GitHub also cancels a job
+  # that reaches its own time limit, so each check has a limit, which makes it fail instead.
+  # The job `macos` needs one success for each target.
+  mac-arm64-1:
+    name: macOS (darwin_arm64, try 1)
+    needs: snapshot
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      TARGET: darwin_arm64
+    steps: &mac-steps
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: snapshot-wheels
+          path: wheels
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          architecture: ${{ endsWith(env.TARGET, '_arm64') && 'arm64' || 'x64' }}
+
+      # First, while the machine has no Continua. Its 60 s limit is for Apple chips.
+      - name: Follow the quickstart and time the first trace
+        if: env.TARGET == 'darwin_arm64'
+        timeout-minutes: 10
+        run: scripts/install-smoke.sh dist quickstart
+
+      - name: Start the binary and check /api/health and the UI
+        timeout-minutes: 5
+        run: scripts/release-smoke.sh dist "$TARGET"
+
+      - name: Install with install.sh and check the installed binary
+        timeout-minutes: 5
+        run: scripts/install-smoke.sh dist script
+
+      - name: Install the Python packages in clean environments and run them
+        timeout-minutes: 10
+        run: python sdks/python/scripts/wheel_smoke.py wheels
+
+      - name: Tap this repository and install the cask
+        timeout-minutes: 15
+        run: scripts/install-smoke.sh dist brew
+
+  mac-arm64-2:
+    name: macOS (darwin_arm64, try 2)
+    needs: [snapshot, mac-arm64-1]
+    if: ${{ !cancelled() && needs.mac-arm64-1.result == 'cancelled' }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TARGET: darwin_arm64
+    steps: *mac-steps
+
+  mac-arm64-3:
+    name: macOS (darwin_arm64, try 3)
+    needs: [snapshot, mac-arm64-2]
+    if: ${{ !cancelled() && needs.mac-arm64-2.result == 'cancelled' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      TARGET: darwin_arm64
+    steps: *mac-steps
+
+  mac-amd64-1:
+    name: macOS (darwin_amd64, try 1)
+    needs: snapshot
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      TARGET: darwin_amd64
+    steps: *mac-steps
+
+  mac-amd64-2:
+    name: macOS (darwin_amd64, try 2)
+    needs: [snapshot, mac-amd64-1]
+    if: ${{ !cancelled() && needs.mac-amd64-1.result == 'cancelled' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      TARGET: darwin_amd64
+    steps: *mac-steps
+
+  macos:
+    name: macOS
+    needs: [snapshot, mac-arm64-1, mac-arm64-2, mac-arm64-3, mac-amd64-1, mac-amd64-2]
+    if: ${{ !cancelled() && needs.snapshot.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      ARM64: ${{ needs.mac-arm64-1.result }} ${{ needs.mac-arm64-2.result }} ${{ needs.mac-arm64-3.result }}
+      AMD64: ${{ needs.mac-amd64-1.result }} ${{ needs.mac-amd64-2.result }}
+    steps:
+      - name: Check that each target passed on a Mac
+        run: |
+          echo "darwin_arm64: $ARM64"
+          echo "darwin_amd64: $AMD64"
+          for results in "$ARM64" "$AMD64"; do
+            case " $results " in
+              *" success "*) ;;
+              *) echo "::error::No Mac passed all checks of a target. When GitHub had no free Mac, use \"Re-run failed jobs\"."; exit 1 ;;
+            esac
+          done
+
   publish:
     name: Publish release
-    # Only a tag push publishes: a manual run on a tag stays a snapshot.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [smoke, docker, brew, quickstart, wheel]
+    # Only a tag push publishes: a manual run on a tag stays a snapshot. The `if` names each
+    # result, because without `!cancelled()` GitHub skips this job, and the two after it, when
+    # one of the tries in `macos` was skipped or cancelled.
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.smoke.result == 'success' && needs.docker.result == 'success' &&
+      needs.brew.result == 'success' && needs.quickstart.result == 'success' &&
+      needs.wheel.result == 'success' && needs.macos.result == 'success'
+    needs: [smoke, docker, brew, quickstart, wheel, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -341,7 +445,9 @@ jobs:
   # build code, so it has no id-token and cannot publish.
   release-wheels:
     name: Release wheels
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'aryanVijaywargia/Continua'
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') && github.repository == 'aryanVijaywargia/Continua'
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -380,7 +486,9 @@ jobs:
   # contents under the same name, so a rerun completes a partial upload and replaces nothing.
   pypi:
     name: Publish to PyPI
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'aryanVijaywargia/Continua'
+    if: >-
+      !cancelled() && needs.release-wheels.result == 'success' && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') && github.repository == 'aryanVijaywargia/Continua'
     needs: release-wheels
     runs-on: ubuntu-latest
     timeout-minutes: 10
