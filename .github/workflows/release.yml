@@ -302,7 +302,7 @@ jobs:
           python-version: '3.13'
           architecture: ${{ endsWith(env.TARGET, '_arm64') && 'arm64' || 'x64' }}
 
-      # First, while the machine has no Continua. The Intel Macs are too slow for its limit.
+      # First, while the machine has no Continua. Its 60 s limit is for Apple chips.
       - name: Follow the quickstart and time the first trace
         if: env.TARGET == 'darwin_arm64'
         run: scripts/install-smoke.sh dist quickstart
